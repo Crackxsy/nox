@@ -30,6 +30,7 @@ from typing import Any, Protocol
 from pydantic import BaseModel, Field
 
 from nox.core.config import PresetsConfig
+from nox.core.config.speech import STT_FOLLOWS_INTERFACE
 from nox.core.logging import get_logger
 from nox.ipc.dispatch import EmptyPayload, RequestContext
 from nox.ipc.errors import ERR_PERMISSION, IpcError
@@ -113,6 +114,19 @@ def build_appliers(core: _Core) -> dict[str, Applier]:
         # follows the setting without a restart. It is None only in a test that never built one.
         if core.orchestrator is not None:
             core.orchestrator.config.default_language = str(value)
+        if config.voice.stt.language == STT_FOLLOWS_INTERFACE:
+            await push_stt_language(str(value))
+
+    async def push_stt_language(language: str) -> None:
+        """Recognition follows the interface language: tell the running voice worker. Without
+        one there is nothing to tell; it is handed the language when it starts."""
+        ask = voice_worker_request(core)
+        if ask is None:
+            return
+        try:
+            await ask("voice.language.set", {"language": language})
+        except Exception as exc:  # noqa: BLE001 - the setting is saved; the worker reads it later
+            log.warning("settings.stt_language_not_applied", error=type(exc).__name__)
 
     def replace_presets(**changes: Any) -> None:
         """Swap in a new presets section, revalidated as a whole.

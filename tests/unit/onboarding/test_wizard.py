@@ -170,6 +170,8 @@ def _run_onboard(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, stdin: str) ->
     monkeypatch.setattr(wizard, "default_secret_store", lambda: InMemorySecretStore())
     monkeypatch.setattr(wizard, "probe_ai_backends", _fake_probe)
     monkeypatch.setattr(wizard, "voice_model_step", _no_voice_step)
+    # The language question's default comes from the machine; pinned so every runner agrees.
+    monkeypatch.setattr(wizard, "system_language", lambda: "de")
 
     from nox.cli import app
 
@@ -325,3 +327,21 @@ def test_onboard_cli_local_model_step_runs_the_setup_with_the_wizards_file(
     exit_code, output = _run_onboard(monkeypatch, tmp_path, stdin)
     assert exit_code == 0, output
     assert calls == [("en", default_user_config_path(tmp_path / "AppData" / "Roaming"))]
+
+
+@pytest.mark.parametrize("system", ["de", "en"])
+def test_the_first_question_defaults_to_the_system_language(
+    monkeypatch: pytest.MonkeyPatch, system: str
+) -> None:
+    monkeypatch.setattr(wizard, "system_language", lambda: system)
+    monkeypatch.setattr(wizard.typer, "prompt", lambda _question, default: default)
+    assert wizard._ask_language({}) == system
+
+
+@pytest.mark.parametrize(("configured", "system"), [("de", "en"), ("en", "de")])
+def test_a_rerun_defaults_to_the_configured_language(
+    monkeypatch: pytest.MonkeyPatch, configured: str, system: str
+) -> None:
+    monkeypatch.setattr(wizard, "system_language", lambda: system)
+    monkeypatch.setattr(wizard.typer, "prompt", lambda _question, default: default)
+    assert wizard._ask_language({"ui_language": configured}) == configured

@@ -109,7 +109,8 @@ voice:
     engine: faster-whisper
     model: small
     device: cpu
-    language: de                 # de | en | auto (auto stays German unless clearly English)
+    language: ui                 # ui (the interface language chosen at setup) | de | en |
+                                 # auto (auto stays German unless clearly English)
     vocabulary: [Nox, Stream, streamen, Twitch, OBS, Szene, Clip, Chat, Minecraft, Rocket League]
     vad: true
     wake_word: "Nox"

@@ -43,9 +43,10 @@ __all__ = [
 #: Whisper sizes faster-whisper downloads by name. Bigger is more accurate and slower; `small` on
 #: the CPU answers in about a second for a short sentence.
 WhisperModel = Literal["tiny", "base", "small", "medium", "large-v3-turbo"]
-#: `de` and `en` fix the language; `auto` detects it but stays with German unless the audio is
-#: clearly English. Plain detection turned "Hallo Nox" into "Hello Nox" and answered in English.
-SttLanguage = Literal["de", "en", "auto"]
+#: `ui` (the default) follows the interface language (`nox.core.config.speech`). `de` and `en`
+#: fix the language; `auto` detects it but stays with German unless the audio is clearly English.
+#: Plain detection turned "Hallo Nox" into "Hello Nox" and answered in English.
+SttLanguage = Literal["ui", "de", "en", "auto"]
 #: Words Whisper is told to expect. Without them "Lass uns streamen" came back as "striam".
 DEFAULT_STT_VOCABULARY = [
     "Nox",
@@ -65,7 +66,7 @@ class SttConfig(StrictSection):
     engine: str = "faster-whisper"
     model: WhisperModel = "small"
     device: str = "cpu"
-    language: SttLanguage = "de"
+    language: SttLanguage = "ui"
     vocabulary: list[str] = Field(default_factory=lambda: list(DEFAULT_STT_VOCABULARY))
     vad: bool = True
     wake_word: str = "Nox"
@@ -103,8 +104,8 @@ class SttConfig(StrictSection):
     @classmethod
     def _known_language(cls, value: object) -> object:
         if isinstance(value, str) and value not in get_args(SttLanguage):
-            log.warning("config.stt.unknown_language", value=value, using="de")
-            return "de"
+            log.warning("config.stt.unknown_language", value=value, using="ui")
+            return "ui"
         return value
 
 
