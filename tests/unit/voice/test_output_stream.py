@@ -516,3 +516,19 @@ async def test_a_device_that_cannot_be_asked_about_is_not_trusted(sd: FakeSd) ->
     await say(out, pcm(500), uid="s2")
 
     assert len(sd.streams) == 2
+
+
+async def test_a_sentence_cancelled_before_it_starts_leaves_the_linger_timer_running(
+    sd: FakeSd,
+) -> None:
+    out = made(linger_s=0.0)
+    await say(out, pcm(500), uid="s1")
+
+    async with out._lock:  # noqa: SLF001 - another sentence holds the output
+        waiting = asyncio.create_task(say(out, pcm(500), uid="s2"))
+        await asyncio.sleep(0)
+        await out.stop(reason="barge_in")  # it is cut off while it waits for its turn
+    await waiting
+    await settle_loop()
+
+    assert sd.streams[0].closed and out.streams_open == 0

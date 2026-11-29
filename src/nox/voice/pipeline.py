@@ -143,8 +143,9 @@ class _Utterance:
     duration_ms: int
     #: When the end-of-speech decision was made, on the pipeline's latency clock.
     ended_at: float
-    #: Nox was speaking when the segment opened: a stop phrase in it hushes Nox.
-    over_speech: bool = False
+    #: The speech generation Nox was in when the segment opened over it, None when Nox was
+    #: silent then. A stop phrase hushes what the user was talking over, and nothing newer.
+    over_generation: int | None = None
 
 
 class DefaultVoicePipeline:
@@ -248,7 +249,7 @@ class DefaultVoicePipeline:
         #: The last frames pushed into the segmenter: the ones that opened a segment are counted
         #: towards a barge-in, so the time to the decision runs from the onset of the speech.
         self._recent: deque[np.ndarray] = deque(maxlen=self._segmenter.start_frames)
-        self._segment_over_speech = False
+        self._segment_over: int | None = None
         self.frames_seen = 0
         self.utterances = 0
 
@@ -536,7 +537,7 @@ class DefaultVoicePipeline:
 
     async def _on_segment(self, event: SegmentEvent) -> None:
         if event.kind == SegmentKind.START:
-            self._segment_over_speech = self._busy_speaking
+            self._segment_over = self._generation if self._busy_speaking else None
             await self._emit(E.VOICE_INPUT_STARTED, {"forced": event.forced})
             if self._busy_speaking and self.config.barge_in:
                 if event.forced:
@@ -553,7 +554,7 @@ class DefaultVoicePipeline:
                     forced=event.forced,
                     duration_ms=event.duration_ms,
                     ended_at=ended_at,
-                    over_speech=self._segment_over_speech,
+                    over_generation=self._segment_over,
                 )
             )
         elif event.kind == SegmentKind.ABORT:
@@ -572,7 +573,7 @@ class DefaultVoicePipeline:
                     forced=utterance.forced,
                     duration_ms=utterance.duration_ms,
                     ended_at=utterance.ended_at,
-                    over_speech=utterance.over_speech,
+                    over_generation=utterance.over_generation,
                 )
             except asyncio.CancelledError:
                 raise
@@ -586,7 +587,7 @@ class DefaultVoicePipeline:
         forced: bool,
         duration_ms: int,
         ended_at: float,
-        over_speech: bool = False,
+        over_generation: int | None = None,
     ) -> None:
         if not self.gate_open() and not forced:
             return
@@ -610,15 +611,18 @@ class DefaultVoicePipeline:
             return
         match = self._wake.match(text)
         if (
-            over_speech
+            over_generation is not None
             and self.config.barge_in
             and not match.kill
             and is_stop_phrase(text, wake_word=self.config.wake_word)
         ):
             # "Stopp" said over Nox hushes it as soon as it is understood, whatever the loudness
             # rule thought of it. It is nothing to answer, so no transcript leaves the worker.
+            # When something already interrupted since the segment opened (the loudness rule,
+            # a key), what is said now is newer than what the user wanted gone.
             log.info("voice.stop_phrase")
-            await self.interrupt(reason="barge_in")
+            if over_generation == self._generation:
+                await self.interrupt(reason="barge_in")
             return
         if decision.watchdog_only and not match.kill:
             # The segment only got through so the kill phrase stays reachable without an acoustic

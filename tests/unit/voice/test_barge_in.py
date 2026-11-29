@@ -538,3 +538,66 @@ def test_stop_phrases(text: str) -> None:
 )
 def test_other_utterances_are_not_stop_phrases(text: str) -> None:
     assert is_stop_phrase(text) is False
+
+
+async def test_a_looser_rule_from_elsewhere_loosens_nothing() -> None:
+    rig = Rig(barge_threshold=lambda: BargeInThreshold(min_ms=0, min_db=-90.0))
+    task = await rig.speaking()
+    assert await rig.frames_until_cut(QUIET, limit=20) == 0  # still not loud enough
+
+    rig.out.release.set()
+    await task
+    await rig.pipeline.stop()
+    second = Rig(barge_threshold=lambda: BargeInThreshold(min_ms=0, min_db=-90.0))
+    again = await second.speaking()
+
+    assert await second.frames_until_cut() * FRAME_MS == 180  # and still not any sooner
+    await again
+    await second.pipeline.stop()
+
+
+async def test_a_loud_stop_phrase_interrupts_once() -> None:
+    """The loudness rule cuts the answer first; the words, transcribed later, do not cut again."""
+    rig = Rig(heard_text="Stopp")
+    task = await rig.speaking()
+
+    await rig.said(LOUD)
+    await asyncio.wait_for(task, 1)
+
+    assert rig.out.stops == ["barge_in"]
+    assert rig.events.of(E.VOICE_TRANSCRIPT_READY) == []
+    await rig.pipeline.stop()
+
+
+async def test_a_late_stop_phrase_does_not_cut_what_was_said_afterwards() -> None:
+    """The stop was said over an answer that something else has ended meanwhile: the sentence
+    that plays when the words are finally understood is not the one the user meant."""
+    rig = Rig(heard_text="Stopp")
+    rig.stt.delay = 0.0
+    task = await rig.speaking()
+    gate = asyncio.Event()
+    transcribe = rig.stt.transcribe
+
+    async def slow(audio: np.ndarray, sample_rate: int, *, language: str = "auto") -> object:
+        await gate.wait()
+        return await transcribe(audio, sample_rate, language=language)
+
+    rig.stt.transcribe = slow  # type: ignore[method-assign,assignment]
+    await rig.feed(frames_of(tone(450, amp=QUIET)))
+    await rig.feed(frames_of(noise(600)))  # the segment is over, its words are not known yet
+    await rig.pipeline.interrupt(reason="new_input")
+    await task
+    rig.out.playing.clear()
+    later = asyncio.create_task(
+        rig.pipeline.say(TtsRequest(utterance_id="s2", text="Etwas Neues."))
+    )
+    await rig.out.playing.wait()
+
+    gate.set()
+    for _ in range(10):
+        await settle()
+
+    assert rig.out.stops == ["new_input"] and not later.done()
+    rig.out.release.set()
+    await later
+    await rig.pipeline.stop()

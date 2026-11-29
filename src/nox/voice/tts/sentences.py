@@ -120,6 +120,9 @@ _WORD_EDGES = _QUOTES + ")]},;:.!?…"
 _ORDINAL_CUES = frozenset(
     "der die das den dem des am im zum zur vom beim ein eine einen einem jeden jedem diesen".split()
 )
+#: Words that join two ordinals ("die 2. und 3. Zeile").
+_JOINERS = frozenset({"und", "oder", "bis"})
+_ENDS_IN_ORDINAL = re.compile(r"\d\.$")
 #: A mark (or run of marks, matched from its first one) followed by closing quotes and brackets,
 #: then white space or the end - or a line break.
 _END = re.compile(r"(?<![.!?…])([.!?…]+)([\"'»«”“’)\]]*)(?=\s|$)|\n+")
@@ -161,7 +164,12 @@ def _period_ends_sentence(
         before = tokens[-2].strip(_QUOTES + ":").lower() if len(tokens) > 1 else ""
         if before in _LIST_WORDS:
             return False  # "Schritt 1."
-        cue = before in _ORDINAL_CUES
+        cue = before in _ORDINAL_CUES or (
+            # "die 2. und 3. Zeile": the second ordinal of a pair
+            before in _JOINERS
+            and len(tokens) > 2
+            and _ENDS_IN_ORDINAL.search(tokens[0]) is not None
+        )
     following = _NEXT_WORD.match(buffer, end)
     assert following is not None  # every part of the pattern may be empty
     nxt, complete = following.group(1), bool(following.group(2)) or final

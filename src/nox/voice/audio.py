@@ -499,6 +499,7 @@ class SoundDeviceOutput:
             self._cancel_linger()
             self._uses += 1
             if cancelled():
+                self._arm_linger()  # streams kept from before still close after their time
                 await aclose(pcm_chunks)
                 return
             self._busy = True
