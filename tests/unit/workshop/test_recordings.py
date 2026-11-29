@@ -10,7 +10,6 @@ connected to the fake; the test then states, event by event, what the plugin mad
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -59,65 +58,152 @@ def test_a_recording_starts_with_a_note_saying_it_is_invented(name: str) -> None
     assert "invented" in first["text"] or "made up" in first["text"]
 
 
-@pytest.fixture
-def bad_recording(tmp_path: Path) -> Iterator[Path]:
-    path = tmp_path / "bad.ndjson"
-    yield path
-
-
 def _write(path: Path, entries: list[dict[str, Any]]) -> Path:
     path.write_text("".join(json.dumps(e) + "\n" for e in entries), encoding="utf-8")
     return path
 
 
+def _problems(tmp_path: Path, **entry: Any) -> list[str]:
+    return check_recording(_write(tmp_path / "one.ndjson", [{"seq": 0, "dir": "server", **entry}]))
+
+
+#: A chat line from an invented viewer, with room for one extra tag and the text.
+def _chat(text: str = "hallo", tags: str = "display-name=viewer_01") -> str:
+    prefix = ":viewer_01!viewer_01@viewer_01.tmi.twitch.tv"
+    return f"@{tags} {prefix} PRIVMSG #examplechannel :{text}"
+
+
 @pytest.mark.parametrize(
-    ("entry", "complaint"),
+    ("line", "complaint"),
     [
         (
-            {
-                "dir": "server",
-                "line": ":someone_real!someone_real@someone_real.tmi.twitch.tv PRIVMSG #c :hi",
-            },
-            "is not an invented one",
+            ":someone!someone@someone.tmi.twitch.tv PRIVMSG #examplechannel :hi",
+            "'someone' in the prefix",
+        ),
+        (":someone.tmi.twitch.tv 366 noxbot #examplechannel :End", "'someone' in the prefix"),
+        (":irc.somewhere NOTICE #examplechannel :hi", "prefix 'irc.somewhere'"),
+        (_chat(tags="login=someone"), "in the login tag"),
+        (_chat(tags="display-name=SomeOne"), "in the display-name tag"),
+        (_chat(tags="reply-parent-user-login=someone"), "in the reply-parent-user-login tag"),
+        (_chat(tags="reply-parent-display-name=Someone"), "in the reply-parent-display-name tag"),
+        (_chat(tags="msg-param-login=someone"), "in the msg-param-login tag"),
+        (_chat(tags="msg-param-displayName=Someone"), "in the msg-param-displayName tag"),
+        (
+            _chat(tags="msg-param-recipient-user-name=someone"),
+            "in the msg-param-recipient-user-name tag",
         ),
         (
-            {"dir": "server", "line": "@login=some_streamer;x=1 :tmi.twitch.tv USERNOTICE #c"},
-            "is not",
+            _chat(tags="msg-param-recipient-display-name=Someone"),
+            "in the msg-param-recipient-display-name tag",
         ),
-        (
-            {
-                "dir": "server",
-                "line": ":v!v@v.tmi.twitch.tv PRIVMSG #c :see https://real.example.org",
-            },
-            "link",
-        ),
-        ({"dir": "server", "line": ":v!v@v.tmi.twitch.tv PRIVMSG #c :mail me: a@b.com"}, "e-mail"),
-        ({"dir": "server", "line": "PASS oauth:abcdef"}, "credential"),
-        ({"dir": "client", "line": "x"}, "unknown dir"),
+        (_chat(tags="system-msg=Someone\\ssubscribed."), "the start of system-msg"),
+        (":tmi.twitch.tv ROOMSTATE #somechannel", "channel '#somechannel'"),
+        (":tmi.twitch.tv CLEARCHAT #examplechannel :someone", "the CLEARCHAT target"),
+        (_chat("danke @someone"), "'someone' in a mention"),
+        (_chat(tags="reply-parent-msg-body=hi\\s@someone"), "'someone' in a mention"),
     ],
 )
-def test_the_check_names_what_does_not_belong_in_a_public_recording(
-    bad_recording: Path, entry: dict[str, Any], complaint: str
+def test_every_place_a_login_can_stand_in_an_irc_line_is_checked(
+    tmp_path: Path, line: str, complaint: str
 ) -> None:
-    path = _write(bad_recording, [{"seq": 0, **entry}])
-    problems = check_recording(path)
+    problems = _problems(tmp_path, line=line)
     assert any(complaint in problem for problem in problems), problems
 
 
-def test_the_check_notices_a_gap_in_the_sequence(bad_recording: Path) -> None:
+# The values below are made of two halves on purpose: written in one piece, the repository's own
+# secret and path scans would (rightly) flag this file.
+@pytest.mark.parametrize(
+    ("text", "complaint"),
+    [
+        ("server 203.0.113.7 now", "an IP address"),
+        ("at 2001:db8::1 now", "an IP address"),
+        ("full 2001:0db8:0000:0000:0000:0000:0000:0001", "an IP address"),
+        ("mail someone@mail.example please", "e-mail address"),
+        ("mail first.last@sub.domain.museum", "e-mail address"),
+        ("see https://somewhere.example/page", "a link to 'somewhere.example'"),
+        ("see ftp://files.somewhere.example", "a link to"),
+        ("see somewhere.example/page", "a link or host name"),
+        ("my channel on kanal.gg", "a link or host name"),
+        ("oauth" + ":abcdef", "credential"),
+        ("my pass" + "word is x", "credential"),
+        ("pass" + "wd=x", "credential"),
+        ("a sec" + "ret here", "credential"),
+        ("a to" + "ken here", "credential"),
+        ("api" + "_key=x", "credential"),
+        ("Author" + "ization: x", "credential"),
+        ("Bear" + "er abc", "credential"),
+        ("my stream " + "key", "credential"),
+        ("sk" + "-" + "a1" * 10, "credential"),
+        ("gh" + "p_" + "Ab1" * 8, "credential"),
+        ("AK" + "IA" + "ABCD" * 4, "credential"),
+        ("ey" + "J" + "abcdefghij" + ".klmnop", "credential"),
+        ("-----" + "BEGIN KEY", "credential"),
+        ("live" + "_123456_" + "abcdefghijkl", "credential"),
+        ("xo" + "xb-123", "credential"),
+        ("saved to Q:" + "/videos/clip.mkv", "path of a real machine"),
+        ("saved to Q:" + "\\videos\\clip.mkv", "path of a real machine"),
+        ("on \\\\box" + "\\share\\x", "path of a real machine"),
+        ("in /ho" + "me/someone/x", "path of a real machine"),
+        ("in /Us" + "ers/someone/x", "path of a real machine"),
+        ("in ~" + "/videos", "path of a real machine"),
+    ],
+)
+def test_chat_text_and_notes_are_checked_for_what_must_not_be_public(
+    tmp_path: Path, text: str, complaint: str
+) -> None:
+    for entry in ({"line": _chat(text)}, {"dir": "note", "text": text}):
+        problems = _problems(tmp_path, **entry)
+        assert any(complaint in problem for problem in problems), (entry, problems)
+
+
+@pytest.mark.parametrize(
+    ("data", "complaint"),
+    [
+        ({"sceneName": "Living Room"}, "not on the list of invented OBS names"),
+        ({"inputName": "Mic of Someone"}, "not on the list of invented OBS names"),
+        ({"scenes": [{"sceneName": "Start"}, {"sceneName": "Mine"}]}, "'Mine' is not on"),
+        ({"userName": "someone"}, "in the userName field"),
+        ({"broadcasterLogin": "someone"}, "in the broadcasterLogin field"),
+        ({"outputPath": "recordings/holiday.mkv"}, "not an invented relative one"),
+        ({"savedReplayPath": "clips/example.mkv"}, "not an invented relative one"),
+        ({"outputPath": "Q:" + "/recordings/example.mkv"}, "path of a real machine"),
+        ({"comment": "videos/clip.mkv"}, "not an invented relative one"),
+        ({"comment": "from 198.51.100.4"}, "an IP address"),
+        ({"url": "https://somewhere.example/"}, "a link to"),
+    ],
+)
+def test_obs_events_are_checked_for_names_logins_and_paths(
+    tmp_path: Path, data: dict[str, Any], complaint: str
+) -> None:
+    problems = _problems(tmp_path, event={"eventType": "Example", "eventData": data})
+    assert any(complaint in problem for problem in problems), problems
+
+
+def test_the_invented_forms_pass_every_check(tmp_path: Path) -> None:
+    line = _chat(
+        "@viewer_02 see example.invalid and https://clips.example.invalid/x, clip example.mkv",
+        tags="display-name=Viewer_01;reply-parent-user-login=noxbot;system-msg=24\\sraiders",
+    )
+    assert _problems(tmp_path, line=line) == []
+    event = {
+        "eventType": "RecordStateChanged",
+        "eventData": {"sceneName": "Live", "outputPath": "recordings/example-session.mkv"},
+    }
+    assert _problems(tmp_path, event=event) == []
+    assert _problems(tmp_path, line="PING :tmi.twitch.tv") == []
+
+
+def test_an_unknown_direction_is_reported(tmp_path: Path) -> None:
+    path = _write(tmp_path / "one.ndjson", [{"seq": 0, "dir": "client", "line": "PING :x"}])
+    assert any("unknown dir" in problem for problem in check_recording(path))
+
+
+def test_the_check_notices_a_gap_in_the_sequence(tmp_path: Path) -> None:
     path = _write(
-        bad_recording,
+        tmp_path / "one.ndjson",
         [{"seq": 0, "dir": "note", "text": "a"}, {"seq": 2, "dir": "note", "text": "b"}],
     )
     assert check_recording(path) == ["seq is not 0, 1, 2, ... in order"]
-
-
-def test_the_invented_names_pass_the_check(bad_recording: Path) -> None:
-    line = (
-        ":viewer_42!viewer_42@viewer_42.tmi.twitch.tv PRIVMSG #examplechannel :see example.invalid"
-    )
-    path = _write(bad_recording, [{"seq": 0, "dir": "server", "line": line}])
-    assert check_recording(path) == []
 
 
 # -- a chat evening, replayed through the Twitch plugin ---------------------------------

@@ -11,6 +11,7 @@ thing under test is Nox. Time is the fake's injected clock wherever a rule depen
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -24,6 +25,7 @@ from nox_plugin_twitch.ratelimit import RateLimiter
 from nox.core.config import StreamTwitchConfig
 from nox.core.events import HealthStatus
 from nox.ipc.errors import IpcError
+from nox.plugins import reconnect as reconnect_module
 from tests.unit.fakes import wait_until
 from tests.unit.plugins.twitch.conftest import FakeClient, RecordingLogger, make_api
 from tests.workshop.fake_twitch import CHANNEL, FakeTwitchIrc, ReplyTo, user_id_for
@@ -249,17 +251,43 @@ async def test_the_egress_check_runs_before_every_attempt_and_blocks_the_connect
     assert irc.connections == []
 
 
-async def test_refused_connections_make_the_client_wait_longer_up_to_the_ceiling(
-    irc: FakeTwitchIrc,
+@pytest.fixture
+def waits(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """Every wait between two connection attempts, recorded instead of slept."""
+    recorded: list[float] = []
+
+    async def no_wait(stop: asyncio.Event, delay: float) -> bool:
+        recorded.append(delay)
+        await asyncio.sleep(0)  # let the server and the test run
+        return stop.is_set()
+
+    monkeypatch.setattr(reconnect_module, "wait_or_stop", no_wait)
+    return recorded
+
+
+@pytest.mark.parametrize(
+    ("joined_for_s", "next_wait"),
+    [
+        (29.9, 30.0),  # dropped too soon to count as a good connection: keep backing off
+        (30.0, 1.0),  # it held: the wait starts over
+    ],
+)
+async def test_the_wait_doubles_to_the_ceiling_and_starts_over_after_a_connection_that_held(
+    irc: FakeTwitchIrc, waits: list[float], joined_for_s: float, next_wait: float
 ) -> None:
-    irc.refuse_connections(5)
-    heard = _client(irc)
+    now = [0.0]
+    irc.refuse_connections(7)
+    heard = _client(irc, min_backoff_s=1.0, max_backoff_s=30.0, clock=lambda: now[0])
     heard.client.start()
     try:
         await wait_until(lambda: heard.client.joined, what="the client to get in")
-        assert len(irc.connections) == 6
-        # 0.05 -> 0.1 -> 0.2 -> 0.2 -> 0.2: grown to the ceiling and not past it.
-        assert heard.client.backoff_s == MAX_BACKOFF_S
+        assert waits == [1.0, 2.0, 4.0, 8.0, 16.0, 30.0, 30.0]
+        assert len(irc.connections) == 8
+
+        now[0] += joined_for_s
+        await irc.drop_connections()
+        await wait_until(lambda: len(irc.connections) == 9, what="the reconnect")
+        assert waits[7:] == [next_wait]
     finally:
         await heard.client.stop()
 

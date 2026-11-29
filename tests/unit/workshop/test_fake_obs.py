@@ -86,6 +86,60 @@ async def test_a_newer_rpc_version_than_the_server_knows_closes_with_4010(obs: F
         assert await client.close_code() == CLOSE_UNSUPPORTED_RPC_VERSION
 
 
+@pytest.mark.parametrize(
+    ("payload", "code"),
+    [
+        (None, 4003),  # no `d` at all
+        ("not an object", 4004),
+        ({}, 4003),
+        ({"rpcVersion": "1"}, 4004),
+        ({"rpcVersion": -1}, 4004),
+        ({"rpcVersion": True}, 4004),
+        ({"rpcVersion": 0}, 4010),
+        ({"rpcVersion": 1, "eventSubscriptions": -1}, 4004),
+        ({"rpcVersion": 1, "eventSubscriptions": "all"}, 4004),
+    ],
+)
+async def test_a_malformed_identify_closes_with_the_code_obs_uses(
+    obs: FakeObs, payload: object, code: int
+) -> None:
+    async with RawObsClient(obs.url) as client:
+        await client.read_hello()
+        await client.send_envelope(OP_IDENTIFY, payload)
+        assert await client.close_code() == code
+    assert obs.identifies == []
+
+
+async def test_authentication_is_checked_before_the_rpc_version(
+    obs_with_password: FakeObs,
+) -> None:
+    async with RawObsClient(obs_with_password.url) as client:
+        await client.read_hello()
+        await client.send(OP_IDENTIFY, {"rpcVersion": 2})
+        assert await client.close_code() == CLOSE_AUTHENTICATION_FAILED
+
+
+@pytest.mark.parametrize(
+    ("payload", "code"),
+    [
+        (None, 4003),
+        ([], 4004),
+        ({}, 4003),
+        ({"requestType": "GetVersion"}, 4003),  # no requestId
+        ({"requestId": "1"}, 4003),  # no requestType
+        ({"requestId": "1", "requestType": 5}, 4004),
+    ],
+)
+async def test_a_request_obs_cannot_answer_to_closes_the_connection(
+    obs: FakeObs, payload: object, code: int
+) -> None:
+    async with RawObsClient(obs.url) as client:
+        await client.identify()
+        await client.send_envelope(OP_REQUEST, payload)
+        assert await client.close_code() == code
+    assert obs.requests == []
+
+
 async def test_a_request_before_identify_closes_with_4007(obs: FakeObs) -> None:
     async with RawObsClient(obs.url) as client:
         await client.read_hello()

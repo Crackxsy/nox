@@ -17,7 +17,9 @@ from websockets.asyncio.server import ServerConnection, serve
 from .protocol import (
     CLOSE_ALREADY_IDENTIFIED,
     CLOSE_AUTHENTICATION_FAILED,
+    CLOSE_INVALID_DATA_FIELD_TYPE,
     CLOSE_MESSAGE_DECODE_ERROR,
+    CLOSE_MISSING_DATA_FIELD,
     CLOSE_NOT_IDENTIFIED,
     CLOSE_UNKNOWN_OP_CODE,
     CLOSE_UNSUPPORTED_RPC_VERSION,
@@ -60,6 +62,28 @@ class IdentifyRecord:
     rpc_version: object
     event_subscriptions: int
     authenticated: bool
+
+
+def _is_unsigned(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def _payload_refusal(data: object) -> tuple[int, str]:
+    if data is None:
+        return CLOSE_MISSING_DATA_FIELD, "Your payload is missing data (`d`)."
+    return CLOSE_INVALID_DATA_FIELD_TYPE, "Your payload's data (`d`) is not an object."
+
+
+def _request_refusal(data: object) -> tuple[int, str] | None:
+    """OBS closes the connection, rather than answering, for a request it cannot answer to."""
+    if not isinstance(data, dict):
+        return _payload_refusal(data)
+    for field_name in ("requestId", "requestType"):
+        if field_name not in data:
+            return CLOSE_MISSING_DATA_FIELD, f"Your payload's data is missing a `{field_name}`."
+    if not isinstance(data["requestType"], str):
+        return CLOSE_INVALID_DATA_FIELD_TYPE, "Your `requestType` is not a string."
+    return None
 
 
 class _Client:
@@ -283,15 +307,12 @@ class FakeObs:
         if message.get("op") != OP_IDENTIFY:
             await ws.close(code=CLOSE_NOT_IDENTIFIED, reason="Identify first")
             return False
-        data = message.get("d", {}) or {}
-        rpc_version = data.get("rpcVersion")
-        if not isinstance(rpc_version, int) or rpc_version > RPC_VERSION:
-            await ws.close(code=CLOSE_UNSUPPORTED_RPC_VERSION, reason="Unsupported RPC version")
+        data = message.get("d")
+        refusal = self._identify_refusal(data, salt, challenge)
+        if refusal is not None:
+            await ws.close(code=refusal[0], reason=refusal[1])
             return False
-        provided = data.get("authentication")
-        if self.password is not None and provided != auth_string(self.password, salt, challenge):
-            await ws.close(code=CLOSE_AUTHENTICATION_FAILED, reason="Authentication failed")
-            return False
+        rpc_version = data["rpcVersion"]
         client.identified = True
         client.event_subscriptions = int(data.get("eventSubscriptions", SUB_ALL))
         self.identifies.append(
@@ -301,6 +322,26 @@ class FakeObs:
         )
         await ws.send(json.dumps({"op": OP_IDENTIFIED, "d": {"negotiatedRpcVersion": RPC_VERSION}}))
         return True
+
+    def _identify_refusal(self, data: object, salt: str, challenge: str) -> tuple[int, str] | None:
+        """The close code and reason for an Identify OBS would not accept, in the order OBS checks
+        (`WebSocketServer_Protocol.cpp`): the payload, authentication, `rpcVersion`, then the
+        event subscriptions."""
+        if not isinstance(data, dict):
+            return _payload_refusal(data)
+        if self.password is not None and data.get("authentication") != auth_string(
+            self.password, salt, challenge
+        ):
+            return CLOSE_AUTHENTICATION_FAILED, "Authentication failed."
+        if "rpcVersion" not in data:
+            return CLOSE_MISSING_DATA_FIELD, "Missing `rpcVersion`."
+        if not _is_unsigned(data["rpcVersion"]):
+            return CLOSE_INVALID_DATA_FIELD_TYPE, "`rpcVersion` is not an unsigned number."
+        if data["rpcVersion"] != RPC_VERSION:
+            return CLOSE_UNSUPPORTED_RPC_VERSION, "Unsupported RPC version"
+        if "eventSubscriptions" in data and not _is_unsigned(data["eventSubscriptions"]):
+            return CLOSE_INVALID_DATA_FIELD_TYPE, "`eventSubscriptions` is not an unsigned number."
+        return None
 
     async def _on_message(self, client: _Client, raw: str | bytes) -> None:
         try:
@@ -315,9 +356,13 @@ class FakeObs:
         if op != OP_REQUEST:
             await client.ws.close(code=CLOSE_UNKNOWN_OP_CODE, reason="Unknown op code")
             return
-        data = message.get("d", {}) or {}
-        request_type = str(data.get("requestType", ""))
-        request_id = str(data.get("requestId", ""))
+        data = message.get("d")
+        refusal = _request_refusal(data)
+        if refusal is not None:
+            await client.ws.close(code=refusal[0], reason=refusal[1])
+            return
+        request_type = data["requestType"]
+        request_id = str(data["requestId"])
         request_data = dict(data.get("requestData", {}) or {})
         self.requests.append(RecordedRequest(request_type, request_data, client.index))
         self.arrived(request_type).set()
@@ -361,10 +406,6 @@ class FakeObs:
         response_data: dict[str, Any] = {}
         events: Events = []
         try:
-            if not request_type:
-                raise ObsRequestError(
-                    Status.MISSING_REQUEST_TYPE, "Your request is missing its type."
-                )
             queued = self._failures.get(request_type)
             if queued:
                 code, comment = queued.pop(0)

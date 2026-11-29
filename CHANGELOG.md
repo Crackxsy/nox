@@ -11,12 +11,14 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 ### Added
 - **A test workshop for the stream code** (`tests/workshop/`, `tests/unit/workshop/`; test support
   only, nothing ships): a fake OBS that speaks obs-websocket v5 (hello, authentication with its
-  close codes, subscriptions per event category, request statuses) with a small stateful OBS
+  close codes, subscriptions per event category, request statuses, output states with OBS's own
+  `outputActive` values) with a small stateful OBS
   behind it (scenes, sources, filters, stream / record / replay-buffer outputs) and scripted
   failures (a refused request, an answer that never comes, a connection cut in the middle of a
   request, refused connections, a server that never says hello); a fake Twitch chat server with
   the login, `CAP`, `JOIN`, `ROOMSTATE`, `PING`, chat lines with the full tag set, user notices,
-  `RECONNECT`, Twitch's send rules (budget per window, no identical message twice) and failures
+  `RECONNECT`, Twitch's send rules (20 per 30 s and one per second without a moderator role, an
+  hour of being ignored after going over, no identical message within 30 s) and failures
   (refused login, refused or cut connections, a connection that goes quiet); two recordings of
   event shapes with invented content that can be replayed, and a check that keeps recordings
   free of real names, links, addresses and credentials. Over 150 new tests hold `nox.stream.obs_ws`,

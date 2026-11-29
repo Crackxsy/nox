@@ -18,6 +18,7 @@ from nox_plugin_obs import create
 from nox_plugin_obs.plugin import ObsPlugin
 
 from nox.core.events import HealthStatus
+from nox.plugins import reconnect as reconnect_module
 from nox.stream.obs_ws import (
     DEFAULT_EVENT_SUBSCRIPTIONS,
     EVENT_SUB_OUTPUTS,
@@ -309,18 +310,35 @@ async def test_events_keep_arriving_after_a_reconnect(obs: FakeObs, running: Rec
     assert running.events[0][0] == "StreamStateChanged"
 
 
-async def test_the_wait_between_attempts_doubles_up_to_the_ceiling_and_the_client_comes_back(
-    obs: FakeObs,
+@pytest.fixture
+def waits(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """Every wait between two connection attempts, recorded instead of slept."""
+    recorded: list[float] = []
+
+    async def no_wait(stop: asyncio.Event, delay: float) -> bool:
+        recorded.append(delay)
+        await asyncio.sleep(0)  # let the server and the test run
+        return stop.is_set()
+
+    monkeypatch.setattr(reconnect_module, "wait_or_stop", no_wait)
+    return recorded
+
+
+async def test_the_wait_doubles_from_the_minimum_to_the_ceiling_and_stays_there(
+    obs: FakeObs, waits: list[float]
 ) -> None:
-    obs.refuse_connections(5)
-    recorded = _make(obs, None)
+    obs.refuse_connections(7)
+    recorded = _make(obs, None, min_backoff_s=1.0, max_backoff_s=30.0)
     recorded.client.start()
     try:
         await wait_until(lambda: recorded.client.identified, what="the client to get in")
-        assert obs.connection_count == 6  # five refusals, then the connection that held
-        # 0.05 -> 0.1 -> 0.2 -> 0.2 -> 0.2: grown to the ceiling and not past it.
-        assert recorded.client.backoff_s == MAX_BACKOFF_S
+        assert waits == [1.0, 2.0, 4.0, 8.0, 16.0, 30.0, 30.0]
+        assert obs.connection_count == 8  # seven refusals, then the connection that held
         assert recorded.disconnected == []  # it never was connected before
+
+        await obs.close_connections(1001, "OBS is closing")
+        await wait_until(lambda: len(obs.identifies) == 2, what="the reconnect")
+        assert waits[7:] == [1.0]  # after a clean close the wait starts over
     finally:
         await recorded.client.stop()
 
@@ -345,7 +363,6 @@ async def test_a_clean_close_by_obs_is_a_disconnect_and_a_reconnect(
     await obs.close_connections(1001, "OBS is closing")
     await wait_until(lambda: len(running.disconnected) == 1, what="the disconnect report")
     await wait_until(lambda: len(obs.identifies) == 2, what="the reconnect")
-    assert running.client.backoff_s == MIN_BACKOFF_S  # a clean close does not count as failing
 
 
 async def test_stopping_the_client_while_obs_never_says_hello_does_not_hang(

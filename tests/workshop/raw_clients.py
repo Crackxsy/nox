@@ -46,6 +46,13 @@ class RawObsClient:
     async def send(self, op: int, data: dict[str, Any]) -> None:
         await self.ws.send(json.dumps({"op": op, "d": data}))
 
+    async def send_envelope(self, op: int, data: object) -> None:
+        """Like `send`, for a malformed payload: `None` leaves `d` out altogether."""
+        message: dict[str, Any] = {"op": op}
+        if data is not None:
+            message["d"] = data
+        await self.ws.send(json.dumps(message))
+
     async def read_hello(self) -> dict[str, Any]:
         message = await self.receive()
         assert message["op"] == OP_HELLO

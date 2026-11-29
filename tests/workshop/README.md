@@ -32,12 +32,20 @@ async with FakeObs(password="correct-horse", scenes=("Start", "Live")) as obs:
 
 - **Protocol:** Hello with challenge and salt, Identify with the authentication string, Identified,
   Request / RequestResponse, Event filtered by the event subscriptions the client identified with.
-  Close codes 4007 (request before Identify), 4008 (second Identify), 4009 (wrong password), 4010
-  (RPC version too new). Not implemented: request batches, Reidentify.
+  Close codes as in `WebSocketServer_Protocol.cpp`: 4003 (no `d`, no `rpcVersion`, or a request
+  without `requestId` / `requestType`), 4004 (a field of the wrong type), 4007 (request before
+  Identify), 4008 (second Identify), 4009 (wrong or missing password, checked before the RPC
+  version), 4010 (an RPC version other than 1). Not implemented: request batches, Reidentify.
 - **State:** scenes and their items, inputs with settings and mute, filters per source, stream /
   record / replay-buffer outputs, audio devices and tracks. Requests change it and emit the events
-  real OBS emits (`CurrentProgramSceneChanged`, `InputCreated`, `StreamStateChanged` with STARTING
-  and STARTED, `ReplayBufferSaved`, ...). Read it through `obs.state`.
+  real OBS emits (`CurrentProgramSceneChanged`, `InputCreated`, `ReplayBufferSaved`, ...). Read it
+  through `obs.state`.
+- **Output states as obs-websocket sends them** (`EventHandler_Outputs.cpp`): only STARTED,
+  RESUMED and RECONNECTED come with `outputActive: true` - STARTING, STOPPING, STOPPED,
+  RECONNECTING and PAUSED all say `false`. A stream event has no `outputPath`; a recording event
+  names the file for STARTED and STOPPED and is `null` otherwise. `GetStreamStatus` stays
+  `outputActive: true` with `outputReconnecting` while a stream reconnects. A dropped and regained
+  broadcast is `lose_stream_connection()` / `regain_stream_connection()`.
 - **Requests answered:** `GetVersion`, `GetStats`, scenes (`GetSceneList`, `GetCurrentProgramScene`,
   `SetCurrentProgramScene`, `CreateScene`, `RemoveScene`), scene items (`GetSceneItemList`,
   `GetSceneItemId`, `CreateSceneItem`, `SetSceneItemEnabled`), inputs (`GetInputList`,
@@ -45,7 +53,8 @@ async with FakeObs(password="correct-horse", scenes=("Start", "Live")) as obs:
   `SetInputMute`, `GetInputPropertiesListPropertyItems`, `SetInputAudioTracks`), filters
   (`GetSourceFilterList`, `CreateSourceFilter`, `SetSourceFilterEnabled`, `RemoveSourceFilter`),
   outputs (`GetStreamStatus`, `StartStream`, `StopStream`, `GetRecordStatus`, `StartRecord`,
-  `StopRecord`, `GetReplayBufferStatus`, `SaveReplayBuffer`). Anything else is `UnknownRequestType`
+  `PauseRecord`, `ResumeRecord`, `StopRecord`, `GetReplayBufferStatus`, `SaveReplayBuffer`).
+  Anything else is `UnknownRequestType`
   (204); a missing or mistyped field, an unknown scene or input, a duplicate name, a bad input or
   filter kind and a stopped output answer with the documented status codes.
 - **Answers are modelled on real OBS, not byte-exact:** comments are close to OBS's, optional
@@ -74,9 +83,17 @@ async with FakeTwitchIrc() as irc:
 
 - **Protocol:** `PASS` / `NICK` answered by the welcome numerics, or by `Login authentication
   failed` / `Improperly formatted auth` and a closed connection; `CAP REQ` answered by ACK or NAK;
-  `JOIN` answered by the echoed join, the names list, `ROOMSTATE` and `USERSTATE`; `PING` / `PONG`;
-  `PRIVMSG` judged by Twitch's send rules: at most `send_limit` messages per `send_window_s`
-  (`msg_ratelimit` notice when over) and no identical message twice in a row (`msg_duplicate`).
+  `JOIN` answered by the echoed join, the names list, `USERSTATE` and `ROOMSTATE` (the order of the
+  example in Twitch's IRC documentation, which also says the order is not guaranteed); `PING` /
+  `PONG`.
+- **Send rules** (dev.twitch.tv/docs/chat): for a bot that is not broadcaster, moderator or VIP,
+  20 messages per 30 s and one per second per channel; going over gets the bot **ignored for an
+  hour**, reconnecting included. With such a role (`bot_is_privileged=True` or
+  `make_moderator()`): 100 per 30 s, no per-second rule, no hour. No identical message to a
+  channel twice within 30 s (`msg_duplicate`). Two readings are the fake's own: the penalty also
+  covers the per-second rule (the stricter reading of "these limits"), and the message that breaks a
+  rule gets a `msg_ratelimit` notice while the ignored ones get nothing. No message length is
+  enforced: the IRC documentation states none.
 - **Time** for those rules is the injected `clock` (a callable); move time by changing what it
   returns. Message ids and timestamps count up from fixed starts and user ids come from the login,
   so a run looks the same every time.
@@ -87,7 +104,8 @@ async with FakeTwitchIrc() as irc:
 - **Failures:** `refuse_connections(n)`, `go_silent()` (a connection that died without a FIN),
   `drop_connections()`.
 - **Watching:** `connections` (each with its `lines`, `nick`, `capabilities`, `channels`),
-  `lines_of("JOIN")`, `delivered`, `refused_for_rate`, `refused_as_duplicate`, `pongs`.
+  `lines_of("JOIN")`, `delivered`, `refused_for_rate`, `refused_as_duplicate`, `ignored`,
+  `ignored_until`, `pongs`.
 
 ## Recordings (`recordings/`, `recordings.py`)
 
@@ -96,6 +114,14 @@ entry holds one IRC `line`, an OBS entry one `event` (`eventType`, `eventData`).
 `server` entries in order, as fast as the receiver reads them: `irc.send_lines(irc_lines(name))`,
 `obs.replay_events(obs_events(name))`. A recording has no timing, so a replay never depends on how
 long anything takes.
+
+`check_recording` works from allow lists: invented logins (`viewer_NN`, `raider_NN`, the bots),
+`examplechannel`, a short list of OBS names, relative `recordings/example*` paths. It looks for
+logins wherever an IRC line carries one (prefix, `login`, `display-name` and every `*-login`,
+`*-user-name`, `*display-name` tag, `system-msg`, `CLEARCHAT` target, `@mentions`), channel names,
+names, logins and paths in OBS events, and in every text for IP addresses, e-mail addresses, links
+and host names with or without a scheme, real machine paths and credential shapes. A name written in
+free chat text is the one thing it cannot recognise.
 
 The two recordings follow the shapes the services document and send. **Every name, id, channel,
 file and text in them is invented** (`viewer_01`, `examplechannel`, `example.invalid`);
@@ -106,7 +132,7 @@ list what it must produce in a replay test, and keep the content made up.
 | File | Holds |
 |---|---|
 | `twitch_chat_evening.ndjson` | `ROOMSTATE`, plain, emote, bits, reply, action and umlaut chat lines, another bot's command, sub, resub, a mass gift with its single gifts, a raid, a ritual notice, `CLEARCHAT`, `CLEARMSG`, a slow-mode notice, `PING` |
-| `obs_stream_session.ndjson` | scene changes, mute, going live (STARTING, STARTED), recording, going offline (STOPPING, STOPPED), `ExitStarted` |
+| `obs_stream_session.ndjson` | scene changes, mute, going live (STARTING, STARTED), recording, a stream that drops and reconnects, a paused recording, going offline (STOPPING, STOPPED), `ExitStarted` |
 
 ## The contract tests (`tests/unit/workshop/`)
 
