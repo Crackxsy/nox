@@ -1,0 +1,6 @@
+# Fingerprints for scripts/privacy_terms.py - never the terms themselves.
+#
+# Empty on purpose: until the maintainer sets the `PII_GUARD_KEY` secret and adds terms with
+# `python scripts/privacy_terms.py add-term`, the private-term check reports NOT ACTIVE
+# (docs/PRIVACY_GUARD.md). After that this file holds a `key-check:` line and one HMAC-SHA256
+# per term. Do not edit it by hand.
