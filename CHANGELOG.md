@@ -442,6 +442,20 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   `check-image.sh` and the QEMU boot test check all of it, including an SSH on/off round trip.
 
 ### Fixed
+- **A stream that reconnects stays the same session** (OBS plugin). OBS reports
+  `outputActive: false` while it is starting, stopping, reconnecting or paused, and the plugin read
+  only that flag: a stream that lost its connection for a moment was reported as ended and then as
+  a new session, a broadcast was reported as ended as soon as it began to stop, and a recording
+  produced a "recording stopped" for starting, stopping and pausing. A session now starts on
+  STARTED (or RECONNECTED) and ends only on STOPPED, reconnecting and pausing change nothing, and
+  `obs.recording_changed` is sent only when it says something new.
+- **The Twitch send budget leaves room for uneven delivery.** The default (20 lines per 30 s) is
+  exactly Twitch's limit for a bot without a moderator role, and Twitch counts lines when they
+  arrive: a line that was slower than a later one could put 21 into one window, after which Twitch
+  ignores the bot for an hour. Nox now holds the window one second longer than configured. The
+  setting's description no longer calls the default a moderator limit: above 20, or with a gap
+  under 1 s, the bot account needs to be a moderator, VIP or the broadcaster. The budget is kept in
+  memory, so a restart of the plugin starts it afresh.
 - **A used-up Claude plan limit is handled instead of failing every turn.** Claude Code reports a
   refused request in its stream (`rate_limit_event`) and in the error that ends it; Nox read the
   event and ignored it, so each request ran into the same error and the provider was only kept out

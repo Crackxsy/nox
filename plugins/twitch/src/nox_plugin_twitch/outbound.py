@@ -31,7 +31,8 @@ import re
 import unicodedata
 from dataclasses import dataclass
 
-#: Twitch's own limit is 500 characters; this stays clear of it.
+#: Assumption: a chat message holds 500 characters (Twitch's IRC documentation, which this bot
+#: speaks, states no limit). This stays clear of it.
 MAX_OUTBOUND_CHARS = 450
 #: At most this many `@name` mentions survive in one line.
 MAX_MENTIONS = 2
