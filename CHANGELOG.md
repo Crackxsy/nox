@@ -444,6 +444,11 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   `check-image.sh` and the QEMU boot test check all of it, including an SSH on/off round trip.
 
 ### Fixed
+- **Stopping the OBS or Twitch connection works while it is still being opened.** `stop()` could
+  only close a connection the client already held. One that finished opening afterwards was used
+  all the same: the client logged in and ran on, and `stop()` (and with it the plugin's shutdown)
+  waited for it - with OBS for as long as the connection lived, with Twitch until the connection
+  ended or went quiet for the idle timeout. Both clients now drop such a connection unused.
 - **A stream that reconnects stays the same session** (OBS plugin). OBS reports
   `outputActive: false` while it is starting, stopping, reconnecting or paused, and the plugin read
   only that flag: a stream that lost its connection for a moment was reported as ended and then as

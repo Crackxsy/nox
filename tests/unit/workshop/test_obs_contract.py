@@ -10,10 +10,12 @@ specification in `test_fake_obs.py`; here the thing under test is Nox.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from collections.abc import AsyncIterator
 from typing import Any
 
 import pytest
+import websockets
 from nox_plugin_obs import create
 from nox_plugin_obs.plugin import ObsPlugin
 
@@ -374,6 +376,33 @@ async def test_stopping_the_client_while_obs_never_says_hello_does_not_hang(
     await wait_until(lambda: obs.connection_count == 1, what="the connection")
     await asyncio.wait_for(recorded.client.stop(), 5)
     assert recorded.client.identified is False
+
+
+async def test_a_stop_while_the_connection_is_being_opened_still_stops_the_client(
+    obs: FakeObs,
+) -> None:
+    """`stop()` can only close a connection the client already holds. One that finishes opening
+    afterwards must not be used: the client would log in and run on, and `stop()` would wait for
+    it for ever."""
+    opened = asyncio.Event()
+    release = asyncio.Event()
+
+    @contextlib.asynccontextmanager
+    async def slow_connect(url: str) -> AsyncIterator[Any]:
+        async with websockets.connect(url) as ws:
+            opened.set()
+            await release.wait()
+            yield ws
+
+    recorded = _make(obs, None, connector=slow_connect)
+    recorded.client.start()
+    await asyncio.wait_for(opened.wait(), 5)
+    stopping = asyncio.create_task(recorded.client.stop())
+    await wait_until(lambda: recorded.client._stop.is_set(), what="stop() to begin")
+    release.set()
+    await asyncio.wait_for(stopping, 5)
+    assert obs.identifies == []
+    assert (recorded.client.connected, recorded.client.identified) == (False, False)
 
 
 async def test_stopping_the_client_stops_the_attempts(obs: FakeObs) -> None:

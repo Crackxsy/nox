@@ -191,7 +191,10 @@ async def test_a_user_notice_reaches_its_handler_with_the_raw_tags(
     irc: FakeTwitchIrc, joined: Heard
 ) -> None:
     await irc.usernotice(
-        "subgift", "viewer_03", params={"recipient-user-name": "viewer_04", "months": "2"}
+        "subgift",
+        "viewer_03",
+        params={"recipient-user-name": "viewer_04", "months": "2"},
+        extra_tags={"system-msg": "viewer_03 gifted a sub; to viewer_04"},
     )
     await wait_until(lambda: joined.notices, what="the notice")
     tags, login, channel, _text = joined.notices[0]
@@ -199,6 +202,8 @@ async def test_a_user_notice_reaches_its_handler_with_the_raw_tags(
     assert tags["msg-id"] == "subgift"
     assert tags["msg-param-recipient-user-name"] == "viewer_04"
     assert tags["msg-param-months"] == "2"
+    # Sent escaped (`\\s` for a space, `\\:` for a semicolon), handed on as written.
+    assert tags["system-msg"] == "viewer_03 gifted a sub; to viewer_04"
 
 
 async def test_lines_the_client_has_no_use_for_do_not_disturb_it(
@@ -218,7 +223,12 @@ async def test_a_refused_login_is_a_last_error_and_never_a_join() -> None:
         heard.client.start()
         try:
             await wait_until(lambda: len(irc.connections) >= 2, what="a second attempt")
-            assert "Login authentication failed" in heard.client.last_error
+            # Wait for the reason itself: every new attempt clears `last_error` until Twitch has
+            # refused it again.
+            await wait_until(
+                lambda: "Login authentication failed" in heard.client.last_error,
+                what="Twitch's refusal as the last error",
+            )
             assert heard.client.joined is False
         finally:
             await heard.client.stop()
@@ -343,6 +353,35 @@ async def test_stopping_the_client_closes_its_connection_and_stops_reconnecting(
     await wait_until(lambda: irc.open_connections == [], what="the server noticing the close")
     assert (joined.client.connected, joined.client.joined) == (False, False)
     assert len(irc.connections) == 1
+
+
+async def test_a_stop_while_the_connection_is_being_opened_still_stops_the_client(
+    irc: FakeTwitchIrc,
+) -> None:
+    """`stop()` can only close a connection the client already holds. One that finishes opening
+    afterwards must not be used: the client would log in and sit on it until the idle timeout, and
+    `stop()` would wait all that time."""
+    opened = asyncio.Event()
+    release = asyncio.Event()
+
+    async def slow_connect(
+        host: str, port: int, _tls: bool
+    ) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+        streams = await asyncio.open_connection(host, port)
+        opened.set()
+        await release.wait()
+        return streams
+
+    heard = _client(irc, connector=slow_connect)
+    heard.client.start()
+    await asyncio.wait_for(opened.wait(), 5)
+    stopping = asyncio.create_task(heard.client.stop())
+    await wait_until(lambda: heard.client._stop.is_set(), what="stop() to begin")
+    release.set()
+    await asyncio.wait_for(stopping, 5)
+    await wait_until(lambda: irc.open_connections == [], what="the connection to close")
+    assert irc.lines_of("PASS") == []  # nothing was sent on it, the token least of all
+    assert (heard.client.connected, heard.client.joined) == (False, False)
 
 
 # -- the plugin ---------------------------------------------------------------------------------
@@ -568,6 +607,10 @@ async def test_a_refused_login_is_the_health_reason() -> None:
         await plugin.start()
         try:
             await wait_until(lambda: len(irc.connections) >= 2, what="a second attempt")
+            await wait_until(
+                lambda: "Login authentication failed" in plugin.client.last_error,
+                what="Twitch's refusal as the last error",
+            )
             health, reason = await plugin.health()
             assert health is HealthStatus.UNAVAILABLE
             assert "Login authentication failed" in reason
