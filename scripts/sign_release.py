@@ -319,13 +319,21 @@ def main(argv: list[str] | None = None) -> int:
             if not args.allow_unsigned:
                 raise RefusedError("no signing key on stdin (--key-stdin)")
             (args.out / manifest_name).write_bytes(manifest)
-            _annotate(
-                "warning",
-                "Release not signed",
-                f"The release key is not configured, so {args.tag} gets no signed manifest and "
-                "installations that trust a release key will refuse it. The owner sets the key "
-                "up as described in docs/RELEASES.md.",
-            )
+            if args.key_stdin:
+                _annotate(
+                    "warning",
+                    "Release not signed",
+                    f"The release key is not configured, so {args.tag} gets no signed manifest "
+                    "and installations that trust a release key will refuse it. The owner sets "
+                    "the key up as described in docs/RELEASES.md.",
+                )
+            else:  # a dry run: no key was asked for, so nothing is said about the key
+                _annotate(
+                    "notice",
+                    "Unsigned on purpose",
+                    f"No key was asked for: the manifest of {args.tag} is written unsigned, "
+                    "to be looked at, never to be published.",
+                )
             _github_output("signed", "false")
             return 0
         signature = sign(manifest, key_text, trusted, args.tag)
