@@ -176,9 +176,16 @@ cannot be turned off or hidden by configuration — if something is being captur
     most two `@` mentions per line, no invisible characters; a line that breaks one of these is not
     sent (the log says which rule, never the text). The rules are checked on the line as it would
     go out, and a swapped-in look-alike letter does not get past the moderation check either. That
-    includes the `!streamplan` text: leave links out of it. Nox never answers himself (his own
-    account is ignored like another bot's), and each viewer gets at most one answer attempt per
-    30 seconds, counted even when the answer was refused.
+    includes the `!streamplan` text: leave links out of it. Each viewer gets at most one answer
+    attempt per 30 seconds, counted even when the answer was refused.
+  - **Give Nox an account of his own.** With a separate bot account, Nox ignores everything from
+    it, so he can never answer or pay himself. **If you give him your own streaming account
+    instead** (the login is your channel's name), Nox cannot tell you and himself apart by the
+    account: your messages and commands are then handled like anyone's, and only a line with
+    exactly the words he sent in the last minute (at most his last 40 lines) is taken for his own -
+    so if you type the same words right after him, that one message is ignored. A viewer who
+    replies to one of *your* messages also counts as talking to Nox then, and what he writes
+    appears under your name.
   - **Rocket League:** the chat keeps working while the game is in the foreground. It is the one
     network connection the `rocket_league` profile allows (`irc.chat.twitch.tv:6697`, plus the local
     OBS websocket); nothing else leaves the machine.

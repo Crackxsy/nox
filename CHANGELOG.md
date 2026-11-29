@@ -429,11 +429,19 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 - **Twitch chat: the rules judge what is really sent, and the limits count every attempt.** The link
   and command-prefix checks now also run on the text after the mention cap and the cut, so a line
   like "@a @b foo dot @com" (the third mention loses its `@` and the words become a domain) is
-  refused; an `@` counts as a mention only at the start of a word (`name@host` and `end.@name` do
-  not). The moderation gate sees through look-alike Cyrillic and Greek letters, full-width forms,
-  accents, combining marks and invisible characters, like the output filter does. Nox's own bot
-  account is ignored like other bots (chat lines and notices alike, a notice with no login never
-  matches it), so he cannot answer or pay himself. The answer limits (`stream.relevance`:
+  refused. Every `@` counts toward the cap of two, wherever it stands ("x@everyone", ".@a.@b.@c",
+  "@a@b@c"), a run of them ("@@everyone", full-width forms) counts as one and is never sent with a
+  sign left over, dropping one never builds a new name ("@a @every@one"), and the rule runs again
+  after the cut to length. Disguised domains are links too ("name[.]com", "name(.)com",
+  "name-dot-com", "name punkt de"; `.de` joins the endings recognised in spelled-out forms), while
+  German words with "Punkt" such as "Treffpunkt" are no longer mistaken for one. The moderation gate
+  sees through look-alike Cyrillic and Greek letters, small capitals, full-width forms, accents,
+  combining marks, Hangul fillers and invisible characters, like the output filter does. An `@` or
+  `#` typed in front of the stored bot login is ignored. With a bot account of its own, everything
+  from that account is ignored like another bot's (chat lines and notices alike, a notice with no
+  login never matches it), so Nox cannot answer or pay himself. When the bot account is the
+  streamer's own (the login is the channel's name), the streamer is still heard: only a line with
+  the words Nox sent in the last minute is taken for his. The answer limits (`stream.relevance`:
   channel cooldown, replies per minute and the new per-viewer `viewer_cooldown_s`, default 30 s)
   now count every attempt, also one the plugin refused (output filter, moderation gate, send rate
   limit) or that came back empty - before, a chatter whose answers were always refused kept the model

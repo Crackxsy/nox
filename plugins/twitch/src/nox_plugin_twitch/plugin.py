@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import time
 import uuid
+from collections import deque
 from collections.abc import Callable
 from typing import Any
 
@@ -76,6 +77,11 @@ INFO_COMMAND_COOLDOWN_S = 20.0
 #: A viewer's chat messages are offered to the Funken ledger at most this often (the core applies
 #: its own, configured cooldown on top - this only keeps the event traffic down).
 MESSAGE_AWARD_GAP_S = 30.0
+
+#: When the bot account is the streamer's own, Nox knows his own lines again by their words: this
+#: many of the last ones, for this long.
+SENT_MEMORY_LINES = 40
+SENT_MEMORY_S = 60.0
 
 #: Upper bound for the units of one gift-sub bundle, so a malformed tag cannot book a fortune.
 MAX_GIFT_UNITS = 100
@@ -146,18 +152,22 @@ class TwitchPlugin:
         self._message_award_at: dict[str, float] = {}
         self._ignored = {name.lower() for name in self.settings.ignored_chatters}
         self._login = ""
+        self._sent_lines: deque[tuple[float, str]] = deque(maxlen=SENT_MEMORY_LINES)
 
     async def _get_token(self) -> str | None:
         return await self.api.secrets.get(TWITCH_OAUTH_SECRET)
 
     async def _get_nick(self) -> str | None:
-        return await self.api.secrets.get(TWITCH_USERNAME_SECRET)
+        """The bot account's login from the secret store, as Twitch wants it: lower case, without
+        the `@` or `#` people tend to type in front of it. None until one is stored."""
+        stored = await self.api.secrets.get(TWITCH_USERNAME_SECRET)
+        return (stored or "").strip().lstrip("@#").strip().lower() or None
 
     async def _bot_login(self) -> str:
         """The bot account's login, lower case; read once (the secret store is an IPC call and
         the answer does not change while the worker runs). Empty until credentials exist."""
         if not self._login:
-            self._login = (await self._get_nick() or "").strip().lower()
+            self._login = await self._get_nick() or ""
         return self._login
 
     # -- lifecycle ---------------------------------------------------------------------------
@@ -190,15 +200,32 @@ class TwitchPlugin:
             "twitch.disconnected", {"reason": reason, "backoff_s": self.client.backoff_s}
         )
 
-    async def _is_ignored(self, login: str) -> bool:
-        """Another bot, or Nox's own account: never answered, never paid, never able to trigger a
+    async def _is_ignored(self, login: str, text: str = "") -> bool:
+        """Another bot, or Nox himself: never answered, never paid, never able to trigger a
         command - two bots reacting to each other's `!` lines is a loop, and so is Nox answering
-        what Nox said."""
+        what Nox said.
+
+        With a bot account of his own, everything from that account is Nox's. When Nox was given
+        the streamer's own account (the login is the channel's name), the same login is also the
+        person streaming, whose chat and commands must keep working: then only a line Nox sent
+        himself a moment ago is his. (Twitch does not send a connection its own lines back, so
+        this only has to catch the same words arriving by another way.)"""
         name = login.lower()
-        return name in self._ignored or (bool(name) and name == await self._bot_login())
+        if name in self._ignored:
+            return True
+        if not name or name != await self._bot_login():
+            return False
+        if name != self.client.channel.lower():
+            return True
+        return self._said_recently(text)
+
+    def _said_recently(self, text: str) -> bool:
+        now = self._clock()
+        line = text.strip()
+        return any(said == line and now - at <= SENT_MEMORY_S for at, said in self._sent_lines)
 
     async def _on_privmsg(self, tags: ChatTags, login: str, _channel: str, text: str) -> None:
-        if await self._is_ignored(login):
+        if await self._is_ignored(login, text):
             return
         self._chat_event_id += 1
         chat_event_id = self._chat_event_id
@@ -421,6 +448,8 @@ class TwitchPlugin:
         allowed, rate_reason = self.rate_limiter.try_acquire()
         if not allowed:
             raise IpcError(ERR_RATE_LIMITED, f"rate limited: {rate_reason}")
+        # Remembered before it leaves, so it is known however fast it comes back.
+        self._sent_lines.append((self._clock(), text))
         await self.client.send_privmsg(text)
         return {"sent": True, "text": text}
 

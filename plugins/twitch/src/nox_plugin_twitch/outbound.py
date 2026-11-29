@@ -10,8 +10,9 @@ judges what is *said*. This module decides what a line may *do* in Twitch chat:
   separators, variation selectors) are removed and runs of white space collapse to one space, so
   nothing can hide inside a word or a link.
 - Links are refused: schemes, `www.`, anything shaped like a domain (a word, a dot, two letters,
-  no space - also with spaces around the dot before a common ending, or spelled "dot com"), IP
-  addresses and punycode (`xn--`). Detection works
+  no space - also with spaces around the dot before a common ending, spelled "dot com" or "punkt
+  de", with hyphens ("name-dot-com") or with the dot in brackets ("name[.]com")), IP addresses and
+  punycode (`xn--`). Detection works
   on a folded copy - full-width forms, accents and look-alike Cyrillic/Greek letters are reduced to
   plain Latin - so a link typed in full-width letters or with a Cyrillic "a" is caught like the
   plain one.
@@ -19,11 +20,13 @@ judges what is *said*. This module decides what a line may *do* in Twitch chat:
   (another bot's command) or a backslash, however it is spelled or padded. No path of Nox's own
   needs a leading `!`: his command answers are plain sentences.
 - `@everyone`-style mass mentions lose their `@`, and a line pings at most `MAX_MENTIONS` people.
-  Only an `@` that starts a word is a mention (`name@host` and `end.@name` are not).
-- A line is cut to `MAX_OUTBOUND_CHARS` characters.
+  An `@` counts wherever it stands, and a run of them counts as one.
+- A line is cut to `MAX_OUTBOUND_CHARS` characters; the mention rule runs once more afterwards,
+  since the cut can leave a mass mention at the end of a longer name.
 - The link and command-prefix rules are applied twice: to the cleaned line and again to the text
-  that would actually be sent (after the mention cap and the cut), because removing an `@` can
-  glue a word to what follows it ("foo dot @com" becomes "foo dot com").
+  that would actually be sent, because removing an `@` can glue a word to what is around it
+  ("foo dot @com" becomes "foo dot com", "word.@name" becomes "word.name"). Such a line is
+  refused, not repaired.
 
 A refused line is not repaired or replaced: nothing is sent, and the caller reports why. The reason
 is a short code, never the text.
@@ -52,7 +55,7 @@ _COMMAND_PREFIXES = "/.!\\"
 #: spaces ("name . com", "name dot com"); a domain written together is caught for any ending.
 _PLAIN_TLDS = (
     "com|net|org|edu|gov|info|biz|xyz|gg|tv|ly|io|tk|cc|ru|cn|vip|top|club|shop|site|online|"
-    "live|fun|link|app|dev|page|store|tech|cloud|download|stream|games|chat|blog"
+    "live|fun|link|app|dev|page|store|tech|cloud|download|stream|games|chat|blog|de"
 )
 
 _BOUNDARY_BEFORE = r"(?<![^\W_])"
@@ -69,11 +72,22 @@ _LINK_PATTERNS = (
     ),
     # name . com, name .com, name. com
     re.compile(rf"{_BOUNDARY_BEFORE}[\w-]+\s*\.\s*(?:{_PLAIN_TLDS}){_BOUNDARY_AFTER}"),
-    # name dot com, name (dot) com, name punkt de
+    # name dot com, name (dot) com
     re.compile(
-        rf"{_BOUNDARY_BEFORE}[\w-]+\s*[(\[{{]?\s*(?:dot|punkt)\s*[)\]}}]?\s*"
+        rf"{_BOUNDARY_BEFORE}[\w-]+\s*[(\[{{]?\s*dot\s*[)\]}}]?\s*"
         rf"(?:{_PLAIN_TLDS}){_BOUNDARY_AFTER}"
     ),
+    # name punkt de, name (punkt) de. Something has to stand before "punkt": German builds words
+    # with it ("Treffpunkt", "Standpunkt"), and those are no addresses.
+    re.compile(
+        rf"{_BOUNDARY_BEFORE}[\w-]+(?:\s+|\s*[(\[{{]\s*)punkt\s*[)\]}}]?\s*"
+        rf"(?:{_PLAIN_TLDS}){_BOUNDARY_AFTER}"
+    ),
+    # name-dot-com, name_punkt_de
+    re.compile(rf"[^\W_][-_](?:dot|punkt)[-_](?:{_PLAIN_TLDS}){_BOUNDARY_AFTER}"),
+    # name[.]com, name (.) com: nobody writes a dot in brackets but to get past a filter, so any
+    # ending counts.
+    re.compile(rf"{_BOUNDARY_BEFORE}[\w-]+\s*[(\[{{]\s*\.\s*[)\]}}]\s*[^\W\d_]{{2,}}"),
     # 203.0.113.7, also with spaces around the dots
     re.compile(r"(?<![\d.])\d{1,3}(?:\s*\.\s*\d{1,3}){3}(?!\d)"),
     # xn--80ak6aa92e
@@ -102,14 +116,49 @@ _LOOKALIKES = str.maketrans(
         "\u03bd": "v",  # Greek nu
         "\u03b9": "i",  # Greek iota
         "\u03ba": "k",  # Greek kappa
+        "\u03b1": "a",  # Greek alpha
+        "\u03b5": "e",  # Greek epsilon
+        "\u03c1": "p",  # Greek rho
+        "\u03c4": "t",  # Greek tau
+        "\u0432": "b",  # Cyrillic ve
+        "\u043a": "k",  # Cyrillic ka
+        "\u043c": "m",  # Cyrillic em
+        "\u043d": "h",  # Cyrillic en
+        "\u0442": "t",  # Cyrillic te
+        "\u1d00": "a",  # small capital A
+        "\u0299": "b",  # small capital B
+        "\u1d04": "c",  # small capital C
+        "\u1d05": "d",  # small capital D
+        "\u1d07": "e",  # small capital E
+        "\ua730": "f",  # small capital F
+        "\u0262": "g",  # small capital G
+        "\u029c": "h",  # small capital H
+        "\u026a": "i",  # small capital I
+        "\u1d0a": "j",  # small capital J
+        "\u1d0b": "k",  # small capital K
+        "\u029f": "l",  # small capital L
+        "\u1d0d": "m",  # small capital M
+        "\u0274": "n",  # small capital N
+        "\u1d0f": "o",  # small capital O
+        "\u1d18": "p",  # small capital P
+        "\u0280": "r",  # small capital R
+        "\ua731": "s",  # small capital S
+        "\u1d1b": "t",  # small capital T
+        "\u1d1c": "u",  # small capital U
+        "\u1d20": "v",  # small capital V
+        "\u1d21": "w",  # small capital W
+        "\u028f": "y",  # small capital Y
+        "\u1d22": "z",  # small capital Z
         "\u3002": ".",  # ideographic full stop
         "\uff61": ".",  # half-width ideographic full stop
     }
 )
 
-#: An `@` starts a mention only at the start of a word: not inside "name@host" and not right after
-#: a dot ("end.@name"), where Twitch pings nobody and where dropping the `@` would glue two words.
-_MENTION_RE = re.compile(r"(?<![\w.])[@\uff20\ufe6b](\w{1,25})")
+#: A run of at-signs (also the full-width and small forms) and the name behind it. It counts
+#: wherever it stands: what Twitch or another client makes of "x@name" or ".@name" is not
+#: ours to guess, and the whole run is one match, so "@@name" is never sent with a sign left
+#: over from a removal.
+_MENTION_RE = re.compile(r"[@\uff20\ufe6b]+(\w{1,25})")
 _MASS_MENTIONS = frozenset({"everyone", "here", "channel", "all"})
 
 
@@ -142,6 +191,8 @@ def filter_outbound(text: str) -> OutboundResult:
     if len(cleaned) > MAX_OUTBOUND_CHARS:
         cleaned = cleaned[: MAX_OUTBOUND_CHARS - 1].rstrip() + "\u2026"
         changes.append("truncated")
+        # The cut can end a longer name right after "everyone": the mention rule runs again.
+        cleaned = _cap_mentions(cleaned)
 
     # The rules judge the line that would go out, not only the one that came in.
     reason = _refusal(cleaned)
@@ -162,13 +213,19 @@ def _refusal(text: str) -> str:
     return ""
 
 
+#: Hangul fillers: letters by their category, blank on screen, so they can sit inside a word.
+_BLANK_LETTERS = frozenset({0x115F, 0x1160, 0x3164, 0xFFA0})
+
+
 def _drop_invisible(text: str) -> str:
-    """Remove format characters (zero-width, bidi, tags, soft hyphen) and variation selectors;
-    control characters and line/paragraph separators become a space."""
+    """Remove format characters (zero-width, bidi, tags, soft hyphen), variation selectors and
+    blank filler letters; control characters and line/paragraph separators become a space."""
     out: list[str] = []
     for ch in text:
         category = unicodedata.category(ch)
         if category == "Cf" or 0xFE00 <= ord(ch) <= 0xFE0F or 0xE0100 <= ord(ch) <= 0xE01EF:
+            continue
+        if ord(ch) in _BLANK_LETTERS:
             continue
         out.append(" " if category in ("Cc", "Zl", "Zp") else ch)
     return "".join(out)
@@ -198,15 +255,20 @@ def _fold(text: str) -> str:
 
 
 def _cap_mentions(text: str) -> str:
-    """Drop the `@` of a mass mention and of every mention past `MAX_MENTIONS`."""
+    """At most `MAX_MENTIONS` pings, none of them a mass mention. A ping that stays has exactly one
+    at-sign, however many were written; one that goes loses them all. A name that would then stick
+    to the word before it gets a space instead, so removing signs never builds a new name
+    ("@a @every@one" must not turn into "@everyone")."""
     seen = 0
 
     def _replace(match: re.Match[str]) -> str:
         nonlocal seen
-        name = match.group(1)
-        if _fold(name) in _MASS_MENTIONS:
-            return name
-        seen += 1
-        return match.group(0) if seen <= MAX_MENTIONS else name
+        run, name = match.group(0), match.group(1)
+        if _fold(name) not in _MASS_MENTIONS:
+            seen += 1
+            if seen <= MAX_MENTIONS:
+                return run[len(run) - len(name) - 1 :]
+        before = match.string[match.start() - 1 : match.start()]
+        return f" {name}" if before.isalnum() or before == "_" else name
 
     return _MENTION_RE.sub(_replace, text)
