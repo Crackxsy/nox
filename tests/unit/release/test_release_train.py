@@ -451,5 +451,11 @@ def test_the_real_changelog_can_be_cut(tmp_path: Path) -> None:
     cut = train.cut_changelog(text, version, "2027-01-01")
     assert f"## [Unreleased]\n\n## [{version}] - 2027-01-01\n" in cut
     assert f"compare/v{version}...HEAD" in cut
-    # Nothing but the heading, one blank line and the link line was added.
-    assert len(cut.splitlines()) == len(text.splitlines()) + 3
+    # No line of text is lost or changed: only the new heading and the two links differ.
+    before = {line for line in text.splitlines() if line.strip()}
+    after = {line for line in cut.splitlines() if line.strip()}
+    assert [line for line in before - after] == [
+        line for line in before if line.startswith("[Unreleased]: ")
+    ]
+    added = {line.split(": ")[0] for line in after - before}
+    assert added == {f"## [{version}] - 2027-01-01", "[Unreleased]", f"[{version}]"}

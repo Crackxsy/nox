@@ -22,7 +22,8 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   checks a release tag and cuts this changelog.
 - **Which build is running:** `nox --version`, `nox doctor`, `/health` and the dashboard's System
   page show the version and the short commit, stamped when a copy is made (`unknown` when it cannot
-  be said; installed copies never run git).
+  be said; installed copies never run git). `nox --version` on its own, which ended in "Missing
+  command" before, now answers.
 - **A dry run of the release** (by hand, and on pull requests that touch the release machinery):
   builds and checks every release file and the manifest, signs and publishes nothing, and has no
   access to the signing key. A release now first refuses a tag that does not match the code or a
