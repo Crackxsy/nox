@@ -158,9 +158,10 @@ voice:
     stream_device: ""            # e.g. VB-Audio Cable input, empty = disabled
     routing: private             # private | stream | both | mute
   barge_in: true
-  barge_in_min_ms: 180           # talking over Nox needs this much loud speech ...
-  barge_in_min_db: -38           # ... at or above this level (dBFS): a cough, noise or the echo
-                                 # of Nox's own voice does not cut the answer off
+  barge_in_min_ms: 180           # talking over Nox needs this much loud speech (0-300 ms) ...
+  barge_in_min_db: -38           # ... at or above this level (dBFS): a short cough or a quiet
+                                 # noise does not cut the answer off; a loud echo still can.
+                                 # Push-to-talk, "Nox Notaus" and "Stopp" never wait for this
 
 ai:
   router:

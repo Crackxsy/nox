@@ -14,7 +14,15 @@ import pytest
 from pydantic import ValidationError
 
 from nox.core.events import E
-from nox.voice.barge_in import DEFAULT_MIN_DB, DEFAULT_MIN_MS, BargeInGate
+from nox.voice.barge_in import (
+    DEFAULT_MIN_DB,
+    DEFAULT_MIN_MS,
+    MAX_BARGE_DELAY_MS,
+    BargeInGate,
+    BargeInThreshold,
+    ThresholdSource,
+    is_stop_phrase,
+)
 from nox.voice.base import TtsRequest
 from nox.voice.pipeline import DefaultVoicePipeline, PipelineConfig
 from nox.voice.vad import Segmenter
@@ -119,7 +127,7 @@ def test_nonsense_numbers_are_refused(kwargs: dict[str, int]) -> None:
 
 
 @pytest.mark.parametrize(
-    "field", [{"barge_in_min_ms": -1}, {"barge_in_min_ms": 5000}, {"barge_in_min_db": 3.0}]
+    "field", [{"barge_in_min_ms": -1}, {"barge_in_min_ms": 301}, {"barge_in_min_db": 3.0}]
 )
 def test_the_configuration_has_sane_bounds(field: dict[str, float]) -> None:
     with pytest.raises(ValidationError):
@@ -130,20 +138,46 @@ def test_the_configuration_has_sane_bounds(field: dict[str, float]) -> None:
 
 
 class Rig:
-    def __init__(self, **config: object) -> None:
+    def __init__(
+        self,
+        *,
+        barge_threshold: ThresholdSource | None = None,
+        heard_text: str = "Nox wie spät ist es",
+        **config: object,
+    ) -> None:
         self.audio_in = FakeAudioInput()
         self.out = HeldOutput()
         self.events = Events()
+        self.stt = FakeStt(heard_text)
         self.pipeline = DefaultVoicePipeline(
             audio_in=self.audio_in,
             audio_out=self.out,
-            stt=FakeStt(),
+            stt=self.stt,
             tts=FakeTts(),
             emit=self.events,
             capture_allowed=lambda: True,
             config=PipelineConfig(**config),  # type: ignore[arg-type]
             segmenter=Segmenter(sample_rate=16000, end_silence_ms=300, min_segment_ms=200),
+            barge_threshold=barge_threshold,
         )
+
+    async def said(self, amp: float = QUIET) -> None:
+        """A short utterance, ended by silence, and the transcription of it done."""
+        await self.feed(frames_of(tone(450, amp=amp)))
+        await self.feed(frames_of(noise(600)))
+        for _ in range(20):
+            await settle()
+            if self.stt.calls:
+                break
+        await settle()
+
+    async def frames_until_cut(self, amp: float = LOUD, *, limit: int = 60) -> int:
+        """Feed loud frames one by one; how many it took until the answer was cut off."""
+        for count, one in enumerate(frames_of(tone(30 * limit, amp=amp)), start=1):
+            await self.feed([one])
+            if self.out.stops:
+                return count
+        return 0
 
     async def speaking(self) -> asyncio.Task[None]:
         await self.pipeline.start()
@@ -176,11 +210,11 @@ async def test_the_answer_is_cut_when_the_speech_has_lasted_long_enough_not_befo
     task = await rig.speaking()
     frames = frames_of(tone(600, amp=LOUD))
 
-    # The detector opens the segment on frame 3 and counts from there: frame 8 is the sixth loud
-    # one it has seen since.
-    await rig.feed(frames[:7])
+    # The detector opens the segment on frame 3; the frames that opened it count too, so the
+    # sixth loud frame from the onset (180 ms) is the one that cuts the answer off.
+    await rig.feed(frames[:5])
     assert rig.out.stops == []
-    await rig.feed(frames[7:8])
+    await rig.feed(frames[5:6])
     await task
 
     assert rig.out.stops == ["barge_in"]
@@ -307,3 +341,200 @@ async def test_an_interruption_that_already_happened_is_not_repeated_by_the_same
 
     assert rig.out.stops == ["barge_in"]  # once
     await rig.pipeline.stop()
+
+
+# ---- one decision point: a stricter rule from elsewhere --------------------------------------
+
+#: What a rule for loudspeakers asks for: louder and longer than the default.
+LOUDSPEAKER = BargeInThreshold(min_ms=240, min_db=-30.0)
+BETWEEN = 0.028  # about -34 dBFS: above the default -38, under the loudspeaker rule's -30
+FRAME_MS = 30
+
+
+def loudspeakers() -> BargeInThreshold:
+    return LOUDSPEAKER
+
+
+def test_two_rules_make_one_threshold_the_stricter_value_of_each() -> None:
+    ours = BargeInThreshold(min_ms=180, min_db=-38.0)
+
+    assert ours.stricter(LOUDSPEAKER) == BargeInThreshold(min_ms=240, min_db=-30.0)
+    assert ours.stricter(BargeInThreshold(min_ms=90, min_db=-50.0)) == ours
+    assert ours.stricter(BargeInThreshold(min_ms=0, min_db=-90.0, by_voice=False)).by_voice is False
+
+
+async def test_without_another_rule_the_answer_is_cut_180_ms_after_the_onset() -> None:
+    rig = Rig()
+    task = await rig.speaking()
+
+    frames = await rig.frames_until_cut()
+    await task
+
+    assert frames * FRAME_MS == 180
+    await rig.pipeline.stop()
+
+
+async def test_the_stricter_rule_applies_once_not_one_after_the_other() -> None:
+    """A rule of 240 ms in the detector in front of this gate's 180 ms would make about half a
+    second. Handed to the gate instead, the decision comes 240 ms after the onset."""
+    rig = Rig(barge_threshold=loudspeakers)
+    task = await rig.speaking()
+
+    frames = await rig.frames_until_cut()
+    await task
+
+    assert frames * FRAME_MS == 240 <= MAX_BARGE_DELAY_MS
+    await rig.pipeline.stop()
+
+
+async def test_whatever_a_rule_asks_for_the_decision_takes_at_most_300_ms() -> None:
+    rig = Rig(barge_threshold=lambda: BargeInThreshold(min_ms=2000, min_db=-30.0))
+    task = await rig.speaking()
+
+    frames = await rig.frames_until_cut()
+    await task
+
+    assert frames * FRAME_MS == MAX_BARGE_DELAY_MS == 300
+    await rig.pipeline.stop()
+
+
+async def test_what_passes_the_default_but_not_the_stricter_rule_leaves_the_answer_alone() -> None:
+    default, strict = Rig(), Rig(barge_threshold=loudspeakers)
+    first = await default.speaking()
+    assert await default.frames_until_cut(BETWEEN) > 0  # loud enough for the default
+    await first
+
+    second = await strict.speaking()
+    assert await strict.frames_until_cut(BETWEEN, limit=20) == 0
+
+    strict.out.release.set()
+    await second
+    await default.pipeline.stop()
+    await strict.pipeline.stop()
+
+
+async def test_a_rule_that_says_nothing_or_breaks_leaves_the_default_in_force() -> None:
+    def broken() -> BargeInThreshold:
+        raise OSError("cannot read the output device")
+
+    for source in (lambda: None, broken):
+        rig = Rig(barge_threshold=source)
+        task = await rig.speaking()
+
+        assert await rig.frames_until_cut() * FRAME_MS == 180
+        await task
+        await rig.pipeline.stop()
+
+
+# ---- what never waits for the gate ------------------------------------------------------------
+
+
+def no_voice() -> BargeInThreshold:
+    return BargeInThreshold(min_ms=0, min_db=-90.0, by_voice=False)
+
+
+async def test_half_duplex_cuts_nothing_by_voice() -> None:
+    rig = Rig(barge_threshold=no_voice)
+    task = await rig.speaking()
+
+    assert await rig.frames_until_cut(limit=40) == 0
+
+    rig.out.release.set()
+    await task
+    await rig.pipeline.stop()
+
+
+async def test_push_to_talk_interrupts_at_once_whatever_the_rule_says() -> None:
+    rig = Rig(barge_threshold=no_voice)
+    task = await rig.speaking()
+
+    await rig.pipeline.push_to_talk(True)
+    await asyncio.wait_for(task, 1)
+
+    assert rig.out.stops == ["barge_in"]
+    await rig.pipeline.stop()
+
+
+async def test_the_kill_phrase_acts_whatever_the_rule_says() -> None:
+    rig = Rig(barge_threshold=no_voice, heard_text="Nox Notaus")
+    task = await rig.speaking()
+
+    await rig.said(LOUD)
+    await asyncio.wait_for(task, 1)
+
+    assert rig.out.stops == ["kill_phrase"]
+    assert rig.events.of(E.VOICE_KILL_PHRASE)
+    await rig.pipeline.stop()
+
+
+@pytest.mark.parametrize("heard", ["Stopp", "Nox, stop.", "Halt!", "Sei still."])
+async def test_a_stop_phrase_hushes_nox_even_when_the_loudness_rule_said_no(heard: str) -> None:
+    rig = Rig(heard_text=heard)
+    task = await rig.speaking()
+
+    await rig.said(QUIET)  # too quiet for the gate: only the words can do it
+    await asyncio.wait_for(task, 1)
+
+    assert rig.out.stops == ["barge_in"]
+    assert rig.events.of(E.VOICE_TRANSCRIPT_READY) == []  # nothing for the model to answer
+    await rig.pipeline.stop()
+
+
+async def test_a_request_that_begins_with_stop_is_not_a_stop_phrase() -> None:
+    rig = Rig(heard_text="Nox, stoppe den Stream")
+    task = await rig.speaking()
+
+    await rig.said(QUIET)
+
+    assert rig.out.stops == [] and rig.events.of(E.VOICE_TRANSCRIPT_READY)
+    rig.out.release.set()
+    await task
+    await rig.pipeline.stop()
+
+
+async def test_stop_said_while_nox_is_silent_is_an_ordinary_request() -> None:
+    rig = Rig(heard_text="Stopp")
+    await rig.pipeline.start()
+
+    await rig.said(LOUD)
+
+    assert rig.out.stops == []
+    assert rig.events.of(E.VOICE_TRANSCRIPT_READY)
+    await rig.pipeline.stop()
+
+
+async def test_with_barge_in_switched_off_a_stop_phrase_does_not_interrupt() -> None:
+    rig = Rig(barge_in=False, heard_text="Stopp")
+    task = await rig.speaking()
+
+    await rig.said(LOUD)
+
+    assert rig.out.stops == []
+    rig.out.release.set()
+    await task
+    await rig.pipeline.stop()
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["Stopp", "stop!", "STOPP.", "Nox, stop.", "Hey Nox, stopp!", "Halt", "Sei still.", "Ruhe!"],
+)
+def test_stop_phrases(text: str) -> None:
+    assert is_stop_phrase(text) is True
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Stopp den Stream",
+        "stop the music",
+        "Nox, stoppe den Timer",
+        "halt mal die Klappe bitte",
+        "Notaus",
+        "Nox",
+        "",
+        "Wie spät ist es",
+    ],
+)
+def test_other_utterances_are_not_stop_phrases(text: str) -> None:
+    assert is_stop_phrase(text) is False

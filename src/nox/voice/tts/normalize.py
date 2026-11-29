@@ -4,23 +4,37 @@ A speech engine reads what it is given. "22.11.2026" becomes a string of digits 
 words, "1.500 Euro" is read as one-point-five-hundred, "4 °C" loses its unit, and "z. B." is read
 as two letters - and as a sentence end, with the pause and falling voice that come with it. This
 module turns such text into plain words before it reaches the engine, in German (the default
-language) and, for abbreviations and the common symbols, in English.
+language) and, for abbreviations and two symbols, in English.
+
+**When in doubt, the text stays as it is.** A rewrite that is wrong is worse than none: the engine
+reads digits its own way, but it cannot undo a wrong word. So only what is unambiguous is written
+out:
+
+* a number is left alone when it looks like part of something else - a telephone or account number
+  (digit groups, a leading zero, "+49"), a code ("DE89", "#42", "A4"), a ratio or score ("16:9",
+  "2:1"), a range ("5-10"), a version or address ("1.2.3"), "100%ig" - and so is a plain number of
+  four or more digits without a thousands separator (it may be a year);
+* a number followed by a full stop is an ordinal, a list marker or the end of a sentence, and which
+  one is often not clear: it is only written out at the end of a line, or as an ordinal where the
+  words around it make it certain ("am 4. komme", "im 21. Jahrhundert", "Der 3. Versuch" at the
+  start of a sentence; "der 3." in the middle of one is left, its ending is unknown);
+* a date without a year needs a word such as "am" or "bis" in front of it;
+* a time needs "Uhr" or a word such as "um".
+
+**A sentence end is never removed.** Wherever a full stop that is written out also ends a
+sentence (the end of a line, or a typical sentence opener after it), it stays.
 
 It is deterministic and local: a table of abbreviations, a few patterns and the rules for German
-number words. No model, no network, no state. What is not recognised is left exactly as it was, so
-a wrong guess costs a mispronunciation, never lost text. The text shown to the user and the words
-sent over the wire are not touched: only what the engine is asked to say is normalised
+number words. No model, no network, no state. The text shown to the user and the words sent over
+the wire are not touched: only what the engine is asked to say is normalised
 (`nox.voice.pipeline`), and a request can opt out (`TtsRequest.normalize`).
-
-The grammar is the simple kind: "am 9. Mai" is "am neunten Mai" (an ordinal after am, vom, zum,
-dem, ... takes -en, after anything else -e), a unit after exactly one is singular, every other
-number takes the plural form. Numbers with a leading zero, and long digit strings (telephone and
-account numbers), are read digit by digit.
 """
 
 from __future__ import annotations
 
 import re
+
+from nox.voice.tts.sentences import MAY_END_ABBREVIATIONS, starts_sentence
 
 __all__ = ["german_cardinal", "german_ordinal", "normalize_for_speech"]
 
@@ -42,6 +56,8 @@ _ORDINAL_STEMS = {
 }
 #: Digit strings longer than this are an identifier, not a quantity.
 _MAX_QUANTITY_DIGITS = 9
+#: A plain number (no unit, no separator) with more digits than this may be a year or a code.
+_MAX_PLAIN_DIGITS = 3
 
 
 def _below_hundred(n: int, *, ein: bool) -> str:
@@ -98,15 +114,8 @@ def german_ordinal(n: int, *, dative: bool = False) -> str:
 
 
 def _digits(text: str) -> str:
-    """Digit by digit: "0815" -> "null acht eins fünf"."""
+    """Digit by digit, for what follows a decimal comma: "14" -> "eins vier"."""
     return " ".join("eins" if c == "1" else _UNITS[int(c)] for c in text)
-
-
-def _number(text: str, *, ein: bool = False) -> str:
-    """A run of digits as words; identifiers (leading zero, very long) digit by digit."""
-    if (len(text) > 1 and text.startswith("0")) or len(text) > _MAX_QUANTITY_DIGITS:
-        return _digits(text)
-    return german_cardinal(int(text), ein=ein)
 
 
 def _year(n: int) -> str:
@@ -119,8 +128,7 @@ def _year(n: int) -> str:
 _MONTH_NAMES = (
     "januar februar märz april mai juni juli august september oktober november dezember"
 ).split()
-#: Words after which an ordinal takes the dative ending: "am neunten Mai".
-_DATIVE_BEFORE = r"(?i:am|vom|zum|im|dem|ab|bis|seit|von|vor|nach|gegen|an|auf|um|zu|bei)"
+_MONTH_PATTERN = "|".join(m.capitalize() for m in _MONTH_NAMES)
 
 _ABBREVIATIONS_DE: dict[str, str] = {
     "z. B.": "zum Beispiel",
@@ -189,97 +197,206 @@ _UNIT_WORDS_DE: dict[str, tuple[str, str]] = {
     "°": ("Grad", "Grad"),
 }
 _UNIT_PATTERN = "|".join(re.escape(u) for u in sorted(_UNIT_WORDS_DE, key=len, reverse=True))
-_WORD_UNITS_DE = {"Euro": "Euro", "EUR": "Euro", "Dollar": "Dollar", "USD": "Dollar"}
+_CURRENCIES = {"€": "Euro", "Euro": "Euro", "EUR": "Euro", "$": "Dollar", "Dollar": "Dollar"}
+_CURRENCIES |= {"USD": "Dollar"}
 
+#: Nothing of these may stand directly in front of a number: letters and digits, and the marks of
+#: codes, ratios, ranges, versions, addresses and international telephone numbers.
+_LEFT = r"(?<![\w.,:/+#=*@$€\-−–])"
+_SIGN = r"(?P<sign>[-−])?"
 _NUM = r"\d{1,3}(?:\.\d{3})+|\d+"
+_MONEY = re.compile(
+    _LEFT + _SIGN + r"(?P<int>" + _NUM + r")(?:,(?P<dec>\d{1,2}))?\s?"
+    r"(?P<cur>€|\$|Euro|EUR|Dollar|USD)(?![\wÄÖÜäöü])"
+)
+_WITH_UNIT = re.compile(
+    _LEFT + _SIGN + r"(?P<int>" + _NUM + r")(?:,(?P<dec>\d+))?\s?"
+    r"(?P<unit>" + _UNIT_PATTERN + r")(?![\wÄÖÜäöü²³/])"
+)
+#: What may not follow a bare number: it would be part of something else.
+_RIGHT = r"(?![\w%‰°$€]|[.,]\d|[:/+*=#×]|[-−–]\w|\s?:\s?\d)"
+_DECIMAL = re.compile(_LEFT + _SIGN + r"(?P<int>" + _NUM + r"),(?P<dec>\d+)" + _RIGHT)
+_PLAIN_NUMBER = re.compile(_LEFT + _SIGN + r"(?P<int>" + _NUM + r")" + _RIGHT)
+
+_BEFORE_DATE = r"(?<![\w.,/:\-])"
 _DATE = re.compile(
-    rf"(?<![\d.])(?P<prep>{_DATIVE_BEFORE}\s+)?(?:(?P<art>(?i:der|den|dem))\s+)?"
-    r"(?P<d>\d{1,2})\.(?P<m>\d{1,2})\.(?P<y>\d{4}|\d{2})?(?![\d])"
+    _BEFORE_DATE + r"(?:(?P<cue>(?i:am|vom|zum|bis|ab|seit|dem|den|der|heute|morgen))\s+)?"
+    r"(?P<d>\d{1,2})\.(?P<m>\d{1,2})\.(?:(?P<y>\d{4}|\d{2})(?!\w|[.,]\d))?(?!\d)"
 )
 _ORDINAL_MONTH = re.compile(
-    rf"(?<![\d.])(?P<prep>{_DATIVE_BEFORE}\s+)?(?:(?P<art>(?i:der|den|dem))\s+)?"
-    rf"(?P<d>\d{{1,2}})\.\s+(?P<month>{'|'.join(m.capitalize() for m in _MONTH_NAMES)})\b"
-    r"(?:\s+(?P<y>\d{4})(?!\d))?"
+    _BEFORE_DATE + r"(?P<cue>(?i:am|vom|zum|bis|ab|seit|dem|den|der|im))(?P<space>\s+)"
+    r"(?P<d>\d{1,2})\.\s+(?P<month>" + _MONTH_PATTERN + r")\b(?:\s+(?P<y>\d{4})(?!\d))?"
 )
-_TIME = re.compile(r"(?<![\d:.])(?P<h>[01]?\d|2[0-3]):(?P<m>[0-5]\d)(?:\s*Uhr)?(?![\d:])")
-_MONEY = re.compile(
-    r"(?<![\d.,])(?P<int>"
-    + _NUM
-    + r")(?:,(?P<dec>\d{1,2}))?\s*(?P<cur>€|\$|Euro|EUR|Dollar|USD)(?![A-Za-zäöüÄÖÜ])"
+#: The words after which an ordinal's ending is certain. "der" only counts at the start of a
+#: sentence (in the middle of one it may be "-e" or "-en"), "die" never.
+_ORDINAL_CUE = re.compile(
+    _BEFORE_DATE + r"(?P<cue>(?i:am|im|zum|zur|vom|beim|dem|den|des)|[Dd]as|Der)(?P<space>\s+)"
+    r"(?P<d>[1-9]\d{0,2})\.(?!\d)"
 )
-_DECIMAL = re.compile(r"(?<![\d.,])(?P<int>" + _NUM + r"),(?P<dec>\d+)(?![\d])")
-_WITH_UNIT = re.compile(
-    r"(?<![\d.,])(?P<num>" + _NUM + r")\s?(?P<unit>" + _UNIT_PATTERN + r")(?![A-Za-zäöüÄÖÜ0-9])"
+#: Nouns that follow an ordinal ("das 3. Mal"). Another capitalised word after "N." may open a
+#: new sentence, so the text is left alone then.
+_ORDINAL_NOUNS = frozenset(
+    (
+        "Jahrhundert Jahrhunderts Jahrtausend Mal Versuch Stock Etage Platz Klasse Runde Tag Jahr "
+        "Geburtstag Advent Quartal Semester Spiel Level Folge Staffel Teil Stelle Woche Monat"
+    ).split()
 )
-_PLAIN_NUMBER = re.compile(r"(?<![\w.,/:-])(?P<num>" + _NUM + r")(?!\w|[.,]\d|-\d)")
+_TIME = re.compile(
+    r"(?<![\w:.,/])(?:(?P<cue>(?i:um|ab|bis|gegen|seit|von))(?P<space>\s+))?"
+    r"(?P<h>[01]?\d|2[0-3]):(?P<m>[0-5]\d)(?P<uhr>\s*Uhr\b)?(?![\w:]|[.,]\d)"
+)
+_REST_OF_LINE = re.compile(r"[ \t]*(\S*)")
+_DIGIT_THEN_SPACE = re.compile(r"\d[  ]$")
+_SPACE_THEN_DIGIT = re.compile(r"[  ]\d")
+_DIGIT_BEFORE_SIGN = re.compile(r"\d\s*$")
+_RANGE_BEFORE = re.compile(r"\d\s*[-−–]\s*$")
+_RANGE_AFTER = re.compile(r"\s*[-−–]\s*\d")
+#: After one of these a number with a full stop is an ordinal whose ending is not known.
+_ARTICLES = frozenset("der die das den dem des am im zum zur vom beim".split())
+_NOT_A_DATE_AFTER = frozenset({"abschnitt", "kapitel", "version", "punkt", "nummer", "paragraph"})
 
 
-def _to_int(text: str) -> int:
-    return int(text.replace(".", ""))
+def _next_word(text: str, position: int) -> str:
+    """The next word on the same line; "" at the end of the line or the text."""
+    found = _REST_OF_LINE.match(text, position)
+    assert found is not None  # every part of the pattern may be empty
+    return found.group(1)
 
 
-def _date(m: re.Match[str]) -> str:
-    prep, art = m.group("prep") or "", m.group("art") or ""
-    day, month = int(m["d"]), int(m["m"])
-    if not 1 <= day <= 31 or not 1 <= month <= 12:
-        return m.group(0)
-    dative = bool(prep) or art.lower() in {"dem"}
-    if art.lower() == "den":
-        dative = True
-    words = f"{german_ordinal(day, dative=dative)} {_MONTH_NAMES[month - 1].capitalize()}"
-    year = m.group("y")
-    if year:
-        words += " " + _year(int(year) if len(year) == 4 else 2000 + int(year))
-    return f"{prep}{art + ' ' if art else ''}{words}"
+def _quantity(digits: str) -> int | None:
+    """The value of a number that is a quantity; None for what looks like an identifier."""
+    if len(digits) > 1 and digits.startswith("0"):
+        return None
+    plain = digits.replace(".", "")
+    return int(plain) if len(plain) <= _MAX_QUANTITY_DIGITS else None
 
 
-def _ordinal_month(m: re.Match[str]) -> str:
-    prep, art = m.group("prep") or "", m.group("art") or ""
-    dative = bool(prep) or art.lower() in {"dem", "den"}
-    words = f"{german_ordinal(int(m['d']), dative=dative)} {m['month']}"
-    if m["y"]:
-        words += " " + _year(int(m["y"]))
-    return f"{prep}{art + ' ' if art else ''}{words}"
+def _standalone(m: re.Match[str]) -> bool:
+    """Not one group of a longer number or one end of a range, and a minus sign that is not a
+    dash between numbers."""
+    text, start = m.string, m.start()
+    if _DIGIT_THEN_SPACE.search(text[max(0, start - 2) : start]):
+        return False
+    if _RANGE_BEFORE.search(text[max(0, start - 6) : start]):
+        return False
+    return not (m.group("sign") and _DIGIT_BEFORE_SIGN.search(text[max(0, start - 4) : start]))
 
 
-def _time(m: re.Match[str]) -> str:
-    hours, minutes = int(m["h"]), int(m["m"])
-    out = f"{german_cardinal(hours)} Uhr"
-    return out + (f" {german_cardinal(minutes)}" if minutes else "")
+def _signed(m: re.Match[str], words: str) -> str:
+    return f"minus {words}" if m.group("sign") else words
 
 
 def _money(m: re.Match[str]) -> str:
-    amount = _to_int(m["int"])
-    cur = _WORD_UNITS_DE.get(m["cur"]) or _UNIT_WORDS_DE[m["cur"]][0]
-    out = f"{german_cardinal(amount, ein=True)} {cur}"
+    amount = _quantity(m["int"])
+    if amount is None or not _standalone(m):
+        return m.group(0)
+    out = f"{german_cardinal(amount, ein=True)} {_CURRENCIES[m['cur']]}"
     if m["dec"]:
         cents = int(m["dec"].ljust(2, "0"))
         if cents:
             out += f" {german_cardinal(cents, ein=True)}"
-    return out
-
-
-def _decimal(m: re.Match[str]) -> str:
-    integer = german_cardinal(_to_int(m["int"]))
-    return f"{integer} Komma {_digits(m['dec'])}"
+    return _signed(m, out)
 
 
 def _with_unit(m: re.Match[str]) -> str:
-    number = _to_int(m["num"])
+    number = _quantity(m["int"])
+    if number is None or not _standalone(m):
+        return m.group(0)
     singular, plural = _UNIT_WORDS_DE[m["unit"]]
-    return f"{german_cardinal(number, ein=True)} {singular if number == 1 else plural}"
+    if m["dec"]:
+        words = f"{german_cardinal(number)} Komma {_digits(m['dec'])} {plural}"
+    else:
+        words = f"{german_cardinal(number, ein=True)} {singular if number == 1 else plural}"
+    return _signed(m, words)
+
+
+def _decimal(m: re.Match[str]) -> str:
+    number = _quantity(m["int"])
+    if number is None or not _standalone(m):
+        return m.group(0)
+    return _signed(m, f"{german_cardinal(number)} Komma {_digits(m['dec'])}")
 
 
 def _plain_number(m: re.Match[str]) -> str:
-    text, start = m.string, m.start()
-    opens_a_line = start == 0 or text[start - 1] == "\n"
-    if opens_a_line and text.startswith(". ", m.end()):
-        return m.group(0)  # "1. Äpfel": a list marker, left for the engine as it is
-    return _number(m["num"].replace(".", ""), ein=False)
+    text, end = m.string, m.end()
+    number = _quantity(m["int"])
+    if number is None or not _standalone(m):
+        return m.group(0)
+    if _SPACE_THEN_DIGIT.match(text, end) or _RANGE_AFTER.match(text, end):
+        return m.group(0)
+    if "." not in m["int"] and len(m["int"]) > _MAX_PLAIN_DIGITS:
+        return m.group(0)  # a year, a postcode, an extension: the engine decides
+    if text.startswith(".", end):
+        if _next_word(text, end + 1):
+            return m.group(0)  # an ordinal, a list marker or a sentence end - not clear which
+        before = text[max(0, m.start() - 8) : m.start()].split()
+        if before and before[-1].lower() in _ARTICLES:
+            return m.group(0)  # "er ist der 3.": an ordinal, not "drei"
+    return _signed(m, german_cardinal(number))
 
 
-#: Abbreviations that are as often the last word of a sentence: the full stop is kept there.
-_MAY_END_A_SENTENCE = frozenset({"usw.", "etc.", "u. a.", "u.a.", "o. ä.", "o.ä.", "e.g.", "i.e."})
+def _date(m: re.Match[str]) -> str:
+    text, cue, year = m.string, m.group("cue"), m.group("y")
+    day, month = int(m["d"]), int(m["m"])
+    if not 1 <= day <= 31 or not 1 <= month <= 12:
+        return m.group(0)
+    before = text[max(0, m.start() - 20) : m.start()].split()
+    if before and before[-1].lower() in _NOT_A_DATE_AFTER:
+        return m.group(0)
+    if (year is None or len(year) == 2) and cue is None:
+        return m.group(0)  # "2.3." without "am" may be a section or a version
+    stop = ""
+    if year is None:
+        following = _next_word(text, m.end())
+        if not following or starts_sentence(following):
+            stop = "."  # the second full stop also ends the sentence: it stays
+        elif not (following[0].islower() or following[0].isdigit()):
+            return m.group(0)  # "am 24.12. Heiligabend": the end of a sentence or not?
+    dative = cue is not None and cue.lower() not in {"der", "heute", "morgen"}
+    words = f"{german_ordinal(day, dative=dative)} {_MONTH_NAMES[month - 1].capitalize()}"
+    if year:
+        words += " " + _year(int(year) if len(year) == 4 else 2000 + int(year))
+    prefix = m.group(0)[: m.start("d") - m.start()]
+    return f"{prefix}{words}{stop}"
+
+
+def _ordinal_month(m: re.Match[str]) -> str:
+    day = int(m["d"])
+    if not 1 <= day <= 31:
+        return m.group(0)
+    words = f"{german_ordinal(day, dative=m['cue'].lower() != 'der')} {m['month']}"
+    if m["y"]:
+        words += " " + _year(int(m["y"]))
+    return f"{m['cue']}{m['space']}{words}"
+
+
+def _opens_sentence(text: str, position: int) -> bool:
+    head = text[max(0, position - 5) : position].rstrip(" \t")
+    return head.endswith((".", "!", "?", "\n")) or not text[:position].strip()
+
+
+def _ordinal(m: re.Match[str]) -> str:
+    text, cue = m.string, m["cue"]
+    if cue == "Der" and not _opens_sentence(text, m.start()):
+        return m.group(0)
+    following = _next_word(text, m.end())
+    stop = ""
+    if not following or starts_sentence(following):
+        stop = "."
+    elif not (following[0].islower() or following.strip(".,;:!?\"')") in _ORDINAL_NOUNS):
+        return m.group(0)
+    dative = cue.lower() not in {"das", "der"}
+    return f"{cue}{m['space']}{german_ordinal(int(m['d']), dative=dative)}{stop}"
+
+
+def _time(m: re.Match[str]) -> str:
+    if m["cue"] is None and m["uhr"] is None:
+        return m.group(0)  # "10:15" may be a ratio, a score or a verse
+    hours, minutes = int(m["h"]), int(m["m"])
+    words = f"{german_cardinal(hours, ein=True)} Uhr"
+    if minutes:
+        words += f" {german_cardinal(minutes)}"
+    return f"{m['cue']}{m['space']}{words}" if m["cue"] else words
 
 
 def _abbreviations(text: str, table: dict[str, str]) -> str:
@@ -289,9 +406,10 @@ def _abbreviations(text: str, table: dict[str, str]) -> str:
 
         def spoken(m: re.Match[str], short: str = short) -> str:
             words = table[short]
-            after = m.string[m.end() :].lstrip()
-            if short in _MAY_END_A_SENTENCE and (not after or after[:1].isupper()):
-                return words + "."  # it ended the sentence: keep the stop (and the pause)
+            following = _next_word(m.string, m.end())
+            may_end = short.replace(" ", "").rstrip(".").lower() in MAY_END_ABBREVIATIONS
+            if not following or (may_end and starts_sentence(following)):
+                return words + "."  # it ends the sentence too: the stop (and the pause) stay
             return words
 
         text = re.sub(pattern, spoken, text)
@@ -302,18 +420,20 @@ def _german(text: str) -> str:
     text = _abbreviations(text, _ABBREVIATIONS_DE)
     text = _DATE.sub(_date, text)
     text = _ORDINAL_MONTH.sub(_ordinal_month, text)
+    text = _ORDINAL_CUE.sub(_ordinal, text)
     text = _TIME.sub(_time, text)
+    # What carries a unit goes before the bare decimal, or "3,5 km" would lose its "km".
     text = _MONEY.sub(_money, text)
-    text = _DECIMAL.sub(_decimal, text)
     text = _WITH_UNIT.sub(_with_unit, text)
+    text = _DECIMAL.sub(_decimal, text)
     text = _PLAIN_NUMBER.sub(_plain_number, text)
     return text.replace(" & ", " und ")
 
 
 def _english(text: str) -> str:
     text = _abbreviations(text, _ABBREVIATIONS_EN)
-    text = re.sub(r"(?<=\d)\s?°C", " degrees Celsius", text)
-    text = re.sub(r"(?<=\d)\s?%", " percent", text)
+    text = re.sub(r"(?<=\d)\s?°C(?!\w)", " degrees Celsius", text)
+    text = re.sub(r"(?<=\d)\s?%(?!\w)", " percent", text)
     return text.replace(" & ", " and ")
 
 

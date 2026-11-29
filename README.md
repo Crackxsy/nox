@@ -408,24 +408,36 @@ inside a sentence never). That also makes the turn latency honest: the first chu
 sound, not half a second of silence in front of it. The orchestrator and the engines cut text into
 sentences with one rule (`nox.voice.tts.sentences`): "am 9. Mai", "z. B.", "Dr. Meier", "ca. 5",
 "1.500 Euro" and "Schritt 1." stay in one piece, a closing quote stays with its sentence, a number
-followed by a full stop waits for the next word before it is let go. And what the engine reads is
-text written out in words (`nox.voice.tts.normalize`, `voice.tts.normalize_text`, German first):
-"22.11.2026" is the date, "14:30" a time, "1.500 Euro", "3,50 EUR", "4 °C", "50 %" and "5 km/h" are
-said with their units, "z. B." is "zum Beispiel", "am 9. Mai" is "am neunten Mai". Phone numbers and
-anything not recognised are left to the engine. The text shown on screen is the written one. A sentence may carry an optional style (`TtsRequest.style`: emphasis and
-tempo); the pipeline hands it to the engine unchanged, no engine uses it yet.
+followed by a full stop waits for the next word before it is let go, and a typical sentence opener
+after it ("am 24.12. Dann ...") does end the sentence. And what the engine reads is text written out
+in words (`nox.voice.tts.normalize`, `voice.tts.normalize_text`, German first): "22.11.2026" is the
+date, "um 14:30" a time, "1.500 Euro", "3,50 €", "-2,5 °C", "3,5 km", "50 %" and "5 km/h" are said
+with their units, "z. B." is "zum Beispiel", "am 9. Mai" is "am neunten Mai". The rule is "when in
+doubt, leave it": telephone and account numbers, codes, ratios and scores ("16:9", "2:1"), ranges,
+versions, addresses, "100%ig", a plain four-digit number (it may be a year), a date without a year
+and without "am", "bis" or the like, and an ordinal whose ending is not certain ("der 3." in the
+middle of a sentence) stay as they are for the engine to read, and a full stop that ends a sentence
+is never removed. The text shown on screen is the written one. A sentence may carry an optional
+style (`TtsRequest.style`: emphasis and tempo); the pipeline hands it to the engine unchanged, no
+engine uses it yet.
 
 **Talking over Nox.** A speech detector that fires is not enough to cut an answer off - a cough, a
 door, room noise or the tail of Nox's own voice coming back through the speakers also open
 segments, and one of them used to silence the whole turn. While Nox is speaking, a detected
-segment has to add up to `voice.barge_in_min_ms` (default 180 ms) of speech at or above
+segment has to add up to `voice.barge_in_min_ms` (default 180 ms, at most 300) of speech at or above
 `voice.barge_in_min_db` (default -38 dBFS: a voice at a headset or desk microphone is around -30 to
--20, room noise below -45) before the answer is interrupted. Push-to-talk interrupts at once. The
+-20, room noise below -45), counted from the onset of the speech, before the answer is interrupted.
+That is the one place that decides it: a rule that asks for more in some situation (loudspeakers)
+hands its stricter threshold to the same gate instead of adding a delay of its own, and the gate
+never asks for more than 300 ms. Three things do not wait for it: push-to-talk interrupts at once,
+and the kill phrase ("Nox Notaus") and a stop phrase said on its own ("Stopp", "Nox, stop", "Halt",
+"sei still") act as soon as they are transcribed; a stop phrase is not sent on to the model. The
 interruption is reported with the sentence it cut off (`tts.interrupted` carries the utterance id,
 whose first part is the turn's request id), and the core cancels the running turn only if that
-sentence belongs to it, so a report that arrives late cannot cancel the next turn. Removing Nox's
-own echo from the microphone signal is a separate step that is not built yet: a loud echo through
-loudspeakers can still pass the threshold, headphones avoid it.
+sentence belongs to it, so a report that arrives late cannot cancel the next turn. This is a
+loudness rule, not echo cancellation: a short cough or a quiet noise no longer cuts an answer off,
+but a loud echo of Nox's own voice through loudspeakers, or loud background sound, can still pass it.
+Headphones avoid the echo; removing it from the microphone signal is not built yet.
 
 ### Profiles
 

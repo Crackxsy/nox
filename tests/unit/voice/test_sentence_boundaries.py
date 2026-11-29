@@ -8,6 +8,8 @@ whole.
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from nox.core.orchestrator import Orchestrator
@@ -72,6 +74,29 @@ def whole(text: str) -> list[str]:
         ("Erster Satz\n\nZweiter Satz  ", ["Erster Satz", "Zweiter Satz"]),
         # initials
         ("Ich traf J. Meier gestern. Er war nett.", ["Ich traf J. Meier gestern.", "Er war nett."]),
+        # the month after the number carries the sentence's own full stop
+        (
+            "Wir sehen uns bis 3. Mai. Dann gehen wir.",
+            ["Wir sehen uns bis 3. Mai.", "Dann gehen wir."],
+        ),
+        ("Das gilt seit 1. Juni! Wirklich.", ["Das gilt seit 1. Juni!", "Wirklich."]),
+        # more abbreviations
+        ("Rund 3 Mio. Menschen leben dort.", ["Rund 3 Mio. Menschen leben dort."]),
+        ("Es kostet 2 Mrd. Euro.", ["Es kostet 2 Mrd. Euro."]),
+        ("Nimm bspw. Äpfel dazu.", ["Nimm bspw. Äpfel dazu."]),
+        ("Das kostet 5 Euro zzgl. Versand.", ["Das kostet 5 Euro zzgl. Versand."]),
+        ("Frau Lang, geb. Kurz, kommt.", ["Frau Lang, geb. Kurz, kommt."]),
+        # an abbreviation or a date that ends the sentence, told by the word after it
+        ("Er hat 3 Mio. Dann ist er reich.", ["Er hat 3 Mio.", "Dann ist er reich."]),
+        ("Äpfel, Birnen usw. Dann Nüsse.", ["Äpfel, Birnen usw.", "Dann Nüsse."]),
+        ("Äpfel, Birnen usw. sind gut.", ["Äpfel, Birnen usw. sind gut."]),
+        (
+            "Wir sehen uns am 24.12. Dann feiern wir.",
+            ["Wir sehen uns am 24.12.", "Dann feiern wir."],
+        ),
+        ("Ich komme am 4. Er bleibt hier.", ["Ich komme am 4.", "Er bleibt hier."]),
+        ("Er kommt am 24.12. Heiligabend also.", ["Er kommt am 24.12. Heiligabend also."]),
+        ("Nimm die 2. und 3. Zeile. Fertig.", ["Nimm die 2. und 3. Zeile.", "Fertig."]),
         ("", []),
         ("   \n ", []),
     ],
@@ -156,3 +181,64 @@ def test_the_orchestrator_cuts_a_stream_where_a_sentence_ends() -> None:
 
 def test_short_fragments_still_merge_for_the_engines() -> None:
     assert split_sentences("Ok. Dann machen wir das so. Ja.") == ["Ok. Dann machen wir das so. Ja."]
+
+
+# ---- the work is linear: a long answer must not stall the event loop ---------------------------
+
+
+class CountingStr(str):
+    """A string that adds up how many characters were cut out of it by slicing."""
+
+    sliced = 0
+
+    def __getitem__(self, key: object) -> str:  # type: ignore[override]
+        result = super().__getitem__(key)  # type: ignore[index]
+        CountingStr.sliced += len(result)
+        return result
+
+
+def sliced_while_splitting(text: str) -> int:
+    CountingStr.sliced = 0
+    split_stream(CountingStr(text), final=True)
+    return CountingStr.sliced
+
+
+@pytest.mark.parametrize(
+    "piece",
+    [
+        "Es kostet z. B. 3 Euro. ",  # many sentences
+        "z. ",  # many full stops and not one sentence end: the sentence only grows
+        "am 3. und ",  # numbers that wait for the next word
+    ],
+)
+def test_the_characters_looked_at_grow_with_the_text_not_with_its_square(piece: str) -> None:
+    """A count, not a clock: cutting the whole rest or the whole sentence so far at every mark
+    would be tens of millions of characters here."""
+    text = piece * (100_000 // len(piece))
+    marks = text.count(".")
+
+    assert sliced_while_splitting(text) <= 4 * len(text) + 250 * marks
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "." * 100_000 + "a",  # one long run of marks: the pattern must not retry from every dot
+        "!?" * 50_000 + "a",
+        "a" * 100_000,
+        " " * 100_000 + "Ende.",
+        "1. " * 33_000,
+        "Ja. " * 25_000,
+        ".)" * 50_000 + "x",
+        '."' * 50_000 + "x",
+    ],
+)
+def test_a_hundred_thousand_awkward_characters_are_split_quickly(text: str) -> None:
+    """A generous ceiling that any machine keeps: a pattern or a loop that is quadratic in the
+    text would take minutes here, a linear one a fraction of a second."""
+    started = time.perf_counter()
+
+    split_stream(text, final=True)
+    split_stream(text, final=False)
+
+    assert time.perf_counter() - started < 5.0

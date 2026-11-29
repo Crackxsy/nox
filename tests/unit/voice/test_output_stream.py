@@ -33,6 +33,8 @@ class FakeStream:
         self.stopped = 0
         self.aborted = False
         self.closed = False
+        #: PortAudio's `Stream.active`; a test sets False for a stream that quietly stopped.
+        self.active = True
         self.received: list[int] = []
 
     def start(self) -> None:
@@ -58,6 +60,17 @@ class FakeStream:
 class FakeSd:
     def __init__(self) -> None:
         self.streams: list[FakeStream] = []
+        #: What each index (None: the system default) is called right now.
+        self.names: dict[int | None, str] = {None: "Speakers", 7: "CABLE Input"}
+        self.query_fails = False
+        #: While set and not yet released, opening or closing a stream waits here.
+        self.open_gate: asyncio.Event | None = None
+        self.close_gate: asyncio.Event | None = None
+
+    def query_devices(self, device: int | None = None, kind: str | None = None) -> dict[str, Any]:
+        if self.query_fails:
+            raise OSError("PortAudio error")
+        return {"name": self.names[device], "hostapi": 0}
 
     def OutputStream(self, **kwargs: Any) -> FakeStream:  # noqa: N802 - the library's name
         stream = FakeStream(
@@ -90,6 +103,11 @@ def sd(monkeypatch: pytest.MonkeyPatch) -> FakeSd:
                 fake.pull_all()
                 await asyncio.sleep(0)
             return False
+        gate = {"open": fake.open_gate, "close": fake.close_gate}.get(
+            getattr(function, "__name__", "")
+        )
+        if gate is not None:
+            await gate.wait()
         return function(*args, **kwargs)
 
     monkeypatch.setattr(audio.asyncio, "to_thread", to_thread)
@@ -214,11 +232,14 @@ async def test_a_stop_cuts_the_sentence_off_and_the_next_one_opens_a_fresh_strea
     assert len(sd.streams) == 2 and not sd.streams[1].closed
 
 
-async def test_a_stop_while_nothing_plays_leaves_the_idle_stream_alone(sd: FakeSd) -> None:
+@pytest.mark.parametrize("reason", ["new_input", "barge_in"])
+async def test_a_stop_between_sentences_leaves_the_idle_stream_alone(
+    sd: FakeSd, reason: str
+) -> None:
     out = made()
     await say(out, pcm(500))
 
-    await out.stop(reason="stop")
+    await out.stop(reason=reason)
 
     assert not sd.streams[0].aborted and out.streams_open == 1
     await say(out, pcm(500), uid="s2")
@@ -349,3 +370,149 @@ async def test_mute_plays_nothing_and_opens_nothing(sd: FakeSd) -> None:
     await out.play(chunks(pcm(500)), RATE, Channel.MUTE, utterance_id="s1")
 
     assert sd.streams == []
+
+
+# ---- stop, kill and panic leave nothing open --------------------------------------------------
+
+
+@pytest.mark.parametrize("reason", ["stop", "kill_switch", "kill_phrase", "panic"])
+async def test_a_stop_that_ends_speaking_closes_the_idle_stream_at_once(
+    sd: FakeSd, reason: str
+) -> None:
+    out = made(linger_s=3600.0)
+    await say(out, pcm(500))
+
+    await out.stop(reason=reason)
+
+    assert sd.streams[0].closed and out.streams_open == 0
+
+
+async def test_close_while_a_sentence_plays_returns_at_once_and_the_cut_closes_it(
+    sd: FakeSd,
+) -> None:
+    """The stop path calls `close`: it must not wait for a sentence that is being played."""
+    out = made()
+    fed, go = asyncio.Event(), asyncio.Event()
+
+    async def waiting() -> AsyncIterator[bytes]:
+        yield pcm(BLOCK)
+        fed.set()
+        await go.wait()
+
+    playing = asyncio.create_task(out.play(waiting(), RATE, Channel.PRIVATE, utterance_id="s1"))
+    await fed.wait()
+
+    await asyncio.wait_for(out.close(), 1)
+    assert not sd.streams[0].closed  # still being played
+
+    await out.stop(reason="kill_switch")
+    go.set()
+    await playing
+    assert sd.streams[0].closed and out.streams_open == 0
+
+
+async def settle_loop(turns: int = 20) -> None:
+    for _ in range(turns):
+        await asyncio.sleep(0)
+
+
+async def test_a_close_during_the_linger_close_leaves_no_second_stream_open(sd: FakeSd) -> None:
+    out = made(linger_s=0.0, stream_device="CABLE")
+    await out.play(chunks(pcm(500)), RATE, Channel.BOTH, utterance_id="s1")
+    sd.close_gate = asyncio.Event()  # releasing a device takes a while
+    await settle_loop()  # the linger timer ran out and is closing both streams
+
+    closing = asyncio.create_task(out.close())  # cancels the linger timer half-way through
+    await settle_loop()
+    assert not closing.done()  # it waits for the closing that is under way
+
+    sd.close_gate.set()
+    await closing
+
+    assert [s.closed for s in sd.streams] == [True, True] and out.streams_open == 0
+
+
+async def test_no_stream_is_opened_next_to_one_that_is_still_closing(sd: FakeSd) -> None:
+    out = made(linger_s=0.0)
+    await say(out, pcm(500), uid="s1")
+    sd.close_gate = asyncio.Event()
+    await settle_loop()
+
+    second = asyncio.create_task(say(out, pcm(500), uid="s2"))  # cancels the linger timer
+    await settle_loop()
+    assert len(sd.streams) == 1  # not opened yet
+
+    sd.close_gate.set()
+    await second
+
+    assert len(sd.streams) == 2 and sd.streams[0].closed
+
+
+async def test_a_sentence_cancelled_while_its_device_opens_leaves_nothing_open(
+    sd: FakeSd,
+) -> None:
+    out = made()
+    sd.open_gate = asyncio.Event()
+    playing = asyncio.create_task(say(out, pcm(500)))
+    await settle_loop()
+
+    playing.cancel()
+    await settle_loop()
+    sd.open_gate.set()
+    with pytest.raises(asyncio.CancelledError):
+        await playing
+
+    assert sd.open_streams == [] and out.streams_open == 0
+
+
+async def test_a_muted_sentence_does_not_leave_an_idle_stream_open_for_ever(sd: FakeSd) -> None:
+    out = made(linger_s=0.0)
+    await say(out, pcm(500))
+
+    await out.play(chunks(pcm(500)), RATE, Channel.MUTE, utterance_id="m1")
+    await settle_loop()
+
+    assert sd.streams[0].closed
+
+
+# ---- the device behind a stream ---------------------------------------------------------------
+
+
+async def test_a_default_device_that_changed_gets_a_new_stream(sd: FakeSd) -> None:
+    out = made()
+    await say(out, pcm(500), uid="s1")
+
+    sd.names[None] = "USB Headset"  # the system default is another device now; no callback came
+    await say(out, pcm(500), uid="s2")
+
+    assert len(sd.streams) == 2 and sd.streams[0].closed and not sd.streams[1].closed
+
+
+async def test_a_device_whose_index_now_names_another_one_gets_a_new_stream(sd: FakeSd) -> None:
+    out = made(private_device="CABLE")
+    await say(out, pcm(500), uid="s1")
+
+    sd.names[7] = "Monitor Speakers"
+    await say(out, pcm(500), uid="s2")
+
+    assert len(sd.streams) == 2 and sd.streams[0].closed
+
+
+async def test_a_stream_that_quietly_stopped_is_not_reused(sd: FakeSd) -> None:
+    out = made()
+    await say(out, pcm(500), uid="s1")
+
+    sd.streams[0].active = False  # gone without the finished callback
+    await say(out, pcm(500), uid="s2")
+
+    assert len(sd.streams) == 2 and sd.streams[0].closed
+
+
+async def test_a_device_that_cannot_be_asked_about_is_not_trusted(sd: FakeSd) -> None:
+    out = made()
+    sd.query_fails = True
+
+    await say(out, pcm(500), uid="s1")
+    await say(out, pcm(500), uid="s2")
+
+    assert len(sd.streams) == 2

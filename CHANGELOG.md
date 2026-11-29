@@ -34,20 +34,28 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   text; a number followed by a full stop waits for the word after it.
 - **Voice: numbers, dates, units and abbreviations are said in words** (`nox.voice.tts.normalize`,
   `voice.tts.normalize_text`, German with a small English table): dates, times, money, units,
-  percent, decimals, ordinals, "z. B." and the like; deterministic, local, unrecognised text stays
-  as it is. A request can opt out (`TtsRequest.normalize`). The text on screen and in events is
-  unchanged.
+  percent, decimals, ordinals where their ending is certain, "z. B." and the like; deterministic
+  and local. When in doubt the text stays as it is (telephone and account numbers, codes, ratios,
+  ranges, versions, "100%ig", plain four-digit numbers, dates without a year or a word such as
+  "am"), and a full stop that ends a sentence is never removed. A request can opt out
+  (`TtsRequest.normalize`). The text on screen and in events is unchanged.
 - **Voice: the silence between sentences is measured.** `voice.latency` now returns
   `sentence_gap_ms` (P50/P95 over the last 100 gaps, for sentences that were already waiting),
-  `sentence_gaps`, the budget (95th percentile under 120 ms) and whether it is met. The worker
-  heartbeat carries the 95th percentile, and the voice health line turns `limited` ("speech pauses
-  between sentences") when it is over the budget for at least eight gaps. A test runs the pipeline
-  on a virtual clock and holds it to the budget with the look-ahead, and shows what it costs
-  without.
-- **Voice: noise and echo no longer end an answer.** Talking over Nox needs
-  `voice.barge_in_min_ms` (default 180 ms) of speech at or above `voice.barge_in_min_db` (default
-  -38 dBFS) after the detector fires; a cough, room noise or a quiet echo leaves the answer
-  playing. Push-to-talk still interrupts at once. Set `barge_in_min_ms: 0` for the old behaviour.
+  `sentence_gaps`, the budget (95th percentile under 120 ms) and whether it is met. The budget is
+  judged on gaps of the last ten minutes whose sentence was meant to be prepared ahead: gaps behind
+  a sentence that was deliberately not prepared (look-ahead off, or the machine busy with a game)
+  are counted separately and never make health `limited`. The worker heartbeat carries the judged
+  95th percentile, and the voice health line turns `limited` ("speech pauses between sentences")
+  when it is over the budget for at least eight gaps. A test runs the pipeline on a virtual clock
+  and holds it to the budget with the look-ahead, and shows what it costs without.
+- **Voice: talking over Nox is decided in one place and needs real speech.** A detected segment
+  must add up to `voice.barge_in_min_ms` (default 180 ms, at most 300) of speech at or above
+  `voice.barge_in_min_db` (default -38 dBFS), counted from its onset; a short cough or a quiet noise
+  no longer ends an answer. It is a loudness rule, not echo cancellation: a loud echo of Nox's own
+  voice through loudspeakers can still pass. A rule that needs more (loudspeakers) hands a stricter
+  threshold to the same gate (`barge_threshold`) instead of adding a delay of its own. Push-to-talk,
+  the kill phrase and a stop phrase said on its own ("Stopp", "Nox, stop") never wait for it. Set
+  `barge_in_min_ms: 0` for the old behaviour.
 - **Voice: the microphone is supervised and says when it is gone.** A capture loop that ends,
   fails or goes quiet while capture should be on is restarted with a growing delay (1, 2, 5, 10,
   then every 30 s, longer still for a microphone that keeps dropping out), the voice health line

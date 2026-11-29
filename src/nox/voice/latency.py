@@ -46,6 +46,9 @@ GAP_WINDOW = 100
 SENTENCE_GAP_BUDGET_MS = 120.0
 #: Fewer gaps than this say nothing about the machine, so health does not judge on them.
 GAP_MIN_SAMPLES = 8
+#: A gap older than this no longer counts towards the verdict: a stutter from an hour ago says
+#: nothing about the machine now, and a quiet voice must not stay `limited` for ever.
+GAP_MAX_AGE_S = 600.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -90,9 +93,16 @@ class LatencySummary(BaseModel):
     sentence_gap_ms: Spread | None = None
     #: How many gaps the percentiles are over (up to `GAP_WINDOW`).
     sentence_gaps: int = 0
-    #: The budget the 95th percentile is held to.
+    #: How many of them follow a sentence that was deliberately not synthesised ahead (look-ahead
+    #: switched off, or the machine busy).
+    sentence_gaps_withheld: int = 0
+    #: The gaps the budget is judged on: recent (`GAP_MAX_AGE_S`) and not withheld on purpose.
+    judged_gap_ms: Spread | None = None
+    judged_gaps: int = 0
+    #: The budget the judged 95th percentile is held to.
     sentence_gap_budget_ms: float = SENTENCE_GAP_BUDGET_MS
-    #: Whether the 95th percentile is under the budget; None while there are no gaps yet.
+    #: Whether the judged 95th percentile is under the budget; None while there is nothing to
+    #: judge.
     sentence_gap_ok: bool | None = None
 
 
@@ -109,6 +119,15 @@ def _spread(values: list[float]) -> Spread | None:
     if not values:
         return None
     return Spread(p50=round(percentile(values, 50), 1), p95=round(percentile(values, 95), 1))
+
+
+@dataclass(frozen=True, slots=True)
+class _Gap:
+    #: When it was measured, on the tracker's clock.
+    at: float
+    ms: float
+    #: The sentence behind it was deliberately not synthesised ahead.
+    withheld: bool
 
 
 @dataclass(slots=True)
@@ -135,7 +154,7 @@ class LatencyTracker:
         self._clock = clock
         self._reply_timeout_s = reply_timeout_s
         self._turns: deque[TurnLatency] = deque(maxlen=window)
-        self._gaps: deque[float] = deque(maxlen=GAP_WINDOW)
+        self._gaps: deque[_Gap] = deque(maxlen=GAP_WINDOW)
         self._open: TurnTicket | None = None
         self.abandoned = 0
 
@@ -183,19 +202,13 @@ class LatencyTracker:
         self._turns.append(result)
         return result
 
-    def record_gap(self, started_at: float, ended_at: float) -> float:
+    def record_gap(self, started_at: float, ended_at: float, *, withheld: bool = False) -> float:
         """One sentence gap: the previous sentence's audio ended at `started_at`, the next one's
-        first chunk reached the output at `ended_at`. Returns the gap in milliseconds."""
+        first chunk reached the output at `ended_at`. `withheld`: the next sentence was
+        deliberately not synthesised ahead. Returns the gap in milliseconds."""
         gap = _ms(started_at, ended_at)
-        self._gaps.append(gap)
+        self._gaps.append(_Gap(at=self._clock(), ms=gap, withheld=withheld))
         return gap
-
-    def gap_p95_ms(self) -> tuple[float, int] | None:
-        """`(95th percentile in ms, number of gaps)`, or None before the first gap."""
-        gaps = list(self._gaps)
-        if not gaps:
-            return None
-        return round(percentile(gaps, 95), 1), len(gaps)
 
     def abandon(self) -> None:
         """The open turn will not produce sound (interrupted, replaced, stopped)."""
@@ -207,12 +220,19 @@ class LatencyTracker:
         turns = list(self._turns)
         last = turns[-1] if turns else None
         gaps = list(self._gaps)
-        gap_spread = _spread(gaps)
+        oldest = self._clock() - GAP_MAX_AGE_S
+        judged = [g.ms for g in gaps if not g.withheld and g.at >= oldest]
+        judged_spread = _spread(judged)
         return LatencySummary(
-            sentence_gap_ms=gap_spread,
+            sentence_gap_ms=_spread([g.ms for g in gaps]),
             sentence_gaps=len(gaps),
+            sentence_gaps_withheld=sum(g.withheld for g in gaps),
+            judged_gap_ms=judged_spread,
+            judged_gaps=len(judged),
             sentence_gap_budget_ms=SENTENCE_GAP_BUDGET_MS,
-            sentence_gap_ok=None if gap_spread is None else gap_spread.p95 < SENTENCE_GAP_BUDGET_MS,
+            sentence_gap_ok=None
+            if judged_spread is None
+            else judged_spread.p95 < SENTENCE_GAP_BUDGET_MS,
             turns=len(turns),
             window=self.window,
             abandoned=self.abandoned,

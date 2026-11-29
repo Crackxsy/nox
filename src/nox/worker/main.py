@@ -41,7 +41,7 @@ from nox.ipc.protocol import Envelope
 from nox.voice._logging import get_logger
 from nox.voice.base import Transcript, TtsRequest, VoicePipeline
 from nox.voice.pipeline import DefaultVoicePipeline, Emit, PipelineConfig
-from nox.voice.prefetch import ResourceGate, system_cpu_load
+from nox.voice.prefetch import ResourceGate, SystemLoad
 from nox.voice.stt.wake_gate import WakeGate
 from nox.worker.heartbeat import heartbeat_loop
 
@@ -360,9 +360,11 @@ class VoiceWorker:
         status, reason = pipeline.capture_health()
         report: dict[str, Any] = {"capture": str(status), "capture_reason": reason}
         gap = pipeline.latency_summary()
-        if gap.sentence_gap_ms is not None:
-            report["speech_gap_p95_ms"] = gap.sentence_gap_ms.p95
-            report["speech_gaps"] = gap.sentence_gaps
+        # Only the gaps health may judge on: recent ones, and none behind a sentence that was
+        # deliberately not prepared ahead (a game keeping the machine busy is not a fault).
+        if gap.judged_gap_ms is not None:
+            report["speech_gap_p95_ms"] = gap.judged_gap_ms.p95
+            report["speech_gaps"] = gap.judged_gaps
         return report
 
     async def run(self) -> None:
@@ -699,7 +701,7 @@ async def run_worker(service: str, hub_url: str, token: str, voice_cfg: VoiceCon
             config=pipeline_config_from(cfg),
             wake_gate=build_wake_gate(cfg),
             input_devices=input_device_names,
-            prefetch_allowed=ResourceGate(cfg.tts.prefetch_cpu_ceiling, system_cpu_load).free,
+            prefetch_allowed=ResourceGate(cfg.tts.prefetch_cpu_ceiling, SystemLoad()).free,
         )
 
     client = IpcClient(

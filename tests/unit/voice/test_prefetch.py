@@ -12,7 +12,13 @@ from collections.abc import AsyncIterator
 
 import pytest
 
-from nox.voice.prefetch import PrefetchedSpeech, ResourceGate, system_cpu_load
+from nox.voice.prefetch import (
+    LOAD_WINDOW_S,
+    PrefetchedSpeech,
+    ResourceGate,
+    SystemLoad,
+    system_cpu_load,
+)
 from tests.unit.voice.conftest import settle
 
 
@@ -213,3 +219,67 @@ def test_the_system_load_is_unknown_without_psutil(monkeypatch: pytest.MonkeyPat
     monkeypatch.setitem(sys.modules, "psutil", None)  # an import of it now fails
 
     assert system_cpu_load() is None
+
+
+# ---- the load is measured over a window, never over a sliver -----------------------------------
+
+
+class Reader:
+    """psutil's `cpu_percent(None)`: the first answer is zero, as is one asked right again."""
+
+    def __init__(self, *values: float | None) -> None:
+        self.values = list(values)
+        self.reads = 0
+
+    def __call__(self) -> float | None:
+        self.reads += 1
+        return self.values.pop(0) if self.values else 0.0
+
+
+class Ticks:
+    def __init__(self) -> None:
+        self.now = 50.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def test_the_load_is_unknown_until_a_whole_window_has_passed() -> None:
+    clock, read = Ticks(), Reader(0.0, 0.97)
+    load = SystemLoad(read, clock=clock, window_s=1.0)
+
+    assert read.reads == 1  # the starting point, taken at once
+    assert load() is None
+    clock.now += 0.99
+    assert load() is None and read.reads == 1
+
+    clock.now += 0.01
+    assert load() == 0.97 and read.reads == 2
+
+
+def test_two_questions_close_together_get_the_same_measurement_not_a_zero() -> None:
+    clock, read = Ticks(), Reader(0.0, 0.95)
+    load = SystemLoad(read, clock=clock, window_s=1.0)
+    clock.now += 2.0
+
+    first = load()
+    clock.now += 0.001  # the next sentence arrives at once
+    second = load()
+
+    assert first == second == 0.95 and read.reads == 2
+    assert ResourceGate(0.85, load).free() is False  # a busy machine stays busy
+
+
+def test_a_new_window_is_measured_again() -> None:
+    clock, read = Ticks(), Reader(0.0, 0.95, 0.2)
+    load = SystemLoad(read, clock=clock, window_s=1.0)
+    clock.now += 1.0
+    assert load() == 0.95
+    clock.now += 1.0
+
+    assert load() == 0.2
+    assert ResourceGate(0.85, load).free() is True
+
+
+def test_the_window_is_one_second() -> None:
+    assert LOAD_WINDOW_S == 1.0

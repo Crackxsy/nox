@@ -152,9 +152,10 @@ class VoiceConfig(StrictSection):
     tts: TtsConfig = Field(default_factory=TtsConfig)
     channels: VoiceChannelsConfig = Field(default_factory=VoiceChannelsConfig)
     barge_in: bool = True
-    #: Talking over Nox: how much loud speech (milliseconds) cuts the answer off, and how loud
-    #: "loud" is (dBFS). Noise, a cough or the echo of Nox's own voice must not end a turn.
-    barge_in_min_ms: int = Field(default=180, ge=0, le=2000)
+    #: Talking over Nox: how much loud speech (milliseconds, at most 300) cuts the answer off, and
+    #: how loud "loud" is (dBFS). A cough or a quiet noise should not end a turn; a loud echo of
+    #: Nox's own voice through loudspeakers can still pass.
+    barge_in_min_ms: int = Field(default=180, ge=0, le=300)
     barge_in_min_db: float = Field(default=-38.0, ge=-90.0, le=0.0)
     #: Root for the voice model files (`<models_dir>/piper`, `/kokoro`, `/openwakeword`). Empty
     #: resolves to `<paths.data_dir>/models`. The voice worker only ever receives this section of

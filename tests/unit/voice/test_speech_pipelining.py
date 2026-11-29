@@ -117,10 +117,11 @@ class HeldPlayback(FakeAudioOutput):
 def make(
     *,
     tts: LabelTts | None = None,
+    out: HeldPlayback | None = None,
     allowed: Any = None,
     **config: Any,
 ) -> tuple[DefaultVoicePipeline, HeldPlayback, LabelTts, Events]:
-    out, engine, events = HeldPlayback(), tts or LabelTts(), Events()
+    out, engine, events = out or HeldPlayback(), tts or LabelTts(), Events()
     pipeline = DefaultVoicePipeline(
         audio_in=FakeAudioInput(),
         audio_out=out,
@@ -527,8 +528,11 @@ class SimDevice(FakeAudioOutput):
         await self.clock.sleep(free_at - self.clock.now)
 
 
-def timed(clock: VirtualClock, *, synth_s: float, audio_s: float, **config: Any) -> Any:
+def timed(
+    clock: VirtualClock, *, synth_s: float, audio_s: float, allowed: Any = None, **config: Any
+) -> Any:
     return DefaultVoicePipeline(
+        prefetch_allowed=allowed or (lambda: True),
         audio_in=FakeAudioInput(),
         audio_out=SimDevice(clock),
         stt=FakeStt(),
@@ -567,8 +571,24 @@ async def test_without_it_every_boundary_costs_the_engines_whole_start_up_time()
 
     summary = pipeline.latency_summary()
     assert summary.sentence_gap_ms is not None
-    assert summary.sentence_gap_ms.p50 == summary.sentence_gap_ms.p95 == 400.0
-    assert summary.sentence_gap_ok is False  # over the 120 ms budget: this is what was heard
+    assert summary.sentence_gap_ms.p50 == summary.sentence_gap_ms.p95 == 400.0  # what was heard
+    # ... and it was asked for: the look-ahead is switched off, so nothing is judged.
+    assert (summary.sentence_gaps_withheld, summary.judged_gaps) == (5, 0)
+    assert summary.sentence_gap_ok is None
+
+
+async def test_gaps_behind_sentences_a_busy_machine_did_not_prepare_are_not_judged() -> None:
+    """With a game keeping the processor busy the look-ahead is left out on purpose: the pauses
+    are reported, but they do not mean anything is broken."""
+    clock = VirtualClock()
+    pipeline = timed(clock, synth_s=0.4, audio_s=2.0, allowed=lambda: False)
+
+    await speak_answer(clock, pipeline, 10)
+
+    summary = pipeline.latency_summary()
+    assert summary.sentence_gap_ms is not None and summary.sentence_gap_ms.p95 == 400.0
+    assert (summary.sentence_gaps, summary.sentence_gaps_withheld) == (9, 9)
+    assert summary.judged_gap_ms is None and summary.sentence_gap_ok is None
 
 
 async def test_the_budget_holds_when_the_engine_is_slower_than_the_sentence_is_short() -> None:
@@ -580,8 +600,10 @@ async def test_the_budget_holds_when_the_engine_is_slower_than_the_sentence_is_s
 
     await speak_answer(clock, pipeline, 4)
 
-    gaps = pipeline.latency_summary().sentence_gap_ms
-    assert gaps is not None and 0.0 < gaps.p95 < 1500.0
+    summary = pipeline.latency_summary()
+    assert summary.sentence_gap_ms is not None and 0.0 < summary.sentence_gap_ms.p95 < 1500.0
+    # Prepared ahead as intended and still too slow: that is judged, and over the budget.
+    assert summary.judged_gaps == 3 and summary.sentence_gap_ok is False
 
 
 async def test_a_sentence_that_opens_an_answer_has_no_gap_to_measure() -> None:
@@ -611,3 +633,102 @@ async def test_an_interrupted_answer_leaves_no_gap_behind() -> None:
 
 def test_health_waits_for_enough_gaps_before_it_judges() -> None:
     assert GAP_MIN_SAMPLES == 8
+
+
+# ---- an interruption cuts off what was playing, and nothing else -------------------------------
+
+
+class SlowStopPlayback(HeldPlayback):
+    """A device whose `stop` takes a while to return, while the cut-off sentence has already
+    ended - long enough for a sentence of the next turn to start playing."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.stop_gate: asyncio.Event | None = None
+
+    async def stop(self, *, reason: str) -> None:
+        await super().stop(reason=reason)
+        if self.stop_gate is not None:
+            await self.stop_gate.wait()
+
+
+class SecondHalfLater(LabelTts):
+    """The sentence "n1" delivers one chunk, then waits for `rest` before the other two."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.rest = asyncio.Event()
+
+    async def synthesize(self, request: TtsRequest) -> AsyncIterator[bytes]:
+        uid = request.utterance_id
+        self.requests.append(request)
+        try:
+            for index in range(3):
+                if uid == "n1" and index == 1:
+                    await self.rest.wait()
+                yield uid.encode().ljust(self.chunk_bytes, b".")
+        finally:
+            self.closed.append(uid)
+
+
+async def test_a_sentence_that_starts_while_the_output_is_stopping_is_not_cut() -> None:
+    out, tts = SlowStopPlayback(), SecondHalfLater()
+    pipeline, _, _, events = make(tts=tts, out=out)
+    out.hold("old")
+    old = start_say(pipeline, "old")
+    await settle()
+    out.stop_gate = asyncio.Event()
+    cut = asyncio.create_task(pipeline.interrupt(reason="barge_in"))
+    await settle()  # "old" has ended; `stop` has not returned yet
+
+    new = start_say(pipeline, "n1")  # the next turn speaks already
+    await settle()
+    assert out.playing == ["old", "n1"] and len(out.heard("n1")) == 1
+
+    out.stop_gate.set()
+    await cut
+    await settle()
+    tts.rest.set()
+    await asyncio.gather(*old, *new)
+
+    assert len(out.heard("n1")) == 3  # all of it, not just what had played before `stop` returned
+    assert {"utterance_id": "n1", "ok": True} in events.of(E.TTS_FINISHED)
+    assert events.ids(E.TTS_INTERRUPTED) == ["old"]
+
+
+# ---- stop, kill and panic leave no output stream open ------------------------------------------
+
+
+class Closable(HeldPlayback):
+    def __init__(self) -> None:
+        super().__init__()
+        self.closes = 0
+
+    async def close(self) -> None:
+        self.closes += 1
+
+
+@pytest.mark.parametrize(
+    ("reason", "closes"),
+    [("kill_switch", 1), ("kill_phrase", 1), ("panic", 1), ("barge_in", 0), ("new_input", 0)],
+)
+async def test_a_kill_while_nothing_is_said_releases_the_output_at_once(
+    reason: str, closes: int
+) -> None:
+    out = Closable()
+    pipeline, _, _, _ = make(out=out)
+
+    await pipeline.interrupt(reason=reason)
+
+    assert out.closes == closes
+
+
+async def test_stopping_the_pipeline_releases_the_output() -> None:
+    out = Closable()
+    pipeline, _, _, _ = make(out=out)
+    await pipeline.start()
+    await pipeline.say(sentence("s1"))
+
+    await pipeline.stop()
+
+    assert out.closes >= 1

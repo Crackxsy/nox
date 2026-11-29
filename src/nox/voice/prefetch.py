@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import time
 from collections import deque
 from collections.abc import AsyncIterator, Callable
 
@@ -207,9 +208,9 @@ class ResourceGate:
 def system_cpu_load() -> float | None:
     """The whole machine's processor load since the last call, as a fraction; None without psutil.
 
-    Not blocking (`interval=None`): it compares with the previous call, so the first answer is a
-    meaningless zero and later ones describe the time between two sentences - which is exactly
-    the window the look-ahead decision is about.
+    Not blocking (`interval=None`): psutil compares with the previous call. The first answer is a
+    meaningless zero, and two calls right after each other measure almost no time and can answer
+    zero on a busy machine; `SystemLoad` is what asks it, not too often.
     """
     try:
         import psutil
@@ -217,3 +218,38 @@ def system_cpu_load() -> float | None:
         return float(psutil.cpu_percent(interval=None)) / 100.0
     except Exception:  # noqa: BLE001 - load is a hint, never a reason to fail
         return None
+
+
+#: The shortest stretch of time a processor load is measured over. Shorter windows say little and
+#: can read as zero while the machine is busy.
+LOAD_WINDOW_S = 1.0
+
+
+class SystemLoad:
+    """The system's processor load, measured over at least `window_s` and remembered in between.
+
+    The first reading only gives psutil its starting point, so the load is unknown (None) until a
+    full window has passed; asked again inside a window, it answers with the last measurement
+    instead of measuring a sliver of time.
+    """
+
+    def __init__(
+        self,
+        read: Callable[[], float | None] = system_cpu_load,
+        *,
+        clock: Callable[[], float] = time.monotonic,
+        window_s: float = LOAD_WINDOW_S,
+    ) -> None:
+        self._read = read
+        self._clock = clock
+        self._window_s = window_s
+        self._value: float | None = None
+        read()  # the starting point of the first window
+        self._measured_at = clock()
+
+    def __call__(self) -> float | None:
+        now = self._clock()
+        if now - self._measured_at >= self._window_s:
+            self._value = self._read()
+            self._measured_at = now
+        return self._value

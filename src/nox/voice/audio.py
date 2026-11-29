@@ -16,9 +16,10 @@ on the event loop. Raw audio is never written to disk here.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import threading
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from typing import Any
 
 import numpy as np
@@ -149,6 +150,22 @@ def block_level(pcm: np.ndarray, frames: int) -> float:
     return float(min(1.0, np.sqrt(float(np.dot(x, x)) / frames)))
 
 
+#: A `stop` for one of these closes the streams kept open between sentences as well: after a
+#: stop, a kill or a panic no output device stays open.
+CLOSING_STOP_REASONS = frozenset({"stop", "kill_switch", "kill_phrase", "panic"})
+
+
+def device_identity(index: int | None) -> tuple[str, int] | None:
+    """Which output device `index` (None: the system default) means right now, as name and host
+    API; None when PortAudio cannot say."""
+    try:
+        sd = _sd()
+        info = sd.query_devices(index) if index is not None else sd.query_devices(kind="output")
+        return str(info["name"]), int(info["hostapi"])
+    except Exception:  # noqa: BLE001 - PortAudio raises plain exceptions; unknown means reopen
+        return None
+
+
 class _DevicePlayer:
     """One callback-driven int16 mono output stream fed from a byte buffer.
 
@@ -176,9 +193,20 @@ class _DevicePlayer:
         #: RMS loudness (0..1) of the block the device took last. Written by the audio thread,
         #: read by the pipeline's level pacer; a float assignment is atomic, no lock needed.
         self.level = 0.0
+        #: Which device `device` meant when the stream was opened (`device_identity`).
+        self.identity: tuple[str, int] | None = None
+
+    def usable(self) -> bool:
+        """Still the stream to play the next sentence on: not dead, still running, and its device
+        still the one it was opened on - a device can be switched or disappear without the
+        stream ever being told. Blocking (asks PortAudio)."""
+        if self.dead or self._stream is None or not getattr(self._stream, "active", True):
+            return False
+        return self.identity is not None and device_identity(self.device) == self.identity
 
     def open(self) -> None:
         sd = _sd()
+        self.identity = device_identity(self.device)
         self._stream = sd.OutputStream(
             samplerate=self.sample_rate,
             channels=1,
@@ -267,7 +295,8 @@ class SoundDeviceOutput:
     One output stream per target device stays open between sentences (`linger_s`), so the sentences
     of one answer are one continuous stream with silence where nothing is playing, not a series
     of streams that are opened and closed. The streams are closed after `linger_s` of silence,
-    when the target devices or the sample rate change, and on `stop` and `close`.
+    when the target devices, the sample rate or the device behind a target changes, on a `stop`
+    that ends speaking for good (`CLOSING_STOP_REASONS`) and on `close`.
     """
 
     def __init__(
@@ -288,7 +317,12 @@ class SoundDeviceOutput:
         #: The (targets, sample rate) the open players were opened for.
         self._session_key: tuple[tuple[int | None, ...], int] | None = None
         self._linger_task: asyncio.Task[None] | None = None
-        #: An utterance is being fed right now (as opposed to an idle open stream).
+        #: Counts the utterances, so a linger timer only closes the streams of the one it was
+        #: armed after.
+        self._uses = 0
+        #: The streams being closed right now; kept until they are, so nobody opens next to them.
+        self._releasing: asyncio.Future[Any] | None = None
+        #: An utterance holds the output right now (as opposed to an idle open stream).
         self._busy = False
         #: Incremented by every `stop()`. An utterance that started under an older generation is
         #: cancelled, so a stop arriving while it was still queued is not lost.
@@ -365,12 +399,25 @@ class SoundDeviceOutput:
             return [stream]
         return [private, stream] if stream != private else [private]
 
+    @staticmethod
+    async def _close_all(players: list[_DevicePlayer]) -> None:
+        await asyncio.gather(*(asyncio.to_thread(p.close) for p in players))
+
     async def _release_players(self) -> None:
-        """Close the open streams (letting them play out what they hold). Call under the lock."""
+        """Close the open streams (letting them play out what they hold). Call under the lock.
+
+        Cancelling the caller does not stop the closing half-way: every stream is closed, and the
+        next call waits for a closing that is still under way before it returns.
+        """
         players, self._players = self._players, []
         self._session_key = None
-        for p in players:
-            await asyncio.to_thread(p.close)
+        if players:
+            self._releasing = asyncio.ensure_future(self._close_all(players))
+        releasing = self._releasing
+        if releasing is not None:
+            await asyncio.shield(releasing)
+            if self._releasing is releasing:
+                self._releasing = None
 
     async def _players_for(
         self, targets: list[int | None], sample_rate: int
@@ -378,16 +425,24 @@ class SoundDeviceOutput:
         """The open streams for these targets: the ones left from the sentence before when they
         are the same and still alive, otherwise new ones. Call under the lock."""
         key = (tuple(targets), sample_rate)
-        if self._players and self._session_key == key and not any(p.dead for p in self._players):
-            return self._players
+        kept = list(self._players)
+        if kept and self._session_key == key:
+            if await asyncio.to_thread(lambda: all(p.usable() for p in kept)):
+                return kept
         await self._release_players()
         players = [_DevicePlayer(dev, sample_rate, self.volume) for dev in targets]
         try:
             for p in players:
-                await asyncio.to_thread(p.open)
+                opening = asyncio.ensure_future(asyncio.to_thread(p.open))
+                try:
+                    await asyncio.shield(opening)
+                except asyncio.CancelledError:
+                    # The thread goes on opening: wait for it, so the stream can be closed.
+                    with contextlib.suppress(Exception):
+                        await opening
+                    raise
         except BaseException:
-            for p in players:
-                await asyncio.to_thread(p.close)
+            await asyncio.shield(self._close_all(players))
             raise
         self._players = players
         self._session_key = key
@@ -402,17 +457,26 @@ class SoundDeviceOutput:
         """Close the streams after `linger_s` of silence, unless another sentence comes first."""
         self._cancel_linger()
         if self._players:
-            self._linger_task = asyncio.create_task(self._linger_close(), name="audio-linger")
+            self._linger_task = asyncio.create_task(
+                self._linger_close(self._uses), name="audio-linger"
+            )
 
-    async def _linger_close(self) -> None:
+    async def _linger_close(self, uses: int) -> None:
         await asyncio.sleep(self._linger_s)
         async with self._lock:
-            if not self._busy:
+            if self._uses == uses:
                 await self._release_players()
 
     async def close(self) -> None:
-        """Close the output streams (shutdown, or a device change that must take effect now)."""
+        """Close the output streams (shutdown, stop, kill, panic).
+
+        While a sentence is being played this returns at once: the way to end that sentence is
+        `stop`, and a sentence that was cut off closes its streams itself. So nothing on the stop
+        path ever waits for a device driver that hangs.
+        """
         self._cancel_linger()
+        if self._busy:
+            return
         async with self._lock:
             await self._release_players()
 
@@ -427,69 +491,85 @@ class SoundDeviceOutput:
         # Captured before the lock: a `stop()` that lands while this utterance waits its turn
         # must cancel it, instead of being cleared away when it finally starts.
         generation = self._stop_generation
+
+        def cancelled() -> bool:
+            return self._stop_generation != generation
+
         async with self._lock:
             self._cancel_linger()
-
-            def cancelled() -> bool:
-                return self._stop_generation != generation
-
+            self._uses += 1
             if cancelled():
                 await aclose(pcm_chunks)
                 return
+            self._busy = True
+            try:
+                await self._play_now(pcm_chunks, sample_rate, channel, utterance_id, cancelled)
+            finally:
+                self._busy = False
+
+    async def _play_now(
+        self,
+        pcm_chunks: AsyncIterator[bytes],
+        sample_rate: int,
+        channel: Channel,
+        utterance_id: str,
+        cancelled: Callable[[], bool],
+    ) -> None:
+        """Play one utterance. Call under the lock."""
+        finished = False
+        try:
             targets = await self._targets(channel)
             if channel == Channel.MUTE:
                 async for _ in pcm_chunks:  # consume so synthesis threads finish cleanly
                     if cancelled():
                         break
+                finished = True  # streams kept from before may stay for the next sentence
                 return
-            players: list[_DevicePlayer] = []
-            finished = False
-            self._busy = True
-            try:
-                players = await self._players_for(targets, sample_rate)
+            players = await self._players_for(targets, sample_rate)
+            for p in players:
+                p.begin_utterance()
+            async for chunk in pcm_chunks:
+                if cancelled():
+                    break
                 for p in players:
-                    p.begin_utterance()
-                async for chunk in pcm_chunks:
-                    if cancelled():
-                        break
-                    for p in players:
-                        p.feed(chunk)
+                    p.feed(chunk)
+            for p in players:
+                p.end_utterance()
+            if not cancelled():
                 for p in players:
-                    p.end_utterance()
-                if not cancelled():
-                    for p in players:
-                        drained = await asyncio.to_thread(p.wait_drained, self._drain_timeout_s)
-                        if not drained:
-                            log.warning("audio.drain_timeout", utterance_id=utterance_id)
-                            p.abort()
-                finished = not cancelled() and not any(p.dead for p in players)
-                log.debug(
-                    "audio.play_done",
-                    utterance_id=utterance_id,
-                    channel=str(channel),
-                    underruns=sum(p.underruns for p in players),
-                    stopped=cancelled(),
-                )
-            finally:
-                self._busy = False
-                if finished:
-                    self._arm_linger()
-                else:
-                    # Cut off, failed or a dead device: nothing worth keeping open.
-                    await self._release_players()
+                    drained = await asyncio.to_thread(p.wait_drained, self._drain_timeout_s)
+                    if not drained:
+                        log.warning("audio.drain_timeout", utterance_id=utterance_id)
+                        p.abort()
+            finished = not cancelled() and not any(p.dead for p in players)
+            log.debug(
+                "audio.play_done",
+                utterance_id=utterance_id,
+                channel=str(channel),
+                underruns=sum(p.underruns for p in players),
+                stopped=cancelled(),
+            )
+        finally:
+            if finished:
+                self._arm_linger()
+            else:
+                # Cut off, failed or a dead device: nothing worth keeping open.
+                await self._release_players()
 
     async def stop(self, *, reason: str) -> None:
         t0 = time.perf_counter()
         self._stop_generation += 1
         self.last_stop_reason = reason
-        # Only an utterance that is being fed is cut off; an idle stream that is kept open for the
-        # next sentence has nothing to abort and stays usable.
+        # An utterance that is being fed is cut off at once. An idle stream kept open for the next
+        # sentence has nothing to abort; it is closed when the stop ends speaking for good.
         players = list(self._players) if self._busy else []
         for p in players:
             await asyncio.to_thread(p.abort)
         self.last_stop_latency_ms = (time.perf_counter() - t0) * 1000.0
         if players:
             log.info("audio.stopped", reason=reason, latency_ms=round(self.last_stop_latency_ms, 1))
+        elif reason in CLOSING_STOP_REASONS:
+            await self.close()
 
 
 # ---- Input -------------------------------------------------------------------------------------
