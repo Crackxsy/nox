@@ -161,6 +161,8 @@ UNCHANGED = [
     # telephone and account numbers, codes
     "Ruf 0170 1234567 an.",
     "Ruf +49 170 1234567 an.",
+    "Ruf 030 123 45 an.",  # the last short group is protected only by the one before it
+    "Konto 12 345 67",
     "IBAN DE89 3704 0044 0532 0130 00",
     "Rufnummer 0815 bitte.",
     "Das sind 12345678901 Stück.",
@@ -305,6 +307,19 @@ def test_the_language_may_carry_a_region() -> None:
         "z. B." * 20_000,
         "12:34 " * 16_000,
         " " * 100_000 + "5 km",
+    ],
+    ids=[
+        "dots",
+        "numbered-dots",
+        "digit-groups",
+        "dashes",
+        "one-long-number",
+        "thousands",
+        "cues",
+        "ordinals",
+        "abbreviations",
+        "times",
+        "spaces",
     ],
 )
 def test_a_hundred_thousand_awkward_characters_are_normalised_quickly(text: str) -> None:

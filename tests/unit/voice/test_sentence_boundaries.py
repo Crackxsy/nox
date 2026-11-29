@@ -232,6 +232,8 @@ def test_the_characters_looked_at_grow_with_the_text_not_with_its_square(piece: 
         ".)" * 50_000 + "x",
         '."' * 50_000 + "x",
     ],
+    # Short names: the default id is the text itself, too long for the test name Windows keeps.
+    ids=["dots", "marks", "letters", "spaces", "numbered", "yes", "brackets", "quotes"],
 )
 def test_a_hundred_thousand_awkward_characters_are_split_quickly(text: str) -> None:
     """A generous ceiling that any machine keeps: a pattern or a loop that is quadratic in the

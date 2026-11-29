@@ -198,7 +198,7 @@ async def test_loud_speech_over_nox_stops_the_answer() -> None:
     task = await rig.speaking()
 
     await rig.feed(frames_of(tone(600, amp=LOUD)))
-    await task
+    await asyncio.wait_for(task, 1)
 
     assert rig.out.stops == ["barge_in"]
     assert rig.events.ids(E.TTS_INTERRUPTED) == ["s1"]
@@ -215,7 +215,7 @@ async def test_the_answer_is_cut_when_the_speech_has_lasted_long_enough_not_befo
     await rig.feed(frames[:5])
     assert rig.out.stops == []
     await rig.feed(frames[5:6])
-    await task
+    await asyncio.wait_for(task, 1)
 
     assert rig.out.stops == ["barge_in"]
     await rig.pipeline.stop()
@@ -232,7 +232,7 @@ async def test_quiet_room_noise_that_the_detector_takes_for_speech_leaves_the_an
     assert rig.events.of(E.VOICE_INPUT_STARTED)  # the detector did open a segment
     assert rig.out.stops == [] and not task.done()  # and the answer went on
     rig.out.release.set()
-    await task
+    await asyncio.wait_for(task, 1)
     await rig.pipeline.stop()
 
 
@@ -248,7 +248,7 @@ async def test_a_short_loud_sound_such_as_a_cough_leaves_the_answer_alone() -> N
     assert rig.events.of(E.VOICE_INPUT_STARTED)
     assert rig.out.stops == [] and not task.done()
     rig.out.release.set()
-    await task
+    await asyncio.wait_for(task, 1)
     await rig.pipeline.stop()
 
 
@@ -262,7 +262,7 @@ async def test_a_short_sound_does_not_count_towards_the_next_one() -> None:
 
     assert rig.out.stops == []
     rig.out.release.set()
-    await task
+    await asyncio.wait_for(task, 1)
     await rig.pipeline.stop()
 
 
@@ -282,7 +282,7 @@ async def test_with_a_minimum_of_zero_any_detected_speech_interrupts_as_before()
     task = await rig.speaking()
 
     await rig.feed(frames_of(tone(150, amp=QUIET)))
-    await task
+    await asyncio.wait_for(task, 1)
 
     assert rig.out.stops == ["barge_in"]
     await rig.pipeline.stop()
@@ -296,7 +296,7 @@ async def test_a_higher_threshold_asks_for_a_louder_voice() -> None:
 
     assert rig.out.stops == []
     rig.out.release.set()
-    await task
+    await asyncio.wait_for(task, 1)
     await rig.pipeline.stop()
 
 
@@ -309,7 +309,7 @@ async def test_barge_in_can_be_switched_off() -> None:
 
     assert rig.out.stops == []
     rig.out.release.set()
-    await task
+    await asyncio.wait_for(task, 1)
     await rig.pipeline.stop()
 
 
@@ -327,7 +327,7 @@ async def test_speech_that_began_before_nox_spoke_is_not_talked_over() -> None:
 
     assert rig.out.stops == []
     rig.out.release.set()
-    await task
+    await asyncio.wait_for(task, 1)
     await rig.pipeline.stop()
 
 
@@ -335,7 +335,7 @@ async def test_an_interruption_that_already_happened_is_not_repeated_by_the_same
     rig = Rig()
     task = await rig.speaking()
     await rig.feed(frames_of(tone(600, amp=LOUD)))
-    await task
+    await asyncio.wait_for(task, 1)
 
     await rig.feed(frames_of(tone(600, amp=LOUD)))  # the user is still talking
 
@@ -368,7 +368,7 @@ async def test_without_another_rule_the_answer_is_cut_180_ms_after_the_onset() -
     task = await rig.speaking()
 
     frames = await rig.frames_until_cut()
-    await task
+    await asyncio.wait_for(task, 1)
 
     assert frames * FRAME_MS == 180
     await rig.pipeline.stop()
@@ -381,7 +381,7 @@ async def test_the_stricter_rule_applies_once_not_one_after_the_other() -> None:
     task = await rig.speaking()
 
     frames = await rig.frames_until_cut()
-    await task
+    await asyncio.wait_for(task, 1)
 
     assert frames * FRAME_MS == 240 <= MAX_BARGE_DELAY_MS
     await rig.pipeline.stop()
@@ -392,7 +392,7 @@ async def test_whatever_a_rule_asks_for_the_decision_takes_at_most_300_ms() -> N
     task = await rig.speaking()
 
     frames = await rig.frames_until_cut()
-    await task
+    await asyncio.wait_for(task, 1)
 
     assert frames * FRAME_MS == MAX_BARGE_DELAY_MS == 300
     await rig.pipeline.stop()
@@ -440,7 +440,7 @@ async def test_half_duplex_cuts_nothing_by_voice() -> None:
     assert await rig.frames_until_cut(limit=40) == 0
 
     rig.out.release.set()
-    await task
+    await asyncio.wait_for(task, 1)
     await rig.pipeline.stop()
 
 
@@ -488,7 +488,7 @@ async def test_a_request_that_begins_with_stop_is_not_a_stop_phrase() -> None:
 
     assert rig.out.stops == [] and rig.events.of(E.VOICE_TRANSCRIPT_READY)
     rig.out.release.set()
-    await task
+    await asyncio.wait_for(task, 1)
     await rig.pipeline.stop()
 
 
@@ -511,7 +511,7 @@ async def test_with_barge_in_switched_off_a_stop_phrase_does_not_interrupt() -> 
 
     assert rig.out.stops == []
     rig.out.release.set()
-    await task
+    await asyncio.wait_for(task, 1)
     await rig.pipeline.stop()
 
 
@@ -546,7 +546,7 @@ async def test_a_looser_rule_from_elsewhere_loosens_nothing() -> None:
     assert await rig.frames_until_cut(QUIET, limit=20) == 0  # still not loud enough
 
     rig.out.release.set()
-    await task
+    await asyncio.wait_for(task, 1)
     await rig.pipeline.stop()
     second = Rig(barge_threshold=lambda: BargeInThreshold(min_ms=0, min_db=-90.0))
     again = await second.speaking()
@@ -586,7 +586,7 @@ async def test_a_late_stop_phrase_does_not_cut_what_was_said_afterwards() -> Non
     await rig.feed(frames_of(tone(450, amp=QUIET)))
     await rig.feed(frames_of(noise(600)))  # the segment is over, its words are not known yet
     await rig.pipeline.interrupt(reason="new_input")
-    await task
+    await asyncio.wait_for(task, 1)
     rig.out.playing.clear()
     later = asyncio.create_task(
         rig.pipeline.say(TtsRequest(utterance_id="s2", text="Etwas Neues."))
