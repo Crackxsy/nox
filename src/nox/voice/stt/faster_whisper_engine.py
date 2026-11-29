@@ -38,21 +38,20 @@ WHISPER_RATE = 16000
 SWITCH_CONFIDENCE = 0.8
 
 
-#: The sentence around the expected words, in the language being transcribed: a German prompt
-#: pulls Whisper towards German.
-_PROMPTS = {
-    "de": "Gespräch mit {name} über {words}.",
-    "en": "A conversation with {name} about {words}.",
-}
-
-
-def initial_prompt_for(vocabulary: tuple[str, ...], language: str = "de") -> str | None:
+def initial_prompt_for(vocabulary: tuple[str, ...]) -> str | None:
     """The prompt that tells Whisper which words to expect, or None for no vocabulary."""
     words = list(dict.fromkeys(w.strip() for w in vocabulary if w.strip()))
-    if len(words) < 2:
-        return None
-    template = _PROMPTS.get(language, _PROMPTS["en"])
-    return template.format(name=words[0], words=", ".join(words[1:]))
+    return f"Gespräch mit {words[0]} über {', '.join(words[1:])}." if len(words) > 1 else None
+
+
+def initial_prompt_in(language: str, vocabulary: tuple[str, ...]) -> str | None:
+    """`initial_prompt_for`, worded in the language being transcribed: a German sentence pulls
+    Whisper towards German. Any other language gets the English one."""
+    german = initial_prompt_for(vocabulary)
+    if german is None or language == "de":
+        return german
+    words = list(dict.fromkeys(w.strip() for w in vocabulary if w.strip()))
+    return f"A conversation with {words[0]} about {', '.join(words[1:])}."
 
 
 class FasterWhisperStt:
@@ -130,7 +129,7 @@ class FasterWhisperStt:
             audio,
             language=language,
             beam_size=self.beam_size,
-            initial_prompt=initial_prompt_for(self.vocabulary, language or self.languages[0]),
+            initial_prompt=initial_prompt_in(language or self.languages[0], self.vocabulary),
             vad_filter=False,
             condition_on_previous_text=False,
             without_timestamps=True,

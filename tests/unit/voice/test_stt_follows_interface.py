@@ -24,7 +24,7 @@ from nox.paths import DEFAULTS_PATH
 from nox.settings.devices import OUTPUT_DEVICES
 from nox.settings.install import build_appliers
 from nox.settings.schema import describe
-from nox.voice.stt.faster_whisper_engine import FasterWhisperStt, initial_prompt_for
+from nox.voice.stt.faster_whisper_engine import FasterWhisperStt, initial_prompt_in
 from nox.worker.main import VoiceWorker, pipeline_config_from
 from tests.unit.voice.conftest import FakeIpcClient
 from tests.unit.voice.test_worker import run_worker, spy_factory
@@ -277,4 +277,5 @@ def test_the_prompt_speaks_the_transcribed_language(language: str | None, prompt
 
 
 def test_another_language_gets_the_english_sentence() -> None:
-    assert initial_prompt_for(("Nox", "Stream"), "fr") == "A conversation with Nox about Stream."
+    assert initial_prompt_in("fr", ("Nox", "Stream")) == "A conversation with Nox about Stream."
+    assert initial_prompt_in("en", ("Nox",)) is None
