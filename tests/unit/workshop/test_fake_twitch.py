@@ -51,10 +51,10 @@ async def test_room_state_and_user_state_follow_the_join_when_commands_were_requ
     async with RawIrcClient(irc.port) as client:
         await client.login()
         rest = [await client.read_line(), await client.read_line()]
-    assert rest[0].endswith(f"ROOMSTATE #{CHANNEL}")
-    assert "room-id=424242" in rest[0]
-    assert rest[1].endswith(f"USERSTATE #{CHANNEL}")
-    assert "display-name=noxbot" in rest[1]
+    assert rest[0].endswith(f"USERSTATE #{CHANNEL}")
+    assert "display-name=noxbot" in rest[0]
+    assert rest[1].endswith(f"ROOMSTATE #{CHANNEL}")
+    assert "room-id=424242" in rest[1]
 
 
 async def test_no_room_state_without_the_commands_capability(irc: FakeTwitchIrc) -> None:
@@ -115,8 +115,8 @@ async def test_a_join_before_the_login_is_ignored(irc: FakeTwitchIrc) -> None:
 async def test_an_unknown_command_gets_a_421(irc: FakeTwitchIrc) -> None:
     async with RawIrcClient(irc.port) as client:
         await client.login()
-        await client.read_line()  # ROOMSTATE
         await client.read_line()  # USERSTATE
+        await client.read_line()  # ROOMSTATE
         await client.send("FROBNICATE now")
         assert await client.read_line() == ":tmi.twitch.tv 421 noxbot FROBNICATE :Unknown command"
 
@@ -243,67 +243,148 @@ async def test_reconnect_says_so_and_then_closes_the_connection(irc: FakeTwitchI
 # -- Twitch's send rules --------------------------------------------------------------------------
 
 
-async def test_messages_over_the_budget_in_a_window_are_refused_with_msg_ratelimit() -> None:
-    now = [1000.0]
-    async with (
-        FakeTwitchIrc(send_limit=3, send_window_s=30.0, clock=lambda: now[0]) as irc,
-        RawIrcClient(irc.port) as client,
-    ):
-        await client.login()
-        for number in range(3):
-            await client.send(f"PRIVMSG #{CHANNEL} :nachricht {number}")
-        await client.send(f"PRIVMSG #{CHANNEL} :eine zu viel")
-        notice = await client.read_until(lambda line: "msg_ratelimit" in line)
-        assert [d.text for d in irc.delivered] == ["nachricht 0", "nachricht 1", "nachricht 2"]
-        assert irc.refused_for_rate == ["eine zu viel"]
-        assert "sending messages too quickly" in notice[-1]
+class Speaker:
+    """Sends as the bot at a chosen server time and waits until the server has judged the line."""
 
-        now[0] += 30.0  # the window has passed
-        await client.send(f"PRIVMSG #{CHANNEL} :wieder frei")
-        await wait_until(lambda: len(irc.delivered) == 4, what="the message after the window")
-    assert irc.delivered[-1].text == "wieder frei"
+    def __init__(self, irc: FakeTwitchIrc, client: RawIrcClient, now: list[float]) -> None:
+        self.irc, self.client, self.now = irc, client, now
+
+    def _judged(self) -> int:
+        irc = self.irc
+        return sum(
+            len(x)
+            for x in (irc.delivered, irc.refused_for_rate, irc.refused_as_duplicate, irc.ignored)
+        )
+
+    async def say(self, at: float, text: str, channel: str = CHANNEL) -> str:
+        """What became of the line: delivered, rate, duplicate or ignored."""
+        irc = self.irc
+        piles = {
+            "delivered": irc.delivered,
+            "rate": irc.refused_for_rate,
+            "duplicate": irc.refused_as_duplicate,
+            "ignored": irc.ignored,
+        }
+        before = {name: len(pile) for name, pile in piles.items()}
+        judged = self._judged()
+        self.now[0] = at
+        await self.client.send(f"PRIVMSG #{channel} :{text}")
+        await wait_until(lambda: self._judged() > judged, what=f"the verdict on {text!r}")
+        (outcome,) = [name for name, pile in piles.items() if len(pile) > before[name]]
+        return outcome
 
 
-async def test_the_budget_is_exact_at_the_window_edge() -> None:
+def test_the_defaults_are_twitchs_published_numbers() -> None:
+    plain = FakeTwitchIrc()
+    assert (plain.send_limit, plain.send_window_s) == (20, 30.0)
+    assert (plain.min_interval_s, plain.penalty_s) == (1.0, 3600.0)
+    moderator = FakeTwitchIrc(bot_is_privileged=True)
+    assert (moderator.send_limit, moderator.min_interval_s) == (100, 0.0)
+
+
+async def test_going_over_the_budget_gets_the_bot_ignored_for_an_hour() -> None:
     now = [0.0]
     async with (
-        FakeTwitchIrc(send_limit=1, send_window_s=30.0, clock=lambda: now[0]) as irc,
+        FakeTwitchIrc(send_limit=3, clock=lambda: now[0]) as irc,
         RawIrcClient(irc.port) as client,
     ):
         await client.login()
-        await client.send(f"PRIVMSG #{CHANNEL} :a")
-        await wait_until(lambda: len(irc.delivered) == 1, what="the first message")
-        now[0] = 29.9
-        await client.send(f"PRIVMSG #{CHANNEL} :b")
-        await client.read_until(lambda line: "msg_ratelimit" in line)
-        now[0] = 30.0
-        await client.send(f"PRIVMSG #{CHANNEL} :c")
-        await wait_until(lambda: len(irc.delivered) == 2, what="the message at exactly 30 s")
-    assert [d.text for d in irc.delivered] == ["a", "c"]
+        speaker = Speaker(irc, client, now)
+        assert [await speaker.say(at, f"n{at}") for at in (0, 2, 4)] == ["delivered"] * 3
+        assert await speaker.say(6, "eine zu viel") == "rate"
+        notice = await client.read_until(lambda line: "msg_ratelimit" in line)
+        # The 30 s window passing changes nothing: Twitch ignores the bot for an hour.
+        assert await speaker.say(40, "nach dem Fenster") == "ignored"
+        assert await speaker.say(6 + 3599.9, "fast eine Stunde") == "ignored"
+        await client.send("PING :marker")
+        silent = await client.read_until(lambda line: line.endswith(":marker"))
+        assert await speaker.say(6 + 3600, "eine Stunde") == "delivered"
+    assert "sending messages too quickly" in notice[-1]
+    assert not any("NOTICE" in line for line in silent)  # ignored means without a word
 
 
-async def test_an_identical_message_twice_in_a_row_is_refused_with_msg_duplicate(
-    irc: FakeTwitchIrc,
-) -> None:
-    async with RawIrcClient(irc.port) as client:
+async def test_reconnecting_does_not_lift_the_penalty() -> None:
+    now = [0.0]
+    async with FakeTwitchIrc(clock=lambda: now[0]) as irc:
+        async with RawIrcClient(irc.port) as client:
+            await client.login()
+            speaker = Speaker(irc, client, now)
+            await speaker.say(0, "a")
+            assert await speaker.say(0.5, "b") == "rate"
+        async with RawIrcClient(irc.port) as client:
+            await client.login()
+            assert await Speaker(irc, client, now).say(100, "neu verbunden") == "ignored"
+
+
+@pytest.mark.parametrize(("gap", "outcome"), [(0.99, "rate"), (1.0, "delivered")])
+async def test_one_message_per_second_per_channel_without_a_role(gap: float, outcome: str) -> None:
+    now = [0.0]
+    async with FakeTwitchIrc(clock=lambda: now[0]) as irc, RawIrcClient(irc.port) as client:
         await client.login()
-        await client.send(f"PRIVMSG #{CHANNEL} :gleich")
-        await client.send(f"PRIVMSG #{CHANNEL} :gleich")
-        await client.read_until(lambda line: "msg_duplicate" in line)
-        await client.send(f"PRIVMSG #{CHANNEL} :anders")
-        await client.send(f"PRIVMSG #{CHANNEL} :gleich")  # not a duplicate of the previous one
-        await wait_until(lambda: len(irc.delivered) == 3, what="the third delivered message")
-    assert [d.text for d in irc.delivered] == ["gleich", "anders", "gleich"]
-    assert irc.refused_as_duplicate == ["gleich"]
+        speaker = Speaker(irc, client, now)
+        await speaker.say(10, "eins")
+        assert await speaker.say(10, "anderer Kanal", channel="otherchannel") == "delivered"
+        assert await speaker.say(10 + gap, "zwei") == outcome
+
+
+@pytest.mark.parametrize(("at", "outcome"), [(29.9, "rate"), (30.0, "delivered")])
+async def test_the_budget_is_exact_at_the_window_edge(at: float, outcome: str) -> None:
+    now = [0.0]
+    async with (
+        FakeTwitchIrc(send_limit=1, clock=lambda: now[0]) as irc,
+        RawIrcClient(irc.port) as client,
+    ):
+        await client.login()
+        speaker = Speaker(irc, client, now)
+        await speaker.say(0, "a")
+        assert await speaker.say(at, "b") == outcome
+
+
+async def test_a_moderator_has_the_larger_budget_no_per_second_rule_and_no_penalty() -> None:
+    now = [0.0]
+    async with (
+        FakeTwitchIrc(bot_is_privileged=True, clock=lambda: now[0]) as irc,
+        RawIrcClient(irc.port) as client,
+    ):
+        await client.login()
+        speaker = Speaker(irc, client, now)
+        outcomes = [await speaker.say(0, f"n{i}") for i in range(100)]
+        assert outcomes == ["delivered"] * 100
+        assert await speaker.say(0, "zu viel") == "rate"
+        assert await speaker.say(30, "danach") == "delivered"
+    assert irc.ignored == []
+
+
+@pytest.mark.parametrize(("at", "outcome"), [(29.9, "duplicate"), (30.0, "delivered")])
+async def test_an_identical_message_within_30_seconds_is_refused(at: float, outcome: str) -> None:
+    now = [0.0]
+    async with FakeTwitchIrc(clock=lambda: now[0]) as irc, RawIrcClient(irc.port) as client:
+        await client.login()
+        speaker = Speaker(irc, client, now)
+        await speaker.say(0, "gleich")
+        assert await speaker.say(at, "gleich") == outcome
+        if outcome == "duplicate":
+            await client.read_until(lambda line: "msg_duplicate" in line)
+
+
+async def test_only_the_previous_message_counts_as_the_one_to_repeat() -> None:
+    now = [0.0]
+    async with FakeTwitchIrc(clock=lambda: now[0]) as irc, RawIrcClient(irc.port) as client:
+        await client.login()
+        speaker = Speaker(irc, client, now)
+        outcomes = [await speaker.say(at, text) for at, text in ((0, "a"), (2, "b"), (4, "a"))]
+    assert outcomes == ["delivered"] * 3
 
 
 async def test_duplicates_can_be_switched_off() -> None:
-    async with FakeTwitchIrc(reject_duplicates=False) as irc, RawIrcClient(irc.port) as client:
+    now = [0.0]
+    async with (
+        FakeTwitchIrc(reject_duplicates=False, clock=lambda: now[0]) as irc,
+        RawIrcClient(irc.port) as client,
+    ):
         await client.login()
-        await client.send(f"PRIVMSG #{CHANNEL} :gleich")
-        await client.send(f"PRIVMSG #{CHANNEL} :gleich")
-        await wait_until(lambda: len(irc.delivered) == 2, what="both messages")
-    assert irc.refused_as_duplicate == []
+        speaker = Speaker(irc, client, now)
+        assert [await speaker.say(at, "gleich") for at in (0, 2)] == ["delivered"] * 2
 
 
 # -- the failures a test can script ---------------------------------------------------------------

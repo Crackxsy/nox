@@ -191,23 +191,23 @@ async def test_an_obs_session_replayed_gives_the_events_it_stands_for(obs: FakeO
     try:
         await wait_until(lambda: plugin.client.identified, what="the plugin to connect")
         await obs.replay_events(obs_events("obs_stream_session"))
+        # A scene change after the whole recording is the marker that all of it was handled.
+        await obs.emit("CurrentProgramSceneChanged", {"sceneName": "Start"})
         await wait_until(
-            lambda: any(name == "stream.ended" for name, _ in client.events), what="stream.ended"
-        )
-        await wait_until(
-            lambda: sum(name == "obs.recording_changed" for name, _ in client.events) == 2,
-            what="both recording changes",
+            lambda: any(p.get("current_scene") == "Start" for _, p in client.events),
+            what="the marker after the recording",
         )
         seen = list(client.events)  # before stopping: stopping adds an `obs.disconnected`
     finally:
         await plugin.stop()
 
-    names = [name for name, _ in seen]
+    names = [name for name, _ in seen[:-1]]  # without the marker
     assert names == [
         "obs.connected",
         "obs.scene_changed",
         "stream.started",  # STARTING and STARTED are one start
         "obs.recording_changed",
+        # the stream dropping and reconnecting, and the paused recording, change nothing
         "obs.scene_changed",
         "stream.ended",  # STOPPING and STOPPED are one end
         "obs.recording_changed",
@@ -216,6 +216,7 @@ async def test_an_obs_session_replayed_gives_the_events_it_stands_for(obs: FakeO
     assert scenes == [
         {"previous_scene": "", "current_scene": "Live", "by": "manual"},
         {"previous_scene": "Live", "current_scene": "Pause", "by": "manual"},
+        {"previous_scene": "Pause", "current_scene": "Start", "by": "manual"},
     ]
     assert [p["recording"] for n, p in seen if n == "obs.recording_changed"] == [
         True,

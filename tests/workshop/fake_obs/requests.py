@@ -14,15 +14,25 @@ from typing import Any
 from .protocol import (
     OBS_VERSION,
     OBS_WEBSOCKET_VERSION,
+    OUTPUT_PAUSED,
+    OUTPUT_RESUMED,
+    OUTPUT_STARTED,
+    OUTPUT_STARTING,
+    OUTPUT_STOPPED,
+    OUTPUT_STOPPING,
     RPC_VERSION,
     ObsRequestError,
     Status,
+    record_state,
     scene_uuid,
+    stream_state,
 )
 from .state import FILTER_KINDS, INPUT_KINDS, Input, ObsState, SceneItem, SourceFilter
 
 Events = list[tuple[str, dict[str, Any]]]
 _PREFIX = "req_"
+#: The file a fake recording is written to; relative and invented, like everything here.
+RECORDING_PATH = "recordings/example-2026-01-01.mkv"
 
 
 def _snake(request_type: str) -> str:
@@ -439,8 +449,10 @@ class ObsRequests:
 
     def req_get_stream_status(self, _data: dict[str, Any], _events: Events) -> dict[str, Any]:
         return {
+            # Real OBS keeps `outputActive` true here while the stream reconnects and says so in
+            # `outputReconnecting` - unlike the `StreamStateChanged` event for the same moment.
             "outputActive": self.state.streaming,
-            "outputReconnecting": False,
+            "outputReconnecting": self.state.stream_reconnecting,
             "outputTimecode": "00:00:00.000" if not self.state.streaming else "00:12:31.250",
             "outputDuration": 0 if not self.state.streaming else 751250,
             "outputCongestion": 0.0,
@@ -449,44 +461,21 @@ class ObsRequests:
             "outputTotalFrames": 0,
         }
 
-    def req_start_stream(
-        self, _data: dict[str, Any], events: list[tuple[str, dict[str, Any]]]
-    ) -> dict[str, Any]:
+    def req_start_stream(self, _data: dict[str, Any], events: Events) -> dict[str, Any]:
         if self.state.streaming:
             raise ObsRequestError(Status.OUTPUT_RUNNING, "The stream is already running.")
         self.state.streaming = True
-        events.append(
-            (
-                "StreamStateChanged",
-                {"outputActive": True, "outputState": "OBS_WEBSOCKET_OUTPUT_STARTING"},
-            )
-        )
-        events.append(
-            (
-                "StreamStateChanged",
-                {"outputActive": True, "outputState": "OBS_WEBSOCKET_OUTPUT_STARTED"},
-            )
-        )
+        events.append(stream_state(OUTPUT_STARTING))
+        events.append(stream_state(OUTPUT_STARTED))
         return {}
 
-    def req_stop_stream(
-        self, _data: dict[str, Any], events: list[tuple[str, dict[str, Any]]]
-    ) -> dict[str, Any]:
+    def req_stop_stream(self, _data: dict[str, Any], events: Events) -> dict[str, Any]:
         if not self.state.streaming:
             raise ObsRequestError(Status.OUTPUT_NOT_RUNNING, "The stream is not running.")
         self.state.streaming = False
-        events.append(
-            (
-                "StreamStateChanged",
-                {"outputActive": False, "outputState": "OBS_WEBSOCKET_OUTPUT_STOPPING"},
-            )
-        )
-        events.append(
-            (
-                "StreamStateChanged",
-                {"outputActive": False, "outputState": "OBS_WEBSOCKET_OUTPUT_STOPPED"},
-            )
-        )
+        self.state.stream_reconnecting = False
+        events.append(stream_state(OUTPUT_STOPPING))
+        events.append(stream_state(OUTPUT_STOPPED))
         return {}
 
     def req_get_record_status(self, _data: dict[str, Any], _events: Events) -> dict[str, Any]:
@@ -498,42 +487,38 @@ class ObsRequests:
             "outputBytes": 0,
         }
 
-    def req_start_record(
-        self, _data: dict[str, Any], events: list[tuple[str, dict[str, Any]]]
-    ) -> dict[str, Any]:
+    def req_start_record(self, _data: dict[str, Any], events: Events) -> dict[str, Any]:
         if self.state.recording:
             raise ObsRequestError(Status.OUTPUT_RUNNING, "The recording is already running.")
         self.state.recording = True
-        events.append(
-            (
-                "RecordStateChanged",
-                {
-                    "outputActive": True,
-                    "outputState": "OBS_WEBSOCKET_OUTPUT_STARTED",
-                    "outputPath": None,
-                },
-            )
-        )
+        events.append(record_state(OUTPUT_STARTING))
+        events.append(record_state(OUTPUT_STARTED, RECORDING_PATH))
         return {}
 
-    def req_stop_record(
-        self, _data: dict[str, Any], events: list[tuple[str, dict[str, Any]]]
-    ) -> dict[str, Any]:
+    def req_pause_record(self, _data: dict[str, Any], events: Events) -> dict[str, Any]:
+        if not self.state.recording:
+            raise ObsRequestError(Status.OUTPUT_NOT_RUNNING, "The recording is not running.")
+        if self.state.recording_paused:
+            raise ObsRequestError(Status.OUTPUT_PAUSED, "The recording is already paused.")
+        self.state.recording_paused = True
+        events.append(record_state(OUTPUT_PAUSED))
+        return {}
+
+    def req_resume_record(self, _data: dict[str, Any], events: Events) -> dict[str, Any]:
+        if not self.state.recording_paused:
+            raise ObsRequestError(Status.OUTPUT_NOT_PAUSED, "The recording is not paused.")
+        self.state.recording_paused = False
+        events.append(record_state(OUTPUT_RESUMED))
+        return {}
+
+    def req_stop_record(self, _data: dict[str, Any], events: Events) -> dict[str, Any]:
         if not self.state.recording:
             raise ObsRequestError(Status.OUTPUT_NOT_RUNNING, "The recording is not running.")
         self.state.recording = False
-        path = "recordings/example-2026-01-01.mkv"
-        events.append(
-            (
-                "RecordStateChanged",
-                {
-                    "outputActive": False,
-                    "outputState": "OBS_WEBSOCKET_OUTPUT_STOPPED",
-                    "outputPath": path,
-                },
-            )
-        )
-        return {"outputPath": path}
+        self.state.recording_paused = False
+        events.append(record_state(OUTPUT_STOPPING))
+        events.append(record_state(OUTPUT_STOPPED, RECORDING_PATH))
+        return {"outputPath": RECORDING_PATH}
 
     def req_get_replay_buffer_status(
         self, _data: dict[str, Any], _events: Events

@@ -19,7 +19,9 @@ from nox_plugin_twitch import create
 from nox_plugin_twitch.irc_client import TwitchIrcClient
 from nox_plugin_twitch.plugin import TwitchPlugin, command_list
 from nox_plugin_twitch.protocol import ChatTags
+from nox_plugin_twitch.ratelimit import RateLimiter
 
+from nox.core.config import StreamTwitchConfig
 from nox.core.events import HealthStatus
 from nox.ipc.errors import IpcError
 from tests.unit.fakes import wait_until
@@ -404,6 +406,7 @@ async def test_the_plugin_keeps_to_its_own_send_budget_before_twitch_ever_sees_a
     irc: FakeTwitchIrc, plugin_env: tuple[TwitchPlugin, FakeClient, Any]
 ) -> None:
     plugin, _client, _api = plugin_env
+    irc.make_moderator()  # three lines at once: only Nox's own cap is under test here
     for number in range(3):
         await plugin._send(f"Nachricht {number}")
     with pytest.raises(IpcError, match="rate limited"):
@@ -413,31 +416,88 @@ async def test_the_plugin_keeps_to_its_own_send_budget_before_twitch_ever_sees_a
     assert [d.text for d in irc.delivered] == ["Nachricht 0", "Nachricht 1", "Nachricht 2"]
 
 
-async def test_a_refusal_from_twitch_does_not_disturb_the_plugin_and_sending_resumes() -> None:
-    now = [100.0]
-    async with FakeTwitchIrc(send_limit=2, send_window_s=30.0, clock=lambda: now[0]) as irc:
-        client = FakeClient()
-        api = make_api(
-            client,
-            port=irc.port,
-            logger=RecordingLogger(),
-            rate_limit_min_gap_s=0.0,
-            rate_limit_max_messages=10,  # more than Twitch is willing to take
-        )
+async def _judged(irc: FakeTwitchIrc, count: int) -> None:
+    """Wait until the server has delivered or turned away `count` lines."""
+    await wait_until(
+        lambda: len(irc.delivered) + len(irc.refused_for_rate) + len(irc.ignored) == count,
+        what="Twitch's verdict",
+    )
+
+
+async def test_the_shipped_send_budget_never_trips_twitch_even_with_uneven_delivery() -> None:
+    """Nox's default budget against Twitch's rules for a bot without a moderator role, as fast as
+    Nox allows itself, for 100 simulated seconds. The network is not even: some lines reach Twitch
+    0.45 s later than others, so two sends that Nox spaced exactly one window apart arrive closer
+    together than that. Going over once means an hour of being ignored."""
+    shipped = StreamTwitchConfig()
+    nox_now = [0.0]
+    twitch_now = [0.0]
+    async with FakeTwitchIrc(clock=lambda: twitch_now[0]) as irc:
+        api = make_api(FakeClient(), port=irc.port, logger=RecordingLogger())
         plugin = create(api)
+        plugin.rate_limiter = RateLimiter(
+            max_messages=shipped.rate_limit_max_messages,
+            window_s=shipped.rate_limit_window_s,
+            min_gap_s=shipped.rate_limit_min_gap_s,
+            clock=lambda: nox_now[0],
+        )
         await plugin.start()
         try:
             await wait_until(lambda: plugin.client.joined, what="the plugin to join")
-            for number in range(3):
-                await plugin._send(f"Nachricht {number}")
-            await wait_until(lambda: irc.refused_for_rate, what="Twitch refusing the third")
+            sent = 0
+            for tick in range(1000):
+                nox_now[0] = tick / 10
+                if not plugin.rate_limiter.check()[0]:
+                    continue
+                twitch_now[0] = nox_now[0] + (0.45 if sent % 40 == 0 else 0.0)
+                await plugin._send(f"Nachricht {sent}")
+                sent += 1
+                await _judged(irc, sent)
+                assert irc.refused_for_rate == [], f"refused at {nox_now[0]:g} s"
+        finally:
+            await plugin.stop()
+    assert sent >= 55  # the budget is used, not just never tested
+    assert len(irc.delivered) == sent
+
+
+async def test_after_going_over_twitchs_limit_nox_stays_connected_and_is_ignored_for_an_hour() -> (
+    None
+):
+    """A streamer who raises the budget past Twitch's limit gets no error from Nox: Twitch drops
+    the lines without a word for an hour, and reconnecting does not help."""
+    now = [100.0]
+    async with FakeTwitchIrc(send_limit=2, clock=lambda: now[0]) as irc:
+        api = make_api(
+            FakeClient(),
+            port=irc.port,
+            logger=RecordingLogger(),
+            rate_limit_min_gap_s=0.0,
+            rate_limit_max_messages=10,  # more than this Twitch is willing to take
+        )
+        plugin = create(api)
+        await plugin.start()
+
+        async def say(at: float, text: str, pile: list[Any]) -> None:
+            before = len(pile)
+            now[0] = at
+            assert (await plugin._send(text))["sent"] is True
+            await wait_until(lambda: len(pile) == before + 1, what=f"Twitch judging {text!r}")
+
+        try:
+            await wait_until(lambda: plugin.client.joined, what="the plugin to join")
+            await say(100.0, "eins", irc.delivered)
+            await say(102.0, "zwei", irc.delivered)
+            await say(104.0, "drei", irc.refused_for_rate)
+            await say(140.0, "nach dem Fenster", irc.ignored)
             assert plugin.client.joined is True
             assert len(irc.connections) == 1  # a refusal is not a reason to reconnect
 
-            now[0] += 30.0  # Twitch's window has passed
-            await plugin._send("danach")
-            await wait_until(lambda: len(irc.delivered) == 3, what="the message after the window")
-            assert irc.delivered[-1].text == "danach"
+            await irc.drop_connections()
+            await wait_until(
+                lambda: len(irc.connections) == 2 and plugin.client.joined, what="the reconnect"
+            )
+            await say(200.0, "neu verbunden", irc.ignored)
+            await say(104.0 + 3600.0, "eine Stunde spaeter", irc.delivered)
         finally:
             await plugin.stop()
 
@@ -446,6 +506,7 @@ async def test_a_message_twitch_calls_a_duplicate_is_a_refusal_not_an_error(
     irc: FakeTwitchIrc, plugin_env: tuple[TwitchPlugin, FakeClient, Any]
 ) -> None:
     plugin, _client, _api = plugin_env
+    irc.make_moderator()  # two lines at once, without the per-second rule in the way
     await plugin._send("gleich")
     await plugin._send("gleich")
     await wait_until(lambda: irc.refused_as_duplicate, what="Twitch refusing the duplicate")

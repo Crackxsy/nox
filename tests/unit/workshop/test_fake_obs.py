@@ -291,19 +291,71 @@ async def test_going_live_and_stopping_follow_real_obs_states(obs: FakeObs) -> N
         "OBS_WEBSOCKET_OUTPUT_STOPPING",
         "OBS_WEBSOCKET_OUTPUT_STOPPED",
     ]
+    # As real OBS: only STARTED is "active", and a stream event never names a file.
+    assert [e["eventData"]["outputActive"] for e in started] == [False, True]
+    assert [e["eventData"]["outputActive"] for e in stopped] == [False, False]
+    assert all("outputPath" not in e["eventData"] for e in [*started, *stopped])
     assert obs.state.streaming is False
 
 
-async def test_recording_reports_its_file_when_it_stops(obs: FakeObs) -> None:
+async def test_a_recording_goes_through_the_states_and_names_its_file_like_obs(
+    obs: FakeObs,
+) -> None:
     async with RawObsClient(obs.url) as client:
         await client.identify()
         await client.request("StartRecord")
-        await client.events(1)
+        await client.request("PauseRecord")
+        paused_twice = await client.request("PauseRecord")
+        status = await client.request("GetRecordStatus")
+        await client.request("ResumeRecord")
+        resumed_twice = await client.request("ResumeRecord")
         stopped = await client.request("StopRecord")
-        (event,) = await client.events(1)
-    assert stopped["responseData"]["outputPath"].endswith(".mkv")
-    assert event["eventData"]["outputPath"] == stopped["responseData"]["outputPath"]
-    assert event["eventData"]["outputActive"] is False
+        events = await client.events(6)
+    seen = [
+        (
+            e["eventData"]["outputState"].removeprefix("OBS_WEBSOCKET_OUTPUT_"),
+            e["eventData"]["outputActive"],
+            e["eventData"]["outputPath"] is not None,
+        )
+        for e in events
+    ]
+    assert seen == [
+        ("STARTING", False, False),
+        ("STARTED", True, True),
+        ("PAUSED", False, False),
+        ("RESUMED", True, False),
+        ("STOPPING", False, False),
+        ("STOPPED", False, True),
+    ]
+    assert paused_twice["requestStatus"]["code"] == Status.OUTPUT_PAUSED
+    assert resumed_twice["requestStatus"]["code"] == Status.OUTPUT_NOT_PAUSED
+    assert status["responseData"]["outputActive"] is True  # a paused recording is not over
+    assert status["responseData"]["outputPaused"] is True
+    assert events[-1]["eventData"]["outputPath"] == stopped["responseData"]["outputPath"]
+
+
+async def test_a_reconnecting_stream_is_inactive_in_the_event_and_active_in_the_status(
+    obs: FakeObs,
+) -> None:
+    async with RawObsClient(obs.url) as client:
+        await client.identify()
+        await client.request("StartStream")
+        await client.events(2)
+        await obs.lose_stream_connection()
+        (lost,) = await client.events(1)
+        status = await client.request("GetStreamStatus")
+        await obs.regain_stream_connection()
+        (regained,) = await client.events(1)
+    assert lost["eventData"] == {
+        "outputActive": False,
+        "outputState": "OBS_WEBSOCKET_OUTPUT_RECONNECTING",
+    }
+    assert regained["eventData"] == {
+        "outputActive": True,
+        "outputState": "OBS_WEBSOCKET_OUTPUT_RECONNECTED",
+    }
+    assert status["responseData"]["outputActive"] is True
+    assert status["responseData"]["outputReconnecting"] is True
 
 
 async def test_removing_the_current_scene_moves_to_another_and_the_last_scene_stays() -> None:

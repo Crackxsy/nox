@@ -30,11 +30,14 @@ from .protocol import (
     OP_IDENTIFY,
     OP_REQUEST,
     OP_REQUEST_RESPONSE,
+    OUTPUT_RECONNECTED,
+    OUTPUT_RECONNECTING,
     RPC_VERSION,
     SUB_ALL,
     ObsRequestError,
     Status,
     auth_string,
+    stream_state,
 )
 from .requests import Events, ObsRequests
 from .state import ObsState
@@ -217,6 +220,17 @@ class FakeObs:
                 await client.ws.send(message)
             except websockets.ConnectionClosed:
                 continue
+
+    async def lose_stream_connection(self) -> None:
+        """The broadcast's connection to the platform drops and OBS starts reconnecting: the
+        output stays up, the event says `outputActive: false`."""
+        self.state.stream_reconnecting = True
+        await self.emit(*stream_state(OUTPUT_RECONNECTING))
+
+    async def regain_stream_connection(self) -> None:
+        """OBS got the broadcast's connection back."""
+        self.state.stream_reconnecting = False
+        await self.emit(*stream_state(OUTPUT_RECONNECTED))
 
     async def replay_events(self, messages: list[dict[str, Any]]) -> None:
         """Send recorded `Event` messages (`{"eventType": ..., "eventData": ...}`) in order."""

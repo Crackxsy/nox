@@ -3,11 +3,14 @@
 What it speaks, modelled on Twitch's public IRC documentation: the login (`PASS oauth:...`, `NICK`)
 answered by the welcome numerics (001-004, 375/372/376) - or by `NOTICE * :Login authentication
 failed` / `Improperly formatted auth` and a closed connection; `CAP REQ` answered by `CAP * ACK`;
-`JOIN` answered by the echoed JOIN, the names list (353/366), `ROOMSTATE` and `USERSTATE`; `PING`
-answered by `PONG`; `PRIVMSG` from the client judged by Twitch's send rules (a message budget per
-window, no identical message twice in a row) and answered by a `msg_ratelimit` / `msg_duplicate`
-`NOTICE` when refused. Twitch does not echo a client's own message back to it and neither does
-this.
+`JOIN` answered by the echoed JOIN, the names list (353/366), `USERSTATE` and `ROOMSTATE`; `PING`
+answered by `PONG`; `PRIVMSG` from the client judged by Twitch's send rules (a budget per window,
+one message per second per channel without a moderator role, an hour of being ignored after going
+over, no identical message twice within 30 seconds) and answered by a `msg_ratelimit` /
+`msg_duplicate` `NOTICE` when refused. The notice for the message that breaks a rate rule is an
+assumption of the fake; the documentation promises only that the bot is ignored. Twitch does not
+echo a client's own message back to it and neither does this. The fake enforces no message length:
+the IRC documentation states none.
 
 What a test scripts, from the server side: chat lines with the full tag set (`privmsg`), user
 notices (subs, gifted subs, raids), notices, `RECONNECT`, raw lines, and failures - connections that
@@ -30,6 +33,19 @@ from dataclasses import dataclass, field
 #: Default channel the fake's tests join; it is only a name.
 CHANNEL = "examplechannel"
 SERVER_HOST = "tmi.twitch.tv"
+# Twitch's send rules (dev.twitch.tv/docs/chat, "rate limits"): a bot that is not the broadcaster,
+# a moderator or a VIP may send 20 messages per 30 seconds and one per second per channel (100 per
+# 30 seconds with such a role, without the per-second rule); a bot without such a role that goes
+# over is ignored for an hour. The documentation names one penalty for "these limits"; the fake
+# reads that as covering the per-second rule too, the stricter reading.
+SEND_LIMIT = 20
+PRIVILEGED_SEND_LIMIT = 100
+SEND_WINDOW_S = 30.0
+MIN_INTERVAL_S = 1.0
+PENALTY_S = 3600.0
+#: From the `msg_duplicate` notice in the IRC documentation: "identical to the previous one you
+#: sent, less than 30 seconds ago".
+DUPLICATE_WINDOW_S = 30.0
 #: `tmi-sent-ts` counts up from here (milliseconds, 2026-01-01T00:00:00Z).
 _TS_START = 1767225600000
 
@@ -98,14 +114,28 @@ class FakeTwitchIrc:
         self,
         *,
         valid_token: str | None = None,
-        send_limit: int = 20,
-        send_window_s: float = 30.0,
+        bot_is_privileged: bool = False,
+        send_limit: int | None = None,
+        send_window_s: float = SEND_WINDOW_S,
+        min_interval_s: float | None = None,
+        penalty_s: float = PENALTY_S,
         reject_duplicates: bool = True,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.valid_token = valid_token
-        self.send_limit = send_limit
+        #: The bot account is the broadcaster, a moderator or a VIP of the channel.
+        self.bot_is_privileged = bot_is_privileged
+        default_limit = PRIVILEGED_SEND_LIMIT if bot_is_privileged else SEND_LIMIT
+        default_interval = 0.0 if bot_is_privileged else MIN_INTERVAL_S
+        self.send_limit = default_limit if send_limit is None else send_limit
         self.send_window_s = send_window_s
+        #: Shortest time between two messages to the same channel.
+        self.min_interval_s = default_interval if min_interval_s is None else min_interval_s
+        #: How long Twitch ignores a bot without privileges after it broke a send rule.
+        self.penalty_s = penalty_s
+        #: Server time until which the bot's messages are ignored. It belongs to the account, so
+        #: reconnecting does not lift it.
+        self.ignored_until = float("-inf")
         self.reject_duplicates = reject_duplicates
         #: Assign a different callable (or advance the one a test owns) to move time.
         self.clock = clock
@@ -114,6 +144,8 @@ class FakeTwitchIrc:
         self.delivered: list[Delivered] = []
         self.refused_for_rate: list[str] = []
         self.refused_as_duplicate: list[str] = []
+        #: Messages dropped without a word because the bot is being ignored.
+        self.ignored: list[str] = []
         self.pongs: list[str] = []
         self._server: asyncio.AbstractServer | None = None
         self._refuse = 0
@@ -161,6 +193,12 @@ class FakeTwitchIrc:
         return [line for line in self.received_lines if line.split(" ", 1)[0] == command]
 
     # -- what a test scripts ------------------------------------------------------------------
+
+    def make_moderator(self) -> None:
+        """The bot account becomes a moderator: the larger budget, no per-second rule."""
+        self.bot_is_privileged = True
+        self.send_limit = PRIVILEGED_SEND_LIMIT
+        self.min_interval_s = 0.0
 
     def refuse_connections(self, count: int = 1) -> None:
         """Accept the next `count` connections and close them at once, before reading a byte."""
@@ -421,29 +459,42 @@ class FakeTwitchIrc:
         if "twitch.tv/commands" in connection.capabilities:
             await self._write(
                 connection,
-                "@emote-only=0;followers-only=-1;r9k=0;room-id=424242;slow=0;subs-only=0 "
-                f":{SERVER_HOST} ROOMSTATE {channel}",
+                "@badge-info=;badges=;color=;display-name="
+                f"{nick};emote-sets=0;mod={int(self.bot_is_privileged)};subscriber=0;user-type= "
+                f":{SERVER_HOST} USERSTATE {channel}",
             )
             await self._write(
                 connection,
-                "@badge-info=;badges=;color=;display-name="
-                f"{nick};emote-sets=0;mod=0;subscriber=0;user-type= "
-                f":{SERVER_HOST} USERSTATE {channel}",
+                "@emote-only=0;followers-only=-1;r9k=0;room-id=424242;slow=0;subs-only=0 "
+                f":{SERVER_HOST} ROOMSTATE {channel}",
             )
 
     async def _privmsg(self, connection: IrcConnection, rest: str) -> None:
         target, _, body = rest.partition(" :")
+        channel = target.lstrip("#")
         now = self.clock()
+        if now < self.ignored_until:
+            self.ignored.append(body)
+            return
         recent = [d for d in self.delivered if now - d.at < self.send_window_s]
-        if len(recent) >= self.send_limit:
+        previous = next((d for d in reversed(self.delivered) if d.channel == channel), None)
+        too_fast = previous is not None and now - previous.at < self.min_interval_s
+        if too_fast or len(recent) >= self.send_limit:
             self.refused_for_rate.append(body)
+            if not self.bot_is_privileged:
+                self.ignored_until = now + self.penalty_s
             await self._write(
                 connection,
                 f"@msg-id=msg_ratelimit :{SERVER_HOST} NOTICE {target} :"
                 "Your message was not sent because you are sending messages too quickly.",
             )
             return
-        if self.reject_duplicates and self.delivered and self.delivered[-1].text == body:
+        if (
+            self.reject_duplicates
+            and previous is not None
+            and previous.text == body
+            and now - previous.at < DUPLICATE_WINDOW_S
+        ):
             self.refused_as_duplicate.append(body)
             await self._write(
                 connection,
@@ -451,4 +502,4 @@ class FakeTwitchIrc:
                 "Your message was not sent because it is identical to the previous one you sent.",
             )
             return
-        self.delivered.append(Delivered(connection.index, target.lstrip("#"), body, now))
+        self.delivered.append(Delivered(connection.index, channel, body, now))

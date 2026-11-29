@@ -82,6 +82,8 @@ class Status:
     REQUEST_FIELD_EMPTY = 403
     OUTPUT_RUNNING = 500
     OUTPUT_NOT_RUNNING = 501
+    OUTPUT_PAUSED = 502
+    OUTPUT_NOT_PAUSED = 503
     RESOURCE_NOT_FOUND = 600
     RESOURCE_ALREADY_EXISTS = 601
     NOT_ENOUGH_RESOURCES = 603
@@ -89,6 +91,45 @@ class Status:
     INVALID_INPUT_KIND = 605
     INVALID_FILTER_KIND = 607
     REQUEST_PROCESSING_FAILED = 702
+
+
+# Output states (`ObsOutputState`) as they appear in `StreamStateChanged` and `RecordStateChanged`.
+OUTPUT_STARTING = "OBS_WEBSOCKET_OUTPUT_STARTING"
+OUTPUT_STARTED = "OBS_WEBSOCKET_OUTPUT_STARTED"
+OUTPUT_STOPPING = "OBS_WEBSOCKET_OUTPUT_STOPPING"
+OUTPUT_STOPPED = "OBS_WEBSOCKET_OUTPUT_STOPPED"
+OUTPUT_RECONNECTING = "OBS_WEBSOCKET_OUTPUT_RECONNECTING"
+OUTPUT_RECONNECTED = "OBS_WEBSOCKET_OUTPUT_RECONNECTED"
+OUTPUT_PAUSED = "OBS_WEBSOCKET_OUTPUT_PAUSED"
+OUTPUT_RESUMED = "OBS_WEBSOCKET_OUTPUT_RESUMED"
+
+#: The only states real OBS reports with `outputActive: true` (obs-websocket,
+#: `src/eventhandler/EventHandler_Outputs.cpp`, `GetOutputStateActive`). STARTING, STOPPING,
+#: STOPPED, RECONNECTING and PAUSED all come with `false`: the flag alone does not say that an
+#: output has ended.
+ACTIVE_OUTPUT_STATES = frozenset({OUTPUT_STARTED, OUTPUT_RESUMED, OUTPUT_RECONNECTED})
+
+
+def stream_state(state: str) -> tuple[str, dict[str, object]]:
+    """A `StreamStateChanged` event as OBS sends it: no `outputPath`."""
+    return (
+        "StreamStateChanged",
+        {"outputActive": state in ACTIVE_OUTPUT_STATES, "outputState": state},
+    )
+
+
+def record_state(state: str, path: str = "") -> tuple[str, dict[str, object]]:
+    """A `RecordStateChanged` event as OBS sends it: `outputPath` names the file for STARTED and
+    STOPPED and is null for every other state."""
+    named = state in (OUTPUT_STARTED, OUTPUT_STOPPED)
+    return (
+        "RecordStateChanged",
+        {
+            "outputActive": state in ACTIVE_OUTPUT_STATES,
+            "outputState": state,
+            "outputPath": path if named else None,
+        },
+    )
 
 
 def auth_string(password: str, salt: str, challenge: str) -> str:

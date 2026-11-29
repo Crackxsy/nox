@@ -76,6 +76,8 @@ class ObsState:
     inputs: dict[str, Input] = field(default_factory=dict)
     filters: dict[str, list[SourceFilter]] = field(default_factory=dict)
     streaming: bool = False
+    #: The broadcast lost its connection and OBS is trying to get it back.
+    stream_reconnecting: bool = False
     recording: bool = False
     recording_paused: bool = False
     replay_buffer_active: bool = True

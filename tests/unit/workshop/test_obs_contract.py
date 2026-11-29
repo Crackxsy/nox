@@ -27,7 +27,15 @@ from nox.stream.obs_ws import (
 from tests.unit.fakes import wait_until
 from tests.unit.plugins.obs.conftest import FakeClient, make_api
 from tests.workshop.fake_obs import FakeObs, Status
-from tests.workshop.fake_obs.protocol import SUB_GENERAL, SUB_OUTPUTS, SUB_SCENES
+from tests.workshop.fake_obs.protocol import (
+    OUTPUT_STARTING,
+    OUTPUT_STOPPED,
+    OUTPUT_STOPPING,
+    SUB_GENERAL,
+    SUB_OUTPUTS,
+    SUB_SCENES,
+    stream_state,
+)
 
 pytestmark = pytest.mark.timeout(30)
 
@@ -187,7 +195,10 @@ async def test_only_subscribed_event_categories_arrive(obs: FakeObs) -> None:
     try:
         await wait_until(lambda: recorded.client.identified, what="the client to identify")
         await obs.emit("CurrentProgramSceneChanged", {"sceneName": "Live"})  # not subscribed
-        await obs.emit("StreamStateChanged", {"outputActive": True, "outputState": "STARTED"})
+        await obs.emit(
+            "StreamStateChanged",
+            {"outputActive": True, "outputState": "OBS_WEBSOCKET_OUTPUT_STARTED"},
+        )
         await wait_until(lambda: recorded.events, what="the stream event")
     finally:
         await recorded.client.stop()
@@ -291,7 +302,9 @@ async def test_events_keep_arriving_after_a_reconnect(obs: FakeObs, running: Rec
     await obs.drop_connections()
     await wait_until(lambda: len(obs.identifies) == 2, what="the reconnect")
     await wait_until(lambda: running.client.identified, what="the client to identify again")
-    await obs.emit("StreamStateChanged", {"outputActive": True, "outputState": "STARTED"})
+    await obs.emit(
+        "StreamStateChanged", {"outputActive": True, "outputState": "OBS_WEBSOCKET_OUTPUT_STARTED"}
+    )
     await wait_until(lambda: running.events, what="an event on the new connection")
     assert running.events[0][0] == "StreamStateChanged"
 
@@ -378,6 +391,20 @@ async def plugin_env(obs: FakeObs) -> AsyncIterator[tuple[ObsPlugin, FakeClient,
 
 def _events(client: FakeClient, name: str) -> list[dict[str, Any]]:
     return [payload for event, payload in client.events if event == name]
+
+
+async def _handled_after(
+    obs: FakeObs, client: FakeClient, event_type: str, data: dict[str, Any]
+) -> None:
+    """Send one event and then a scene change as a marker; return once the plugin has handled
+    the marker, so everything sent before it has been handled too."""
+    before = len(_events(client, "obs.scene_changed"))
+    await obs.emit(event_type, data)
+    await obs.emit("CurrentProgramSceneChanged", {"sceneName": "Live"})
+    expected = before + (2 if event_type == "CurrentProgramSceneChanged" else 1)
+    await wait_until(
+        lambda: len(_events(client, "obs.scene_changed")) >= expected, what="the marker event"
+    )
 
 
 async def test_the_plugin_announces_the_connection_and_reads_the_status_from_obs(
@@ -507,15 +534,55 @@ async def test_the_stream_start_and_end_events_become_a_session(
     _plugin, client, api = plugin_env
     await api.tools.call("obs.request", {"request_type": "StartStream"})
     await wait_until(lambda: _events(client, "stream.started"), what="stream.started")
-    # OBS reports STARTING and then STARTED: one session, not two.
-    assert len(_events(client, "stream.started")) == 1
     session = _events(client, "stream.started")[0]["session_id"]
     assert (await api.tools.call("obs.status.read", {}))["streaming"] is True
 
     obs.state.streaming = False  # the streamer stops it in OBS
-    await obs.emit("StreamStateChanged", {"outputActive": False, "outputState": "STOPPED"})
-    await wait_until(lambda: _events(client, "stream.ended"), what="stream.ended")
-    assert _events(client, "stream.ended")[0]["session_id"] == session
+    await _handled_after(obs, client, *stream_state(OUTPUT_STOPPING))
+    assert _events(client, "stream.ended") == []  # stopping is not stopped yet
+    await _handled_after(obs, client, *stream_state(OUTPUT_STOPPED))
+    assert [e["session_id"] for e in _events(client, "stream.ended")] == [session]
+    assert len(_events(client, "stream.started")) == 1
+
+
+async def test_a_stream_that_reconnects_stays_the_same_session(
+    obs: FakeObs, plugin_env: tuple[ObsPlugin, FakeClient, Any]
+) -> None:
+    """OBS says `outputActive: false` while it reconnects. That is not the end of the broadcast:
+    no `stream.ended`, and no second `stream.started` when it is back."""
+    _plugin, client, api = plugin_env
+    await api.tools.call("obs.request", {"request_type": "StartStream"})
+    await wait_until(lambda: _events(client, "stream.started"), what="stream.started")
+    await obs.lose_stream_connection()
+    await obs.regain_stream_connection()
+    await _handled_after(obs, client, "CurrentProgramSceneChanged", {"sceneName": "Live"})
+    assert len(_events(client, "stream.started")) == 1
+    assert _events(client, "stream.ended") == []
+
+
+async def test_a_reconnect_that_gives_up_ends_the_session_once(
+    obs: FakeObs, plugin_env: tuple[ObsPlugin, FakeClient, Any]
+) -> None:
+    _plugin, client, api = plugin_env
+    await api.tools.call("obs.request", {"request_type": "StartStream"})
+    await wait_until(lambda: _events(client, "stream.started"), what="stream.started")
+    await obs.lose_stream_connection()
+    obs.state.streaming = False
+    for state in (OUTPUT_STOPPING, OUTPUT_STOPPED, OUTPUT_STOPPED):
+        await obs.emit(*stream_state(state))
+    await _handled_after(obs, client, "CurrentProgramSceneChanged", {"sceneName": "Live"})
+    assert len(_events(client, "stream.started")) == 1
+    assert len(_events(client, "stream.ended")) == 1
+
+
+async def test_a_start_that_fails_is_neither_a_start_nor_an_end(
+    obs: FakeObs, plugin_env: tuple[ObsPlugin, FakeClient, Any]
+) -> None:
+    _plugin, client, _api = plugin_env
+    for state in (OUTPUT_STARTING, OUTPUT_STOPPING, OUTPUT_STOPPED):
+        await obs.emit(*stream_state(state))
+    await _handled_after(obs, client, "CurrentProgramSceneChanged", {"sceneName": "Live"})
+    assert _events(client, "stream.started") == [] and _events(client, "stream.ended") == []
 
 
 async def test_a_stream_that_is_already_live_when_the_plugin_connects_is_noticed() -> None:
@@ -533,11 +600,23 @@ async def test_a_stream_that_is_already_live_when_the_plugin_connects_is_noticed
 async def test_a_recording_change_is_announced(
     obs: FakeObs, plugin_env: tuple[ObsPlugin, FakeClient, Any]
 ) -> None:
-    _plugin, client, api = plugin_env
-    await api.tools.call("obs.request", {"request_type": "StartRecord"})
-    await api.tools.call("obs.request", {"request_type": "StopRecord"})
-    await wait_until(lambda: len(_events(client, "obs.recording_changed")) == 2, what="both")
+    plugin, client, _api = plugin_env
+    for request in ("StartRecord", "PauseRecord", "ResumeRecord", "StopRecord"):
+        await plugin.client.request(request)
+    await plugin.client.request("GetVersion")  # answered only after every event above
+    # Six events from OBS, two changes: starting and stopping are on the way, and a paused
+    # recording has not stopped.
     assert [e["recording"] for e in _events(client, "obs.recording_changed")] == [True, False]
+
+
+async def test_a_recording_that_was_running_before_nox_connected_still_reports_its_end(
+    obs: FakeObs, plugin_env: tuple[ObsPlugin, FakeClient, Any]
+) -> None:
+    plugin, client, _api = plugin_env
+    obs.state.recording = True  # no STARTED event was ever seen
+    await plugin.client.request("StopRecord")
+    await plugin.client.request("GetVersion")  # answered only after the events above
+    assert [e["recording"] for e in _events(client, "obs.recording_changed")] == [False]
 
 
 async def test_the_replay_buffer_save_resolves_the_path_from_the_event(
