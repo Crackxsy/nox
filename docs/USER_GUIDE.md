@@ -150,8 +150,9 @@ cannot be turned off or hidden by configuration — if something is being captur
   writes, and what the model writes down is checked before it enters a prompt: one plain line,
   never an instruction. "Merk dir ..." still works and outranks what Nox inferred.
 - **Your day**: *Dein Tag* on the Zuhause page shows today's appointments from your calendars
-  (Google Calendar and a school timetable as private iCal addresses, stored as secrets - see the
-  README's calendar section) and your reminders. "Erinner mich morgen um 9 an den Zahnarzt" is
+  (Google Calendar and a second one, such as a timetable, as private iCal addresses, stored as
+  secrets - see the README's calendar section, also for calendars hosted elsewhere) and your
+  reminders. "Erinner mich morgen um 9 an den Zahnarzt" is
   stored, survives a restart and is spoken when due, once; it respects mute and quiet zones. "Was
   steht heute an?" answers from this, not from Nox's own project backlog.
 - **Stream companion** (Twitch/OBS, opt-in at onboarding): chat responses, a "Funken" viewer

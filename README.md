@@ -235,12 +235,12 @@ involved. Only a sentence that does not match is handed to the model.
 
 Asked "was steht heute an?", Nox answers from **your** calendars and reminders - not from its own
 project backlog, which is a separate list it also keeps. Calendars are read as private iCal feeds;
-nothing is written back, and no Google or school account is ever handed to Nox.
+nothing is written back, and no calendar account is ever handed to Nox.
 
 1. **Google Calendar**: open it in the browser → **Settings** → pick the calendar on the left →
    **Integrate calendar** → copy the **Secret address in iCal format**.
-2. **School timetable**: in WebUntis, **Profile → Sharing** → copy the ICS link (other timetable
-   systems that export an `.ics` URL work the same way).
+2. **A second calendar** (a timetable, a shift plan, ...): copy the `.ics` link the system that
+   keeps it offers for sharing or exporting. Any service that exports an `.ics` URL works.
 3. Paste each address in the dashboard under **Einstellungen → Integrationen → Kalender**, or
    store it with `.venv\Scripts\python.exe -m nox.cli secrets set nox/calendar/google_ics_url`
    (and `nox/calendar/school_ics_url`). The address *is* the credential - anyone who has it can
@@ -250,9 +250,17 @@ nothing is written back, and no Google or school account is ever handed to Nox.
 
 Feeds are fetched every 15 minutes (`day.refresh_minutes`) for the next two weeks
 (`day.lookahead_days`); a question refreshes early when the cache is stale, but never waits more
-than a few seconds for the network. The hosts `calendar.google.com` and `*.webuntis.com` are on
-the `companion` and `stream` profiles' egress allow-lists; another provider's host goes into
-`config/profiles/companion.yaml` → `egress_allowlist` like any other.
+than a few seconds for the network. Only `calendar.google.com` is allowed out of the box. For a
+feed on another host, add the host to your `user.yaml` (no need to edit any shipped file):
+
+```yaml
+security:
+  calendar_feed_hosts: [calendar.example.org]   # or *.example.org; no scheme, port or path
+```
+
+The `companion` and `stream` profiles may then **read** it (HTTPS, port 443) in privacy mode full
+or balanced; nothing is ever sent to it. To keep a site read-only for Nox's browser and web tools
+as well, list it under `security.read_only_hosts`.
 
 **Reminders** need no setup. "Erinner mich morgen um 9 an den Zahnarzt" is stored in the database
 (`reminder.set`), survives a restart and is spoken when due - once, as a toast too, respecting
