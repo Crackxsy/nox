@@ -55,6 +55,8 @@ PROJECT = "Crackxsy/nox"
 _VERSION = re.compile(
     r"^(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})(?:-([0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*))?$"
 )
+#: A development version (`1.2.3-dev.4`): never released, so never signed.
+_DEV_TAG = re.compile(r"-(?:[0-9A-Za-z]+\.)*dev\d*(?:\.|$)", re.IGNORECASE)
 _COMMIT = re.compile(r"^[0-9a-f]{40}$")
 _ASSET_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,199}$")
 _KEY_ID = re.compile(r"^[0-9a-f]{16}$")
@@ -160,6 +162,8 @@ def build_manifest(
         raise RefusedError(f"unknown --kind {kind[:20]!r}")
     if not tag.startswith("v") or not _VERSION.match(tag[1:]):
         raise RefusedError(f"not a release tag: {tag[:40]!r}")
+    if _DEV_TAG.search(tag):
+        raise RefusedError(f"{tag[:40]} is a development version; it is never released")
     if not _COMMIT.match(commit):
         raise RefusedError("--commit must be a full 40-character commit id")
     if min_node_version is not None and not _VERSION.match(min_node_version):

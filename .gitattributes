@@ -1,4 +1,7 @@
 * text=auto eol=lf
+# `git archive` writes the commit into this file, so an installed copy knows which one it is
+# (src/nox/buildinfo.py).
+src/nox/_commit.txt export-subst
 *.bat text eol=crlf
 *.cmd text eol=crlf
 *.ps1 text eol=crlf

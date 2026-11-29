@@ -15,8 +15,6 @@ from typing import Any
 
 import typer
 
-from nox import __version__
-
 app = typer.Typer(add_completion=False, no_args_is_help=True, help="Nox — personal AI companion.")
 
 
@@ -25,7 +23,9 @@ def _root(
     version: bool = typer.Option(False, "--version", help="Print version and exit."),
 ) -> None:
     if version:
-        typer.echo(f"nox {__version__}")
+        from nox.buildinfo import describe  # noqa: PLC0415 - keeps `nox --help` instant
+
+        typer.echo(f"nox {describe()}")
         raise typer.Exit()
 
 

@@ -787,13 +787,29 @@ def read(path, limit):
     return data
 
 
+def is_dev(identifier):
+    return re.match(r"^dev\d*$", identifier, re.IGNORECASE) is not None
+
+
+# The order of nox.release.manifest.Version (a test compares them): development below every other
+# pre-release below the release; "rc10" counts its number, so it is newer than "rc2".
 def order(text):
     match = VERSION.match(text)
     if match is None:
         return None
-    pre = match.group(4)
-    parts = tuple((0, int(p)) if p.isdigit() else (1, p) for p in pre.split(".")) if pre else ()
-    return (int(match.group(1)), int(match.group(2)), int(match.group(3)), 0 if pre else 1, parts)
+    pre = match.group(4).split(".") if match.group(4) else []
+    parts = []
+    for p in pre:
+        split = re.match(r"^([A-Za-z]+)(\d+)$", p)
+        if p.isdigit():
+            parts.append((0, int(p)))
+        elif split:
+            parts += [(1, split.group(1)), (0, int(split.group(2)))]
+        else:
+            parts.append((1, p))
+    stage = 2 if not pre else 0 if is_dev(pre[0]) else 1
+    numbers = (int(match.group(1)), int(match.group(2)), int(match.group(3)))
+    return numbers + (stage, tuple(parts))
 
 
 mode, folder = sys.argv[1], sys.argv[2]
@@ -852,6 +868,9 @@ elif mode == "manifest":
     version = document.get("version")
     if not isinstance(version, str) or order(version) is None \
             or document.get("tag") != "v" + version:
+        refuse("bad_manifest")
+    # A development version is never released, whoever signed it.
+    if any(is_dev(p) for p in version.partition("-")[2].split(".")):
         refuse("bad_manifest")
     channel = "prerelease" if "-" in version else "stable"
     if document.get("channel") != channel:

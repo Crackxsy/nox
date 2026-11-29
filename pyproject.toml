@@ -1,6 +1,7 @@
 [project]
 name = "nox"
-version = "0.5.0"
+# Read from src/nox/__init__.py (the only place the version is written).
+dynamic = ["version"]
 description = "Nox - persistent, local-first personal digital companion (desktop pet, voice, stream bot, coach, project manager)."
 readme = "README.md"
 requires-python = ">=3.13"
@@ -93,6 +94,9 @@ Changelog = "https://github.com/Crackxsy/nox/blob/main/CHANGELOG.md"
 [build-system]
 requires = ["hatchling>=1.32.4"]  # >=1.27: PEP 639 `license = "Apache-2.0"` string support
 build-backend = "hatchling.build"
+
+[tool.hatch.version]
+path = "src/nox/__init__.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/nox"]
