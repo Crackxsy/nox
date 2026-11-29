@@ -56,7 +56,7 @@ permissions:
     - id: research.vault.write_research
       tool: "vault*"
       action: "write"
-      target: "*14 - Research*"
+      target: "*Research/*"
       decision: allow
     - id: research.memory.write
       tool: "memory*"

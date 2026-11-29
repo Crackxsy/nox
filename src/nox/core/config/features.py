@@ -460,8 +460,9 @@ class DayConfig(StrictSection):
 class PmConfig(StrictSection):
     """Vault folders the project-management repository reads and writes, plus watcher tuning."""
 
-    epics_dir: str = "08 - Epics"
-    stories_dir: str = "09 - Stories"
+    #: A folder of this name, or the same name behind a sorting number (`07 - Epics`).
+    epics_dir: str = "Epics"
+    stories_dir: str = "Stories"
     #: A single "projects list note" whose frontmatter carries `projects: [{id, name, status}]`.
     projects_note: str = "Projects.md"
     watch_debounce_s: float = Field(default=1.5, gt=0.0)
@@ -507,7 +508,7 @@ class CreativeConfig(StrictSection):
 
     #: How long a match must hold before a mode switch fires, so alt-tabbing does not flip modes.
     hysteresis_s: float = Field(default=15.0, gt=0.0)
-    vault_folder: str = "16 - Creative Projects"
+    vault_folder: str = "Creative Projects"
     app_patterns: dict[str, list[AppPattern]] = Field(
         default_factory=lambda: {
             family: [AppPattern(**entry) for entry in entries]
