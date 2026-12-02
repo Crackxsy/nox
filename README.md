@@ -50,7 +50,8 @@ install, `nox doctor`, `nox onboard`, `nox supervisor`.
 ## What works today (60-second version)
 
 Nox is **pre-1.0**. Honest state of the `develop` branch (the latest release is 0.5.0; see
-[`CHANGELOG.md`](CHANGELOG.md) for what is only in `develop` so far):
+[`CHANGELOG.md`](CHANGELOG.md) for what is only in `develop` so far; releases follow a two-week
+[release train](docs/RELEASES.md#release-train), and `nox --version` says which build you run):
 
 | Area | State |
 | --- | --- |
@@ -78,7 +79,7 @@ Nox is **pre-1.0**. Honest state of the `develop` branch (the latest release is 
 | Nodes: Nox's hands on your other computers (Windows, Linux; macOS beta) | Works; see [`docs/NODES.md`](docs/NODES.md) for what a node offers and the known limits |
 | Nox-OS: a flashable Raspberry Pi image | Built and boot-tested in CI; not a release asset yet, and the guided setup after the first claim is not built ([`os/README.md`](os/README.md)) |
 | Windows installer | Builds, and CI installs, upgrades and uninstalls it on a clean runner; **unsigned**, never tried by hand on a clean machine, no download yet - run from source for now |
-| Signed releases, auto-update (Windows) | The signing mechanism is built, the release key is not set up, so nothing is verified yet ([`docs/RELEASES.md`](docs/RELEASES.md)); the Windows desktop has no auto-update |
+| Signed releases, auto-update (Windows) | The signing mechanism is built and the release keys are set up; no signed release has been published yet, so nothing downloaded has been verified ([`docs/RELEASES.md`](docs/RELEASES.md)); the Windows desktop has no auto-update |
 
 `nox doctor` prints the same picture for *your* machine, including why something is unavailable.
 See [`CHANGELOG.md`](CHANGELOG.md) for what shipped when.

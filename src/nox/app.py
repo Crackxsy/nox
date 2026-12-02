@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import Any
 
 import nox
+from nox import buildinfo
 from nox.ai.base import AiProvider
 from nox.ai.config import AiConfig
 from nox.ai.prompting import DECIDED_PERSONALITY_BLOCK, build_system_prompt, format_facts
@@ -256,6 +257,7 @@ class NoxCore:
         log.info(
             "core.boot",
             version=nox.__version__,
+            commit=buildinfo.short_commit(),
             profile=self.config.profile_id or self.config.security.profile,
         )
 
@@ -824,6 +826,7 @@ class NoxCore:
         components = self.health.current().items() if self.health is not None else ()
         payload: dict[str, Any] = {
             "version": nox.__version__,
+            "commit": buildinfo.short_commit(),
             "level": str(self.state.get("system.level")) if self.state else "starting",
             "components": {k: v.model_dump(mode="json") for k, v in components},
         }

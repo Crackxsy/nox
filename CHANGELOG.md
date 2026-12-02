@@ -27,6 +27,25 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   the wait between attempts, notices, the plugin's send budget against Twitch's, health reasons),
   and the fakes themselves to the specifications with clients that share no code with Nox. No
   product behaviour changed. Guide: `tests/workshop/README.md`.
+- **Release train** (`docs/RELEASES.md`): three stages - development `X.Y.Z.devN`, candidate
+  `X.Y.ZrcN` (tag `vX.Y.Z-rcN`, GitHub pre-release), release `X.Y.Z` - a release every two weeks
+  with a one-day code freeze, patches at any time, and no release waits for a feature. The version
+  is written in one place (`src/nox/__init__.py`; `develop` is `0.6.0.dev0`); `uv.lock` no longer
+  repeats it, so a new version number alone no longer looks like changed libraries to a node's
+  code-only update. Versions are ordered the same by Nox, the Linux installer and the node
+  launcher (a development build is older than every candidate and release of its number, and
+  `rc10` is newer than `rc2`); a development version is never built into a manifest, signed or
+  installed as a release. A node on a development build asks before it updates, and a plain
+  `nox update` on a candidate waits for its release. `scripts/release_train.py` sets the version,
+  checks a release tag and cuts this changelog.
+- **Which build is running:** `nox --version`, `nox doctor`, `/health` and the dashboard's System
+  page show the version and the short commit, stamped when a copy is made (`unknown` when it cannot
+  be said; installed copies never run git). `nox --version` on its own, which ended in "Missing
+  command" before, now answers.
+- **A dry run of the release** (by hand, and on pull requests that touch the release machinery):
+  builds and checks every release file and the manifest, signs and publishes nothing, and has no
+  access to the signing key. A release now first refuses a tag that does not match the code or a
+  candidate that is not marked as a pre-release.
 - **Voice: the microphone is supervised and says when it is gone.** A capture loop that ends,
   fails or goes quiet while capture should be on is restarted with a growing delay (1, 2, 5, 10,
   then every 30 s, longer still for a microphone that keeps dropping out), the voice health line
