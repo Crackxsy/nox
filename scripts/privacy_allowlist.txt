@@ -39,6 +39,7 @@ drive-path :: tests/unit/ai/test_prompting.py :: d:/data :: made-up folder in a 
 drive-path :: tests/unit/clips/test_events.py :: C:\NoxData :: made-up folder in a test fixture
 drive-path :: tests/unit/clips/test_repository.py :: C:\NoxData :: made-up folder in a test fixture
 drive-path :: tests/unit/evals/test_nodes_os_tasks.py :: C:/Downloads :: made-up folder in a test fixture
+drive-path :: tests/unit/test_buildinfo.py :: C:\\x :: made-up path as a rejected input in a test
 private-ip :: tests/unit/evals/test_simulated_senses.py :: 192.168.0.* :: made-up address in a network test
 private-ip :: tests/unit/hands/test_browser.py :: 10.0.0.* :: made-up address in a network test
 private-ip :: tests/unit/hands/test_browser.py :: 192.168.0.* :: made-up address in a network test
