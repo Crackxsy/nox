@@ -8,7 +8,16 @@
  */
 
 import { formatTimestamp } from '../../../../shared/format';
-import { type Lang, type T, componentLabel, reasonLine, roleList, routingLabel, statusLabel } from '../../i18n';
+import {
+  type Lang,
+  type T,
+  componentLabel,
+  fill,
+  reasonLine,
+  roleList,
+  routingLabel,
+  statusLabel,
+} from '../../i18n';
 import type { DashboardState } from '../../model';
 import { Detail, StateWord, toneFor } from '../../ui';
 
@@ -21,6 +30,15 @@ export function HealthTable({ t, lang, state }: { t: T; lang: Lang; state: Dashb
           {t('health_title')}
         </h2>
       </div>
+      {health?.build && (
+        <p className="hint">
+          {fill(
+            t('health_build'),
+            health.build.version,
+            health.build.commit === 'unknown' ? t('health_commit_unknown') : health.build.commit,
+          )}
+        </p>
+      )}
       {health?.generatedAt && (
         <p className="hint">
           {t('health_generated')}: <span title={health.generatedAt}>{formatTimestamp(health.generatedAt, lang)}</span>

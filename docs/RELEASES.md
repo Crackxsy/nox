@@ -13,11 +13,184 @@ replace the checksum too. A signature can only be made with the private key, so 
 afterwards - or publishing a fake one - is detected even by someone who has write access to the
 repository but not the key.
 
-> **Status: not configured yet.** The trust list in this repository is empty until the owner has
-> created the release key ([Setting up the release key](#setting-up-the-release-key-owner)). Until
-> then every verifier says "release signing is not configured" - it never claims to have verified
-> anything - releases are checked by checksum only, exactly as before, and the release workflow
-> marks each release run as failed with "Release not signed".
+> **Status: the keys are set up, no release is signed yet.** The two release keys (the signing
+> key CI uses and the offline recovery key) are trusted in this repository, and the GitHub
+> environment `release-signing` holds the CI key behind the owner's approval. What is missing is
+> the first signed release: the latest one, 0.5.0, has no files at all. Until it exists, nothing
+> published has been verified, and [a fresh install of a release tag fails
+> closed](#setting-up-the-release-key-owner). When releases are cut: [Release train](#release-train).
+
+## Release train
+
+Releases are small and frequent: a fixed schedule of two weeks, fixes at any time, and one rule
+above the others - **a release does not wait for features.**
+
+### Three stages
+
+The version is written in one place, `src/nox/__init__.py`, and is always in one of three stages:
+
+| Stage | In the package | Git tag and GitHub release | Who gets it |
+| --- | --- | --- | --- |
+| Development | `X.Y.Z.devN` | none, ever | whoever runs `develop` (a checkout, or `nox update develop`) |
+| Release candidate | `X.Y.ZrcN`, N from 1 | `vX.Y.Z-rcN`, published as a **pre-release** | only who asks for it: `nox update vX.Y.Z-rcN` |
+| Release | `X.Y.Z` | `vX.Y.Z` | everyone |
+
+The package spells a candidate the Python way (`0.7.0rc1`), the tag and the manifest the
+Semantic Versioning way (`0.7.0-rc1`). Everything that compares versions - Nox, the checker built
+into the Linux installer, a node's launcher - reads both and orders them the same way (a test
+compares the three):
+
+```text
+0.6.0.dev0 < 0.6.0.dev1 < 0.6.0rc1 < 0.6.0rc2 < 0.6.0rc10 < 0.6.0 < 0.6.1.dev0
+```
+
+What follows from the stages:
+
+- **A development version is never released.** No manifest can be built for one, the signer
+  refuses its tag, and Nox and the Linux installer refuse a manifest that names one even when its
+  signature is good. A development build therefore never counts as its release or as something
+  newer than it.
+- A node that runs a development build installs nothing by itself; it asks. A candidate is never
+  installed by itself either (it is a pre-release). A node that runs a candidate takes the
+  release of it like any other patch.
+- On Linux, `releases/latest` and a plain `nox update` mean releases only. On a machine that runs
+  a candidate, a plain `nox update` waits until its release (or a newer one) is out.
+- The candidate **must** be published as a pre-release on GitHub: otherwise it becomes
+  `releases/latest`, which every installation follows. The release workflow checks this, and
+  that the tag matches the version in the code, before it builds anything or asks for a
+  signature.
+
+The version is read from `src/nox/__init__.py` by `pyproject.toml`, the node bundle and the
+Windows build (which writes `build/version/version.iss` for `installer/nox.iss`). `uv.lock` does
+not repeat it, so a new version number alone never looks like changed libraries. Change it with:
+
+```bash
+python scripts/release_train.py set 0.7.0rc1
+python scripts/release_train.py show
+```
+
+### Which build is running
+
+`nox --version` prints, for example, `nox 0.7.0.dev0 (commit 1a2b3c4d5e6f)`. `nox doctor`,
+`/health` (`version`, `commit`) and the dashboard (Settings, System) show the same. The commit is
+stamped into the copy when it is made: by `git archive` (the Linux and macOS installers, node
+installs, the Nox-OS image), by the Windows build, and by the node bundle. A source checkout
+reads its own `.git` files (changes that are not committed are not visible in the number). Nox
+never runs git for this, and a copy that cannot tell says `unknown`.
+
+On `develop`, the commit is what tells two builds apart. Raising `N` in `.devN` is optional: do it
+when a particular build is handed to somebody and should have its own name.
+
+### The schedule
+
+- **Every 14 days there is a release.**
+- **Day 13 is the code freeze, one day.** The candidate `rc1` is cut; only fixes for something
+  that blocks the release are merged until it is out.
+- **Day 14 is the release,** if the candidate shows no blocker. A blocker is fixed, a new
+  candidate is cut, and the release goes out as soon as that one passes. The next date does not
+  move.
+- **A release does not wait for features.** What is merged and green ships; the rest takes the
+  next one. So `develop` has to be releasable at any time: work that is not finished stays off
+  by default or unmerged.
+- With nothing under `## [Unreleased]` there is nothing to release, and none is cut.
+
+| Blocks a release | Does not block a release |
+| --- | --- |
+| Red CI on the commit to be tagged: any job of `ci.yml`, `Docs`, `Installer (Windows)`, or the dry run | A feature that is not finished or did not make it |
+| An open critical security finding (label `security`) | Open bugs that are not critical (name them in the notes) |
+| No signature: the signing run is not approved, fails, or says "Release not signed" | Documentation polish |
+| A candidate that cannot be installed, updated to or rolled back from | Open items of the [v1.0 checklist](RELEASE_CHECKLIST.md): they are for 1.0 |
+
+### Patch releases
+
+A fix does not wait for the schedule: a patch can be released on any day. Use a patch number
+(`X.Y.Z+1`) **only when everything since `X.Y.Z` is a fix** - nodes install a patch by themselves
+(when the libraries did not change and their paired core accepts it). If `develop` already
+carries something new since `X.Y.Z`, cut the next minor version (`X.Y+1.0`) early instead. For an
+urgent fix the candidate may be skipped; the dry run and the release checklist may not.
+
+### From develop to the tag
+
+1. Work is merged into `develop` by pull request. `develop` carries `X.Y.Z.devN`.
+2. **Candidate:** a pull request into `develop`, `chore(release): X.Y.ZrcN`, that only sets the
+   version.
+3. The maintainer opens a pull request from `develop` into `main` (`main` accepts nothing else).
+4. The owner publishes a GitHub release with the new tag `vX.Y.Z-rcN` on `main`, marked
+   **"Set as a pre-release"**. Publishing creates the tag and starts the release workflows.
+5. **Release:** a pull request into `develop` that sets `X.Y.Z` and cuts the changelog; then
+   steps 3 and 4 again with the tag `vX.Y.Z`, **not** marked as a pre-release.
+6. Right after, a pull request into `develop` that sets the next `X.Y+1.0.dev0`.
+
+> **Open point before the first release on this flow:** `main` still is the first public
+> snapshot (0.3.0 to 0.5.0 were tagged from `develop`'s history), and the repository allows only
+> squash or rebase merges. Both write new commits on `main`, so the *second* pull request from
+> `develop` into `main` is likely to run into conflicts. The owner decides how `main` follows
+> `develop` (for example by moving `main` forward to the release commit without a merge commit),
+> or that tags are put on `develop`.
+
+**Who does what.** Contributors and automation prepare pull requests and run dry runs. Only the
+owner merges into `main`, publishes a release (which creates its tag) and approves the
+`release-signing` runs - one for the release files, one for the Nox-OS image. Only the owner ever
+handles a release key.
+
+### The changelog
+
+Every pull request adds its entry under `## [Unreleased]`. Candidates do not cut it: their notes
+are what stands under Unreleased. The release moves it once:
+
+```bash
+python scripts/release_train.py cut-changelog --date 2026-12-14   # version and links included
+```
+
+It refuses an empty Unreleased section, a version that is already there or not newer, and
+anything that is not a release.
+
+### The dry run
+
+The release workflow can be run without releasing anything. It builds the dashboard and the node
+bundle (twice, byte for byte the same), writes the manifest **without a signature**, and checks
+file lists, checksums, sizes, the dashboard package (with the installer's own check), that a new
+version number leaves `uv.lock` alone, and that the changelog can be cut. It has no access to the
+signing environment or its key, its token can only read, it creates no tag and uploads nothing to
+a release; its files stay three days as the workflow artifact `dry-run-unsigned-not-a-release`.
+For a development version it pretends to cut `X.Y.Zrc0`.
+
+It runs by itself on pull requests that touch the release machinery. By hand: Actions, "Release
+assets", "Run workflow", or `gh workflow run release-assets.yml --ref <branch>` - GitHub offers
+that once the workflow is on the default branch, `develop`. For the Nox-OS image, `gh workflow
+run os-image.yml` builds and boots the image and signs and publishes nothing.
+
+A dry run cannot show that signing works: the first real signature happens with the first
+published release. Make that a candidate - nothing installs a pre-release by itself.
+
+### Checklist: release candidate
+
+- [ ] `develop` is green, and no critical security finding is open
+- [ ] a dry run started by hand on `develop` is green
+- [ ] `python scripts/release_train.py set X.Y.ZrcN`; pull request into `develop` merged with green CI
+- [ ] `main` is at that commit's content, CI green
+- [ ] release `vX.Y.Z-rcN` published **as a pre-release**, notes: what stands under Unreleased
+- [ ] both signing runs approved (release files, Nox-OS image)
+- [ ] the release has its files, `release-manifest.json` and `.sig`; `nox release verify
+      release-manifest.json --expect-tag vX.Y.Z-rcN` says "Verified"
+- [ ] `releases/latest` still is the previous release
+- [ ] on a Linux machine: `nox update vX.Y.Z-rcN`, `nox --version` names the tag's commit,
+      `nox doctor` is fine, `nox rollback` goes back
+- [ ] `Installer (Windows)` is green for the commit
+
+### Checklist: release
+
+- [ ] the last candidate showed no blocker, and nothing but version and changelog changed since
+      (anything else needs a new candidate)
+- [ ] `python scripts/release_train.py set X.Y.Z` and `cut-changelog`; pull request into
+      `develop` merged with green CI
+- [ ] `main` is at that commit's content, CI green
+- [ ] release `vX.Y.Z` published, **not** as a pre-release, notes: the new changelog section
+- [ ] both signing runs approved; manifest verified as above
+- [ ] `releases/latest` is `vX.Y.Z`; a plain `nox update` installs it
+- [ ] if a signing run failed: mark the release as a pre-release until it is signed, so
+      `releases/latest` keeps pointing at the last signed one
+- [ ] pull request into `develop`: `python scripts/release_train.py set X.Y+1.0.dev0`
 
 ## What is checked, and where
 
@@ -96,7 +269,8 @@ key signed. Or, on a machine that already runs Nox: `nox release verify release-
 ```
 
 - The signature covers the file's exact bytes; nothing is re-serialised before checking.
-- `channel` is `prerelease` exactly for versions like `0.7.0-rc.1`, which sort below `0.7.0`.
+- `channel` is `prerelease` exactly for versions like `0.7.0-rc1`, which sort below `0.7.0`.
+  A development version is never in a manifest ([Release train](#release-train)).
 - `next_keys` records the trust list this release ships, so a rotation is announced inside a
   signed document. Trust itself comes from the list built into the installed version, never from
   a downloaded manifest.
@@ -132,8 +306,11 @@ trusted key has a last valid day (`not_after`, UTC); after it, signatures by tha
 
 ## How a release is signed
 
-`.github/workflows/release-assets.yml` runs when a release is published:
+`.github/workflows/release-assets.yml` runs when a release is published (and as a
+[dry run](#the-dry-run), which leaves out steps 3 and 4):
 
+0. **plan** - refuses a tag that does not match the version in the code, is not `vX.Y.Z` or
+   `vX.Y.Z-rcN`, or whose "pre-release" mark does not fit - before anything is built.
 1. **build** - builds the dashboard bundle (third-party npm code; read-only token, no secrets).
 2. **manifest** - runs in the GitHub environment `release-signing`, the only place the secret
    `NOX_RELEASE_SIGNING_KEY` is available. It checks out the tag and installs **only**
