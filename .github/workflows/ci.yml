@@ -239,6 +239,10 @@ jobs:
         run: |
           systemctl is-active nox
           curl -fsS http://127.0.0.1:47801/health
+          # The installed copy says which commit it is (git archive stamps it, nox.buildinfo).
+          commit="$(git rev-parse HEAD | cut -c1-12)"
+          nox --version | grep -F "(commit $commit)"
+          curl -fsS http://127.0.0.1:47801/health | grep -F "\"commit\":\"$commit\""
           nox where
           nox doctor || true
           # Answering is not enough: every extension (memory above all) must have started.

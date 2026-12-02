@@ -194,6 +194,8 @@ export const deMore = {
   health_status: 'Status',
   health_reason: 'Grund',
   health_generated: 'Stand',
+  health_build: 'Nox {0}, Commit {1}',
+  health_commit_unknown: 'unbekannt',
   health_empty: 'Noch keine Zustandsmeldung erhalten.',
 
   // -- providers ----------------------------------------------------------------------------------

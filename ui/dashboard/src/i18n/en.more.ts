@@ -192,6 +192,8 @@ export const enMore: Record<MoreKey, string> = {
   health_status: 'Status',
   health_reason: 'Reason',
   health_generated: 'As of',
+  health_build: 'Nox {0}, commit {1}',
+  health_commit_unknown: 'unknown',
   health_empty: 'No health report received yet.',
 
   providers_title: 'AI providers',

@@ -33,7 +33,13 @@ from nox.node.device.update.state import (
 )
 from nox.release import trusted_release_keys
 from nox.release.keys import TrustedKey
-from nox.release.manifest import MANIFEST_NAME, MAX_MANIFEST_BYTES, SIGNATURE_NAME, Version
+from nox.release.manifest import (
+    MANIFEST_NAME,
+    MAX_MANIFEST_BYTES,
+    SIGNATURE_NAME,
+    ManifestError,
+    Version,
+)
 from nox.release.verify import (
     MAX_SIGNATURE_BYTES,
     ReleaseVerificationError,
@@ -115,6 +121,16 @@ def _stamp(text: str) -> dt.datetime | None:
         return None
 
 
+def _release_spelling(version: str) -> str:
+    """What a copy states about itself (`0.7.0rc1`) as its release is named (`0.7.0-rc1`):
+    release folders, `state.json` and manifests use that spelling. Unreadable text stays as it
+    is, so it matches nothing."""
+    try:
+        return str(Version.parse_installed(version))
+    except ManifestError:
+        return version
+
+
 def _refused(code: str, detail: object, version: str = "") -> UpdateCheck:
     return UpdateCheck("refused", f"update refused ({code}): {str(detail)[:300]}", version)
 
@@ -136,7 +152,7 @@ class NodeUpdater:
         self.root = root
         self._fetcher = fetcher or HttpsFetcher()
         self._keys = trusted_keys
-        self._running = Version.parse(running)
+        self._running = Version.parse_installed(running)
         self._core_range = core_range
         self._python = python
         self._smoke = smoke
@@ -225,6 +241,9 @@ class NodeUpdater:
                 f"Nox {name} changes libraries (or does not say): it needs the installer.",
             )
         reasons = []
+        if self._running.is_development:
+            # Never by itself: a development build was put here on purpose.
+            reasons.append("this device runs a development version")
         if found.channel != "stable":
             reasons.append("it is a pre-release")
         if kind != "patch":
@@ -312,7 +331,7 @@ class NodeUpdater:
         (staging / MANIFEST_NAME).write_bytes(check.manifest)
         (staging / SIGNATURE_NAME).write_bytes(check.signature)
         reported = self._smoke(staging, self._python)
-        if reported != version:
+        if _release_spelling(reported) != version:
             raise ReleaseVerificationError(
                 "trial_start", f"the new version did not start here ({reported[:40] or '-'})"
             )
@@ -359,6 +378,7 @@ class NodeUpdater:
     def confirm_running(self, version: str = __version__) -> bool:
         """The pending version runs and its core accepted it: it becomes current, and no older
         release is accepted from now on."""
+        version = _release_spelling(version)
         with self._editing() as state:
             if state.pending != version:
                 return False
@@ -369,11 +389,11 @@ class NodeUpdater:
         return True
 
     def on_trial(self, running: str = __version__) -> bool:
-        return self.state().pending == running
+        return self.state().pending == _release_spelling(running)
 
     def restart_needed(self, running: str = __version__) -> bool:
         """A version other than the running one waits to start (installed by `nox node update`)."""
-        return self.state().pending not in (None, running)
+        return self.state().pending not in (None, _release_spelling(running))
 
 
 def _node_command(rest: str) -> str:

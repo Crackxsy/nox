@@ -518,8 +518,9 @@ and its signature and checks, in this order (any "no" stops it; nothing is chang
 5. it installs **by itself** only when it is a stable patch release, it changed no library
    (`deps_changed: false` in the manifest) and the **paired core accepts the protocol the new node
    speaks** (`node_speaks`, against the range the core sent at the last connection). A minor or
-   major update, a pre-release or an unknown or refused protocol waits for `nox-node update` on
-   the device; a release that changed libraries needs the installer (a notice says which);
+   major update, a pre-release, any update on a node that runs a development build, or an unknown
+   or refused protocol waits for `nox-node update` on the device; a release that changed
+   libraries needs the installer (a notice says which);
 6. the bundle `nox-app-<tag>.zip`, from that tag's own release, matches the manifest's size and
    SHA-256 (hashed and unpacked from one open file);
 7. it holds only Nox's code and configuration, every file with the SHA-256 its `BUNDLE.json`

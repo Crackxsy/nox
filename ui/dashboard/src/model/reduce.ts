@@ -144,7 +144,7 @@ export function reduceEvent(
   switch (name) {
     case 'health.report': {
       const health = parseHealthReport(payload);
-      return health ? { ...state, health } : state;
+      return health ? { ...state, health: { build: state.health?.build, ...health } } : state;
     }
     case 'system.health_changed': {
       const health = applyHealthChanged(state.health, payload);
