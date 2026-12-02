@@ -388,7 +388,7 @@ tray or the dashboard.
 | Profile | Purpose |
 | --- | --- |
 | `companion` | Default: desktop pet, voice, memory. |
-| `stream` | Twitch/OBS plugins load here (and in `rocket_league`); no screenshots to the cloud. |
+| `stream` | Twitch/OBS plugins load here (and in `rocket_league`; the OBS plugin also in `companion`); no screenshots to the cloud. |
 | `coding` | Claude Code sessions, filesystem limited to the workspaces you configure. |
 | `research` | Cloud and web access allowed. |
 | `work` | No cloud, no memory writes; local models only. |
@@ -545,7 +545,7 @@ docs/               user guide, presets, privacy, security, plugin authoring, re
 cd ui\pet && npm test ; cd ..\dashboard && npm test
 ```
 
-The pydantic models in `src/nox/ipc/protocol.py` and `src/nox/core/events.py` are the source of
+The pydantic models in `src/nox/ipc/protocol.py` and `src/nox/core/events/` are the source of
 truth for the TypeScript types under `ui/shared/generated/` — regenerate with
 `python scripts/gen_ts_types.py` after changing a contract, or CI will fail.
 
