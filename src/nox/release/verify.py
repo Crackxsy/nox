@@ -165,7 +165,8 @@ def verify_release(
         )
     if min_version is not None and not allow_downgrade:
         try:
-            floor = Version.parse(min_version.removeprefix("v"))
+            # The floor may be how a copy spells itself (a development build too).
+            floor = Version.parse_installed(min_version.removeprefix("v"))
         except ManifestError as exc:
             raise ReleaseVerificationError("bad_floor", f"minimum version: {exc}") from exc
         if manifest.version < floor:

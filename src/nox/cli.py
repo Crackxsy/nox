@@ -15,18 +15,26 @@ from typing import Any
 
 import typer
 
-from nox import __version__
-
 app = typer.Typer(add_completion=False, no_args_is_help=True, help="Nox — personal AI companion.")
+
+
+def _print_version(wanted: bool) -> None:
+    if wanted:
+        from nox.buildinfo import describe  # noqa: PLC0415 - keeps `nox --help` instant
+
+        typer.echo(f"nox {describe()}")
+        raise typer.Exit()
 
 
 @app.callback()
 def _root(
-    version: bool = typer.Option(False, "--version", help="Print version and exit."),
+    # Eager, with its own callback: a plain option of the group is only looked at once a
+    # command follows, so `nox --version` alone ended in "Missing command".
+    version: bool = typer.Option(
+        False, "--version", help="Print version and exit.", is_eager=True, callback=_print_version
+    ),
 ) -> None:
-    if version:
-        typer.echo(f"nox {__version__}")
-        raise typer.Exit()
+    pass
 
 
 @app.command()

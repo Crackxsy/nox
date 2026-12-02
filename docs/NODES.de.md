@@ -520,9 +520,10 @@ es; nichts wird geändert):
 5. **von selbst** installiert sich nur ein stabiles Patch-Release ohne geänderte Bibliotheken
    (`deps_changed: false` im Manifest), dessen neuer Node ein Protokoll spricht, das **der
    gekoppelte Core annimmt** (`node_speaks`, gegen den Bereich, den der Core beim letzten
-   Verbinden nannte). Minor-, Major- und Vorab-Versionen sowie ein unbekanntes oder abgelehntes
-   Protokoll warten auf `nox-node update` am Gerät; geänderte Bibliotheken brauchen den Installer
-   (ein Hinweis sagt, was gilt);
+   Verbinden nannte). Minor-, Major- und Vorab-Versionen, jedes Update auf einem Node mit
+   Entwicklungsversion sowie ein unbekanntes oder abgelehntes Protokoll warten auf
+   `nox-node update` am Gerät; geänderte Bibliotheken brauchen den Installer (ein Hinweis sagt,
+   was gilt);
 6. das Paket `nox-app-<Tag>.zip` aus dem Release genau dieses Tags stimmt in Größe und SHA-256
    (aus derselben geöffneten Datei geprüft und entpackt);
 7. es enthält nur Nox' Code und Konfiguration, jede Datei mit dem SHA-256 aus `BUNDLE.json`, und
