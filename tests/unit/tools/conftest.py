@@ -116,12 +116,22 @@ def profiles(test_profile: Profile) -> InMemoryProfileProvider:
 
 
 @pytest.fixture
+def confirm_timeout_s() -> float:
+    """How long an unanswered confirmation waits before it denies. Short, so a test that wants
+    that denial is quick. A test that answers the confirmation overrides it with a long one:
+    otherwise a pause of the whole process can expire the grant before the answer arrives (a test
+    expecting "allow" then fails, and one expecting "deny" passes without its answer counting)."""
+    return 0.2
+
+
+@pytest.fixture
 def engine(
     profiles: InMemoryProfileProvider,
     privacy: FakePrivacy,
     audit: SqliteAuditLog,
     bus: FakeBus,
     clock: MutableClock,
+    confirm_timeout_s: float,
 ) -> DefaultPermissionEngine:
     return DefaultPermissionEngine(
         profiles=profiles,
@@ -131,7 +141,7 @@ def engine(
         bus=bus,
         clock=clock,
         initial_profile="test",
-        confirm_timeout_s=0.2,
+        confirm_timeout_s=confirm_timeout_s,
     )
 
 

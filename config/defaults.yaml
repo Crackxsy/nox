@@ -250,6 +250,7 @@ stream:                          # the stream bot. Every rate below is a conserv
   relevance:
     unsolicited_interval_s: 120.0   # roughly one unsolicited chat message every two minutes
     mention_cooldown_s: 5.0
+    viewer_cooldown_s: 30.0      # one answer attempt per viewer in this time; 0 = off
   twitch:                        # read by the twitch plugin; editable in the dashboard
     channel: ""                  # channel Nox joins; empty = the twitch plugin never joins one
     bot_names: [nox]             # names/aliases that count as "the bot was addressed"
