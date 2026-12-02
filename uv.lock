@@ -1366,12 +1366,12 @@ voice-supertonic = [
 
 [package.metadata]
 requires-dist = [
-    { name = "argon2-cffi", specifier = ">=23.1" },
+    { name = "argon2-cffi", specifier = ">=25.1.0" },
     { name = "cryptography", specifier = ">=50.0.2" },
     { name = "faster-whisper", marker = "extra == 'voice'", specifier = ">=1.2.1" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "hypothesis", marker = "extra == 'dev'", specifier = ">=6.140.0" },
-    { name = "icalendar", specifier = ">=6.0" },
+    { name = "icalendar", specifier = ">=7.3.0" },
     { name = "import-linter", marker = "extra == 'dev'", specifier = ">=2.3" },
     { name = "keyring", specifier = ">=25.7.0" },
     { name = "kokoro-onnx", marker = "extra == 'voice-kokoro'", specifier = ">=0.6.1" },
@@ -1400,7 +1400,7 @@ requires-dist = [
     { name = "python-dateutil", specifier = ">=2.9" },
     { name = "pyyaml", specifier = ">=6.0.3" },
     { name = "ruamel-yaml", specifier = ">=0.18" },
-    { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.17.5" },
+    { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.17.6" },
     { name = "segno", specifier = ">=1.6.6" },
     { name = "sounddevice", marker = "extra == 'voice'", specifier = ">=0.5.6" },
     { name = "sqlite-vec", specifier = ">=0.1.9" },
