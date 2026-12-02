@@ -18,6 +18,7 @@ from nox.core.config.assistant import (
 )
 from nox.core.config.core import (
     DEFAULT_DATA_DIR,
+    BackupConfig,
     DevicesConfig,
     HealthConfig,
     IdentityConfig,
@@ -57,6 +58,7 @@ __all__ = ["NoxConfig"]
 class NoxConfig(StrictSection):
     """The merged, validated configuration. Mirrors `config/defaults.yaml` section for section."""
 
+    #: Older files are migrated before they are validated (`nox.core.config.migrations`).
     schema_version: int = Field(default=1, ge=1, le=1)
     identity: IdentityConfig = Field(default_factory=IdentityConfig)
     #: Every sub-directory is filled in by `PathsConfig` itself when it is not set, so the
@@ -85,6 +87,7 @@ class NoxConfig(StrictSection):
     hands: HandsConfig = Field(default_factory=HandsConfig)
     extend: ExtendConfig = Field(default_factory=ExtendConfig)
     creative: CreativeConfig = Field(default_factory=CreativeConfig)
+    backup: BackupConfig = Field(default_factory=BackupConfig)
     sensors: SensorsConfig = Field(default_factory=SensorsConfig)
     proactive: ProactiveConfig = Field(default_factory=ProactiveConfig)
     memory: MemoryConfig = Field(default_factory=MemoryConfig)

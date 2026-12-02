@@ -687,8 +687,9 @@ restore_data() {
     printf '%s\n' "$(msg unpack_failed)" >&2
     return 1
   fi
-  # What snapshots leave out (the AI's own install, caches, models) moves back from the old folder.
-  for kept in .local .cache models; do
+  # What snapshots leave out (the AI's own install, caches, models, database backups) moves back
+  # from the old folder.
+  for kept in .local .cache models backups; do
     if [ -e "$aside/$kept" ] && [ ! -e "$NOX_HOME_DIR/$kept" ]; then mv "$aside/$kept" "$NOX_HOME_DIR/"; fi
   done
   chmod 0700 "$NOX_HOME_DIR"
@@ -1565,10 +1566,13 @@ if [ -n "$previous_release" ] && [ "$previous_release" != "$release" ]; then
   phase="stopped"
   snapshot="$BACKUP_DIR/nox-$(date +%Y%m%d-%H%M%S)-$previous_release.tar.gz"
   home_name="$(basename "$NOX_HOME_DIR")"
-  # Program caches and the AI's own install are not data; they would fill an SD card fast.
+  # Program caches and the AI's own install are not data; they would fill an SD card fast. Nox's
+  # own database backups stay out too: the snapshot holds the database itself, and old copies in
+  # a snapshot would keep deleted data past their rotation.
   (umask 077 && tar -czf "$snapshot" -C "$(dirname "$NOX_HOME_DIR")" \
     --exclude="./$home_name/.local" --exclude="./$home_name/.cache" \
-    --exclude="./$home_name/models" --exclude="./$home_name/runtime" "./$home_name") \
+    --exclude="./$home_name/models" --exclude="./$home_name/runtime" \
+    --exclude="./$home_name/backups" "./$home_name") \
     || fail "$(msg backup_failed)"
   find "$BACKUP_DIR" -maxdepth 1 -name 'nox-*.tar.gz' -printf '%T@ %p\n' | sort -rn | tail -n +6 \
     | cut -d' ' -f2- | xargs -r rm -f --

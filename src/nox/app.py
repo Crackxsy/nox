@@ -42,6 +42,7 @@ from nox.core.boot.extensions import DEFAULT_EXTENSIONS, install_extensions, sto
 from nox.core.boot.greeting import GREETING, greeting_text
 from nox.core.boot.health import core_health_checks
 from nox.core.boot.persistence import DbTurnStore, open_database
+from nox.core.boot.recovery import announce_recovery, apply_recovery
 from nox.core.boot.workers import WorkerProcess, WorkerSpeaker, WorkerSupervisor
 from nox.core.bus import AsyncEventBus
 from nox.core.config import NoxConfig
@@ -57,6 +58,7 @@ from nox.core.orchestrator import Orchestrator, OrchestratorConfig
 from nox.core.speech_policy import SpeechPolicy
 from nox.core.state import Mode, PetFunctional, SystemLevel
 from nox.core.statemgr import NoxStateManager
+from nox.data.backup_service import BackupManager, BackupScheduler
 from nox.data.db import Database
 from nox.data.repos import (
     HealthHistoryRepository,
@@ -169,6 +171,8 @@ class NoxCore:
         # a missing attribute - that is what `stop()` and the supervisor callbacks read.
         self.supervisor: SupervisorClient | None = None
         self.db: Database | None = None
+        self.backups: BackupManager | None = None
+        self.backup_scheduler: BackupScheduler | None = None
         self.bus: AsyncEventBus | None = None
         self.state: NoxStateManager | None = None
         self.security: SecurityContext | None = None
@@ -226,6 +230,7 @@ class NoxCore:
         self._build_bus_and_state()
         await self._restore_state()
         await self._build_security()
+        await self._apply_database_recovery()
         await self._build_ipc()
         self._reclaim_on_nox_os()
         self._build_tools_and_plugins()
@@ -238,6 +243,7 @@ class NoxCore:
         await self._install_extensions()
         await self._announce_started()
         await self._start_plugins()
+        self._start_backups()
         self._booting = False
 
     def _prepare_filesystem_and_logging(self) -> None:
@@ -252,7 +258,7 @@ class NoxCore:
             retention_days=self.config.log_retention_days,
         )
         for warning in self.config.warnings:
-            log.warning("config.layer_rejected", **warning.model_dump())
+            log.warning("config.problem", **warning.model_dump())
         log.info(
             "core.boot",
             version=nox.__version__,
@@ -279,8 +285,19 @@ class NoxCore:
 
     async def _open_database(self) -> None:
         path = Path(self.config.paths.database_dir) / "nox.db"
-        self.db = await asyncio.to_thread(open_database, path)
+        self.backups = BackupManager(path, Path(self.config.paths.backups_dir), self.config.backup)
+        self.db = await asyncio.to_thread(open_database, path, self.backups)
         await asyncio.to_thread(self.db.load_sqlite_vec)
+
+    async def _apply_database_recovery(self) -> None:
+        assert self.backups is not None and self.security is not None and self.state is not None
+        await apply_recovery(self.backups, self.security, self.state)
+
+    def _start_backups(self) -> None:
+        """Last, so the first periodic backup never competes with the boot."""
+        assert self.backups is not None
+        self.backup_scheduler = BackupScheduler(self.backups)
+        self.backup_scheduler.start()
 
     def _build_bus_and_state(self) -> None:
         assert self.db is not None
@@ -448,6 +465,8 @@ class NoxCore:
             interval_s=self.config.health.check_interval_s,
             state_manager=self.state,
         )
+        if self.backups is not None:
+            self.health.add_check(self.backups.health_check())
         await self.health.run_once()
         self.health.start()
         register_v01_tools(self.tool_registry, state=self.state, health=self.health)
@@ -610,6 +629,8 @@ class NoxCore:
             name for name in DEFAULT_EXTENSIONS if name != "remote" or self.config.remote.enabled
         ]
         self.extensions = await install_extensions(self, names)
+        if self.backups is not None:
+            await announce_recovery(self.backups, self.extensions, self.config.identity.ui_language)
 
     async def _announce_started(self) -> None:
         assert self.bus is not None
@@ -694,6 +715,7 @@ class NoxCore:
     def _stoppable(self) -> tuple[tuple[str, Any], ...]:
         """The components with a `stop()`, in shutdown order: the reverse of how they are built."""
         return (
+            ("backups", self.backup_scheduler),
             ("orchestrator", self.orchestrator),
             ("stream_responder", self.stream_responder),
             ("funken_booking", self.funken_booking),

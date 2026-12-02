@@ -57,6 +57,29 @@ cannot be hidden or disabled by configuration.
   side effects, memory deletions, plugin lifecycle). The audit log itself never contains secrets
   or raw private content.
 
+### Backups
+
+Nox copies its database into the `backups` folder of the data folder (`paths.backups_dir`): once a
+day and before an update changes the database format. A backup holds what the database holds -
+conversations, learned facts, reminders, the audit log, pairings, integration data - and is just as
+unencrypted. It does not hold the vault, your settings, clips or secrets.
+
+- **What you delete does not live on in backups.** A backup made after a deletion does not contain
+  the deleted rows (its search indexes are rebuilt and the file is compacted). Backups made before
+  are deleted by rotation: at most 7 are kept (`backup.keep_count`) and none older than 14 days
+  (`backup.max_age_days`); the newest one always stays. With automatic backups on, something you
+  delete is therefore gone from the backups **within 14 days** of Nox running. With
+  `backup.enabled: false` the newest existing copy stays until you delete it.
+- **Forgetting everything** includes the backups: `nox backup purge --damaged` deletes all of them
+  and the set-aside databases at once.
+- **A damaged database is never deleted.** It is moved to `database/damaged/` and stays there until
+  you delete it (`nox backup purge --damaged`, or by hand). It may hold anything the database held.
+- **Restoring** brings back older data, including facts you deleted after that backup. Device
+  pairings, node certificates, open pairing codes, recording consents and remembered permissions in
+  the restored copy are revoked, so access you withdrew does not come back.
+- **`user.yaml` copies:** before Nox changes your settings file it keeps up to ten earlier versions
+  in `config-backups/` beside it.
+
 ### What is *not* protected at rest
 
 Nox does **not** encrypt what it stores. The database (conversations, learned facts, reminders,
@@ -145,10 +168,12 @@ window's title/process name) and that detection itself never leaves the machine.
   (14 and 7 days by default). To delete everything Nox keeps, stop Nox and delete the data folder
   (vault moved out first, see above): that also removes your settings, the audit log, the pairings
   and the downloaded voice models (about 400 MB to fetch again), and Nox starts as new.
+- **Database backups:** see [Backups](#backups) above. Deleting the data folder removes them,
+  unless you moved `paths.backups_dir` elsewhere - then run `nox backup purge --damaged` first.
 - **Update snapshots** (Linux server): `/var/backups/nox` holds a compressed copy of the data folder from
-  before each update (the last five) - without the voice models, runtime files and caches, but
-  with the database and the secrets. Delete them as well
-  (`sudo rm -r /var/backups/nox`) if you wipe the data.
+  before each update (the last five) - without the voice models, runtime files, caches and Nox's
+  own database backups, but with the database and the secrets. They expire only by number, so
+  delete them as well (`sudo rm -r /var/backups/nox`) if you wipe the data or want something gone.
 - **Paired devices** see everything the dashboard shows; remove one with `nox unpair <name>` or in
   the dashboard's Devices tab ([`NETWORK_ACCESS.md`](NETWORK_ACCESS.md)).
 - **Secrets**: `nox secrets delete <name>`, or remove them directly from Windows Credential

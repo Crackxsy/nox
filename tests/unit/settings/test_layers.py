@@ -7,13 +7,18 @@ the one value they changed in the dashboard actually changed.
 
 from __future__ import annotations
 
+import sys
+from collections.abc import MutableMapping
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
 
-from nox.core.config import NoxConfig, read_yaml_layer
+from nox.core.config import NoxConfig, migrations, read_yaml_layer
+from nox.settings import layers
 from nox.settings.layers import (
+    KEPT_COPIES,
     UserConfigError,
     load_existing_user_layer,
     write_user_config,
@@ -175,3 +180,97 @@ def test_what_was_written_still_validates_as_a_user_layer(
     merged["stream"]["twitch"] = {**merged["stream"]["twitch"], **user["stream"]["twitch"]}
     config = NoxConfig.model_validate(merged)
     assert config.stream.twitch.channel == "otherchannel"
+
+
+# ---- the copy before every change ----------------------------------------------------------------
+
+
+def copies(user_config: Path) -> list[Path]:
+    folder = user_config.parent / "config-backups"
+    return sorted(folder.iterdir()) if folder.is_dir() else []
+
+
+def test_the_file_is_copied_before_it_is_changed(user_config: Path) -> None:
+    write(user_config, COMMENTED_USER_CONFIG)
+
+    write_user_config(user_config, {"identity": {"name": "Luna"}})
+
+    [copy] = copies(user_config)
+    assert read(copy) == COMMENTED_USER_CONFIG
+
+
+def test_a_new_file_and_an_unchanged_file_need_no_copy(user_config: Path) -> None:
+    write_user_config(user_config, {"identity": {"name": "Nox"}})
+    write_user_config(user_config, {"identity": {"name": "Nox"}})
+    assert copies(user_config) == []
+
+
+def test_only_the_newest_copies_are_kept_and_foreign_files_are_left(user_config: Path) -> None:
+    write_user_config(user_config, {"identity": {"name": "n0"}})
+    folder = user_config.parent / "config-backups"
+    folder.mkdir()
+    (folder / "my-own-notes.yaml").write_text("mine", encoding="utf-8")
+    for number in range(1, KEPT_COPIES + 4):
+        write_user_config(user_config, {"identity": {"name": f"n{number}"}})
+    names = [path.name for path in copies(user_config)]
+    assert "my-own-notes.yaml" in names
+    assert len(names) == KEPT_COPIES + 1
+    # The newest copy holds what the file said just before the last write.
+    newest = max(p for p in copies(user_config) if p.name.startswith("user-"))
+    assert f"name: n{KEPT_COPIES + 2}\n" in read(newest)
+
+
+def test_without_a_copy_nothing_is_written(
+    user_config: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write(user_config, COMMENTED_USER_CONFIG)
+
+    def full(*_args: object, **_kwargs: object) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(layers.shutil, "copy2", full)
+    with pytest.raises(OSError):
+        write_user_config(user_config, {"identity": {"name": "Luna"}})
+    assert read(user_config) == COMMENTED_USER_CONFIG
+
+
+def test_an_interrupted_write_leaves_the_old_file(
+    user_config: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write(user_config, COMMENTED_USER_CONFIG)
+
+    def cut(*_args: object, **_kwargs: object) -> None:
+        raise OSError("power cut")
+
+    monkeypatch.setattr(layers.os, "replace", cut)
+    with pytest.raises(OSError):
+        write_user_config(user_config, {"identity": {"name": "Luna"}})
+    assert read(user_config) == COMMENTED_USER_CONFIG
+    assert [p.name for p in user_config.parent.iterdir() if ".tmp-" in p.name] == []
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="no POSIX file modes")
+def test_an_owner_only_file_stays_owner_only(user_config: Path) -> None:
+    write(user_config, COMMENTED_USER_CONFIG)
+    user_config.chmod(0o600)
+    write_user_config(user_config, {"identity": {"name": "Luna"}})
+    assert user_config.stat().st_mode & 0o777 == 0o600
+    assert copies(user_config)[0].stat().st_mode & 0o777 == 0o600
+
+
+def test_an_older_file_is_migrated_when_it_is_saved(
+    user_config: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def rename(data: MutableMapping[str, Any]) -> None:
+        if "network" in data:
+            data["ipc"] = data.pop("network")
+
+    monkeypatch.setattr(migrations, "CONFIG_MIGRATIONS", {1: rename})
+    monkeypatch.setattr(migrations, "CONFIG_SCHEMA_VERSION", 2)
+    write(user_config, "# mine\nnetwork:\n  port: 8123\n")
+
+    write_user_config(user_config, {"identity": {"name": "Luna"}})
+
+    data = load_existing_user_layer(user_config)
+    assert data == {"ipc": {"port": 8123}, "identity": {"name": "Luna"}, "schema_version": 2}
+    assert "network:" in read(copies(user_config)[0])

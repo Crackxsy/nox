@@ -1,8 +1,7 @@
 """Opening the database, and the conversation store built on it.
 
-Both are boot concerns rather than plain composition: the corruption handling has a policy in it -
-a database that fails its integrity check is renamed aside and a fresh one is created, so Nox
-starts and the old file is still there to look at - and the turn store carries the retention rule.
+Both are boot concerns rather than plain composition: opening carries the recovery and backup
+policy (`nox.data.recovery`), and the turn store carries the retention rule.
 """
 
 from __future__ import annotations
@@ -13,7 +12,9 @@ from pathlib import Path
 
 from nox.core.logging import get_logger
 from nox.core.orchestrator import RecordedTurn
-from nox.data.db import Database
+from nox.data.backup_service import BackupManager
+from nox.data.db import MIGRATIONS_DIR, Database
+from nox.data.recovery import prepare_database
 from nox.data.repos import TurnRepository
 
 log = get_logger(__name__)
@@ -21,20 +22,29 @@ log = get_logger(__name__)
 __all__ = ["DbTurnStore", "open_database"]
 
 
-def open_database(path: Path) -> Database:
-    """Open `path`, migrate it, and rename it aside if it is corrupt.
+def open_database(path: Path, backups: BackupManager) -> Database:
+    """Check `path`, recover it if it is damaged, back it up before a migration, and open it.
 
-    Synchronous by design and slow on a cold disk - migrations plus the vector extension - so the
-    caller runs it in a worker thread.
+    A damaged file is set aside and the newest good backup takes its place; without one the
+    database is fresh and the boot goes into safe mode (`nox.data.recovery`, which also raises -
+    leaving everything in place - when the file merely cannot be read right now). With automatic
+    backups on, no migration runs without a backup from just before it: if that copy cannot be
+    made, the migration does not happen.
+
+    Synchronous by design and slow on a cold disk - checks, copies, migrations plus the vector
+    extension - so the caller runs it in a worker thread.
     """
+    prepare_database(path, backups.backups_dir)
     db = Database(path)
-    if not db.integrity_check():
+    try:
+        applied_before = set(db.applied_migrations())
+        pending = [m for m in db.list_migrations(MIGRATIONS_DIR) if m[0] not in applied_before]
+        if pending and applied_before and backups.policy.enabled:
+            backups.create("pre-migration")
+        applied = db.migrate()
+    except Exception:
         db.close()
-        corrupt = path.with_name(f"{path.name}.corrupt-{datetime.now(UTC):%Y%m%d%H%M%S}")
-        path.rename(corrupt)
-        log.error("db.corrupt_renamed", path=str(corrupt))
-        db = Database(path)
-    applied = db.migrate()
+        raise
     if applied:
         log.info("db.migrated", migrations=applied)
     return db

@@ -28,6 +28,17 @@ paths:
   # both files are recreated on every start.
   # ${VAR}, $VAR, %VAR% and ~ are expanded when the configuration is read.
 
+backup:
+  # Copies of the database (memory, conversations, reminders, audit log, pairings) in
+  # paths.backups_dir: one before every schema migration and one per interval. A damaged database
+  # is set aside - never deleted - and the newest good copy takes its place (docs/PRIVACY.md,
+  # "Backups"). `nox backup` makes one by hand.
+  enabled: true
+  interval_hours: 24
+  keep_count: 7
+  max_age_days: 14               # older copies are deleted (the newest always stays), so what you
+                                 # delete leaves the backups within this many days
+
 security:
   # companion | coding | stream | research | work | offline | rocket_league
   profile: companion

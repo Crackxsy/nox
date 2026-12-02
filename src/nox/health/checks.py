@@ -9,6 +9,7 @@ the existing `HealthService.add_check` without changing that module.
 from __future__ import annotations
 
 import asyncio
+import re
 import shutil
 from collections.abc import Callable
 from pathlib import Path
@@ -114,12 +115,46 @@ def make_config_check(
     warnings: Callable[[], list[object]], *, name: str = CONFIG_COMPONENT
 ) -> Check:
     """Failure Model "Config invalid": defaults + user notice - `warnings` is
-    `NoxConfig.warnings` (populated by `load_config` when a layer was rejected)."""
+    `NoxConfig.warnings` (what `load_config` could not use)."""
 
     async def probe() -> tuple[HealthStatus, str]:
         found = warnings()
         if found:
-            return HealthStatus.LIMITED, f"{len(found)} config layer(s) rejected, using defaults"
+            return HealthStatus.LIMITED, config_summary(found)
         return HealthStatus.AVAILABLE, ""
 
     return Check(name=name, probe=probe)
+
+
+#: How many setting names the health reason lists before it says "and more".
+_MAX_LISTED_KEYS = 6
+#: A setting name as Nox writes them. The health page needs no authentication, so anything else a
+#: file may use as a key is not repeated there.
+_SETTING_NAME = re.compile(r"[a-z0-9_]+(\.[a-z0-9_]+)*")
+
+
+def _key_list(keys: list[str]) -> str:
+    shown: list[str] = []
+    for key in dict.fromkeys(keys):
+        name = key if len(key) <= 60 and _SETTING_NAME.fullmatch(key) else "(another key)"
+        if name not in shown:
+            shown.append(name)
+    more = ", ..." if len(shown) > _MAX_LISTED_KEYS else ""
+    return ", ".join(shown[:_MAX_LISTED_KEYS]) + more
+
+
+def config_summary(warnings: list[object]) -> str:
+    """One line naming the settings concerned - names only, never values or paths."""
+    kinds = [(str(getattr(w, "kind", "")), str(getattr(w, "key", ""))) for w in warnings]
+    parts: list[str] = []
+    if any(kind == "unreadable" for kind, _ in kinds):
+        parts.append("a settings file cannot be used; protective settings are at their strictest")
+    unused = [key for kind, key in kinds if key and kind in ("unknown_key", "invalid_value", "")]
+    if unused:
+        parts.append(f"not used: {_key_list(unused)}")
+    strict = [key for kind, key in kinds if kind == "strict_value"]
+    if strict:
+        parts.append(f"strictest value in force: {_key_list(strict)}")
+    if not parts:
+        parts.append(f"{len(warnings)} settings problem(s)")
+    return "; ".join(parts) + " - details: nox doctor"

@@ -37,6 +37,7 @@ from nox.core.config.assistant import (
 from nox.core.config.core import (
     DATA_SUBDIRECTORIES,
     DEFAULT_DATA_DIR,
+    BackupConfig,
     HealthConfig,
     IdentityConfig,
     IpcConfig,
@@ -120,6 +121,7 @@ __all__ = [
     "AppPattern",
     "AttentionConfig",
     "AuditConfig",
+    "BackupConfig",
     "CaptureConfig",
     "ClaudeCodeProviderConfig",
     "ClipsConfig",

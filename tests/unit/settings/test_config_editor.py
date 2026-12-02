@@ -183,3 +183,38 @@ async def test_nothing_is_published_when_every_path_was_rejected(
     await editor.apply({"identity.ui_language": "klingon"})
 
     assert [e.name for e in bus.published] == []
+
+
+def hand_written(path: Path, text: str) -> None:
+    """A user.yaml as somebody typed it, mistakes included."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+async def test_a_setting_can_be_saved_although_the_file_has_a_bad_line(
+    config: NoxConfig, defaults_path: Path, user_config: Path, audit: FakeAudit, bus: FakeBus
+) -> None:
+    hand_written(user_config, "privacy:\n  mode: ofline\nmade_up: 1\nschema_version: 99\n")
+    editor = make_editor(config, defaults_path, user_config, audit, bus)
+
+    result = await editor.apply({"stream.twitch.channel": "somebody"})
+
+    assert result["errors"] == {}
+    written = read_yaml(user_config)
+    assert written["stream"]["twitch"]["channel"] == "somebody"
+    # What Nox cannot use stays in the file for its owner to fix.
+    assert written["privacy"]["mode"] == "ofline"
+    assert written["made_up"] == 1
+    assert written["schema_version"] == 99
+
+
+async def test_a_bad_new_value_is_still_refused_next_to_a_bad_line(
+    config: NoxConfig, defaults_path: Path, user_config: Path, audit: FakeAudit, bus: FakeBus
+) -> None:
+    hand_written(user_config, "made_up: 1\n")
+    editor = make_editor(config, defaults_path, user_config, audit, bus)
+
+    result = await editor.apply({"stream.twitch.channel": "no spaces allowed"})
+
+    assert "stream.twitch.channel" in result["errors"]
+    assert read_yaml(user_config) == {"made_up": 1}

@@ -19,6 +19,7 @@ from nox.core.config.types import (
 )
 
 __all__ = [
+    "BackupConfig",
     "DATA_SUBDIRECTORIES",
     "DEFAULT_DATA_DIR",
     "HealthConfig",
@@ -106,6 +107,25 @@ class PathsConfig(StrictSection):
             if not values.get(field):
                 values[field] = base / subdirectory
         return values
+
+
+# ---- backups ------------------------------------------------------------------------------------
+
+
+class BackupConfig(StrictSection):
+    """Copies of the database in `paths.backups_dir` (`nox.data.backup_service`).
+
+    `enabled` covers what happens by itself: the periodic backup and the one before a schema
+    migration. `nox backup` works either way.
+    """
+
+    enabled: bool = True
+    interval_hours: int = Field(default=24, ge=1, le=168)
+    #: How many backups are kept at most.
+    keep_count: int = Field(default=7, ge=1, le=100)
+    #: A backup older than this is deleted (the newest one always stays), so what you deleted
+    #: leaves the backups within this many days.
+    max_age_days: int = Field(default=14, ge=1, le=365)
 
 
 # ---- ipc ----------------------------------------------------------------------------------------
