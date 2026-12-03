@@ -362,7 +362,8 @@ fails or stops delivering audio while capture is meant to be on, it is closed an
 1, 2, 5, 10 and then every 30 seconds (a microphone that keeps dropping out waits longer each time).
 The voice health line shows `limited` with the reason ("microphone: ..."). After three failures in a
 row the core says once, on the private channel, "Ich höre dich gerade nicht." ("I can't hear you
-right now."), and once more when audio flows again - but only where unprompted speech is allowed
+right now."), and once more when audio flows again - also when you muted in between and the
+microphone works again after unmuting - but only where unprompted speech is allowed
 (not muted, no privacy zone, not in a quiet privacy mode, outside quiet hours); otherwise the health
 line is all you get. A microphone that keeps dropping out is announced once as "wackelt". A
 microphone that is closed on purpose (push-to-talk waiting, muted, privacy off) is silence, not a
@@ -379,6 +380,65 @@ model's first token) and the speech synthesis (`synth_ms`). Each turn is one str
 (`voice.turn_latency`, milliseconds only, never the words), and the request `voice.latency` returns
 P50/P95 over the last 50 turns. Nothing leaves the machine. Time since your last word is
 `total_ms` plus `endpoint_ms`, the silence the detector waits for (zero with push-to-talk).
+
+**A long answer is one stream, not a string of separate sentences.** The core hands the answer to
+the voice worker sentence by sentence, and the worker used to start synthesising a sentence only
+once the one before it had been heard to the end, so every sentence boundary was dead air as long
+as the engine's time to first audio. Now, while a sentence is heard, the sentences that are already
+waiting are synthesised ahead (`voice.tts.prefetch_sentences`, default 1, at most 2; 0 switches it
+off), into a buffer with a ceiling (`voice.tts.prefetch_buffer_s`, default 20 s of audio per
+sentence). It only runs while the machine has room: above `voice.tts.prefetch_cpu_ceiling` (default
+85 % system CPU load, so with a game running) a sentence is synthesised when its turn comes, as
+before. The output device keeps one stream open for a few seconds between sentences and plays
+silence in the gaps instead of closing and reopening the device, and the first and last 4 ms of each
+sentence are faded through silence (`voice.tts.edge_fade_ms`) so the seam does not click.
+Interrupting cancels everything that was prepared: the synthesis stops, the buffered audio is
+thrown away, nothing of the old answer is heard. The silence between the end of one sentence and
+the start of the next, for sentences that were already waiting, is measured too (`sentence_gap_ms`
+in `voice.latency`; budget: 95th percentile under 120 ms). When it stays over the budget for at
+least eight gaps, the voice health line says so ("speech pauses between sentences"). A callout
+whose prepared clip is not installed is still spoken from its words; the fallback happens before
+the first chunk only.
+
+Three things in front of the engine decide how an answer sounds as much as the look-ahead does.
+The default engine puts about half a second of silence in front of a sentence and more than half a
+second behind it - more than a second of dead air at every boundary however well the next sentence
+was prepared - so the silence at both ends is cut (`voice.tts.trim_silence`, anything under
+`voice.tts.silence_threshold_db`, default -50 dBFS; 10 ms in front and 60 ms behind are kept, a pause
+inside a sentence never). That also makes the turn latency honest: the first chunk is now the first
+sound, not half a second of silence in front of it. The orchestrator and the engines cut text into
+sentences with one rule (`nox.voice.tts.sentences`): "am 9. Mai", "z. B.", "Dr. Meier", "ca. 5",
+"1.500 Euro" and "Schritt 1." stay in one piece, a closing quote stays with its sentence, a number
+followed by a full stop waits for the next word before it is let go, and a typical sentence opener
+after it ("am 24.12. Dann ...") does end the sentence. And what the engine reads is text written out
+in words (`nox.voice.tts.normalize`, `voice.tts.normalize_text`, German first): "22.11.2026" is the
+date, "um 14:30" a time, "1.500 Euro", "3,50 €", "-2,5 °C", "3,5 km", "50 %" and "5 km/h" are said
+with their units, "z. B." is "zum Beispiel", "am 9. Mai" is "am neunten Mai". The rule is "when in
+doubt, leave it": telephone and account numbers, codes, ratios and scores ("16:9", "2:1"), ranges,
+versions, addresses, "100%ig", a plain four-digit number (it may be a year), a date without a year
+and without "am", "bis" or the like, and an ordinal whose ending is not certain ("der 3." in the
+middle of a sentence) stay as they are for the engine to read, and a full stop that ends a sentence
+is never removed. The text shown on screen is the written one. A sentence may carry an optional
+style (`TtsRequest.style`: emphasis and tempo); the pipeline hands it to the engine unchanged, no
+engine uses it yet.
+
+**Talking over Nox.** A speech detector that fires is not enough to cut an answer off - a cough, a
+door, room noise or the tail of Nox's own voice coming back through the speakers also open
+segments, and one of them used to silence the whole turn. While Nox is speaking, a detected
+segment has to add up to `voice.barge_in_min_ms` (default 180 ms, at most 300) of speech at or above
+`voice.barge_in_min_db` (default -38 dBFS: a voice at a headset or desk microphone is around -30 to
+-20, room noise below -45), counted from the onset of the speech, before the answer is interrupted.
+That is the one place that decides it: a rule that asks for more in some situation (loudspeakers)
+hands its stricter threshold to the same gate instead of adding a delay of its own, and the gate
+never asks for more than 300 ms. Three things do not wait for it: push-to-talk interrupts at once,
+and the kill phrase ("Nox Notaus") and a stop phrase said on its own ("Stopp", "Nox, stop", "Halt",
+"sei still") act as soon as they are transcribed; a stop phrase is not sent on to the model. The
+interruption is reported with the sentence it cut off (`tts.interrupted` carries the utterance id,
+whose first part is the turn's request id), and the core cancels the running turn only if that
+sentence belongs to it, so a report that arrives late cannot cancel the next turn. This is a
+loudness rule, not echo cancellation: a short cough or a quiet noise no longer cuts an answer off,
+but a loud echo of Nox's own voice through loudspeakers, or loud background sound, can still pass it.
+Headphones avoid the echo; removing it from the microphone signal is not built yet.
 
 ### Profiles
 
