@@ -666,8 +666,8 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   is no longer there. **If a calendar feed of yours lives on any host but Google's**, add that host
   to the new `security.calendar_feed_hosts` in your `user.yaml` (e.g.
   `[calendar.example.org]`); those two profiles may then read it, and only read it. No shipped
-  profile has to be edited. To keep a site read-only for the browser and web tools too, list it
-  in `security.read_only_hosts`.
+  profile has to be edited. `security.read_only_hosts` stays available; only the egress guard
+  enforces it, on Nox's own guarded requests, not the browser tools.
 - **Vault folder defaults have no sorting numbers**: `pm.epics_dir` is `Epics`, `pm.stories_dir`
   is `Stories`, `creative.vault_folder` is `Creative Projects`, and the research profile's note
   rule matches any `Research` folder. Existing vaults keep working: when the plain folder does not

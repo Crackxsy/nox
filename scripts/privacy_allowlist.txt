@@ -1,38 +1,46 @@
 # Exceptions of scripts/check_privacy.py, one per line:
 #
-#     rule :: file :: value pattern :: reason
+#     rule :: file :: value :: reason
 #
-# The file is one exact path (no wildcards); the value pattern is a glob over the found value
-# (for addresses: the /24 network). Only made-up or product-fixed values belong here - never an
+# The file is one exact path (no wildcards) and the value is spelled out, one line per value. Only made-up or product-fixed values belong here - never an
 # exception for something that describes a real person or machine. An entry that matches nothing
 # fails the check.
 
 
 # ---- product constants, documentation and examples -------------------------------------------
 drive-path :: config/defaults.yaml :: D:/src :: made-up folder in a documented example
-private-ip :: docs/ARCHITECTURE-NODES.md :: 192.168.1.* :: made-up home-network address in the network documentation
-private-ip :: docs/ARCHITECTURE-NODES.md :: 192.168.56.* :: made-up home-network address in the network documentation
+private-ip :: docs/ARCHITECTURE-NODES.md :: 192.168.1.2 :: made-up home-network address in the network documentation
+private-ip :: docs/ARCHITECTURE-NODES.md :: 192.168.1.20 :: made-up home-network address in the network documentation
+private-ip :: docs/ARCHITECTURE-NODES.md :: 192.168.1.31 :: made-up home-network address in the network documentation
+private-ip :: docs/ARCHITECTURE-NODES.md :: 192.168.1.47 :: made-up home-network address in the network documentation
+private-ip :: docs/ARCHITECTURE-NODES.md :: 192.168.56.1 :: made-up home-network address in the network documentation
 drive-path :: docs/EXTEND.md :: D:/src :: made-up folder in a documented example
-private-ip :: docs/NETWORK_ACCESS.de.md :: 192.168.1.* :: made-up home-network address in the network documentation
-private-ip :: docs/NETWORK_ACCESS.md :: 192.168.1.* :: made-up home-network address in the network documentation
-private-ip :: evals/kann_alles/tasks/hands.yaml :: 192.168.0.* :: made-up router address in a benchmark task
-private-ip :: evals/kann_alles/tasks/senses.yaml :: 192.168.0.* :: made-up router address in a benchmark task
-private-ip :: os/README.md :: 10.42.0.* :: fixed address of the Nox OS first-boot hotspot, the same on every device
-private-ip :: os/pi-gen/stage-nox/03-hardening/files/nox_firewall.py :: 10.42.0.* :: fixed address of the Nox OS first-boot hotspot, the same on every device
-private-ip :: os/pi-gen/stage-nox/04-firstboot/files/dnsmasq-nox-setup.conf :: 10.42.0.* :: fixed address of the Nox OS first-boot hotspot, the same on every device
-private-ip :: os/pi-gen/stage-nox/04-firstboot/files/nox-setup-portal.service :: 10.42.0.* :: fixed address of the Nox OS first-boot hotspot, the same on every device
-private-ip :: os/pi-gen/stage-nox/04-firstboot/files/nox_setup.py :: 10.42.0.* :: fixed address of the Nox OS first-boot hotspot, the same on every device
-private-ip :: os/pi-gen/stage-nox/04-firstboot/files/nox_setup_portal.py :: 10.42.0.* :: fixed address of the Nox OS first-boot hotspot, the same on every device
-private-ip :: os/tools/check-image.sh :: 10.42.0.* :: fixed address of the Nox OS first-boot hotspot, the same on every device
-private-ip :: os/tools/qemu-smoke.sh :: 10.200.0.* :: virtual network the image smoke test creates inside its VM
-private-ip :: os/tools/qemu-smoke.sh :: 10.42.0.* :: fixed address of the Nox OS first-boot hotspot, the same on every device
+private-ip :: docs/NETWORK_ACCESS.de.md :: 192.168.1.20 :: made-up home-network address in the network documentation
+private-ip :: docs/NETWORK_ACCESS.md :: 192.168.1.20 :: made-up home-network address in the network documentation
+private-ip :: evals/kann_alles/tasks/hands.yaml :: 192.168.0.1 :: made-up router address in a benchmark task
+private-ip :: evals/kann_alles/tasks/senses.yaml :: 192.168.0.1 :: made-up router address in a benchmark task
+private-ip :: os/README.md :: 10.42.0.0 :: fixed address of the Nox OS first-boot hotspot, the same on every device
+private-ip :: os/README.md :: 10.42.0.1 :: fixed address of the Nox OS first-boot hotspot, the same on every device
+private-ip :: os/pi-gen/stage-nox/03-hardening/files/nox_firewall.py :: 10.42.0.0 :: fixed address of the Nox OS first-boot hotspot, the same on every device
+private-ip :: os/pi-gen/stage-nox/04-firstboot/files/dnsmasq-nox-setup.conf :: 10.42.0.1 :: fixed address of the Nox OS first-boot hotspot, the same on every device
+private-ip :: os/pi-gen/stage-nox/04-firstboot/files/nox-setup-portal.service :: 10.42.0.0 :: fixed address of the Nox OS first-boot hotspot, the same on every device
+private-ip :: os/pi-gen/stage-nox/04-firstboot/files/nox_setup.py :: 10.42.0.1 :: fixed address of the Nox OS first-boot hotspot, the same on every device
+private-ip :: os/pi-gen/stage-nox/04-firstboot/files/nox_setup_portal.py :: 10.42.0.1 :: fixed address of the Nox OS first-boot hotspot, the same on every device
+private-ip :: os/tools/check-image.sh :: 10.42.0.0 :: fixed address of the Nox OS first-boot hotspot, the same on every device
+private-ip :: os/tools/check-image.sh :: 10.42.0.1 :: fixed address of the Nox OS first-boot hotspot, the same on every device
+private-ip :: os/tools/qemu-smoke.sh :: 10.200.0.0 :: virtual network the image smoke test creates inside its VM
+private-ip :: os/tools/qemu-smoke.sh :: 10.200.0.1 :: virtual network the image smoke test creates inside its VM
+private-ip :: os/tools/qemu-smoke.sh :: 10.200.0.2 :: virtual network the image smoke test creates inside its VM
+private-ip :: os/tools/qemu-smoke.sh :: 10.42.0.0 :: fixed address of the Nox OS first-boot hotspot, the same on every device
+private-ip :: os/tools/qemu-smoke.sh :: 10.42.0.1 :: fixed address of the Nox OS first-boot hotspot, the same on every device
+private-ip :: os/tools/qemu-smoke.sh :: 10.42.0.20 :: fixed address of the Nox OS first-boot hotspot, the same on every device
 drive-path :: src/nox/node/device/safe_fs/core.py :: C:\\x :: made-up folder in a comment or input placeholder
 drive-path :: ui/dashboard/src/model/capabilities.ts :: C:\\tools :: made-up folder in a comment or input placeholder
 drive-path :: ui/dashboard/src/pages/capabilities/McpAddForm.tsx :: C:/Daten :: made-up folder in a comment or input placeholder
 
 # ---- test data -------------------------------------------------------------------------------
-private-ip :: tests/e2e/test_devices_stubbed.py :: 192.168.1.* :: made-up address in a network test
-private-ip :: tests/e2e/test_ux_redesign_stubbed.py :: 192.168.1.* :: made-up address in a network test
+private-ip :: tests/e2e/test_devices_stubbed.py :: 192.168.1.20 :: made-up address in a network test
+private-ip :: tests/e2e/test_ux_redesign_stubbed.py :: 192.168.1.20 :: made-up address in a network test
 drive-path :: tests/integration/test_lan.py :: C:/somewhere :: made-up folder in a test fixture
 drive-path :: tests/unit/ai/test_prompting.py :: D:/Data :: made-up folder in a test fixture
 drive-path :: tests/unit/ai/test_prompting.py :: d:/data :: made-up folder in a test fixture
@@ -40,64 +48,76 @@ drive-path :: tests/unit/clips/test_events.py :: C:\NoxData :: made-up folder in
 drive-path :: tests/unit/clips/test_repository.py :: C:\NoxData :: made-up folder in a test fixture
 drive-path :: tests/unit/evals/test_nodes_os_tasks.py :: C:/Downloads :: made-up folder in a test fixture
 drive-path :: tests/unit/test_buildinfo.py :: C:\\x :: made-up path as a rejected input in a test
-private-ip :: tests/unit/evals/test_simulated_senses.py :: 192.168.0.* :: made-up address in a network test
-private-ip :: tests/unit/hands/test_browser.py :: 10.0.0.* :: made-up address in a network test
-private-ip :: tests/unit/hands/test_browser.py :: 192.168.0.* :: made-up address in a network test
-private-ip :: tests/unit/hands/test_browser.py :: 192.168.1.* :: made-up address in a network test
-private-ip :: tests/unit/hands/test_web_fetch.py :: 192.168.0.* :: made-up address in a network test
+private-ip :: tests/unit/evals/test_simulated_senses.py :: 192.168.0.1 :: made-up address in a network test
+private-ip :: tests/unit/hands/test_browser.py :: 10.0.0.7 :: made-up address in a network test
+private-ip :: tests/unit/hands/test_browser.py :: 192.168.0.1 :: made-up address in a network test
+private-ip :: tests/unit/hands/test_browser.py :: 192.168.1.5 :: made-up address in a network test
+private-ip :: tests/unit/hands/test_web_fetch.py :: 192.168.0.5 :: made-up address in a network test
 drive-path :: tests/unit/installer/test_build_pipeline.py :: C:/cache :: made-up folder in a test fixture
 drive-path :: tests/unit/installer/test_build_pipeline.py :: C:/rt :: made-up folder in a test fixture
-private-ip :: tests/unit/ipc/test_http.py :: 10.0.0.* :: made-up address in a network test
-private-ip :: tests/unit/ipc/test_server.py :: 192.168.1.* :: made-up address in a network test
-private-ip :: tests/unit/lan/conftest.py :: 192.168.1.* :: made-up address in a network test
-private-ip :: tests/unit/lan/test_app.py :: 10.0.0.* :: made-up address in a network test
-private-ip :: tests/unit/lan/test_app.py :: 10.0.1.* :: made-up address in a network test
-private-ip :: tests/unit/lan/test_app.py :: 172.16.0.* :: made-up address in a network test
-private-ip :: tests/unit/lan/test_app.py :: 192.168.1.* :: made-up address in a network test
-private-ip :: tests/unit/lan/test_app.py :: 192.168.7.* :: made-up address in a network test
-private-ip :: tests/unit/lan/test_claim.py :: 192.168.1.* :: made-up address in a network test
-private-ip :: tests/unit/lan/test_listener.py :: 192.168.1.* :: made-up address in a network test
-private-ip :: tests/unit/lan/test_tls.py :: 10.255.255.* :: made-up address in a network test
-private-ip :: tests/unit/lan/test_tls.py :: 172.16.0.* :: made-up address in a network test
-private-ip :: tests/unit/lan/test_tls.py :: 172.31.255.* :: made-up address in a network test
-private-ip :: tests/unit/lan/test_tls.py :: 192.168.0.* :: made-up address in a network test
-private-ip :: tests/unit/lan/test_tls.py :: 192.168.1.* :: made-up address in a network test
-private-ip :: tests/unit/node/support.py :: 192.168.1.* :: made-up address in a network test
-private-ip :: tests/unit/node/test_address_binding.py :: 10.0.0.* :: made-up address in a network test
-private-ip :: tests/unit/node/test_address_binding.py :: 172.20.0.* :: made-up address in a network test
-private-ip :: tests/unit/node/test_address_binding.py :: 192.168.1.* :: made-up address in a network test
-private-ip :: tests/unit/node/test_address_binding.py :: 192.168.2.* :: made-up address in a network test
-private-ip :: tests/unit/node/test_address_binding.py :: 192.168.9.* :: made-up address in a network test
+private-ip :: tests/unit/ipc/test_http.py :: 10.0.0.1 :: made-up address in a network test
+private-ip :: tests/unit/ipc/test_server.py :: 192.168.1.5 :: made-up address in a network test
+private-ip :: tests/unit/lan/conftest.py :: 192.168.1.20 :: made-up address in a network test
+private-ip :: tests/unit/lan/test_app.py :: 10.0.0.7 :: made-up address in a network test
+private-ip :: tests/unit/lan/test_app.py :: 10.0.1.1 :: made-up address in a network test
+private-ip :: tests/unit/lan/test_app.py :: 172.16.0.1 :: made-up address in a network test
+private-ip :: tests/unit/lan/test_app.py :: 192.168.1.20 :: made-up address in a network test
+private-ip :: tests/unit/lan/test_app.py :: 192.168.1.30 :: made-up address in a network test
+private-ip :: tests/unit/lan/test_app.py :: 192.168.7.20 :: made-up address in a network test
+private-ip :: tests/unit/lan/test_claim.py :: 192.168.1.30 :: made-up address in a network test
+private-ip :: tests/unit/lan/test_listener.py :: 192.168.1.20 :: made-up address in a network test
+private-ip :: tests/unit/lan/test_tls.py :: 10.255.255.255 :: made-up address in a network test
+private-ip :: tests/unit/lan/test_tls.py :: 172.16.0.0 :: made-up address in a network test
+private-ip :: tests/unit/lan/test_tls.py :: 172.31.255.255 :: made-up address in a network test
+private-ip :: tests/unit/lan/test_tls.py :: 192.168.0.1 :: made-up address in a network test
+private-ip :: tests/unit/lan/test_tls.py :: 192.168.1.20 :: made-up address in a network test
+private-ip :: tests/unit/lan/test_tls.py :: 192.168.1.21 :: made-up address in a network test
+private-ip :: tests/unit/node/support.py :: 192.168.1.20 :: made-up address in a network test
+private-ip :: tests/unit/node/test_address_binding.py :: 10.0.0.16 :: made-up address in a network test
+private-ip :: tests/unit/node/test_address_binding.py :: 10.0.0.17 :: made-up address in a network test
+private-ip :: tests/unit/node/test_address_binding.py :: 172.20.0.1 :: made-up address in a network test
+private-ip :: tests/unit/node/test_address_binding.py :: 192.168.1.20 :: made-up address in a network test
+private-ip :: tests/unit/node/test_address_binding.py :: 192.168.1.21 :: made-up address in a network test
+private-ip :: tests/unit/node/test_address_binding.py :: 192.168.1.30 :: made-up address in a network test
+private-ip :: tests/unit/node/test_address_binding.py :: 192.168.1.5 :: made-up address in a network test
+private-ip :: tests/unit/node/test_address_binding.py :: 192.168.1.50 :: made-up address in a network test
+private-ip :: tests/unit/node/test_address_binding.py :: 192.168.2.0 :: made-up address in a network test
+private-ip :: tests/unit/node/test_address_binding.py :: 192.168.9.9 :: made-up address in a network test
 drive-path :: tests/unit/node/test_call_display.py :: C:/Notizen :: made-up folder in a test fixture
 drive-path :: tests/unit/node/test_game_lock.py :: C:/Games :: made-up folder in a test fixture
 drive-path :: tests/unit/node/test_game_lock.py :: C:\\x.exe :: made-up folder in a test fixture
 drive-path :: tests/unit/node/test_gate_arguments.py :: C:\\x :: made-up folder in a test fixture
 user-path :: tests/unit/node/test_gate_arguments.py :: C:/Users/BEISPI :: made-up account name that a path-handling test needs in this shape
-private-ip :: tests/unit/node/test_listener.py :: 192.168.1.* :: made-up address in a network test
+private-ip :: tests/unit/node/test_listener.py :: 192.168.1.20 :: made-up address in a network test
 drive-path :: tests/unit/node/test_node_cli.py :: D:/Ablage* :: made-up folder in a test fixture
-private-ip :: tests/unit/node/test_node_cli.py :: 192.168.1.* :: made-up address in a network test
-private-ip :: tests/unit/node/test_node_local.py :: 192.168.1.* :: made-up address in a network test
-private-ip :: tests/unit/node/test_node_session_approvals.py :: 10.0.0.* :: made-up address in a network test
-private-ip :: tests/unit/node/test_node_session_chat.py :: 192.168.1.* :: made-up address in a network test
-private-ip :: tests/unit/node/test_protocol.py :: 10.0.0.* :: made-up address in a network test
-private-ip :: tests/unit/node/test_protocol.py :: 192.168.1.* :: made-up address in a network test
+private-ip :: tests/unit/node/test_node_cli.py :: 192.168.1.20 :: made-up address in a network test
+private-ip :: tests/unit/node/test_node_local.py :: 192.168.1.20 :: made-up address in a network test
+private-ip :: tests/unit/node/test_node_session_approvals.py :: 10.0.0.1 :: made-up address in a network test
+private-ip :: tests/unit/node/test_node_session_chat.py :: 192.168.1.20 :: made-up address in a network test
+private-ip :: tests/unit/node/test_node_session_chat.py :: 192.168.1.5 :: made-up address in a network test
+private-ip :: tests/unit/node/test_protocol.py :: 10.0.0.1 :: made-up address in a network test
+private-ip :: tests/unit/node/test_protocol.py :: 10.0.0.5 :: made-up address in a network test
+private-ip :: tests/unit/node/test_protocol.py :: 192.168.1.20 :: made-up address in a network test
 drive-path :: tests/unit/node/test_registry_listing.py :: C:/Nox-Ablage :: made-up folder in a test fixture
 drive-path :: tests/unit/node/test_registry_listing.py :: D:/Fotos :: made-up folder in a test fixture
 drive-path :: tests/unit/node/test_safe_fs_read_write.py :: C:\\data :: made-up folder in a test fixture
 email :: tests/unit/nox_os/test_check_image.py :: secret@github.com :: made-up credentials-in-URL case a test must refuse
 user-path :: tests/unit/nox_os/test_check_image.py :: /home/nox-admin :: the Nox OS image's own service account, in a negative test
-private-ip :: tests/unit/nox_os/test_firewall.py :: 10.42.0.* :: fixed address of the Nox OS first-boot hotspot, the same on every device
-private-ip :: tests/unit/nox_os/test_image_build.py :: 10.42.0.* :: fixed address of the Nox OS first-boot hotspot, the same on every device
-private-ip :: tests/unit/nox_os/test_os_helper.py :: 10.0.0.* :: made-up address in a network test
-private-ip :: tests/unit/nox_os/test_os_helper.py :: 10.42.0.* :: fixed address of the Nox OS first-boot hotspot, the same on every device
-private-ip :: tests/unit/nox_os/test_setup.py :: 10.42.0.* :: fixed address of the Nox OS first-boot hotspot, the same on every device
-private-ip :: tests/unit/nox_os/test_setup_portal.py :: 10.42.0.* :: fixed address of the Nox OS first-boot hotspot, the same on every device
+private-ip :: tests/unit/nox_os/test_firewall.py :: 10.42.0.0 :: fixed address of the Nox OS first-boot hotspot, the same on every device
+private-ip :: tests/unit/nox_os/test_image_build.py :: 10.42.0.0 :: fixed address of the Nox OS first-boot hotspot, the same on every device
+private-ip :: tests/unit/nox_os/test_os_helper.py :: 10.0.0.1 :: made-up address in a network test
+private-ip :: tests/unit/nox_os/test_os_helper.py :: 10.42.0.20 :: fixed address of the Nox OS first-boot hotspot, the same on every device
+private-ip :: tests/unit/nox_os/test_os_helper.py :: 10.42.0.21 :: fixed address of the Nox OS first-boot hotspot, the same on every device
+private-ip :: tests/unit/nox_os/test_setup.py :: 10.42.0.1 :: fixed address of the Nox OS first-boot hotspot, the same on every device
+private-ip :: tests/unit/nox_os/test_setup.py :: 10.42.0.20 :: fixed address of the Nox OS first-boot hotspot, the same on every device
+private-ip :: tests/unit/nox_os/test_setup_portal.py :: 10.42.0.20 :: fixed address of the Nox OS first-boot hotspot, the same on every device
+private-ip :: tests/unit/nox_os/test_setup_portal.py :: 10.42.0.21 :: fixed address of the Nox OS first-boot hotspot, the same on every device
 drive-path :: tests/unit/onboarding/test_wizard.py :: C:/appdata :: made-up folder in a test fixture
 drive-path :: tests/unit/onboarding/test_wizard.py :: C:/env :: made-up folder in a test fixture
 drive-path :: tests/unit/onboarding/test_wizard.py :: D:/nox-data :: made-up folder in a test fixture
 drive-path :: tests/unit/onboarding/test_wizard.py :: D:/nox-vault :: made-up folder in a test fixture
 drive-path :: tests/unit/plugins/creative/test_screenshot_gating.py :: C:/shot.png :: made-up folder in a test fixture
-private-ip :: tests/unit/plugins/home/test_settings.py :: 192.168.1.* :: made-up address in a network test
+private-ip :: tests/unit/plugins/home/test_settings.py :: 192.168.1.50 :: made-up address in a network test
 drive-path :: tests/unit/plugins/obs/test_tools.py :: C:\NoxData :: made-up folder in a test fixture
 email :: tests/unit/plugins/twitch/test_protocol.py :: noxbot@noxbot.tmi.twitch.tv :: made-up Twitch IRC prefix, which has the shape of an address
 email :: tests/unit/plugins/twitch/test_protocol.py :: viewer1@viewer1.tmi.twitch.tv :: made-up Twitch IRC prefix, which has the shape of an address
@@ -110,12 +130,14 @@ drive-path :: tests/unit/sandbox/test_classify.py :: C:/x :: made-up folder in a
 drive-path :: tests/unit/sandbox/test_classify.py :: C:\Downloads :: made-up folder in a test fixture
 drive-path :: tests/unit/sandbox/test_classify.py :: C:\\Downloads :: made-up folder in a test fixture
 drive-path :: tests/unit/sandbox/test_classify.py :: C:\\x :: made-up folder in a test fixture
-private-ip :: tests/unit/sandbox/test_netguard.py :: 10.0.0.* :: made-up address in a network test
-private-ip :: tests/unit/sandbox/test_netguard.py :: 172.16.9.* :: made-up address in a network test
-private-ip :: tests/unit/sandbox/test_netguard.py :: 192.168.0.* :: made-up address in a network test
-private-ip :: tests/unit/sandbox/test_netguard.py :: 192.168.1.* :: made-up address in a network test
-private-ip :: tests/unit/sandbox/test_proxy.py :: 10.0.0.* :: made-up address in a network test
-private-ip :: tests/unit/sandbox/test_proxy.py :: 192.168.0.* :: made-up address in a network test
+private-ip :: tests/unit/sandbox/test_netguard.py :: 10.0.0.1 :: made-up address in a network test
+private-ip :: tests/unit/sandbox/test_netguard.py :: 10.0.0.5 :: made-up address in a network test
+private-ip :: tests/unit/sandbox/test_netguard.py :: 172.16.9.9 :: made-up address in a network test
+private-ip :: tests/unit/sandbox/test_netguard.py :: 192.168.0.50 :: made-up address in a network test
+private-ip :: tests/unit/sandbox/test_netguard.py :: 192.168.1.1 :: made-up address in a network test
+private-ip :: tests/unit/sandbox/test_proxy.py :: 10.0.0.1 :: made-up address in a network test
+private-ip :: tests/unit/sandbox/test_proxy.py :: 192.168.0.1 :: made-up address in a network test
+private-ip :: tests/unit/sandbox/test_proxy.py :: 192.168.0.9 :: made-up address in a network test
 drive-path :: tests/unit/sandbox/test_wfp.py :: C:\\Jürgen :: made-up folder in a test fixture
 drive-path :: tests/unit/sandbox/test_wfp.py :: C:\\a.ps1 :: made-up folder in a test fixture
 drive-path :: tests/unit/sandbox/test_wfp.py :: C:\\b.ps1 :: made-up folder in a test fixture
@@ -126,10 +148,13 @@ drive-path :: tests/unit/sandbox/test_wfp.py :: D:\\Win :: made-up folder in a t
 user-path :: tests/unit/sandbox/test_wfp.py :: C:\\Users\\Jürgen :: made-up account name that a path-handling test needs in this shape
 user-path :: tests/unit/sandbox/test_wfp.py :: C:\\Users\\O :: made-up account name that a path-handling test needs in this shape
 drive-path :: tests/unit/sandbox/test_windows_run.py :: C:/x :: made-up folder in a test fixture
-private-ip :: tests/unit/security/access_world.py :: 192.168.1.* :: made-up address in a network test
-private-ip :: tests/unit/security/test_access.py :: 10.0.0.* :: made-up address in a network test
-private-ip :: tests/unit/security/test_access.py :: 192.168.1.* :: made-up address in a network test
-private-ip :: tests/unit/security/test_egress.py :: 10.0.0.* :: made-up address in a network test
+private-ip :: tests/unit/security/access_world.py :: 192.168.1.10 :: made-up address in a network test
+private-ip :: tests/unit/security/access_world.py :: 192.168.1.20 :: made-up address in a network test
+private-ip :: tests/unit/security/access_world.py :: 192.168.1.30 :: made-up address in a network test
+private-ip :: tests/unit/security/access_world.py :: 192.168.1.40 :: made-up address in a network test
+private-ip :: tests/unit/security/test_access.py :: 10.0.0.5 :: made-up address in a network test
+private-ip :: tests/unit/security/test_access.py :: 192.168.1.20 :: made-up address in a network test
+private-ip :: tests/unit/security/test_egress.py :: 10.0.0.1 :: made-up address in a network test
 drive-path :: tests/unit/security/test_permissions.py :: D:/Projects :: made-up folder in a test fixture
 drive-path :: tests/unit/security/test_permissions.py :: D:\Projects :: made-up folder in a test fixture
 drive-path :: tests/unit/security/test_permissions.py :: d:/projects :: made-up folder in a test fixture
@@ -148,10 +173,13 @@ drive-path :: tests/unit/voice/test_kokoro_tts.py :: C:\\x :: made-up folder in 
 drive-path :: ui/dashboard/src/__tests__/Capabilities.test.tsx :: C:/Daten :: made-up folder in a test fixture
 drive-path :: ui/dashboard/src/__tests__/Capabilities.test.tsx :: C:/Meine Daten :: made-up folder in a test fixture
 drive-path :: ui/dashboard/src/__tests__/Capabilities.test.tsx :: C:\\nodejs :: made-up folder in a test fixture
-private-ip :: ui/dashboard/src/__tests__/Devices.test.tsx :: 192.168.1.* :: made-up address in a network test
-private-ip :: ui/dashboard/src/__tests__/Nodes.test.tsx :: 192.168.1.* :: made-up address in a network test
+private-ip :: ui/dashboard/src/__tests__/Devices.test.tsx :: 192.168.1.20 :: made-up address in a network test
+private-ip :: ui/dashboard/src/__tests__/Nodes.test.tsx :: 192.168.1.20 :: made-up address in a network test
 drive-path :: ui/dashboard/src/__tests__/Presets.test.tsx :: C:/Tools :: made-up folder in a test fixture
 drive-path :: ui/dashboard/src/__tests__/Shell.test.tsx :: d:\d :: made-up folder in a test fixture
 drive-path :: ui/dashboard/src/__tests__/VoiceModelTile.test.tsx :: C:/Nox :: made-up folder in a test fixture
-private-ip :: ui/dashboard/src/__tests__/a11y.test.tsx :: 192.168.1.* :: made-up address in a network test
-private-ip :: ui/dashboard/src/__tests__/lan.test.ts :: 192.168.1.* :: made-up address in a network test
+private-ip :: ui/dashboard/src/__tests__/a11y.test.tsx :: 192.168.1.20 :: made-up address in a network test
+private-ip :: ui/dashboard/src/__tests__/lan.test.ts :: 192.168.1.20 :: made-up address in a network test
+email :: tests/unit/workshop/test_fake_twitch.py :: noxbot@noxbot.tmi.twitch.tv :: chat prefix of the made-up bot account
+email :: tests/unit/workshop/test_recordings.py :: someone@someone.tmi.twitch.tv :: chat prefix of a made-up viewer
+email :: tests/workshop/recordings/twitch_chat_evening.ndjson :: nightbot@nightbot.tmi.twitch.tv :: chat prefix of a public chat bot in an invented recording

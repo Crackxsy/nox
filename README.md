@@ -260,8 +260,8 @@ security:
 ```
 
 The `companion` and `stream` profiles may then **read** it (HTTPS, port 443) in privacy mode full
-or balanced; nothing is ever sent to it. To keep a site read-only for Nox's browser and web tools
-as well, list it under `security.read_only_hosts`.
+or balanced; nothing is ever sent to it. `security.read_only_hosts` is a separate list: only the
+egress guard enforces it, on Nox's own guarded requests. It does **not** restrict the browser tools.
 
 **Reminders** need no setup. "Erinner mich morgen um 9 an den Zahnarzt" is stored in the database
 (`reminder.set`), survives a restart and is spoken when due - once, as a toast too, respecting

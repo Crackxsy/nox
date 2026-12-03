@@ -25,7 +25,8 @@ python scripts/check_privacy.py
 python scripts/check_privacy.py --range origin/develop..HEAD --branch my-branch
 ```
 
-In every tracked text file and file name it refuses:
+In every tracked file and file name it refuses (NUL bytes are dropped before reading, so UTF-16
+text is read too; only known binary formats such as images, audio, fonts and archives are not):
 
 - **user-path** - a home folder that names an account (`C:\Users\<name>`, `/home/<name>`,
   `/Users/<name>`, also as WSL or Git Bash spell it). Write `<user>` or `%USERPROFILE%`. A short
@@ -50,11 +51,11 @@ A made-up address in a network test is not personal data. It goes into
 `scripts/privacy_allowlist.txt`:
 
 ```text
-rule :: one/exact/file :: value pattern :: why this describes nobody
+rule :: one/exact/file :: exact value :: why this describes nobody
 ```
 
-The file is one path, never a pattern; for addresses the value is the `/24` network. An entry that
-matches nothing any more fails the check. Never add an exception for a real value - change the
+The file is one path, never a pattern, and the value is spelled out, one line per value. An entry
+that matches nothing any more fails the check. Never add an exception for a real value - change the
 value.
 
 ## The private-term check

@@ -267,10 +267,34 @@ def test_a_file_name_is_checked_and_masked(
 
 def test_binary_and_untracked_files_are_left_alone(tmp_path: Path) -> None:
     repo = Repo(tmp_path)
-    (tmp_path / "blob.bin").write_bytes(b"\0" + LAN_ADDRESS.encode())
-    repo.git("add", "blob.bin")
+    (tmp_path / "picture.png").write_bytes(b"\0" + LAN_ADDRESS.encode())
+    repo.git("add", "picture.png")
     (tmp_path / "scratch.txt").write_text(LAN_ADDRESS, encoding="utf-8")
     assert run(tmp_path) == 0
+
+
+HIDING = {
+    "utf-16 with a mark": LAN_ADDRESS.encode("utf-16"),
+    "utf-16 without one": LAN_ADDRESS.encode("utf-16-le"),
+    "a stray NUL": b"\0\n" + LAN_ADDRESS.encode(),
+}
+
+
+@pytest.mark.parametrize("content", HIDING.values(), ids=HIDING.keys())
+def test_nul_bytes_do_not_hide_a_line(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], content: bytes
+) -> None:
+    repo = Repo(tmp_path)
+    base = repo.commit("start")
+    (tmp_path / "notes.txt").write_bytes(content)
+    repo.git("add", "notes.txt")
+    repo.commit("add notes")
+    assert run(tmp_path) == 1
+    assert "notes.txt" in capsys.readouterr().out
+    repo.git("rm", "-q", "notes.txt")
+    repo.commit("drop notes")
+    assert run(tmp_path, "--range", f"{base}..HEAD") == 1
+    assert "private-ip" in capsys.readouterr().out
 
 
 # ---- commits -------------------------------------------------------------------------------------

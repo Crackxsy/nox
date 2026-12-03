@@ -45,7 +45,12 @@ from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parents[1]
 ALLOWLIST = ROOT / "scripts" / "privacy_allowlist.txt"
-_BINARY_SNIFF = 8192
+#: Formats that are not text. A file of one of these is not read when it holds NUL bytes; every
+#: other file is read, whatever it contains.
+BINARY_SUFFIXES = frozenset(
+    {".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".icns", ".wav", ".mp3", ".ogg", ".mp4",
+     ".woff", ".woff2", ".ttf", ".otf", ".onnx", ".bin", ".zip", ".gz", ".xz", ".pdf"}
+)  # fmt: skip
 
 #: Account names that are obviously made up or belong to a service, not to a person.
 PLACEHOLDER_USERS = frozenset(
@@ -221,14 +226,17 @@ def tracked_files(root: Path) -> list[str]:
 
 
 def read_text(file: Path) -> str | None:
-    """The file's text, or None for a binary file or one that is not in the working tree."""
+    """The file's text, or None for a known binary format or a file that is not there.
+
+    NUL bytes carry no text, so they are dropped: that reads UTF-16 and UTF-32 as well, and
+    leaves no way to hide a line from the guard by putting a NUL next to it."""
     try:
         data = file.read_bytes()
     except OSError:
         return None
-    if b"\0" in data[:_BINARY_SNIFF]:
+    if b"\0" in data and file.suffix.lower() in BINARY_SUFFIXES:
         return None
-    return data.decode("utf-8", errors="replace")
+    return data.replace(b"\0", b"").decode("utf-8", errors="replace")
 
 
 def mask_path(path: str) -> str:
@@ -303,7 +311,7 @@ def commits(root: Path, revisions: Iterable[str]) -> list[Commit]:
 #: The `git diff` options `patch_additions` reads.
 PATCH_OPTIONS = (
     "--unified=0", "--no-color", "--no-ext-diff", "--no-renames", "--src-prefix=a/",
-    "--dst-prefix=b/",
+    "--dst-prefix=b/", "--text",
 )  # fmt: skip
 
 
@@ -321,11 +329,13 @@ def patch_additions(patch: str) -> Iterator[tuple[str, int, str]]:
             path, in_hunk = "", False
         elif not in_hunk and line.startswith("+++ "):
             path = line[6:].rstrip("\t") if line.startswith("+++ b/") else ""
+            if Path(path).suffix.lower() in BINARY_SUFFIXES:
+                path = ""
         elif line.startswith("@@"):
             header = re.match(r"@@ -\S+ \+(\d+)", line)
             number, in_hunk = int(header.group(1)) if header else 0, True
         elif in_hunk and path and line.startswith("+"):
-            yield path, number, line[1:]
+            yield path, number, line[1:].replace("\0", "")
             number += 1
 
 
