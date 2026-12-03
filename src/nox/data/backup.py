@@ -90,6 +90,11 @@ def _primary_code(exc: sqlite3.Error) -> int:
     return int(code) & 0xFF if code is not None else -1
 
 
+def is_damage(exc: sqlite3.Error) -> bool:
+    """The file itself is broken - as opposed to a full disk, a lock or a missing permission."""
+    return _primary_code(exc) in (_SQLITE_CORRUPT, _SQLITE_NOTADB)
+
+
 def _inspect(conn: sqlite3.Connection) -> DbCheck:
     rows = conn.execute("PRAGMA integrity_check").fetchall()
     if len(rows) != 1 or str(rows[0][0]).lower() != "ok":

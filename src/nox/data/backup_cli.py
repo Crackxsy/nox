@@ -14,7 +14,7 @@ from pathlib import Path
 from nox.core.config import NoxConfig
 from nox.data.backup import BackupError, BackupInfo, is_valid_backup, purge_backups
 from nox.data.backup_service import BackupManager
-from nox.data.recovery import DAMAGED_DIR, acknowledge, restore_backup
+from nox.data.recovery import DAMAGED_DIR, acknowledge, discard_staging, restore_backup
 
 __all__ = [
     "SET_ASIDE_FOLDERS",
@@ -112,7 +112,12 @@ def _pick(manager: BackupManager, name: str) -> BackupInfo:
     backups = manager.backups()
     if name == "latest":
         # Not the copy a restore itself made of the data it replaced.
+        notice = manager.notice()
+        # While the database is an empty stand-in, nothing made since then is "the latest".
+        before = notice.at if notice is not None and notice.holds_backups else None
         for info in backups:
+            if before is not None and info.created_at >= before:
+                continue
             if info.kind != "pre-restore" and is_valid_backup(info.path):
                 return info
         raise BackupError("there is no usable backup")
@@ -165,6 +170,7 @@ def purge(
         return 1
     try:
         removed = purge_backups(manager.backups_dir)
+        discard_staging(manager.db_path)  # a copy an interrupted restore left behind
         if damaged:
             for name in SET_ASIDE_FOLDERS:
                 folder = manager.db_path.parent / name

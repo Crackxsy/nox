@@ -23,6 +23,7 @@ and remembered grant in the restored copy is revoked: pair again.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import sqlite3
 from contextlib import closing
@@ -41,6 +42,7 @@ from nox.data.backup import (
     copy_database,
     create_backup,
     database_in_use,
+    is_damage,
     is_valid_backup,
     list_backups,
 )
@@ -100,6 +102,12 @@ class RecoveryNotice(BaseModel):
     def restricted(self) -> bool:
         """Nox runs on a fresh database although there was one before: safe mode."""
         return self.outcome in ("started_empty", "database_missing")
+
+    @property
+    def holds_backups(self) -> bool:
+        """An unread restricted recovery: the database in place is an empty stand-in. Backing
+        it up would make it the newest copy and rotation would then remove the real ones."""
+        return self.restricted and self.pending
 
 
 def load_notice(database_dir: Path) -> RecoveryNotice | None:
@@ -216,16 +224,37 @@ def revoke_restored_trust(path: Path, *, now: datetime | None = None) -> None:
         conn.execute("COMMIT")
 
 
+def discard_staging(db_path: Path) -> None:
+    """Remove the half-finished copy of a restore, if one is lying around."""
+    staged = db_path.with_name(db_path.name + _STAGING_SUFFIX)
+    for suffix in ("", *SIDE_FILES):
+        with contextlib.suppress(OSError):
+            staged.with_name(staged.name + suffix).unlink(missing_ok=True)
+
+
 def _stage(db_path: Path, backup: Path, now: datetime) -> Path:
     """A checked, trust-revoked copy of `backup` next to the database, ready to be renamed."""
     staged = db_path.with_name(db_path.name + _STAGING_SUFFIX)
-    for suffix in ("", *SIDE_FILES):
-        staged.with_name(staged.name + suffix).unlink(missing_ok=True)
-    copy_database(backup, staged)
-    revoke_restored_trust(staged, now=now)
-    if not is_valid_backup(staged):
-        raise BackupError(f"{backup.name} did not survive the copy")
+    discard_staging(db_path)
+    try:
+        copy_database(backup, staged)
+        revoke_restored_trust(staged, now=now)
+        if not is_valid_backup(staged):
+            raise BackupError(f"{backup.name} did not survive the copy")
+    except BaseException:
+        discard_staging(db_path)
+        raise
     return staged
+
+
+def _move_back(folder: Path, db_path: Path) -> None:
+    """Undo `_move_aside`. The database goes last, so it never appears without its log."""
+    for suffix in (*SIDE_FILES, ""):
+        source = folder / (db_path.name + suffix)
+        if source.exists():
+            os.replace(source, db_path.with_name(db_path.name + suffix))
+    with contextlib.suppress(OSError):
+        folder.rmdir()
 
 
 def _set_aside_folder(db_path: Path, parent: str, now: datetime) -> Path:
@@ -253,6 +282,13 @@ def _move_aside(db_path: Path, folder: Path) -> bool:
     return moved
 
 
+def _loss_began(directory: Path, moment: datetime) -> datetime:
+    """While a restricted recovery is open, the loss dates from when it was first noticed - a
+    later start must not move it past anything that was made in between."""
+    notice = load_notice(directory)
+    return notice.at if notice is not None and notice.holds_backups else moment
+
+
 def _recover(
     db_path: Path,
     backups: list[BackupInfo],
@@ -262,14 +298,29 @@ def _recover(
 ) -> RecoveryNotice:
     directory = db_path.parent
     for candidate in backups:
-        if not is_valid_backup(candidate.path):
+        check = check_database_file(candidate.path)
+        if check.status == "unreadable":
+            # A locked or inaccessible copy may well be the good one: change nothing, try again.
+            raise DatabaseUnavailableError(
+                f"the backup {candidate.name} cannot be read right now ({check.detail}); "
+                "nothing was changed"
+            )
+        if check.status != "ok" or check.migrations == 0:
             log.error("db.backup_invalid", backup=candidate.name)
             continue
         try:
             staged = _stage(db_path, candidate.path, now)
-        except (sqlite3.Error, BackupError) as exc:
-            log.error("db.backup_unusable", backup=candidate.name, error=str(exc))
-            continue
+        except sqlite3.Error as exc:
+            if is_damage(exc):
+                log.error("db.backup_unusable", backup=candidate.name, error=str(exc))
+                continue
+            raise DatabaseUnavailableError(
+                f"the database could not be recovered ({exc}); nothing was changed"
+            ) from exc
+        except BackupError as exc:
+            raise DatabaseUnavailableError(
+                f"the database could not be recovered ({exc}); nothing was changed"
+            ) from exc
         folder = _set_aside_folder(db_path, DAMAGED_DIR, now)
         notice = RecoveryNotice(
             at=now,
@@ -280,10 +331,15 @@ def _recover(
             restored_backup_at=candidate.created_at,
             set_aside=str(folder),
         )
-        save_notice(directory, notice)
-        if not _move_aside(db_path, folder):
-            notice = notice.model_copy(update={"set_aside": ""})
-        os.replace(staged, db_path)
+        try:
+            save_notice(directory, notice)
+            if not _move_aside(db_path, folder):
+                notice = notice.model_copy(update={"set_aside": ""})
+            os.replace(staged, db_path)
+        except OSError:
+            # The notice says "in progress": the next start finishes the job.
+            discard_staging(db_path)
+            raise
         notice = notice.model_copy(update={"outcome": "restored"})
         save_notice(directory, notice)
         log.error(
@@ -295,7 +351,11 @@ def _recover(
         return notice
     folder = _set_aside_folder(db_path, DAMAGED_DIR, now)
     notice = RecoveryNotice(
-        at=now, cause=cause, outcome="in_progress", detail=detail, set_aside=str(folder)
+        at=_loss_began(directory, now),
+        cause=cause,
+        outcome="in_progress",
+        detail=detail,
+        set_aside=str(folder),
     )
     save_notice(directory, notice)
     if not _move_aside(db_path, folder):
@@ -326,6 +386,8 @@ def prepare_database(
     interrupted = notice is not None and notice.outcome == "in_progress"
     try:
         if check.status == "ok":
+            if not interrupted:
+                discard_staging(db_path)  # left by a process that was killed mid-restore
             if check.migrations == 0 and backups:
                 return _recover(db_path, backups, "empty", "no schema in the file", moment)
             if notice is not None and notice.outcome == "in_progress":
@@ -341,11 +403,12 @@ def prepare_database(
             folder = _set_aside_folder(db_path, DAMAGED_DIR, moment)
             # A write-ahead log without its database: SQLite would delete it next to a new one.
             kept = _move_aside(db_path, folder)
+            earlier = notice if notice is not None and notice.holds_backups else None
             notice = RecoveryNotice(
-                at=moment,
+                at=_loss_began(db_path.parent, moment),
                 cause="missing",
                 outcome="database_missing",
-                set_aside=str(folder) if kept else "",
+                set_aside=str(folder) if kept else (earlier.set_aside if earlier else ""),
             )
             save_notice(db_path.parent, notice)
             log.error("db.missing_with_backups", backups=len(backups))
@@ -383,17 +446,42 @@ def restore_backup(
         folder = _set_aside_folder(
             db_path, _REPLACED_DIR if current.status == "ok" else DAMAGED_DIR, moment
         )
-        kept = _move_aside(db_path, folder)
-        os.replace(staged, db_path)
-        if kept and current.status == "ok":
-            # The verified pre-restore backup holds this data and expires like any backup; a
-            # second copy would never expire.
+        try:
+            kept = _move_aside(db_path, folder)
+            os.replace(staged, db_path)
+        except OSError:
+            try:
+                _move_back(folder, db_path)
+            except OSError:
+                # The database is not in its place: say so on disk, so that the next start
+                # finishes the job from the newest backup (made just above).
+                save_notice(
+                    db_path.parent,
+                    RecoveryNotice(
+                        at=moment,
+                        cause="requested",
+                        outcome="in_progress",
+                        restored_from=backup.name,
+                        set_aside=str(folder),
+                    ),
+                )
+            raise
+    except (sqlite3.Error, OSError) as exc:
+        discard_staging(db_path)
+        raise BackupError(f"restore failed: {type(exc).__name__}: {exc}") from exc
+    except BackupError:
+        discard_staging(db_path)
+        raise
+    if kept and current.status == "ok":
+        # The verified pre-restore backup holds this data and expires like any backup; a
+        # second copy would never expire.
+        try:
             for file in folder.iterdir():
                 file.unlink()
             folder.rmdir()
             kept = False
-    except (sqlite3.Error, OSError) as exc:
-        raise BackupError(f"restore failed: {type(exc).__name__}: {exc}") from exc
+        except OSError as exc:
+            log.error("db.replaced_not_removed", error=f"{type(exc).__name__}: {exc}")
     created = next(
         (info.created_at for info in list_backups(backups_dir) if info.name == backup.name), None
     )

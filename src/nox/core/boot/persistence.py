@@ -39,7 +39,8 @@ def open_database(path: Path, backups: BackupManager) -> Database:
     try:
         applied_before = set(db.applied_migrations())
         pending = [m for m in db.list_migrations(MIGRATIONS_DIR) if m[0] not in applied_before]
-        if pending and applied_before and backups.policy.enabled:
+        # An empty stand-in after a recovery is not backed up, and must not block its update.
+        if pending and applied_before and backups.policy.enabled and not backups.held():
             backups.create("pre-migration")
         applied = db.migrate()
     except Exception:

@@ -73,9 +73,19 @@ class BackupManager:
     def backups(self) -> list[BackupInfo]:
         return list_backups(self.backups_dir)
 
+    def held(self) -> bool:
+        """No backup and no rotation while a restricted recovery is open (`holds_backups`)."""
+        notice = self.notice()
+        return notice is not None and notice.holds_backups
+
     def create(self, kind: BackupKind) -> BackupInfo:
         """Make a verified backup, then rotate. Rotation only ever follows a good new copy."""
         with self._lock:
+            if self.held():
+                raise BackupError(
+                    "the database is an empty stand-in after a recovery; restore a backup "
+                    "(nox backup restore latest) or acknowledge the notice first"
+                )
             try:
                 info = create_backup(self.db_path, self.backups_dir, kind, now=self._clock())
             except BackupError as exc:
@@ -92,6 +102,8 @@ class BackupManager:
             return self._rotate()
 
     def _rotate(self) -> list[Path]:
+        if self.held():
+            return []
         try:
             removed = prune_backups(
                 self.backups_dir,
@@ -118,7 +130,7 @@ class BackupManager:
         return {before[0].path} if before else set()
 
     def due(self) -> bool:
-        if not self.policy.enabled or not self.db_path.is_file():
+        if not self.policy.enabled or not self.db_path.is_file() or self.held():
             return False
         backups = self.backups()
         if not backups:

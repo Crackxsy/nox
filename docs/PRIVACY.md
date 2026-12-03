@@ -70,6 +70,10 @@ unencrypted. It does not hold the vault, your settings, clips or secrets.
   (`backup.max_age_days`); the newest one always stays. With automatic backups on, something you
   delete is therefore gone from the backups **within 14 days** of Nox running. With
   `backup.enabled: false` the newest existing copy stays until you delete it.
+- **One exception to the 14 days:** while Nox runs in safe mode on an empty stand-in database
+  (the real one was lost or damaged beyond repair), it makes and deletes no backups, so that
+  nothing displaces the last good copy. This ends when you restore or leave safe mode;
+  `nox backup purge` deletes the copies at any time.
 - **Forgetting everything** includes the backups: `nox backup purge --damaged` deletes all of them
   and the set-aside databases at once.
 - **A damaged database is never deleted.** It is moved to `database/damaged/` and stays there until

@@ -320,7 +320,9 @@ these backups - copy the vault and `user.yaml` yourself.
 instead, so use `nox backup restore` there. If the database is ever damaged, Nox sets it aside in
 the `damaged` folder next to it (it never deletes it), puts the newest good backup back and tells
 you. Without a usable backup it starts in safe mode with an empty memory instead of pretending
-nothing happened. After any restore, pair your devices again and record consents again.
+nothing happened. Until you restore a backup or leave safe mode, no new backups are made and
+none are deleted. If the disk is full or a file is locked, Nox changes nothing and does not
+start rather than starting empty. After any restore, pair your devices again and record consents again.
 
 If Nox cannot use a line in `user.yaml` (a typo, a wrong value), only that line is left out and the
 health page names it; a setting that protects you falls back to its strictest value, so a typo in

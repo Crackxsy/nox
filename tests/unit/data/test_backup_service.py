@@ -154,7 +154,7 @@ def test_while_a_recovery_is_unread_the_last_good_backup_is_not_rotated_out(
     clock.now += timedelta(hours=1)
     save_notice(
         backups.db_path.parent,
-        RecoveryNotice(at=clock.now, cause="corrupt", outcome="started_empty"),
+        RecoveryNotice(at=clock.now, cause="corrupt", outcome="restored"),
     )
     for _ in range(4):
         clock.now += timedelta(days=1)
