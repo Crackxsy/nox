@@ -13,7 +13,7 @@ from nox.core.config import VoiceConfig
 from nox.core.events import HealthStatus
 from nox.voice import vad_silero
 from nox.voice.capture_chain import build_capture_chain
-from nox.voice.echo import EchoGuardedVad, EchoMode, OutputKind
+from nox.voice.echo import EchoMode, OutputKind
 from nox.voice.vad_silero import SileroModelError, SileroVad
 from tests.unit.voice.test_echo import FakeProbe
 from tests.unit.voice.test_vad_silero import ScriptedSession, block
@@ -40,14 +40,6 @@ def build(voice: VoiceConfig) -> Any:
 def no_bundled_model(monkeypatch: pytest.MonkeyPatch) -> None:
     """Whatever is installed on this machine, the tests decide where the model comes from."""
     monkeypatch.setattr(vad_silero, "bundled_model_path", lambda: None)
-
-
-def test_the_segmenter_carries_the_pipeline_limits(tmp_path: Path) -> None:
-    chain = build(voice_config(tmp_path))
-    seg = chain.segmenter
-    assert (seg.end_silence_ms, seg.max_segment_ms, seg.min_segment_ms) == (450, 9000, 300)
-    assert (seg.sample_rate, seg.frame_ms) == (16000, 30)
-    assert isinstance(seg.vad, EchoGuardedVad) and seg.vad.inner is chain.vad
 
 
 def test_without_a_model_the_chain_uses_energy_and_says_so(tmp_path: Path) -> None:
@@ -173,27 +165,38 @@ def test_the_configured_rule_reaches_the_guard(tmp_path: Path) -> None:
     chain, _, _ = chain_with_probe(
         tmp_path,
         OutputKind.HEADPHONES,
-        echo={"mode": "half_duplex", "start_db": -25, "min_ms": 300, "tail_ms": 500},
+        echo={"mode": "half_duplex", "start_db": -25, "min_ms": 300},
     )
     params = chain.guard.params
-    assert (params.mode, params.start_db, params.min_ms, params.tail_ms) == (
-        EchoMode.HALF_DUPLEX,
-        -25.0,
-        300,
-        500,
-    )
+    assert (params.mode, params.start_db, params.min_ms) == (EchoMode.HALF_DUPLEX, -25.0, 300)
 
 
-def test_the_segmenter_is_wrapped_in_the_rule_and_follows_the_pipeline_state(
-    tmp_path: Path,
-) -> None:
+def test_the_detector_is_not_wrapped_so_segments_open_while_nox_speaks(tmp_path: Path) -> None:
     chain, _, _ = chain_with_probe(tmp_path, OutputKind.LOUDSPEAKER)
-    state = {"speaking": False}
-    chain.bind_speaking(lambda: state["speaking"])
-    wrapper = chain.segmenter.vad
-    assert isinstance(wrapper, EchoGuardedVad) and wrapper.inner is chain.vad
-    tone = 0.014 * np.sin(2 * np.pi * 220 * np.arange(480) / 16000)
-    echo_frame = tone.astype(np.float32)  # about -40 dBFS
-    assert [wrapper.is_speech(echo_frame) for _ in range(12)] == [True] * 12
-    state["speaking"] = True
-    assert not any(wrapper.is_speech(echo_frame) for _ in range(12))
+    assert chain.segmenter.vad is chain.vad
+    assert (chain.segmenter.end_silence_ms, chain.segmenter.max_segment_ms) == (450, 9000)
+    assert chain.segmenter.min_segment_ms == 300
+
+
+@pytest.mark.parametrize(
+    ("kind", "possible"),
+    [
+        (OutputKind.LOUDSPEAKER, True),
+        (OutputKind.UNKNOWN, True),
+        (OutputKind.HEADPHONES, False),
+    ],
+)
+def test_an_echo_is_possible_only_where_the_microphone_can_hear_nox(
+    tmp_path: Path, kind: OutputKind, possible: bool
+) -> None:
+    chain, _, _ = chain_with_probe(tmp_path, kind)
+    assert chain.echo_possible() is possible
+
+
+def test_the_heartbeat_notes_look_at_an_old_output_answer_again(tmp_path: Path) -> None:
+    chain, _, queued = chain_with_probe(tmp_path, OutputKind.LOUDSPEAKER)
+    chain.notes()
+    assert len(queued) == 1  # fresh: nothing to do
+    chain.guard._probed_at -= chain.guard.params.refresh_s + 1
+    chain.notes()
+    assert len(queued) == 2

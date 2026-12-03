@@ -49,6 +49,9 @@ class WorkerProcess:
     #: A note about the input side that is not a failure (loudspeakers: "headphones recommended",
     #: the energy detector in use). Shown with the voice health line, never turns it `limited`.
     capture_hint: str = ""
+    #: What the worker last said about the silence between sentences (voice worker only):
+    #: `(95th percentile in ms, how many gaps it is over)`; None until there is a gap.
+    speech_gap: tuple[float, int] | None = None
 
 
 class WorkerSpeaker:
@@ -136,6 +139,10 @@ class WorkerSupervisor:
         worker.capture_hint = note
         return True
 
+    def note_speech_gap(self, worker: WorkerProcess, p95_ms: float | None, gaps: int) -> None:
+        """Record the sentence-gap summary from a heartbeat (nothing to report: None)."""
+        worker.speech_gap = None if p95_ms is None or gaps <= 0 else (p95_ms, gaps)
+
     def spawn(self, service: str) -> None:
         if self._tokens is None:
             log.error("worker.spawn_before_ipc", service=service)
@@ -177,6 +184,7 @@ class WorkerSupervisor:
                 worker.registered.clear()
                 worker.capture = None
                 worker.capture_hint = ""
+                worker.speech_gap = None
                 log.warning("worker.disconnected", service=worker.service, client=client_id)
                 return worker
         return None

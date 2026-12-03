@@ -12,19 +12,18 @@ What this module does (and does not):
   PulseAudio/PipeWire (`pactl`), macOS asks `system_profiler`; every platform falls back to a
   words-in-the-device-name guess. The platform code sits behind `OutputProbe` and is told what to
   read, so tests drive it with fakes and never touch a sound device.
-- While Nox is speaking over loudspeakers, and for `tail_ms` after it, the guard holds the
-  detector's start to a stricter rule (`EchoGuardedVad`): speech must be above `start_db` for
-  `min_ms` in a row before it counts. The room's echo of a normally played voice is quieter than a
-  person talking at the microphone, so a real interruption passes and the echo does not. In
-  `half_duplex` mode nothing counts while Nox speaks (push-to-talk still works: it does not use the
-  detector).
-- Headphones, unknown-but-not-needed outputs and `mode: off` leave the detector untouched.
+- While Nox is speaking over loudspeakers it asks the barge-in gate for a stricter rule
+  (`EchoGuard.barge_threshold`): speech at or above `start_db` for `min_ms` before it cuts the
+  answer off. In `half_duplex` mode the voice alone never cuts it off. The speech detector is not
+  touched: segments open as always, so the kill phrase and a stop phrase are still transcribed.
+  Transcripts that are Nox's own words are dropped by the pipeline (`nox.voice.echo_text`).
+- Headphones, unknown-but-not-needed outputs and `mode: off` leave everything as it is.
 
-What it cannot do: it is a threshold, not echo cancellation. A very loud output or a microphone
-next to the speaker defeats it, and the user talking quietly over loud speakers is not heard. Real
-echo cancellation (subtracting the known output from the input) is a separate piece of work; until
-then the dashboard's health line says "headphones recommended" whenever the output is not
-headphones.
+What it cannot do: it is not echo cancellation. A very loud output still passes the threshold, a
+quiet voice over loud speakers does not cut Nox off by loudness (the stop phrase does, once the
+segment has ended), and while the echo keeps a segment open that end waits for a pause. Real echo
+cancellation (subtracting the known output from the input) is a separate piece of work; until then
+the dashboard's health line says "headphones recommended" whenever the output is not headphones.
 """
 
 from __future__ import annotations
@@ -38,10 +37,8 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any, Protocol
 
-import numpy as np
-
 from nox.voice._logging import get_logger
-from nox.voice.vad import Vad, frame_rms_db
+from nox.voice.barge_in import BargeInThreshold
 
 log = get_logger(__name__)
 
@@ -65,12 +62,10 @@ class EchoMode(StrEnum):
 @dataclass(frozen=True, slots=True)
 class EchoParams:
     mode: EchoMode = EchoMode.AUTO
-    #: While Nox speaks, the detector's speech must be at least this loud (dBFS, RMS per frame) ...
+    #: While Nox speaks, speech must be at least this loud (dBFS, RMS per frame) ...
     start_db: float = -30.0
-    #: ... for this long in a row before it counts as the user speaking.
+    #: ... for this long in total before it cuts the answer off (the gate caps it at 300 ms).
     min_ms: int = 240
-    #: The room still rings for a moment after Nox stops; the rule stays on for this long.
-    tail_ms: int = 400
     #: How often the output device is looked at again (seconds), at the start of Nox's speech.
     refresh_s: float = 30.0
 
@@ -402,9 +397,9 @@ def default_probe() -> OutputProbe:
 
 
 class EchoGuard:
-    """Holds the output kind and decides whether the stricter start rule is on right now.
+    """Holds the output kind and says which echo rule applies.
 
-    `speaking` says whether Nox is speaking (the pipeline's own state). `listens_here` is False when
+    `listens_here` is False when
     the output is routed away from this machine's speakers (stream-only, muted): then there is
     nothing to echo and the kind is `SILENT` whatever the device is.
     """
@@ -416,7 +411,6 @@ class EchoGuard:
         probe: OutputProbe | None = None,
         device: str = "",
         listens_here: bool = True,
-        speaking: Callable[[], bool] = lambda: False,
         spawn: Callable[[Callable[[], None]], None] | None = None,
         clock: Callable[[], float] | None = None,
     ) -> None:
@@ -424,18 +418,11 @@ class EchoGuard:
         self._probe = probe or default_probe()
         self._device = device
         self._listens_here = listens_here
-        self._speaking = speaking
         self._spawn = spawn or _spawn_thread
         self._clock = clock or time.monotonic
         self._kind = OutputKind.UNKNOWN if listens_here else OutputKind.SILENT
         self._probed_at: float | None = None
         self._refreshing = False
-        self._was_speaking = False
-        self._tail_ms_left = 0.0
-
-    def bind_speaking(self, speaking: Callable[[], bool]) -> None:
-        """Late binding: the guard is built before the pipeline whose state it reads."""
-        self._speaking = speaking
 
     def set_device(self, device: str, *, listens_here: bool | None = None) -> None:
         """The output device (or whether it is played here at all) changed: look again soon."""
@@ -511,25 +498,23 @@ class EchoGuard:
             "Nox's own voice"
         )
 
-    # -- per frame ----------------------------------------------------------------------------
+    # -- the rule for the pipeline ------------------------------------------------------------
 
-    def protecting(self, frame_ms: float) -> bool:
-        """True while the stricter rule applies: Nox speaks, or spoke less than `tail_ms` ago."""
-        speaking = bool(self._speaking())
-        if speaking and not self._was_speaking:
-            self._refresh_soon()
-        self._was_speaking = speaking
-        if speaking:
-            self._tail_ms_left = float(self.params.tail_ms)
-            active = True
-        elif self._tail_ms_left > 0:
-            active = True
-            self._tail_ms_left -= frame_ms
-        else:
-            active = False
-        return active and self.policy is not EchoMode.OFF
+    def barge_threshold(self) -> BargeInThreshold | None:
+        """How much speech cuts Nox off right now, for `nox.voice.barge_in`; None: the default.
 
-    def _refresh_soon(self) -> None:
+        Asked when a segment opens over Nox's speech. It only reads what is already known (no
+        probe, no state change), so asking is free and may happen at any time.
+        """
+        policy = self.policy
+        if policy is EchoMode.OFF:
+            return None
+        if policy is EchoMode.HALF_DUPLEX:
+            return BargeInThreshold(min_ms=0, min_db=self.params.start_db, by_voice=False)
+        return BargeInThreshold(min_ms=self.params.min_ms, min_db=self.params.start_db)
+
+    def refresh_if_stale(self) -> None:
+        """Look at the output device again (in the background) when the answer is old."""
         if self._refreshing or not self._listens_here:
             return
         if self._probed_at is not None and (
@@ -541,72 +526,3 @@ class EchoGuard:
 
 def _spawn_thread(work: Callable[[], None]) -> None:
     threading.Thread(target=work, name="echo-detect", daemon=True).start()
-
-
-class EchoGuardedVad:
-    """Wraps a detector with the echo rule. The inner detector always sees every frame.
-
-    While the guard protects, speech counts only once `min_ms` of it - at `start_db` or louder - has
-    been heard. A voice rises and falls several times a second, so a quiet frame within `HOLD_MS`
-    of a loud one leaves the count alone; the count grows by one frame for every loud speech frame
-    and shrinks by one for every other, so the room's quiet echo of Nox never gets anywhere. Once
-    the voice counts, it keeps counting through pauses of up to `HANG_MS`; a longer pause means the
-    next sound has to earn its place again.
-    """
-
-    #: A quiet frame this soon after a loud one is a dip in a voice, not the end of it.
-    HOLD_MS = 150.0
-    #: How long a counted voice may be silent before the start rule applies to it again.
-    HANG_MS = 300.0
-
-    def __init__(self, inner: Vad, guard: EchoGuard, *, sample_rate: int = 16000) -> None:
-        self.inner = inner
-        self.guard = guard
-        self._sample_rate = sample_rate
-        self._run_ms = 0.0
-        self._gap_ms = 0.0
-        self._open = False
-        self._levels: list[float] = []
-
-    def reset(self) -> None:
-        self.inner.reset()
-        self._close()
-
-    def _close(self) -> None:
-        self._run_ms = 0.0
-        self._gap_ms = 0.0
-        self._open = False
-        self._levels = []
-
-    def _held_level(self, level_db: float, frame_ms: float) -> float:
-        self._levels.append(level_db)
-        del self._levels[: -max(1, round(self.HOLD_MS / frame_ms))]
-        return max(self._levels)
-
-    def is_speech(self, frame: np.ndarray) -> bool:
-        decision = self.inner.is_speech(frame)
-        frame_ms = frame.size * 1000.0 / self._sample_rate
-        if not self.guard.protecting(frame_ms):
-            self._close()
-            return decision
-        if self.guard.policy is EchoMode.HALF_DUPLEX:
-            return False
-        if self._open:
-            if decision:
-                self._gap_ms = 0.0
-                return True
-            self._gap_ms += frame_ms
-            if self._gap_ms > self.HANG_MS:
-                self._close()
-            return False
-        own = frame_rms_db(frame)
-        held = self._held_level(own, frame_ms)
-        start_db = self.guard.params.start_db
-        if decision and own >= start_db:
-            self._run_ms += frame_ms
-        elif not (decision and held >= start_db):
-            self._run_ms = max(0.0, self._run_ms - frame_ms)  # else: a dip inside the hold time
-        if self._run_ms >= self.guard.params.min_ms:
-            self._open = True
-            self._gap_ms = 0.0
-        return self._open and decision

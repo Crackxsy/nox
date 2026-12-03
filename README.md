@@ -50,7 +50,8 @@ install, `nox doctor`, `nox onboard`, `nox supervisor`.
 ## What works today (60-second version)
 
 Nox is **pre-1.0**. Honest state of the `develop` branch (the latest release is 0.5.0; see
-[`CHANGELOG.md`](CHANGELOG.md) for what is only in `develop` so far):
+[`CHANGELOG.md`](CHANGELOG.md) for what is only in `develop` so far; releases follow a two-week
+[release train](docs/RELEASES.md#release-train), and `nox --version` says which build you run):
 
 | Area | State |
 | --- | --- |
@@ -78,7 +79,7 @@ Nox is **pre-1.0**. Honest state of the `develop` branch (the latest release is 
 | Nodes: Nox's hands on your other computers (Windows, Linux; macOS beta) | Works; see [`docs/NODES.md`](docs/NODES.md) for what a node offers and the known limits |
 | Nox-OS: a flashable Raspberry Pi image | Built and boot-tested in CI; not a release asset yet, and the guided setup after the first claim is not built ([`os/README.md`](os/README.md)) |
 | Windows installer | Builds, and CI installs, upgrades and uninstalls it on a clean runner; **unsigned**, never tried by hand on a clean machine, no download yet - run from source for now |
-| Signed releases, auto-update (Windows) | The signing mechanism is built, the release key is not set up, so nothing is verified yet ([`docs/RELEASES.md`](docs/RELEASES.md)); the Windows desktop has no auto-update |
+| Signed releases, auto-update (Windows) | The signing mechanism is built and the release keys are set up; no signed release has been published yet, so nothing downloaded has been verified ([`docs/RELEASES.md`](docs/RELEASES.md)); the Windows desktop has no auto-update |
 
 `nox doctor` prints the same picture for *your* machine, including why something is unavailable.
 See [`CHANGELOG.md`](CHANGELOG.md) for what shipped when.
@@ -395,16 +396,18 @@ on - Windows reads the endpoint's form factor (what the sound settings use for t
 only from the registry), Linux asks PulseAudio/PipeWire (`pactl`), macOS `system_profiler` (this one
 is untested on real hardware), and a words-in-the-name guess backs each of them. Headphones, a
 headset and stream-only or muted output change nothing. For loudspeakers and for an output it cannot
-identify, speech has to be louder than `voice.echo.start_db` (default -30 dBFS) for
-`voice.echo.min_ms` (240 ms, short dips inside a voice do not count against it) before it counts as
-you, while Nox speaks and for `voice.echo.tail_ms` (400 ms) afterwards; the room's echo of a
-normally played voice is quieter than a person at the microphone, so an interruption still works.
-`voice.echo.mode: half_duplex` hears nothing while Nox speaks (push-to-talk still works), `off`
-switches the rule off. This is a threshold, not echo cancellation: a very loud output or a
-microphone next to the speaker defeats it, and speaking quietly over loud speakers is not heard.
-Until real echo cancellation exists the voice health line says "headphones recommended" whenever
-the output is not headphones; the device is looked at again when Nox starts speaking (at most every
-30 s) and when the output device is changed in the settings.
+identify, two rules apply. To cut an answer off by voice, speech has to reach
+`voice.echo.start_db` (default -30 dBFS) for `voice.echo.min_ms` (240 ms in total, at most 300);
+`voice.echo.mode: half_duplex` lets no voice cut it off, `off` switches echo protection off. And a
+transcript that is made of Nox's own recent words (also up to `voice.echo.tail_ms`, 400 ms, after
+it stopped) is dropped. The microphone stays open all along, so the kill phrase and a stop phrase are
+recognised however quietly they are said. Limits: this is not echo cancellation. A very loud output
+still passes the threshold; while the echo keeps a segment open, a quiet stop phrase takes effect
+only once there is a pause that ends the segment; echo that the recognition garbles can get through,
+as can one or two of Nox's words on their own; and repeating three or more of Nox's words while it
+speaks counts as echo (push-to-talk is never filtered). Until real echo cancellation exists the voice
+health line says "headphones recommended" whenever the output is not headphones; the device is looked
+at again about every 30 s and when the output device is changed in the settings.
 
 **When the microphone goes away.** A headset that is unplugged, a driver reset or a sleep/wake cycle
 used to leave Nox deaf without a sign. The capture loop now runs under a supervisor: if the input
@@ -412,7 +415,8 @@ fails or stops delivering audio while capture is meant to be on, it is closed an
 1, 2, 5, 10 and then every 30 seconds (a microphone that keeps dropping out waits longer each time).
 The voice health line shows `limited` with the reason ("microphone: ..."). After three failures in a
 row the core says once, on the private channel, "Ich höre dich gerade nicht." ("I can't hear you
-right now."), and once more when audio flows again - but only where unprompted speech is allowed
+right now."), and once more when audio flows again - also when you muted in between and the
+microphone works again after unmuting - but only where unprompted speech is allowed
 (not muted, no privacy zone, not in a quiet privacy mode, outside quiet hours); otherwise the health
 line is all you get. A microphone that keeps dropping out is announced once as "wackelt". A
 microphone that is closed on purpose (push-to-talk waiting, muted, privacy off) is silence, not a
@@ -430,6 +434,66 @@ model's first token) and the speech synthesis (`synth_ms`). Each turn is one str
 P50/P95 over the last 50 turns. Nothing leaves the machine. Time since your last word is
 `total_ms` plus `endpoint_ms`, the silence the detector waits for (zero with push-to-talk).
 
+**A long answer is one stream, not a string of separate sentences.** The core hands the answer to
+the voice worker sentence by sentence, and the worker used to start synthesising a sentence only
+once the one before it had been heard to the end, so every sentence boundary was dead air as long
+as the engine's time to first audio. Now, while a sentence is heard, the sentences that are already
+waiting are synthesised ahead (`voice.tts.prefetch_sentences`, default 1, at most 2; 0 switches it
+off), into a buffer with a ceiling (`voice.tts.prefetch_buffer_s`, default 20 s of audio per
+sentence). It only runs while the machine has room: above `voice.tts.prefetch_cpu_ceiling` (default
+85 % system CPU load, so with a game running) a sentence is synthesised when its turn comes, as
+before. The output device keeps one stream open for a few seconds between sentences and plays
+silence in the gaps instead of closing and reopening the device, and the first and last 4 ms of each
+sentence are faded through silence (`voice.tts.edge_fade_ms`) so the seam does not click.
+Interrupting cancels everything that was prepared: the synthesis stops, the buffered audio is
+thrown away, nothing of the old answer is heard. The silence between the end of one sentence and
+the start of the next, for sentences that were already waiting, is measured too (`sentence_gap_ms`
+in `voice.latency`; budget: 95th percentile under 120 ms). When it stays over the budget for at
+least eight gaps, the voice health line says so ("speech pauses between sentences"). A callout
+whose prepared clip is not installed is still spoken from its words; the fallback happens before
+the first chunk only.
+
+Three things in front of the engine decide how an answer sounds as much as the look-ahead does.
+The default engine puts about half a second of silence in front of a sentence and more than half a
+second behind it - more than a second of dead air at every boundary however well the next sentence
+was prepared - so the silence at both ends is cut (`voice.tts.trim_silence`, anything under
+`voice.tts.silence_threshold_db`, default -50 dBFS; 10 ms in front and 60 ms behind are kept, a pause
+inside a sentence never). That also makes the turn latency honest: the first chunk is now the first
+sound, not half a second of silence in front of it. The orchestrator and the engines cut text into
+sentences with one rule (`nox.voice.tts.sentences`): "am 9. Mai", "z. B.", "Dr. Meier", "ca. 5",
+"1.500 Euro" and "Schritt 1." stay in one piece, a closing quote stays with its sentence, a number
+followed by a full stop waits for the next word before it is let go, and a typical sentence opener
+after it ("am 24.12. Dann ...") does end the sentence. And what the engine reads is text written out
+in words (`nox.voice.tts.normalize`, `voice.tts.normalize_text`, German first): "22.11.2026" is the
+date, "um 14:30" a time, "1.500 Euro", "3,50 €", "-2,5 °C", "3,5 km", "50 %" and "5 km/h" are said
+with their units, "z. B." is "zum Beispiel", "am 9. Mai" is "am neunten Mai". The rule is "when in
+doubt, leave it": telephone and account numbers, codes, ratios and scores ("16:9", "2:1"), ranges,
+versions, addresses, "100%ig", a plain four-digit number (it may be a year), a date without a year
+and without "am", "bis" or the like, and an ordinal whose ending is not certain ("der 3." in the
+middle of a sentence) stay as they are for the engine to read, and a full stop that ends a sentence
+is never removed. The text shown on screen is the written one. A sentence may carry an optional
+style (`TtsRequest.style`: emphasis and tempo); the pipeline hands it to the engine unchanged, no
+engine uses it yet.
+
+**Talking over Nox.** A speech detector that fires is not enough to cut an answer off - a cough, a
+door, room noise or the tail of Nox's own voice coming back through the speakers also open
+segments, and one of them used to silence the whole turn. While Nox is speaking, a detected
+segment has to add up to `voice.barge_in_min_ms` (default 180 ms, at most 300) of speech at or above
+`voice.barge_in_min_db` (default -38 dBFS: a voice at a headset or desk microphone is around -30 to
+-20, room noise below -45), counted from the onset of the speech, before the answer is interrupted.
+That is the one place that decides it: a rule that asks for more in some situation (loudspeakers)
+hands its stricter threshold to the same gate instead of adding a delay of its own, and the gate
+never asks for more than 300 ms. Three things do not wait for it: push-to-talk interrupts at once,
+and the kill phrase ("Nox Notaus") and a stop phrase said on its own ("Stopp", "Nox, stop", "Halt",
+"sei still") act as soon as they are transcribed; a stop phrase is not sent on to the model. The
+interruption is reported with the sentence it cut off (`tts.interrupted` carries the utterance id,
+whose first part is the turn's request id), and the core cancels the running turn only if that
+sentence belongs to it, so a report that arrives late cannot cancel the next turn. This is a
+loudness rule, not echo cancellation: a short cough or a quiet noise no longer cuts an answer off,
+but a loud echo of Nox's own voice through loudspeakers, or loud background sound, can still pass it
+(see "Nox hearing itself" above). Headphones avoid the echo; removing it from the microphone signal
+is not built yet.
+
 ### Profiles
 
 A profile decides what Nox may do, independently of what the model asks for. Switch it from the
@@ -438,7 +502,7 @@ tray or the dashboard.
 | Profile | Purpose |
 | --- | --- |
 | `companion` | Default: desktop pet, voice, memory. |
-| `stream` | Twitch/OBS plugins load here (and in `rocket_league`); no screenshots to the cloud. |
+| `stream` | Twitch/OBS plugins load here (and in `rocket_league`; the OBS plugin also in `companion`); no screenshots to the cloud. |
 | `coding` | Claude Code sessions, filesystem limited to the workspaces you configure. |
 | `research` | Cloud and web access allowed. |
 | `work` | No cloud, no memory writes; local models only. |
@@ -595,7 +659,7 @@ docs/               user guide, presets, privacy, security, plugin authoring, re
 cd ui\pet && npm test ; cd ..\dashboard && npm test
 ```
 
-The pydantic models in `src/nox/ipc/protocol.py` and `src/nox/core/events.py` are the source of
+The pydantic models in `src/nox/ipc/protocol.py` and `src/nox/core/events/` are the source of
 truth for the TypeScript types under `ui/shared/generated/` — regenerate with
 `python scripts/gen_ts_types.py` after changing a contract, or CI will fail.
 

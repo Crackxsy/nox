@@ -21,17 +21,16 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   measured.
 - **Voice: the sentence ends after 400 ms of silence** (`voice.vad.end_silence_ms`, was 600 ms),
   now that the detector does not flicker inside a sentence.
-- **Voice: Nox no longer takes its own voice for yours (echo protection, version 1).** Nox finds
+- **Voice: Nox takes its own voice for yours less often (echo protection, version 1).** Nox finds
   out what it plays on - Windows: the audio endpoint's form factor from the registry (read only),
   Linux: `pactl`, macOS: `system_profiler` (untested on real hardware), each backed by a guess from
-  the device name. While it speaks over loudspeakers (or an output it cannot identify), and for
-  400 ms afterwards, speech must be louder than -30 dBFS for 240 ms before it counts as the user -
-  dips inside a voice do not count against it, and a counted voice survives pauses of up to 300 ms
-  - so the echo of Nox no longer interrupts Nox, while a person talking over it still does.
-  Headphones and stream-only output change nothing. `voice.echo` has `mode` (`auto`, `off`,
-  `threshold`, `half_duplex`), `start_db`, `min_ms` and `tail_ms`. This is a threshold, not echo
-  cancellation (documented limits in the README); the voice health line says "headphones
-  recommended" for loudspeakers.
+  the device name. Over loudspeakers (or an output it cannot identify) it asks the barge-in gate for
+  speech at -30 dBFS for 240 ms before an answer is cut off, and it drops transcripts that are made
+  of its own recent words. The detector stays open, so the kill phrase and a stop phrase are heard
+  also when said quietly. Headphones and stream-only output change nothing. `voice.echo` has `mode`
+  (`auto`, `off`, `threshold`, `half_duplex`), `start_db`, `min_ms` and `tail_ms`. This is not echo
+  cancellation (limits in the README); the voice health line says "headphones recommended" for
+  loudspeakers.
 - **Voice: a neural speech detector instead of a loudness threshold.** The capture loop decided
   "speech" by loudness alone, so music, a game or a television opened segments like a voice. The
   default is now Silero VAD (MIT, ONNX Runtime, about 0.1 ms per 32 ms block on one thread, budget
@@ -43,6 +42,90 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   line - when the model or `onnxruntime` is missing, fails or misses the time budget. The `voice`
   extra now names `onnxruntime` itself. The worker heartbeat carries an optional note about the
   input side (`capture_hint`), shown with the voice health line without making it `limited`.
+- **Voice: a long answer is one continuous stream.** While a sentence is heard, the sentences
+  already waiting are synthesised ahead (`voice.tts.prefetch_sentences`, default 1, at most 2; a
+  bounded buffer per sentence, `voice.tts.prefetch_buffer_s`; only while the system CPU load is
+  under `voice.tts.prefetch_cpu_ceiling`, default 85 %, so a game keeps its frames). The output
+  device keeps one stream open between sentences and plays silence in the gaps instead of opening
+  and closing the device per sentence; the first and last 4 ms of a sentence are faded
+  (`voice.tts.edge_fade_ms`) so the seam does not click. An interruption cancels the look-ahead on
+  the spot (synthesis stopped, buffered audio dropped). A callout's missing clip is still spoken
+  from its words, before the first chunk only. `TtsRequest.style` (optional emphasis and tempo per
+  sentence) is carried to the engine unchanged; no engine reads it yet and there is no new voice.
+- **Voice: the silence an engine leaves around a sentence is cut.** The default engine puts about
+  0.5 s of silence in front of a sentence and 0.6 to 0.7 s behind it; played one after another that
+  is more than a second of dead air per boundary. The first and last silence is removed at the
+  output (`voice.tts.trim_silence`, threshold `voice.tts.silence_threshold_db`, default -50 dBFS;
+  10 ms in front and 60 ms behind are kept, a pause inside the sentence is not touched). The turn
+  latency is therefore the time to the first *sound*; a test with an output that knows when the
+  first audible sample plays holds the two numbers together.
+- **Voice: one rule for where a sentence ends.** The orchestrator cut answers at every full stop
+  ("am 9. Mai", "z. B.", "Dr. Meier", "ca. 5" became several sentences, each with a pause and a
+  falling voice). It now uses the splitter of the engines (`nox.voice.tts.sentences`): abbreviations,
+  initials, dates and ordinals ("am 9. Mai", "am 22.11. um fünf"), list markers ("1.", "Schritt 2."),
+  decimals and thousands, closing quotes. Text fed in pieces gives the same sentences as the whole
+  text; a number followed by a full stop waits for the word after it.
+- **Voice: numbers, dates, units and abbreviations are said in words** (`nox.voice.tts.normalize`,
+  `voice.tts.normalize_text`, German with a small English table): dates, times, money, units,
+  percent, decimals, ordinals where their ending is certain, "z. B." and the like; deterministic
+  and local. When in doubt the text stays as it is (telephone and account numbers, codes, ratios,
+  ranges, versions, "100%ig", plain four-digit numbers, dates without a year or a word such as
+  "am"), and a full stop that ends a sentence is never removed. A request can opt out
+  (`TtsRequest.normalize`). The text on screen and in events is unchanged.
+- **Voice: the silence between sentences is measured.** `voice.latency` now returns
+  `sentence_gap_ms` (P50/P95 over the last 100 gaps, for sentences that were already waiting),
+  `sentence_gaps`, the budget (95th percentile under 120 ms) and whether it is met. The budget is
+  judged on gaps of the last ten minutes whose sentence was meant to be prepared ahead: gaps behind
+  a sentence that was deliberately not prepared (look-ahead off, or the machine busy with a game)
+  are counted separately and never make health `limited`. The worker heartbeat carries the judged
+  95th percentile, and the voice health line turns `limited` ("speech pauses between sentences")
+  when it is over the budget for at least eight gaps. A test runs the pipeline on a virtual clock
+  and holds it to the budget with the look-ahead, and shows what it costs without.
+- **Voice: talking over Nox is decided in one place and needs real speech.** A detected segment
+  must add up to `voice.barge_in_min_ms` (default 180 ms, at most 300) of speech at or above
+  `voice.barge_in_min_db` (default -38 dBFS), counted from its onset; a short cough or a quiet noise
+  no longer ends an answer. It is a loudness rule, not echo cancellation: a loud echo of Nox's own
+  voice through loudspeakers can still pass. A rule that needs more (loudspeakers) hands a stricter
+  threshold to the same gate (`barge_threshold`) instead of adding a delay of its own. Push-to-talk,
+  the kill phrase and a stop phrase said on its own ("Stopp", "Nox, stop") never wait for it. Set
+  `barge_in_min_ms: 0` for the old behaviour.
+- **A test workshop for the stream code** (`tests/workshop/`, `tests/unit/workshop/`; test support
+  only, nothing ships): a fake OBS that speaks obs-websocket v5 (hello, authentication with its
+  close codes, subscriptions per event category, request statuses, output states with OBS's own
+  `outputActive` values) with a small stateful OBS
+  behind it (scenes, sources, filters, stream / record / replay-buffer outputs) and scripted
+  failures (a refused request, an answer that never comes, a connection cut in the middle of a
+  request, refused connections, a server that never says hello); a fake Twitch chat server with
+  the login, `CAP`, `JOIN`, `ROOMSTATE`, `PING`, chat lines with the full tag set, user notices,
+  `RECONNECT`, Twitch's send rules (20 per 30 s and one per second without a moderator role, an
+  hour of being ignored after going over, no identical message within 30 s) and failures
+  (refused login, refused or cut connections, a connection that goes quiet); two recordings of
+  event shapes with invented content that can be replayed, and a check that keeps recordings
+  free of real names, links, addresses and credentials. Over 150 new tests hold `nox.stream.obs_ws`,
+  the OBS plugin, the Twitch chat client and the Twitch plugin to those fakes (login, wrong
+  password, recovery, request matching, timeouts, cuts in the middle of a request, reconnects and
+  the wait between attempts, notices, the plugin's send budget against Twitch's, health reasons),
+  and the fakes themselves to the specifications with clients that share no code with Nox. No
+  product behaviour changed. Guide: `tests/workshop/README.md`.
+- **Release train** (`docs/RELEASES.md`): three stages - development `X.Y.Z.devN`, candidate
+  `X.Y.ZrcN` (tag `vX.Y.Z-rcN`, GitHub pre-release), release `X.Y.Z` - a release every two weeks
+  with a one-day code freeze, patches at any time, and no release waits for a feature. The version
+  is written in one place (`src/nox/__init__.py`; `develop` is `0.6.0.dev0`); `uv.lock` no longer
+  repeats it, so a new version number alone no longer looks like changed libraries to a node's
+  code-only update. Versions are ordered the same by Nox, the Linux installer and the node
+  launcher (a development build is older than every candidate and release of its number, and
+  `rc10` is newer than `rc2`); a development version is never built into a manifest, signed or
+  installed as a release. A node on a development build asks before it updates, and a plain
+  `nox update` on a candidate waits for its release. `scripts/release_train.py` sets the version,
+  checks a release tag and cuts this changelog.
+- **Which build is running:** `nox --version`, `nox doctor`, `/health` and the dashboard's System
+  page show the version and the short commit, stamped when a copy is made (`unknown` when it cannot
+  be said; installed copies never run git). `nox --version` on its own, which ended in "Missing
+  command" before, now answers.
+- **A dry run of the release** (by hand, and on pull requests that touch the release machinery):
+  builds and checks every release file and the manifest, signs and publishes nothing, and has no
+  access to the signing key. A release now first refuses a tag that does not match the code or a
+  candidate that is not marked as a pre-release.
 - **Voice: the microphone is supervised and says when it is gone.** A capture loop that ends,
   fails or goes quiet while capture should be on is restarted with a growing delay (1, 2, 5, 10,
   then every 30 s, longer still for a microphone that keeps dropping out), the voice health line
@@ -471,6 +554,55 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   `check-image.sh` and the QEMU boot test check all of it, including an SSH on/off round trip.
 
 ### Fixed
+- **A late barge-in report cannot cancel the next turn.** `tts.interrupted` is matched to the turn
+  by the sentence it names (the utterance id starts with the turn's request id); an interruption of
+  an earlier turn's sentence, of a notice or of nothing is ignored, and a cancellation decided for
+  a turn that has ended spares the one that followed (`Orchestrator.active_request_id`).
+- **The kill-switch path cannot hang on the microphone.** `stop()` waits for the device lock only
+  up to two seconds (a reopen stuck in the driver), then closes the input anyway, and a reopen that
+  finishes after the stop leaves it closed.
+- **"Ich höre dich wieder." after a mute.** A user who was told that Nox cannot hear them, then
+  muted, is told again when the microphone works after unmuting (it was forgotten with the mute).
+- **Stopping the OBS or Twitch connection works while it is still being opened.** `stop()` could
+  only close a connection the client already held. One that finished opening afterwards was used
+  all the same: the client logged in and ran on, and `stop()` (and with it the plugin's shutdown)
+  waited for it - with OBS for as long as the connection lived, with Twitch until the connection
+  ended or went quiet for the idle timeout. Both clients now drop such a connection unused.
+- **A stream that reconnects stays the same session** (OBS plugin). OBS reports
+  `outputActive: false` while it is starting, stopping, reconnecting or paused, and the plugin read
+  only that flag: a stream that lost its connection for a moment was reported as ended and then as
+  a new session, a broadcast was reported as ended as soon as it began to stop, and a recording
+  produced a "recording stopped" for starting, stopping and pausing. A session now starts on
+  STARTED (or RECONNECTED) and ends only on STOPPED, reconnecting and pausing change nothing, and
+  `obs.recording_changed` is sent only when it says something new.
+- **The Twitch send budget leaves room for uneven delivery.** The default (20 lines per 30 s) is
+  exactly Twitch's limit for a bot without a moderator role, and Twitch counts lines when they
+  arrive: a line that was slower than a later one could put 21 into one window, after which Twitch
+  ignores the bot for an hour. Nox now holds the window one second longer than configured. The
+  setting's description no longer calls the default a moderator limit: above 20, or with a gap
+  under 1 s, the bot account needs to be a moderator, VIP or the broadcaster. The budget is kept in
+  memory, so a restart of the plugin starts it afresh.
+- **Twitch chat: the rules judge what is really sent, and the limits count every attempt.** The link
+  and command-prefix checks now also run on the text after the mention cap and the cut, so a line
+  like "@a @b foo dot @com" (the third mention loses its `@` and the words become a domain) is
+  refused. Every `@` counts toward the cap of two, wherever it stands ("x@everyone", ".@a.@b.@c",
+  "@a@b@c"), a run of them ("@@everyone", full-width forms) counts as one and is never sent with a
+  sign left over, dropping one never builds a new name ("@a @every@one"), and the rule runs again
+  after the cut to length. Disguised domains are links too ("name[.]com", "name(.)com",
+  "name-dot-com", "name punkt de"; `.de` joins the endings recognised in spelled-out forms), while
+  German words with "Punkt" such as "Treffpunkt" are no longer mistaken for one. The moderation gate
+  sees through look-alike Cyrillic and Greek letters, small capitals, full-width forms, accents,
+  combining marks, Hangul fillers and invisible characters, like the output filter does. An `@` or
+  `#` typed in front of the stored bot login is ignored. With a bot account of its own, everything
+  from that account is ignored like another bot's (chat lines and notices alike, a notice with no
+  login never matches it), so Nox cannot answer or pay himself. When the bot account is the
+  streamer's own (the login is the channel's name), the streamer is still heard: only a line with
+  the words Nox sent in the last minute is taken for his. The answer limits (`stream.relevance`:
+  channel cooldown, replies per minute and the new per-viewer `viewer_cooldown_s`, default 30 s)
+  now count every attempt, also one the plugin refused (output filter, moderation gate, send rate
+  limit) or that came back empty - before, a chatter whose answers were always refused kept the model
+  busy call after call. New tests pin the one-line cap (400 characters), reply detection on its
+  own, ignored notices and a connection lost in the middle of a reply (one write, no retry).
 - **A used-up Claude plan limit is handled instead of failing every turn.** Claude Code reports a
   refused request in its stream (`rate_limit_event`) and in the error that ends it; Nox read the
   event and ignored it, so each request ran into the same error and the provider was only kept out

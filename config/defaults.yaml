@@ -144,6 +144,15 @@ voice:
     streaming: true
     steps: 5                     # Supertonic flow-matching steps, 1-32: fewer = faster,
                                  # more = slightly more natural (upstream default 8)
+    prefetch_sentences: 1        # sentences synthesised while the one before is still heard
+                                 # (0 = off, max 2): no pause at the sentence boundaries
+    prefetch_buffer_s: 20        # most audio one look-ahead sentence may hold in memory
+    prefetch_cpu_ceiling: 0.85   # look-ahead only while system CPU load is below this fraction,
+                                 # so a game keeps its frames (the sentence then waits its turn)
+    edge_fade_ms: 4              # fade of each sentence's first/last ms: no click at the seam
+    trim_silence: true           # cut the silence the engine leaves before/after each sentence
+    silence_threshold_db: -50    # what counts as silence there (dBFS)
+    normalize_text: true         # numbers, dates, units, abbreviations are said as words
   channels:
     private_device: ""           # default output device when empty
     stream_device: ""            # e.g. VB-Audio Cable input, empty = disabled
@@ -163,15 +172,19 @@ voice:
     mode: auto                   # auto | off | threshold | half_duplex. auto: headphones and
                                  # stream-only output change nothing; loudspeakers (and outputs
                                  # of unknown type) use the threshold rule below while Nox speaks
-    start_db: -30                # while Nox speaks, speech must be this loud (dBFS) ...
-    min_ms: 240                  # ... for this long in a row to count as you interrupting
-    tail_ms: 400                 # the rule stays on this long after Nox stops
+    start_db: -30                # to cut Nox off, speech must be this loud (dBFS) ...
+    min_ms: 240                  # ... for this long in total (at most 300)
+    tail_ms: 400                 # own words are still recognised this long after Nox stops
   performance:                   # how hard the voice worker presses on the machine
     priority: normal             # below_normal | normal | above_normal (Windows priority class)
     game_priority: below_normal  # while a game is in the foreground
     cpu_threads: 0               # speech recognition threads; 0 = physical cores, at most 8. Read
                                  # when the model loads (next start of the voice service)
   barge_in: true
+  barge_in_min_ms: 180           # talking over Nox needs this much loud speech (0-300 ms) ...
+  barge_in_min_db: -38           # ... at or above this level (dBFS): a short cough or a quiet
+                                 # noise does not cut the answer off; a loud echo still can.
+                                 # Push-to-talk, "Nox Notaus" and "Stopp" never wait for this
 
 ai:
   router:
@@ -260,13 +273,14 @@ stream:                          # the stream bot. Every rate below is a conserv
   relevance:
     unsolicited_interval_s: 120.0   # roughly one unsolicited chat message every two minutes
     mention_cooldown_s: 5.0
+    viewer_cooldown_s: 30.0      # one answer attempt per viewer in this time; 0 = off
   twitch:                        # read by the twitch plugin; editable in the dashboard
     channel: ""                  # channel Nox joins; empty = the twitch plugin never joins one
     bot_names: [nox]             # names/aliases that count as "the bot was addressed"
     relevance_cooldown_s: 20.0   # per-viewer cooldown of the relevance classifier
-    rate_limit_max_messages: 20  # send budget per window; Twitch itself allows 20 per 30 s
+    rate_limit_max_messages: 20  # per window; Twitch: 20 per 30 s (100 for a mod/VIP), over = 1 h ignored
     rate_limit_window_s: 30.0
-    rate_limit_min_gap_s: 1.5    # minimum pause between two chat messages
+    rate_limit_min_gap_s: 1.5    # pause between two messages; under 1 s only for a mod/VIP account
     min_backoff_s: 1.0           # IRC reconnect backoff, doubled up to max_backoff_s
     max_backoff_s: 30.0
     schedule_text: ""            # what !streamplan answers (one line); empty = "no schedule set"

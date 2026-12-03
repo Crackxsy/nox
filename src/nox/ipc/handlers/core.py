@@ -159,6 +159,10 @@ class WorkerHeartbeat(BaseModel):
     capture_reason: str = ""
     #: A note about the input side that is not a failure, for the voice health line.
     capture_hint: str = ""
+    #: The voice worker's 95th-percentile silence between two sentences of one answer (ms) and how
+    #: many gaps that is over; absent until a long enough answer was spoken.
+    speech_gap_p95_ms: float | None = None
+    speech_gaps: int = 0
 
 
 class FunkenTopRequest(BaseModel):
@@ -497,6 +501,8 @@ class CoreHandlers:
     async def worker_heartbeat(self, ctx: RequestContext, p: WorkerHeartbeat) -> dict[str, Any]:
         core = self._core
         worker = next((w for w in core.workers.all() if w.client_id == ctx.client_id), None)
+        if worker is not None:
+            core.workers.note_speech_gap(worker, p.speech_gap_p95_ms, p.speech_gaps)
         if worker is not None and core.workers.note_capture(
             worker, p.capture, p.capture_reason, p.capture_hint
         ):

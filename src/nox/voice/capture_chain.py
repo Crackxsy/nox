@@ -1,8 +1,8 @@
 """The input side of the voice pipeline, assembled from the configuration.
 
 `DefaultVoicePipeline` takes a ready `Segmenter`; this builds it: the speech detector
-(`nox.voice.vad_silero`, with the energy detector behind it), wrapped in the echo rule
-(`nox.voice.echo`) so that Nox's own voice from loudspeakers does not count as the user's. Keeping
+(`nox.voice.vad_silero`, with the energy detector behind it), and the echo guard
+(`nox.voice.echo`), which the pipeline asks about barge-in and echo. Keeping
 the assembly here leaves the pipeline free of detector and echo details, and gives the worker one
 object to ask for the health note about them.
 """
@@ -14,7 +14,7 @@ from dataclasses import dataclass
 
 from nox.core.config.assistant import VoiceConfig
 from nox.core.events import HealthStatus
-from nox.voice.echo import EchoGuard, EchoGuardedVad, EchoMode, EchoParams, OutputProbe
+from nox.voice.echo import EchoGuard, EchoMode, EchoParams, OutputProbe
 from nox.voice.models import engine_models_dir
 from nox.voice.vad import Segmenter
 from nox.voice.vad_silero import ResilientVad, SileroParams, build_vad
@@ -28,9 +28,9 @@ class CaptureChain:
     vad: ResilientVad
     guard: EchoGuard
 
-    def bind_speaking(self, speaking: Callable[[], bool]) -> None:
-        """Tell the echo rule when Nox is speaking (the pipeline exists only after the chain)."""
-        self.guard.bind_speaking(speaking)
+    def echo_possible(self) -> bool:
+        """Whether the microphone may hear Nox, so a transcript may be Nox's own words."""
+        return self.guard.policy is not EchoMode.OFF
 
     def notes(self) -> str:
         """Health notes about the input side, '' when nothing needs the user's attention.
@@ -38,6 +38,7 @@ class CaptureChain:
         Reported next to the microphone state: the energy fallback (the neural detector could not
         be used) and, for loudspeakers, the headphones recommendation.
         """
+        self.guard.refresh_if_stale()  # the heartbeat asks regularly: headphones plugged in?
         notes: list[str] = []
         status, text = self.vad.health()
         if status is not HealthStatus.AVAILABLE:
@@ -75,7 +76,6 @@ def build_capture_chain(
             mode=EchoMode(voice.echo.mode),
             start_db=voice.echo.start_db,
             min_ms=voice.echo.min_ms,
-            tail_ms=voice.echo.tail_ms,
         ),
         probe=probe,
         spawn=spawn,
@@ -84,7 +84,7 @@ def build_capture_chain(
         listens_here=voice.channels.routing in ("private", "both"),
     )
     segmenter = Segmenter(
-        vad=EchoGuardedVad(vad, guard, sample_rate=sample_rate),
+        vad=vad,  # opens segments while Nox speaks too: stop and kill phrase come from them
         sample_rate=sample_rate,
         frame_ms=frame_ms,
         end_silence_ms=end_silence_ms,

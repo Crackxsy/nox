@@ -7,6 +7,7 @@ from tests.unit.tools.conftest import (  # noqa: F401 - pytest fixtures, used by
     audit,
     bus,
     clock,
+    confirm_timeout_s,
     conn,
     engine,
     killswitch,
