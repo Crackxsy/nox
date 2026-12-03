@@ -7,9 +7,9 @@ computers can join as nodes - the README's [Requirements](../README.md#requireme
 where. This guide covers install, first start, day-to-day use and troubleshooting of the Windows
 desktop companion.
 
-> Nox is pre-v1.0. Some features planned for it are not built yet (project manager and coding
-> assistant, research/creative assistant). This guide only documents what exists in the current
-> release — see `CHANGELOG.md` for what shipped when.
+> Nox is pre-v1.0. Some features planned for it are only partly built (project manager, coding and
+> creative assistant) or not built yet (research assistant). This guide describes the `develop`
+> branch, which is ahead of the latest release — see `CHANGELOG.md` for what shipped when.
 
 > **Language:** the documentation is English; the app itself speaks German or English, as you
 > choose. Only some guides also exist in German - see [Languages](../README.md#languages).
@@ -116,7 +116,11 @@ cannot be turned off or hidden by configuration — if something is being captur
 ## 5. Core features
 
 - **Desktop pet**: a small always-on-top window with a stable personality, mood, and voice
-  (local TTS/STT by default; barge-in supported). It stays out of the way of games: while a game
+  (local TTS/STT by default; barge-in supported: talking over an answer stops it once you have
+  said about a fifth of a second at normal volume, "Stopp" on its own or a key press stops it too;
+  through loudspeakers Nox can sometimes hear itself, headphones avoid that; long answers play
+  without pauses between sentences while the computer has room to prepare them). It stays out of
+  the way of games: while a game
   runs it draws at `pet.fps_in_game` (default 20) instead of `pet.fps_target` (default 60), and
   over any full-screen program (a game, a film, a presentation) it hides itself
   (`pet.hide_in_fullscreen`, on by default) and comes back when that ends - one you hid yourself stays hidden. It opens on
@@ -242,8 +246,11 @@ cannot be turned off or hidden by configuration — if something is being captur
   It never merges, never pushes and never restarts itself - reading the diff and deciding is yours.
   It needs the coding profile, because the plugin that writes the change only runs there - see
   [`docs/EXTEND.md`](EXTEND.md).
-- **Project manager / coding assistant**, **research/creative assistant**: planned, not part of
-  this release.
+- **Project manager, coding and creative assistant** (early): the `pm.*` tools work on Nox's own
+  development backlog, kept as notes in the vault (list, create a story, change its status, today's
+  focus); the coding plugin runs Claude Code sessions in your configured workspaces (`coding`
+  profile); the creative plugin detects creative applications and inspects artifact files. A
+  dedicated research assistant is not built.
 
 ## 6. Troubleshooting
 
@@ -291,7 +298,8 @@ cannot be turned off or hidden by configuration — if something is being captur
   with the *Microsoft Store* Python. Store apps see a virtualized `%APPDATA%` (their files really
   live under `%LOCALAPPDATA%\Packages\PythonSoftwareFoundation...\LocalCache`), so tools outside
   the package cannot find them. `nox doctor` warns about this. Fix: install Python from
-  python.org, delete `.venv`, run `uv sync` again.
+  python.org, delete `.venv`, and run the install step of
+  [`docs/GETTING_STARTED.md`](GETTING_STARTED.md) again (a bare `uv sync` leaves the extras out).
 - **Shell shows "Website nicht erreichbar" / stays offline**: the core was not up yet (or was
   restarted by the supervisor). The shell retries every 3 s and reloads the pet page with the new
   session token on its own; if it never connects, check the core log for a boot error.
