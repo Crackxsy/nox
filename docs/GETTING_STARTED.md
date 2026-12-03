@@ -133,7 +133,7 @@ which setting to change when you ask for something it cannot reach.
 | --- | --- |
 | It will not start | `nox doctor`. It names the missing piece. |
 | The pet window is blank | The UIs were not built - step 1's `npm run build`, both of them. |
-| No voice | The `voice` extra and its models: `uv sync --extra voice`, then `nox doctor`. |
+| No voice | The voice extras and their models: `python -m uv sync --extra dev --extra shell --extra voice --extra voice-supertonic` (name every extra you want to keep - `uv sync` removes the others), then `nox voice setup` and `nox doctor`. |
 | Nox does not hear you | Windows has its own microphone switch, apart from Nox's consent: *Settings → Privacy & security → Microphone*, and **Let desktop apps access your microphone** must be on. `python -m nox.worker --service voice --selftest` tests devices and a short recording. |
 | Nox only answers "hello", the time and its status | No model is reachable: neither the Claude Code CLI (signed in) nor Ollama (running, model pulled). `nox doctor` says which. |
 | Windows or the antivirus blocks `python.exe` | The embedded or `.venv` Python is an unfamiliar, unsigned program started by another program, and security software can quarantine it. Look at *Windows Security → Virus & threat protection → Protection history*, restore it, or exclude the Nox folder if you trust your copy. The installer is unsigned too, so SmartScreen may ask: *More info → Run anyway* - but only for an installer you built yourself. |

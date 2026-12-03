@@ -4,7 +4,7 @@ The working brief every contributor (human or agent) follows in this repository.
 short; the hard rules below are not negotiable.
 
 Binding sources for any contribution: the code contracts in this repo —
-`src/nox/core/events.py`, `src/nox/core/state.py`, `src/nox/security/model.py`,
+`src/nox/core/events/`, `src/nox/core/state.py`, `src/nox/security/model.py`,
 `src/nox/ipc/protocol.py`, `src/nox/ai/base.py`, `src/nox/voice/base.py` — plus `SECURITY.md` and
 `PRIVACY.md` in this folder. There is no other document an outside contributor needs to consult.
 
