@@ -9,6 +9,24 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 ## [Unreleased]
 
 ### Added
+- **A test workshop for the stream code** (`tests/workshop/`, `tests/unit/workshop/`; test support
+  only, nothing ships): a fake OBS that speaks obs-websocket v5 (hello, authentication with its
+  close codes, subscriptions per event category, request statuses, output states with OBS's own
+  `outputActive` values) with a small stateful OBS
+  behind it (scenes, sources, filters, stream / record / replay-buffer outputs) and scripted
+  failures (a refused request, an answer that never comes, a connection cut in the middle of a
+  request, refused connections, a server that never says hello); a fake Twitch chat server with
+  the login, `CAP`, `JOIN`, `ROOMSTATE`, `PING`, chat lines with the full tag set, user notices,
+  `RECONNECT`, Twitch's send rules (20 per 30 s and one per second without a moderator role, an
+  hour of being ignored after going over, no identical message within 30 s) and failures
+  (refused login, refused or cut connections, a connection that goes quiet); two recordings of
+  event shapes with invented content that can be replayed, and a check that keeps recordings
+  free of real names, links, addresses and credentials. Over 150 new tests hold `nox.stream.obs_ws`,
+  the OBS plugin, the Twitch chat client and the Twitch plugin to those fakes (login, wrong
+  password, recovery, request matching, timeouts, cuts in the middle of a request, reconnects and
+  the wait between attempts, notices, the plugin's send budget against Twitch's, health reasons),
+  and the fakes themselves to the specifications with clients that share no code with Nox. No
+  product behaviour changed. Guide: `tests/workshop/README.md`.
 - **Release train** (`docs/RELEASES.md`): three stages - development `X.Y.Z.devN`, candidate
   `X.Y.ZrcN` (tag `vX.Y.Z-rcN`, GitHub pre-release), release `X.Y.Z` - a release every two weeks
   with a one-day code freeze, patches at any time, and no release waits for a feature. The version
@@ -445,6 +463,25 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   `check-image.sh` and the QEMU boot test check all of it, including an SSH on/off round trip.
 
 ### Fixed
+- **Stopping the OBS or Twitch connection works while it is still being opened.** `stop()` could
+  only close a connection the client already held. One that finished opening afterwards was used
+  all the same: the client logged in and ran on, and `stop()` (and with it the plugin's shutdown)
+  waited for it - with OBS for as long as the connection lived, with Twitch until the connection
+  ended or went quiet for the idle timeout. Both clients now drop such a connection unused.
+- **A stream that reconnects stays the same session** (OBS plugin). OBS reports
+  `outputActive: false` while it is starting, stopping, reconnecting or paused, and the plugin read
+  only that flag: a stream that lost its connection for a moment was reported as ended and then as
+  a new session, a broadcast was reported as ended as soon as it began to stop, and a recording
+  produced a "recording stopped" for starting, stopping and pausing. A session now starts on
+  STARTED (or RECONNECTED) and ends only on STOPPED, reconnecting and pausing change nothing, and
+  `obs.recording_changed` is sent only when it says something new.
+- **The Twitch send budget leaves room for uneven delivery.** The default (20 lines per 30 s) is
+  exactly Twitch's limit for a bot without a moderator role, and Twitch counts lines when they
+  arrive: a line that was slower than a later one could put 21 into one window, after which Twitch
+  ignores the bot for an hour. Nox now holds the window one second longer than configured. The
+  setting's description no longer calls the default a moderator limit: above 20, or with a gap
+  under 1 s, the bot account needs to be a moderator, VIP or the broadcaster. The budget is kept in
+  memory, so a restart of the plugin starts it afresh.
 - **Twitch chat: the rules judge what is really sent, and the limits count every attempt.** The link
   and command-prefix checks now also run on the text after the mention cap and the cut, so a line
   like "@a @b foo dot @com" (the third mention loses its `@` and the words become a domain) is
