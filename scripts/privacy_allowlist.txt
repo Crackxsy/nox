@@ -183,3 +183,4 @@ private-ip :: ui/dashboard/src/__tests__/lan.test.ts :: 192.168.1.20 :: made-up 
 email :: tests/unit/workshop/test_fake_twitch.py :: noxbot@noxbot.tmi.twitch.tv :: chat prefix of the made-up bot account
 email :: tests/unit/workshop/test_recordings.py :: someone@someone.tmi.twitch.tv :: chat prefix of a made-up viewer
 email :: tests/workshop/recordings/twitch_chat_evening.ndjson :: nightbot@nightbot.tmi.twitch.tv :: chat prefix of a public chat bot in an invented recording
+private-ip :: tests/unit/voice/test_normalize.py :: 192.168.0.1 :: common router example address in a speech normalisation test
