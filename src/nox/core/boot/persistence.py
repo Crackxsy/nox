@@ -75,7 +75,7 @@ class DbTurnStore:
     ) -> None:
         retain_until = (
             datetime.now(UTC) + timedelta(days=self._retention_days)
-            if self._retention_days
+            if self._retention_days is not None
             else None
         )
         await asyncio.to_thread(

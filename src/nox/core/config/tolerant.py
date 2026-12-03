@@ -296,6 +296,22 @@ _KEPT_WHEN_UNREADABLE = frozenset(
 )
 
 
+def tighten(floors: Floors, layer: Mapping[str, Any], earlier: Mapping[str, Any]) -> None:
+    """A floor an `earlier` file forced must not undo what a later file says more strictly.
+
+    Single values need nothing: their floor is already the strictest there is. A list can still
+    get stricter - more entries on a deny list, fewer on an allow list.
+    """
+    for rule in earlier:
+        floor, value = floors.get(rule), _lookup(layer, rule)
+        if not isinstance(floor, list) or not isinstance(value, list):
+            continue
+        if rule in DENY_LISTS:
+            floors[rule] = floor + [item for item in value if item not in floor]
+        elif value or rule != "home.areas_allowed":  # there, an empty list means every room
+            floors[rule] = SAFETY_RULES[rule](None, [item for item in floor if item in value])
+
+
 def apply_floors(merged: dict[str, Any], floors: Mapping[str, Any]) -> dict[str, Any]:
     """`merged` with every strict value set, whatever a later layer said."""
     result = merged

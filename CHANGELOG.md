@@ -121,6 +121,11 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   are described as the OS keyring or, on a Linux server without one, an owner-only file.
 
 ### Data safety
+- A broken `user.yaml` no longer switches watching, sensors, the day overview, proactive
+  remarks or automatic stream sessions back on, keeps chat and transcript retention at 0, and
+  does not undo a stricter profile; a file that is not UTF-8 no longer stops the start.
+  `privacy.retention.raw_transcripts_days: 0` now marks turns as expired at once (it used to
+  mean no expiry).
 - **The database is backed up.** A verified copy before every schema migration and once a day,
   rotated (`backup:` - 7 copies, none older than 14 days), with deleted rows removed from each copy.
   New: `nox backup`, `nox backup list|status|restore|acknowledge|purge` and `nox restore`.

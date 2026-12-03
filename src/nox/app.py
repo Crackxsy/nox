@@ -497,7 +497,7 @@ class NoxCore:
             router=self.router,
             speaker=self.speaker,
             turns=DbTurnStore(
-                TurnRepository(self.db), config.privacy.retention.raw_transcripts_days or None
+                TurnRepository(self.db), config.privacy.retention.raw_transcripts_days
             ),
             memory_policy=self.security.privacy,
             system_prompt=self._system_prompt,

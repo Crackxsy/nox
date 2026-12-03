@@ -122,6 +122,15 @@ SAFETY_RULES: Mapping[str, Rule] = {
     "privacy.capture.camera": _OFF,
     "privacy.capture.screen": _OFF,
     "privacy.zones": _deny_list(_text),
+    # watching, noticing, speaking up on its own - and starting that by itself
+    "sensors.enabled": _OFF,
+    "watch.enabled": _OFF,
+    "day.enabled": _OFF,
+    "proactive.enabled": _OFF,
+    "stream.auto_session.enabled": _OFF,
+    # how long speech is kept: someone who wrote 0 must not get the default's 7 days
+    "privacy.retention.raw_transcripts_days": _fixed(0),
+    "stream.chat.retain_raw_text_days": _fixed(0),
     # permissions and the network
     "security.profile": _fixed("offline"),
     "security.pin_required_for_security_changes": _ON,

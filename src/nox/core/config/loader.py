@@ -24,7 +24,12 @@ from pydantic import ValidationError
 
 from nox.core.config.migrations import VERSION_KEY, migrate_layer
 from nox.core.config.model import NoxConfig
-from nox.core.config.tolerant import apply_floors, floors_for_unreadable, repair_layer
+from nox.core.config.tolerant import (
+    apply_floors,
+    floors_for_unreadable,
+    repair_layer,
+    tighten,
+)
 from nox.core.config.types import ConfigError, ConfigWarning
 
 __all__ = [
@@ -66,9 +71,11 @@ def read_yaml_layer(path: Path) -> dict[str, Any]:
         text = path.read_text(encoding="utf-8")
     except OSError as exc:
         raise ConfigError(f"cannot read {path}: {exc}") from exc
+    except UnicodeDecodeError as exc:
+        raise ConfigError(f"{path} is not saved as UTF-8: {exc.reason}") from exc
     try:
         data = yaml.safe_load(text)
-    except yaml.YAMLError as exc:
+    except (yaml.YAMLError, ValueError) as exc:  # ValueError: an impossible date, say
         raise ConfigError(f"invalid YAML in {path}: {exc}") from exc
     if data is None:
         return {}
@@ -109,6 +116,7 @@ class _Layers:
             self.warn(layer, str(source), problem.message, key=problem.key, kind=problem.kind)
         if repair.dropped:
             self.warn(layer, str(source), "the file could not be applied", kind="unreadable")
+        tighten(repair.floors, repair.data, earlier=self.floors)
         self.merged = deep_merge(self.merged, repair.data)
         self.floors = repair.floors
 
