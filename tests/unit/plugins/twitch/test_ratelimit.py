@@ -59,6 +59,19 @@ def test_window_expiry_allows_more_messages() -> None:
     assert ok_after_expiry is True
 
 
+def test_the_window_is_held_one_second_longer_than_configured() -> None:
+    """Twitch counts when lines arrive, not when they leave: a send exactly one window after
+    another can arrive inside that window."""
+    now = [0.0]
+    limiter = RateLimiter(max_messages=1, window_s=30.0, min_gap_s=0.0, clock=lambda: now[0])
+    assert limiter.try_acquire()[0] is True
+    for at in (30.0, 30.99):
+        now[0] = at
+        assert limiter.try_acquire()[0] is False
+    now[0] = 31.0
+    assert limiter.try_acquire()[0] is True
+
+
 def test_check_does_not_record() -> None:
     limiter = RateLimiter(max_messages=1, window_s=30.0, min_gap_s=0.0)
     ok1, _ = limiter.check()
