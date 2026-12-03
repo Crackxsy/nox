@@ -158,3 +158,39 @@ async def test_the_slot_is_held_until_a_cancelled_turn_has_unwound() -> None:
     assert isinstance(results[0], asyncio.CancelledError) and results[1].response
     assert events == ["start:Python", "unwound:Python", "start:Rust"]
     await orch.stop()
+
+
+@pytest.mark.parametrize("second_comes_from", ["cancel", "caller"])
+async def test_overlapping_barge_ins_cancel_a_turn_once(second_comes_from: str) -> None:
+    orch, _bus, _router, speaker, _turns = make(speak=False)
+    cleaning, release, cleaned = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    async def run(*_args: Any, **_kwargs: Any) -> Any:
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cleaning.set()
+            await release.wait()  # a clean-up that has to await something
+            cleaned.set()
+
+    orch._run = run
+    await orch.start()
+    turn = asyncio.create_task(orch.handle_text("Erklär mir kurz Python", channel="chat:a"))
+    await asyncio.sleep(0.01)
+    first = asyncio.create_task(orch.cancel(reason="barge_in"))
+    await cleaning.wait()
+    second: asyncio.Task[Any]
+    if second_comes_from == "cancel":
+        second = asyncio.create_task(orch.cancel(reason="new_input"))
+    else:
+        turn.cancel()  # the turn's own caller gives up while the turn unwinds
+        second = turn
+    await asyncio.sleep(0.01)
+    assert not first.done() and not second.done()  # both wait for the same clean-up
+    release.set()
+    await asyncio.gather(first, second, turn, return_exceptions=True)
+    assert cleaned.is_set()
+    if second_comes_from == "cancel":
+        assert speaker.interrupts[-2:].count("new_input") == 1
+        assert "barge_in" in speaker.interrupts
+    await orch.stop()

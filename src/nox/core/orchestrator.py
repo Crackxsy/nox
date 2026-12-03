@@ -14,6 +14,7 @@ import contextlib
 import re
 import time
 import uuid
+import weakref
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -200,6 +201,19 @@ class _Conversation:
     last_used: float
 
 
+#: The turns a cancellation is already on its way to; see `_cancel_once`.
+_cancelled_turns: weakref.WeakSet[asyncio.Task[Turn]] = weakref.WeakSet()
+
+
+def _cancel_once(task: asyncio.Task[Turn]) -> None:
+    """`task.cancel()`, but only the first time: a second `CancelledError` would land in the
+    turn's own clean-up and cut it short. Not `task.cancelling()`: that also counts a timeout
+    inside the turn, and a barge-in must still cancel such a turn."""
+    if task not in _cancelled_turns:
+        _cancelled_turns.add(task)
+        task.cancel()
+
+
 async def _unwound(task: asyncio.Task[Turn]) -> Turn:
     """`await task`, except when the caller is cancelled: then the turn is cancelled once and
     waited for until it has finished unwinding - however often the caller is cancelled
@@ -209,7 +223,7 @@ async def _unwound(task: asyncio.Task[Turn]) -> Turn:
         return await asyncio.shield(task)
     except asyncio.CancelledError:
         if not task.done():
-            task.cancel()
+            _cancel_once(task)
         while not task.done():
             with contextlib.suppress(asyncio.CancelledError):
                 await asyncio.wait({task})
@@ -435,7 +449,8 @@ class Orchestrator:
     async def cancel(self, *, reason: str) -> None:
         task = self._active
         if task and not task.done():
-            task.cancel()
+            # An overlapping barge-in only waits for the cancellation already under way.
+            _cancel_once(task)
             # `wait`, not `await task`: when this caller is cancelled meanwhile (a barge-in whose
             # caller gave up) the error goes up - it must not take the slot and start a turn
             # nobody waits for - and the turn is not cancelled a second time, which would cut
