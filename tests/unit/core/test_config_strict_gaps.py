@@ -97,7 +97,8 @@ def test_a_stricter_profile_is_not_undone_by_a_floor(
 async def test_zero_days_expire_at_once_instead_of_never(tmp_path: Path) -> None:
     db = Database(tmp_path / "nox.db")
     db.migrate()
-    db.execute("INSERT INTO sessions (id, started_at, mode, privacy_mode) VALUES ('s', 'x', 'm', 'p')")
+    columns = "id, started_at, mode, privacy_mode"
+    db.execute(f"INSERT INTO sessions ({columns}) VALUES ('s', 'x', 'm', 'p')")
     turns = TurnRepository(db)
 
     await DbTurnStore(turns, 0).record("s", "user", "hello")
