@@ -157,6 +157,25 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   install commands that point at release downloads say that no release carries them yet; secrets
   are described as the OS keyring or, on a Linux server without one, an owner-only file.
 
+### Data safety
+- A broken `user.yaml` no longer switches watching, sensors, the day overview, proactive
+  remarks or automatic stream sessions back on, keeps chat and transcript retention at 0, and
+  does not undo a stricter profile; a file that is not UTF-8 no longer stops the start.
+  `privacy.retention.raw_transcripts_days: 0` now marks turns as expired at once (it used to
+  mean no expiry).
+- **The database is backed up.** A verified copy before every schema migration and once a day,
+  rotated (`backup:` - 7 copies, none older than 14 days), with deleted rows removed from each copy.
+  New: `nox backup`, `nox backup list|status|restore|acknowledge|purge` and `nox restore`.
+- **A damaged database no longer disappears behind an empty one.** It is set aside (never deleted),
+  the newest good backup takes its place and you are told; without one Nox starts in safe mode. An
+  empty file (which SQLite calls healthy) and a database that is gone although backups exist count
+  too, and a database that merely cannot be read now is left alone. A restore revokes device
+  pairings, node certificates, recording consents and remembered grants.
+- **One wrong line in `user.yaml` no longer discards the whole file.** Unknown keys are ignored (and
+  kept), invalid values fall back one by one, settings that protect you fall back to their strictest
+  value (a file that cannot be read makes all of them strict), and the health page names them.
+  Nox keeps a copy of `user.yaml` before changing it, and the configuration has migration steps.
+
 ### Added
 - **Twitch chat, every interaction (Stream Bot):** `!befehle` (English `!commands`) lists all chat
   commands from one table, so the list cannot drift from what the bot answers; `!streamplan`

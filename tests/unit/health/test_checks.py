@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from nox.core.config import ConfigWarning
 from nox.core.events import HealthStatus
 from nox.health.checks import (
     make_audit_chain_check,
@@ -73,10 +74,43 @@ async def test_config_check_no_warnings() -> None:
 
 
 async def test_config_check_with_warnings() -> None:
-    check = make_config_check(lambda: ["bad profile layer"])
+    found: list[object] = [
+        ConfigWarning(
+            layer="user",
+            source="C:/somewhere/user.yaml",
+            message="ipc.bogus: unknown setting, ignored",
+            key="ipc.bogus",
+            kind="unknown_key",
+        ),
+        ConfigWarning(
+            layer="user",
+            source="C:/somewhere/user.yaml",
+            message="privacy.mode: secret-value",
+            key="privacy.mode",
+            kind="strict_value",
+        ),
+    ]
+    check = make_config_check(lambda: found)
     status, reason = await check.probe()
     assert status is HealthStatus.LIMITED
-    assert "1 config layer" in reason
+    assert "not used: ipc.bogus" in reason
+    assert "strictest value in force: privacy.mode" in reason
+    # The health page needs no authentication: no paths and no values.
+    assert "somewhere" not in reason
+    assert "secret-value" not in reason
+
+
+async def test_config_check_does_not_repeat_odd_keys() -> None:
+    odd = ConfigWarning(
+        layer="user",
+        source="x",
+        message="m",
+        key="sk-live-ABC123 not a setting",
+        kind="unknown_key",
+    )
+    _status, reason = await make_config_check(lambda: [odd]).probe()
+    assert "sk-live" not in reason
+    assert "(another key)" in reason
 
 
 async def test_audit_chain_walk_runs_off_the_event_loop_with_room_for_a_cold_drive() -> None:

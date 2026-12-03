@@ -114,8 +114,8 @@ acts less reliably; to use it anyway, set `ai.providers.ollama.model: "qwen3:1.7
 **Updates can be undone.** Every version is a complete folder of its own under
 `/opt/nox/releases`, and `/opt/nox/current` points at the one that runs. `nox update` builds the new
 version there while the old one keeps running; only then does it stop Nox briefly, save
-`/var/lib/nox` as a snapshot in `/var/backups/nox` (the last five are kept; program caches are left
-out), switch to the new version and start it. If the new version does not answer, the installer
+`/var/lib/nox` as a snapshot in `/var/backups/nox` (the last five are kept; program caches and
+Nox's own database backups are left out), switch to the new version and start it. If the new version does not answer, the installer
 switches back and restores the data from that snapshot by itself. The snapshot holds your secrets
 too and is readable by root only.
 

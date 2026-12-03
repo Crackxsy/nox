@@ -1,0 +1,498 @@
+"""What happens when the database cannot be used as it is - and putting a backup back.
+
+The one rule: Nox never starts with an empty database without saying so, and never deletes a
+damaged one.
+
+* **Healthy** - nothing happens.
+* **Cannot be read** (locked, disk error, no permission) - that says nothing about the file, so
+  nothing is touched and the start fails. A passing disk problem must not cost the memory.
+* **Damaged or empty** - the file and its write-ahead log are set aside in `damaged/`, and the
+  newest backup that passes its check is put in its place. Without one, Nox starts with a fresh
+  database in safe mode.
+* **Gone, although backups exist** - nothing is restored on its own (the user may have deleted it
+  on purpose); Nox starts with a fresh database in safe mode and says how to restore.
+
+Whatever happened is written to `recovery.json` next to the database, before any file moves, so an
+interrupted recovery is finished at the next start and the notice survives restarts until the user
+acknowledges it.
+
+A restored database is older than the one it replaces. Trust that was withdrawn in between must not
+come back with it, so every paired device, node certificate, open pairing code, recording consent
+and remembered grant in the restored copy is revoked: pair again.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import os
+import sqlite3
+from contextlib import closing
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Literal
+
+from pydantic import BaseModel, ValidationError
+
+from nox.core.logging import get_logger
+from nox.data.backup import (
+    SIDE_FILES,
+    BackupError,
+    BackupInfo,
+    check_database_file,
+    copy_database,
+    create_backup,
+    database_in_use,
+    is_damage,
+    is_valid_backup,
+    list_backups,
+)
+
+__all__ = [
+    "DAMAGED_DIR",
+    "NOTICE_FILE",
+    "DatabaseUnavailableError",
+    "RecoveryNotice",
+    "acknowledge",
+    "load_notice",
+    "notice_text",
+    "prepare_database",
+    "restore_backup",
+    "revoke_restored_trust",
+    "save_notice",
+]
+
+log = get_logger(__name__)
+
+NOTICE_FILE = "recovery.json"
+DAMAGED_DIR = "damaged"
+_STAGING_SUFFIX = ".restoring"
+_REPLACED_DIR = "replaced"
+_REVOKE_REASON = "database restored from a backup"
+
+Cause = Literal["corrupt", "empty", "missing", "requested"]
+Outcome = Literal[
+    "in_progress", "restored", "started_empty", "database_missing", "restored_by_user"
+]
+
+
+class DatabaseUnavailableError(RuntimeError):
+    """The database cannot be opened or recovered right now. Nothing was changed."""
+
+
+class RecoveryNotice(BaseModel):
+    """What happened to the database, until the user has seen it."""
+
+    at: datetime
+    cause: Cause
+    outcome: Outcome
+    detail: str = ""
+    restored_from: str = ""
+    restored_backup_at: datetime | None = None
+    #: The folder the damaged (or replaced) files were moved to; empty if there was none.
+    set_aside: str = ""
+    acknowledged_at: datetime | None = None
+    audited: bool = False
+    announced: bool = False
+
+    @property
+    def pending(self) -> bool:
+        return self.acknowledged_at is None
+
+    @property
+    def restricted(self) -> bool:
+        """Nox runs on a fresh database although there was one before: safe mode."""
+        return self.outcome in ("started_empty", "database_missing")
+
+    @property
+    def holds_backups(self) -> bool:
+        """An unread restricted recovery: the database in place is an empty stand-in. Backing
+        it up would make it the newest copy and rotation would then remove the real ones."""
+        return self.restricted and self.pending
+
+
+def load_notice(database_dir: Path) -> RecoveryNotice | None:
+    path = database_dir / NOTICE_FILE
+    try:
+        return RecoveryNotice.model_validate_json(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, ValidationError) as exc:
+        log.error("db.recovery_notice_unreadable", error=type(exc).__name__)
+        return None
+
+
+def save_notice(database_dir: Path, notice: RecoveryNotice) -> None:
+    database_dir.mkdir(parents=True, exist_ok=True)
+    path = database_dir / NOTICE_FILE
+    temporary = path.with_name(path.name + ".tmp")
+    temporary.write_text(notice.model_dump_json(indent=2), encoding="utf-8")
+    os.replace(temporary, path)
+
+
+def acknowledge(database_dir: Path, *, now: datetime | None = None) -> bool:
+    """The user has seen the notice. False when there was nothing to acknowledge."""
+    notice = load_notice(database_dir)
+    if notice is None or not notice.pending:
+        return False
+    save_notice(
+        database_dir, notice.model_copy(update={"acknowledged_at": now or datetime.now(UTC)})
+    )
+    return True
+
+
+def notice_text(notice: RecoveryNotice, language: str) -> str:
+    """The notice in plain words. It names no folder: it is shown and spoken."""
+    german = language.startswith("de")
+    when = (
+        notice.restored_backup_at.astimezone().strftime(
+            "%d.%m.%Y %H:%M" if german else "%Y-%m-%d %H:%M"
+        )
+        if notice.restored_backup_at is not None
+        else ""
+    )
+    if notice.outcome in ("restored", "restored_by_user"):
+        if german:
+            lead = (
+                "Meine Datenbank war beschädigt. Ich habe sie"
+                if notice.outcome == "restored"
+                else "Die Datenbank wurde auf deinen Wunsch"
+            )
+            tail = "" if notice.outcome == "restored" else " worden"
+            return (
+                f"{lead} aus der Sicherung vom {when} wiederhergestellt{tail}. Was danach "
+                "dazukam, fehlt. Gekoppelte Geräte und Aufnahme-Einwilligungen musst du neu "
+                "einrichten."
+            )
+        lead = (
+            "My database was damaged. I restored it"
+            if notice.outcome == "restored"
+            else "The database was restored at your request"
+        )
+        return (
+            f"{lead} from the backup of {when}. What came after it is missing. Paired devices and "
+            "recording consents have to be set up again."
+        )
+    if notice.outcome == "database_missing":
+        if german:
+            return (
+                "Meine Datenbank fehlt, obwohl es Sicherungen gibt. Ich laufe im sicheren Modus "
+                "mit leerem Gedächtnis. Beende mich und stelle mit nox backup restore latest "
+                "wieder her - oder verlasse den sicheren Modus, um neu anzufangen."
+            )
+        return (
+            "My database is gone although there are backups. I am in safe mode with an empty "
+            "memory. Stop me and run nox backup restore latest - or leave safe mode to start over."
+        )
+    if german:
+        return (
+            "Meine Datenbank war beschädigt und es gibt keine brauchbare Sicherung. Die "
+            "beschädigte Datei ist aufgehoben. Ich laufe im sicheren Modus mit leerem Gedächtnis."
+        )
+    return (
+        "My database was damaged and there is no usable backup. The damaged file is kept. I am "
+        "in safe mode with an empty memory."
+    )
+
+
+def _columns(conn: sqlite3.Connection, table: str) -> set[str]:
+    return {str(row[1]) for row in conn.execute(f"PRAGMA table_info({table})")}
+
+
+def revoke_restored_trust(path: Path, *, now: datetime | None = None) -> None:
+    """Revoke everything in `path` that grants somebody access or permission."""
+    stamp = (now or datetime.now(UTC)).isoformat()
+    with closing(sqlite3.connect(str(path), isolation_level=None)) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        for table in ("paired_devices", "node_certs", "consents", "temporary_grants"):
+            columns = _columns(conn, table)
+            if "revoked_at" not in columns:
+                continue
+            conn.execute(
+                f"UPDATE {table} SET revoked_at = ? WHERE revoked_at IS NULL",  # noqa: S608
+                (stamp,),
+            )
+            if "revoked_reason" in columns:
+                conn.execute(
+                    f"UPDATE {table} SET revoked_reason = ? "  # noqa: S608
+                    "WHERE revoked_at = ? AND revoked_reason = ''",
+                    (_REVOKE_REASON, stamp),
+                )
+        if "redeemed_at" in _columns(conn, "remote_pairings"):
+            conn.execute("DELETE FROM remote_pairings WHERE redeemed_at IS NULL")
+        if "core_opted_in" in _columns(conn, "node_capabilities"):
+            conn.execute("UPDATE node_capabilities SET core_opted_in = 0")
+        conn.execute("COMMIT")
+
+
+def discard_staging(db_path: Path) -> None:
+    """Remove the half-finished copy of a restore, if one is lying around."""
+    staged = db_path.with_name(db_path.name + _STAGING_SUFFIX)
+    for suffix in ("", *SIDE_FILES):
+        with contextlib.suppress(OSError):
+            staged.with_name(staged.name + suffix).unlink(missing_ok=True)
+
+
+def _stage(db_path: Path, backup: Path, now: datetime) -> Path:
+    """A checked, trust-revoked copy of `backup` next to the database, ready to be renamed."""
+    staged = db_path.with_name(db_path.name + _STAGING_SUFFIX)
+    discard_staging(db_path)
+    try:
+        copy_database(backup, staged)
+        revoke_restored_trust(staged, now=now)
+        if not is_valid_backup(staged):
+            raise BackupError(f"{backup.name} did not survive the copy")
+    except BaseException:
+        discard_staging(db_path)
+        raise
+    return staged
+
+
+def _move_back(folder: Path, db_path: Path) -> None:
+    """Undo `_move_aside`. The database goes last, so it never appears without its log."""
+    for suffix in (*SIDE_FILES, ""):
+        source = folder / (db_path.name + suffix)
+        if source.exists():
+            os.replace(source, db_path.with_name(db_path.name + suffix))
+    with contextlib.suppress(OSError):
+        folder.rmdir()
+
+
+def _set_aside_folder(db_path: Path, parent: str, now: datetime) -> Path:
+    base = db_path.parent / parent / now.strftime("%Y%m%dT%H%M%S%fZ")
+    folder, counter = base, 1
+    while folder.exists():
+        folder = base.with_name(f"{base.name}-{counter}")
+        counter += 1
+    return folder
+
+
+def _move_aside(db_path: Path, folder: Path) -> bool:
+    """Move the database and its side files into `folder`. False when there was nothing.
+
+    Names are kept, so the set can be opened where it lands. The database goes first: a start that
+    finds it gone finishes the job before it creates anything next to a leftover log.
+    """
+    moved = False
+    for suffix in ("", *SIDE_FILES):
+        source = db_path.with_name(db_path.name + suffix)
+        if source.exists():
+            folder.mkdir(parents=True, exist_ok=True)
+            os.replace(source, folder / source.name)
+            moved = True
+    return moved
+
+
+def _loss_began(directory: Path, moment: datetime) -> datetime:
+    """While a restricted recovery is open, the loss dates from when it was first noticed - a
+    later start must not move it past anything that was made in between."""
+    notice = load_notice(directory)
+    return notice.at if notice is not None and notice.holds_backups else moment
+
+
+def _recover(
+    db_path: Path,
+    backups: list[BackupInfo],
+    cause: Cause,
+    detail: str,
+    now: datetime,
+) -> RecoveryNotice:
+    directory = db_path.parent
+    for candidate in backups:
+        check = check_database_file(candidate.path)
+        if check.status == "unreadable":
+            # A locked or inaccessible copy may well be the good one: change nothing, try again.
+            raise DatabaseUnavailableError(
+                f"the backup {candidate.name} cannot be read right now ({check.detail}); "
+                "nothing was changed"
+            )
+        if check.status != "ok" or check.migrations == 0:
+            log.error("db.backup_invalid", backup=candidate.name)
+            continue
+        try:
+            staged = _stage(db_path, candidate.path, now)
+        except sqlite3.Error as exc:
+            if is_damage(exc):
+                log.error("db.backup_unusable", backup=candidate.name, error=str(exc))
+                continue
+            raise DatabaseUnavailableError(
+                f"the database could not be recovered ({exc}); nothing was changed"
+            ) from exc
+        except BackupError as exc:
+            raise DatabaseUnavailableError(
+                f"the database could not be recovered ({exc}); nothing was changed"
+            ) from exc
+        folder = _set_aside_folder(db_path, DAMAGED_DIR, now)
+        notice = RecoveryNotice(
+            at=now,
+            cause=cause,
+            outcome="in_progress",
+            detail=detail,
+            restored_from=candidate.name,
+            restored_backup_at=candidate.created_at,
+            set_aside=str(folder),
+        )
+        try:
+            save_notice(directory, notice)
+            if not _move_aside(db_path, folder):
+                notice = notice.model_copy(update={"set_aside": ""})
+            os.replace(staged, db_path)
+        except OSError:
+            # The notice says "in progress": the next start finishes the job.
+            discard_staging(db_path)
+            raise
+        notice = notice.model_copy(update={"outcome": "restored"})
+        save_notice(directory, notice)
+        log.error(
+            "db.restored_from_backup",
+            cause=cause,
+            backup=candidate.name,
+            set_aside=notice.set_aside,
+        )
+        return notice
+    folder = _set_aside_folder(db_path, DAMAGED_DIR, now)
+    notice = RecoveryNotice(
+        at=_loss_began(directory, now),
+        cause=cause,
+        outcome="in_progress",
+        detail=detail,
+        set_aside=str(folder),
+    )
+    save_notice(directory, notice)
+    if not _move_aside(db_path, folder):
+        notice = notice.model_copy(update={"set_aside": ""})
+    notice = notice.model_copy(update={"outcome": "started_empty"})
+    save_notice(directory, notice)
+    log.error("db.no_usable_backup", cause=cause, set_aside=notice.set_aside)
+    return notice
+
+
+def prepare_database(
+    db_path: Path, backups_dir: Path, *, now: datetime | None = None
+) -> RecoveryNotice | None:
+    """Make sure `db_path` may be opened. Returns the notice that is on record, if any.
+
+    Raises `DatabaseUnavailableError` - with every file left where it is - when the database
+    cannot be read, or a recovery cannot be carried out (a full or read-only disk).
+    """
+    moment = now or datetime.now(UTC)
+    notice = load_notice(db_path.parent)
+    check = check_database_file(db_path)
+    if check.status == "unreadable":
+        log.error("db.unreadable", detail=check.detail)
+        raise DatabaseUnavailableError(
+            f"the database cannot be read right now ({check.detail}); nothing was changed"
+        )
+    backups = list_backups(backups_dir)
+    interrupted = notice is not None and notice.outcome == "in_progress"
+    try:
+        if check.status == "ok":
+            if not interrupted:
+                discard_staging(db_path)  # left by a process that was killed mid-restore
+            if check.migrations == 0 and backups:
+                return _recover(db_path, backups, "empty", "no schema in the file", moment)
+            if notice is not None and notice.outcome == "in_progress":
+                outcome: Outcome = "restored" if notice.restored_from else "started_empty"
+                notice = notice.model_copy(update={"outcome": outcome})
+                save_notice(db_path.parent, notice)
+            return notice
+        if check.status == "missing":
+            if notice is not None and interrupted:
+                return _recover(db_path, backups, notice.cause, notice.detail, moment)
+            if not backups:
+                return notice  # a first start
+            folder = _set_aside_folder(db_path, DAMAGED_DIR, moment)
+            # A write-ahead log without its database: SQLite would delete it next to a new one.
+            kept = _move_aside(db_path, folder)
+            earlier = notice if notice is not None and notice.holds_backups else None
+            notice = RecoveryNotice(
+                at=_loss_began(db_path.parent, moment),
+                cause="missing",
+                outcome="database_missing",
+                set_aside=str(folder) if kept else (earlier.set_aside if earlier else ""),
+            )
+            save_notice(db_path.parent, notice)
+            log.error("db.missing_with_backups", backups=len(backups))
+            return notice
+        log.error("db.damaged", status=check.status, detail=check.detail)
+        cause: Cause = "empty" if check.status == "empty" else "corrupt"
+        return _recover(db_path, backups, cause, check.detail, moment)
+    except OSError as exc:
+        log.error("db.recovery_failed", error=f"{type(exc).__name__}: {exc}")
+        raise DatabaseUnavailableError(
+            f"the database could not be recovered ({type(exc).__name__}: {exc})"
+        ) from exc
+
+
+def restore_backup(
+    db_path: Path, backups_dir: Path, backup: Path, *, now: datetime | None = None
+) -> RecoveryNotice:
+    """Put `backup` in place of the database, on the user's request. Nox must not be running.
+
+    Nothing is overwritten without a safeguard: a healthy database is backed up first (a
+    `pre-restore` backup, which rotates like every other), a damaged one is set aside and kept.
+    """
+    moment = now or datetime.now(UTC)
+    if not is_valid_backup(backup):
+        raise BackupError(f"{backup.name} is not a usable backup")
+    current = check_database_file(db_path)
+    if current.status == "unreadable":
+        raise BackupError(f"the current database cannot be read: {current.detail}")
+    if current.status == "ok" and database_in_use(db_path):
+        raise BackupError("the database is in use - stop Nox first")
+    try:
+        staged = _stage(db_path, backup, moment)
+        if current.status == "ok":
+            create_backup(db_path, backups_dir, "pre-restore", now=moment)
+        folder = _set_aside_folder(
+            db_path, _REPLACED_DIR if current.status == "ok" else DAMAGED_DIR, moment
+        )
+        try:
+            kept = _move_aside(db_path, folder)
+            os.replace(staged, db_path)
+        except OSError:
+            try:
+                _move_back(folder, db_path)
+            except OSError:
+                # The database is not in its place: say so on disk, so that the next start
+                # finishes the job from the newest backup (made just above).
+                save_notice(
+                    db_path.parent,
+                    RecoveryNotice(
+                        at=moment,
+                        cause="requested",
+                        outcome="in_progress",
+                        restored_from=backup.name,
+                        set_aside=str(folder),
+                    ),
+                )
+            raise
+    except (sqlite3.Error, OSError) as exc:
+        discard_staging(db_path)
+        raise BackupError(f"restore failed: {type(exc).__name__}: {exc}") from exc
+    except BackupError:
+        discard_staging(db_path)
+        raise
+    if kept and current.status == "ok":
+        # The verified pre-restore backup holds this data and expires like any backup; a
+        # second copy would never expire.
+        try:
+            for file in folder.iterdir():
+                file.unlink()
+            folder.rmdir()
+            kept = False
+        except OSError as exc:
+            log.error("db.replaced_not_removed", error=f"{type(exc).__name__}: {exc}")
+    created = next(
+        (info.created_at for info in list_backups(backups_dir) if info.name == backup.name), None
+    )
+    notice = RecoveryNotice(
+        at=moment,
+        cause="requested",
+        outcome="restored_by_user",
+        restored_from=backup.name,
+        restored_backup_at=created,
+        set_aside=str(folder) if kept else "",
+        acknowledged_at=moment,
+    )
+    save_notice(db_path.parent, notice)
+    return notice

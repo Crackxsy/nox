@@ -223,6 +223,95 @@ def onboard() -> None:
     raise SystemExit(asyncio.run(run_onboarding_cli()))
 
 
+backup_app = typer.Typer(
+    help="Copies of the database. Without a sub-command: make one now.", no_args_is_help=False
+)
+app.add_typer(backup_app, name="backup")
+
+
+def _backups() -> Any:
+    from nox.data.backup_cli import manager_for  # noqa: PLC0415
+
+    return manager_for(_config())
+
+
+@backup_app.callback(invoke_without_command=True)
+def backup(context: typer.Context) -> None:
+    """Make a backup of the database now (safe while Nox runs)."""
+    if context.invoked_subcommand is None:
+        backup_create()
+
+
+@backup_app.command("create")
+def backup_create() -> None:
+    """Make a backup of the database now (safe while Nox runs)."""
+    from nox.data.backup_cli import create_now  # noqa: PLC0415
+
+    raise typer.Exit(create_now(_backups(), typer.echo))
+
+
+@backup_app.command("list")
+def backup_list() -> None:
+    """List the backups, newest first."""
+    from nox.data.backup_cli import show_list  # noqa: PLC0415
+
+    raise typer.Exit(show_list(_backups(), typer.echo))
+
+
+@backup_app.command("status")
+def backup_status() -> None:
+    """The backup folder, the rotation rules and what happened at the last recovery."""
+    from nox.data.backup_cli import show_status  # noqa: PLC0415
+
+    raise typer.Exit(show_status(_backups(), typer.echo))
+
+
+@backup_app.command("acknowledge")
+def backup_acknowledge() -> None:
+    """Mark the notice about a recovered database as read."""
+    from nox.data.backup_cli import acknowledge_notice  # noqa: PLC0415
+
+    raise typer.Exit(acknowledge_notice(_backups(), typer.echo))
+
+
+@backup_app.command("restore")
+def backup_restore(
+    name: str = typer.Argument(..., help="A name from `nox backup list`, or `latest`."),
+    yes: bool = typer.Option(False, "--yes", help="Do not ask before replacing the database."),
+) -> None:
+    """Put a backup in place of the database (stop Nox first). Asks before it does."""
+    from nox.data.backup_cli import restore as restore_command  # noqa: PLC0415
+
+    raise typer.Exit(
+        restore_command(_backups(), name, say=typer.echo, confirm=typer.confirm, assume_yes=yes)
+    )
+
+
+@app.command("restore")
+def restore(
+    name: str = typer.Argument(..., help="A name from `nox backup list`, or `latest`."),
+    yes: bool = typer.Option(False, "--yes", help="Do not ask before replacing the database."),
+) -> None:
+    """Same as `nox backup restore`. On a Linux server `nox restore` restores an update
+    snapshot instead, so use `nox backup restore` there."""
+    backup_restore(name, yes)
+
+
+@backup_app.command("purge")
+def backup_purge(
+    damaged: bool = typer.Option(
+        False, "--damaged", help="Also delete the databases Nox set aside as damaged."
+    ),
+    yes: bool = typer.Option(False, "--yes", help="Do not ask before deleting."),
+) -> None:
+    """Delete every backup - part of forgetting everything."""
+    from nox.data.backup_cli import purge  # noqa: PLC0415
+
+    raise typer.Exit(
+        purge(_backups(), damaged=damaged, say=typer.echo, confirm=typer.confirm, assume_yes=yes)
+    )
+
+
 rl_app = typer.Typer(help="Rocket League coaching helpers.")
 app.add_typer(rl_app, name="rl")
 
