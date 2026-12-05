@@ -30,7 +30,7 @@ from tests.unit.voice.conftest import (
 
 
 @pytest.fixture
-def no_whisper_model(monkeypatch: pytest.MonkeyPatch) -> None:
+def no_whisper_model(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """faster-whisper with nothing on disk, as `local_files_only=True` reports it."""
 
     class Missing:
@@ -39,6 +39,8 @@ def no_whisper_model(monkeypatch: pytest.MonkeyPatch) -> None:
 
     module = types.ModuleType("faster_whisper")
     module.WhisperModel = Missing  # type: ignore[attr-defined]
+    # The speech detector looks for its model next to the package.
+    module.__file__ = str(tmp_path / "faster_whisper" / "__init__.py")
     monkeypatch.setitem(sys.modules, "faster_whisper", module)
 
 
