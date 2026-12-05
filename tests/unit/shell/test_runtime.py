@@ -45,7 +45,7 @@ def test_ipc_endpoints_parse_and_reject_garbage(tmp_path: Path) -> None:
 
 
 def test_shell_state_round_trip(tmp_path: Path) -> None:
-    assert load_shell_state(tmp_path) == ShellState()
+    assert load_shell_state(tmp_path) == ShellState(first_start_pending=True)  # no file yet
     save_shell_state(tmp_path / "sub", ShellState(x=10, y=20, visible=False, click_through=True))
     loaded = load_shell_state(tmp_path / "sub")
     assert (loaded.x, loaded.y, loaded.visible, loaded.click_through) == (10, 20, False, True)

@@ -140,13 +140,22 @@ cannot be turned off or hidden by configuration — if something is being captur
   flick an ear, and have their own pictures for sleeping, lying down and eating; a preview shows the
   one you picked. The five drawn shapes need no pictures at all. The change applies at once,
   without a restart.
-- **Voice**: push-to-talk (`ctrl+alt+space` by default) or the wake word "Nox"; local
+- **Voice**: push-to-talk (`ctrl+alt+space` by default; the microphone is closed until you hold
+  it). Hands-free listening (`voice.stt.listening_mode: continuous`) is an opt-in with a
+  limitation: there is no trained acoustic model for the word "Nox" yet, so every stretch of
+  speech the microphone hears is transcribed on this machine and only then checked for "Nox" in
+  the text - nothing is sent anywhere, but "nothing is transcribed unless you ask" holds for
+  push-to-talk only. A trained wake-word model is planned; until one exists, push-to-talk is the
+  default for a reason. Local
   speech-to-text (faster-whisper) and text-to-speech with Supertonic 3 (natural German and
   English, on the processor). Its model files (about 400 MB) are downloaded only when you say so:
   Dashboard → Settings → *Voice* (in German: *Stimme*) shows what is missing, the size and the
   license, and downloads with a progress bar; `nox voice setup` does the same in a terminal.
   Nothing is downloaded in the privacy modes *offline* and *private*. The new voice is used from
   Nox's next start; until then Nox speaks with Piper, and the voice health says `limited`.
+  The speech recognition model (Whisper) is separate: `nox onboard` and `nox voice setup` ask
+  before downloading it (`tiny`, `base`, `small`; Nox downloads no other size). Without it Nox can
+  speak but not hear, and the voice health says "cannot hear" and what to run.
 - **AI voice on stream**: the voice model's license (OpenRAIL-M) asks for synthetic speech to be
   disclosed, so on stream Nox posts one short line in the Twitch chat per stream ("Kurzer Hinweis:
   Die Stimme von Nox ist KI-generiert.") and the OBS overlay shows a small "KI-Stimme" label in a

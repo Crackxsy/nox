@@ -8,6 +8,17 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 
 ## [Unreleased]
 
+### Fixed
+- **A left click on the tray icon opens the dashboard.** It used to hide the figure; showing
+  and hiding Nox is in the tray menu.
+- **A first start that speaks, or says why not.** `scripts/setup.ps1` installs the
+  `voice-supertonic` extra the default voice needs, like the other installers. The wizard no
+  longer points at a dashboard address without a session token (which only shows "no token") and
+  gives a start command that works from a source checkout. The shell opens the dashboard by itself
+  on the first start. When the `voice` health line says the
+  voice worker is not running, or that Nox cannot speak or hear, the shell shows a notification
+  and keeps it in the tray tooltip.
+
 ### Added
 - **Pet: Funzel, a 3D figure (`pet.variant: funzel`).** Drawn with three.js in its own lazy chunk
   (the other creatures do not download it; about 160 KB gzip, budget 175). All functional states and the 21
@@ -18,6 +29,48 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   needs no code. New runtime dependency: `three` (MIT). The model (about 56,000 triangles) adds 3 MB to the pet page, the
   installer and the release's UI archive. **`funzel` is the new default**: it applies to every
   installation that never chose a creature, not only to new ones; a saved choice stays.
+- **Voice: the speech model is never downloaded by itself.** `faster-whisper` fetched its model
+  from Hugging Face on first use - unasked, unpinned, also in the privacy modes `offline` and
+  `private`. The engine now only reads from disk and reports a missing model with the command to
+  install it; `nox voice setup` downloads it, pinned to one commit of the model repository, only
+  after a yes and never in `offline`/`private` (`tiny`, `base`, `small` have pins). Older caches
+  keep working. `nox onboard` offers the model too (its own question, defaulting to yes when the
+  microphone is on); the dashboard tile still covers the TTS files only.
+- **Voice: a missing speech model no longer ends the voice worker.** It stays up and speaks; the
+  voice health line says "cannot hear", why, and what to run. The same goes for a voice that
+  cannot load ("cannot speak").
+- **Voice: "Nox" - pause - request works in `continuous` mode.** After the name alone, the next
+  sentence starting within 8 s is addressed to Nox, also without a wake-word model. Only the name or a known
+  spelling opens this window, not a word that merely sounds close; mute, a closed capture gate
+  and a kill end it.
+- **Voice: virtual output devices count as unknown**, not as silent, so the echo threshold applies.
+- **Voice: the worker steps back from a game.** It runs at normal priority instead of above
+  normal, drops to below normal while a game is in the foreground (`voice.performance`), and
+  `voice.performance.cpu_threads` caps the speech-recognition threads. Frame-rate effect not
+  measured.
+- **Voice: the sentence ends after 400 ms of silence** (`voice.vad.end_silence_ms`, was 600 ms),
+  now that the detector does not flicker inside a sentence.
+- **Voice: Nox takes its own voice for yours less often (echo protection, version 1).** Nox finds
+  out what it plays on - Windows: the audio endpoint's form factor from the registry (read only),
+  Linux: `pactl`, macOS: `system_profiler` (untested on real hardware), each backed by a guess from
+  the device name. Over loudspeakers (or an output it cannot identify) it asks the barge-in gate for
+  speech at -30 dBFS for 240 ms before an answer is cut off, and it drops transcripts that are made
+  of its own recent words. The detector stays open, so the kill phrase and a stop phrase are heard
+  also when said quietly. Headphones and stream-only output change nothing. `voice.echo` has `mode`
+  (`auto`, `off`, `threshold`, `half_duplex`), `start_db`, `min_ms` and `tail_ms`. This is not echo
+  cancellation (limits in the README); the voice health line says "headphones recommended" for
+  loudspeakers.
+- **Voice: a neural speech detector instead of a loudness threshold.** The capture loop decided
+  "speech" by loudness alone, so music, a game or a television opened segments like a voice. The
+  default is now Silero VAD (MIT, ONNX Runtime, about 0.1 ms per 32 ms block on one thread, budget
+  40 ms) with hysteresis (start 0.5, end 0.35; `voice.vad` in the configuration). On synthetic
+  test signals the energy detector called 97-100 % of the frames of music and game sound speech,
+  Silero 0 %, and Silero still hears speech at -45 dBFS. The model is the copy inside
+  `faster-whisper` (nothing is downloaded) and is only loaded when its SHA-256 is known; the
+  energy detector stays as the fallback and takes over by itself - with a note on the voice health
+  line - when the model or `onnxruntime` is missing, fails or misses the time budget. The `voice`
+  extra now names `onnxruntime` itself. The worker heartbeat carries an optional note about the
+  input side (`capture_hint`), shown with the voice health line without making it `limited`.
 - **Voice: a long answer is one continuous stream.** While a sentence is heard, the sentences
   already waiting are synthesised ahead (`voice.tts.prefetch_sentences`, default 1, at most 2; a
   bounded buffer per sentence, `voice.tts.prefetch_buffer_s`; only while the system CPU load is
@@ -138,6 +191,17 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   A `nox-reclaim` marker on the boot partition forgets the owner at the next boot (all pairings
   and tokens revoked, the PIN cleared; other data stays). `systemd-firstboot.service` is masked (it failed on headless first boots). The QEMU smoke boots
   twice (provisioned with portal and claim; fresh with the window expiring).
+
+### Fixed
+- **Voice: the request after "Nox" keeps its capital letters and punctuation.** "Nox, merk dir:
+  Treffen mit Anna am 3. Mai um 18:30 Uhr." reached the memory and the language model as "merk dir
+  treffen mit anna am 3 mai um 18 30 uhr", "3,5" as "3 5". The request is now cut from the
+  original transcript (the comment said so, a test fixed the opposite).
+- **Voice: a steady background no longer holds a segment open for ever.** The energy detector
+  (the fallback) only learned its noise floor from non-speech frames, so music or a fan counted as
+  speech without end; after 5 s without a pause the floor now creeps up to it.
+- **Docs: the wake word.** `USER_GUIDE.md` promised the wake word "Nox"; there is no trained model
+  yet, so hands-free listening transcribes everything and looks for "Nox" in the text. Said so.
 
 ### Changed
 - **The device side of the node code is cut along its responsibilities** (`nox.node.device`): the seven
@@ -519,6 +583,24 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   `check-image.sh` and the QEMU boot test check all of it, including an SSH on/off round trip.
 
 ### Fixed
+
+- **A slow audit-chain check no longer stops Nox.** The check every 30 seconds held the
+  database lock for the whole walk, and a walk that took longer than 30 seconds counted as a
+  broken chain, which engages the kill switch. The walk now reads in blocks and runs across
+  health rounds. While no result is available, or the running walk is older than 30 seconds, the
+  check says `limited` (not verified) instead of intact. A broken chain, a failing verifier and a
+  walk that does not end within five minutes still engage the kill switch. The boot checkpoint
+  covers only rows that were actually verified.
+- **A boot that fails half way is cleaned up.** `stop()` did nothing until the start had
+  finished, so the database, the hub's port and the session token were left behind.
+- **The local model leaves graphics memory to your games.** Every health check refreshed the
+  Ollama keep-alive, so the model never left VRAM. It is now preloaded once; afterwards only real
+  requests keep it loaded. While a game from `sensors.game.process_names` runs, nothing is
+  preloaded, requests run on the CPU and the loaded chat model is unloaded.
+- **Expired text is now really deleted.** Conversation turns and Twitch chat text past their
+  retention window (7 days by default) are removed when Nox starts and every hour; until now
+  nothing called the cleanup. With `privacy.retention.raw_transcripts_days: 0` no turn is
+  deleted.
 - **A late barge-in report cannot cancel the next turn.** `tts.interrupted` is matched to the turn
   by the sentence it names (the utterance id starts with the turn's request id); an interruption of
   an earlier turn's sentence, of a notice or of nothing is ignored, and a cancellation decided for

@@ -8,6 +8,8 @@ a sentence spoken at the microphone stops it, a key press stops it at once.
 from __future__ import annotations
 
 import asyncio
+import time
+from collections.abc import Callable
 
 import numpy as np
 import pytest
@@ -143,6 +145,8 @@ class Rig:
         *,
         barge_threshold: ThresholdSource | None = None,
         heard_text: str = "Nox wie spät ist es",
+        echo_possible: Callable[[], bool] = lambda: False,
+        clock: Callable[[], float] = time.perf_counter,
         **config: object,
     ) -> None:
         self.audio_in = FakeAudioInput()
@@ -159,6 +163,8 @@ class Rig:
             config=PipelineConfig(**config),  # type: ignore[arg-type]
             segmenter=Segmenter(sample_rate=16000, end_silence_ms=300, min_segment_ms=200),
             barge_threshold=barge_threshold,
+            echo_possible=echo_possible,
+            clock=clock,
         )
 
     async def said(self, amp: float = QUIET) -> None:
@@ -179,11 +185,9 @@ class Rig:
                 return count
         return 0
 
-    async def speaking(self) -> asyncio.Task[None]:
+    async def speaking(self, text: str = "Eine lange Antwort.") -> asyncio.Task[None]:
         await self.pipeline.start()
-        task = asyncio.create_task(
-            self.pipeline.say(TtsRequest(utterance_id="s1", text="Eine lange Antwort."))
-        )
+        task = asyncio.create_task(self.pipeline.say(TtsRequest(utterance_id="s1", text=text)))
         await self.out.playing.wait()
         return task
 
