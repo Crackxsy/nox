@@ -120,6 +120,45 @@ Switching to a *more* private mode (e.g. FULL → PRIVATE) is always immediate, 
 Switching back toward FULL always asks you to confirm first — Nox never silently becomes less
 private.
 
+## Private mode
+
+Private mode is a switch of its own, next to the privacy *level* above (the level `private` keeps
+Nox off the cloud; private mode keeps Nox from saving the conversation). It grants Nox nothing and
+removes no check: permissions, confirmations, kill and panic work as always.
+
+**Switching.** Only you can, in two ways: say it to this computer's microphone (the whole sentence,
+for example "Nox, privat" / "Nox, privat aus", or "Nox, private mode" / "Nox, private mode off"),
+or use the privacy menu of the dashboard on this computer. Typed chat, a paired device, the phone
+bridge, stream chat, a room satellite, the model and tools cannot switch it. It is off after every
+start.
+
+**While it is on, Nox does not save:**
+
+- what you say and what it answers (no conversation history on disk). The running conversation is
+  kept in memory and forgotten when you switch the mode off or Nox stops;
+- facts learned from the conversation, new memories (also ones typed on the dashboard), or notes
+  in the vault inbox;
+- through its own tools that keep words: reminders, project stories, learned skills, plans,
+  watchers, self-extension proposals, clip tags and file writes are refused;
+- free text in the audit log: that an action ran, which one and how it was decided is still
+  recorded; the target and other free text show as `<private>`;
+- free text in the log of the Nox core: event names and numbers stay, other values show as
+  `<private>`.
+
+**Not covered:**
+
+- **A cloud model still receives the text** and keeps it under its own retention rules. Nox says
+  so when you switch the mode on and cloud models are allowed. To stay on this computer, also set
+  the privacy level to `private` or `offline` (this needs a local model).
+- Programs outside the Nox core keep what they keep: a local model server (Ollama), the Claude
+  command line, MCP servers, plugins and their tools.
+- The logs of Nox's worker and plugin processes are not filtered.
+- A tool that acts with your words, such as typing into a window, still does; that program may
+  save them.
+- Stream chat from viewers is stored as usual.
+- Whatever was said or saved before you switched the mode on stays; so do backups of it.
+- The operating system (swap file, crash dumps).
+
 ## Privacy zones
 
 You can mark apps/windows (by process name or title pattern) as zones Nox should never look at —
