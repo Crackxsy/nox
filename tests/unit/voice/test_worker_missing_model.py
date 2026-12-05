@@ -201,4 +201,4 @@ async def test_what_the_worker_reports_when_ready_reaches_the_health_line() -> N
     status, reason = await next(c for c in checks if c.name == "voice").probe()
     assert status is HealthStatus.LIMITED
     assert reason.startswith(CANNOT_HEAR)
-    assert "`nox voice setup`" in reason
+    assert "download it in the dashboard" in reason

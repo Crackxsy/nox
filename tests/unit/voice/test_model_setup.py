@@ -241,7 +241,7 @@ def test_a_declined_question_downloads_nothing_and_is_no_error(tmp_path: Path) -
 def test_a_failed_download_is_said_and_returns_1(tmp_path: Path) -> None:
     code, out = _setup(tmp_path, download=FakeDownload(code=1), language="de")
     assert code == 1
-    assert any("fehlgeschlagen" in line and "Piper" in line for line in out)
+    assert any("fehlgeschlagen" in line and "stumm" in line for line in out)
 
 
 def test_piper_has_nothing_to_download(tmp_path: Path) -> None:
