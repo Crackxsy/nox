@@ -18,6 +18,7 @@ import {
   INITIAL_STATE,
   type PetState,
   aiVoiceLabelFromSnapshot,
+  privateSessionFromSnapshot,
   deriveAnim,
   reduceEvent,
   stillState,
@@ -215,6 +216,25 @@ export function App({
         if (!cancelled && label !== null) setState((s) => ({ ...s, aiVoiceLabel: label }));
       })
       .catch((err: unknown) => console.info('pet.ai_voice_label_unread', reasonOf(err)));
+    return () => {
+      cancelled = true;
+    };
+  }, [overlay, status]);
+
+  // The desktop pet reads private mode on every (re)connect, so the indicator is right even when
+  // the switch happened while this page was not connected.
+  useEffect(() => {
+    if (overlay || status !== 'online') return;
+    const client = clientRef.current;
+    if (!client) return;
+    let cancelled = false;
+    client
+      .request('state.get', {})
+      .then((reply) => {
+        const on = privateSessionFromSnapshot(reply);
+        if (!cancelled && on !== null) setState((s) => ({ ...s, privateSession: on }));
+      })
+      .catch((err: unknown) => console.info('pet.private_session_unread', reasonOf(err)));
     return () => {
       cancelled = true;
     };
@@ -432,6 +452,7 @@ export function App({
           capture={state.capture}
           connected={state.connected}
           privacyMode={state.privacyMode}
+          privateSession={state.privateSession}
           muted={state.muted}
         />
       )}

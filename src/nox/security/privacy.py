@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from nox.core.events import CaptureChanged, E, EventBus, PrivacyModeChanged
 from nox.core.globbing import value_matches
+from nox.core.logging import set_private_logging
 from nox.core.state import PrivacyMode, PrivacyState
 from nox.security._events import publish
 from nox.security._logging import get_logger
@@ -182,6 +183,8 @@ class PrivacyService:
         self._zones: tuple[ZoneSpec, ...] = tuple(_build_zone(z) for z in zones)
         self._active_zone: str | None = None
         self._panic = False
+        # Private mode. Held in memory only: it is off after every start.
+        self._private_session = False
 
     @classmethod
     def from_config(cls, privacy_config: PrivacyConfig, **kwargs: Any) -> PrivacyService:
@@ -221,6 +224,13 @@ class PrivacyService:
         return self._panic
 
     @property
+    def private_session(self) -> bool:
+        """Private mode: the user asked that nothing said from now on is persisted. It is
+        independent of the privacy `mode` and changes nothing about what Nox may do, except that
+        writing is refused."""
+        return self._private_session
+
+    @property
     def capture_flags(self) -> dict[str, bool]:
         return dict(self._capture)
 
@@ -232,6 +242,7 @@ class PrivacyService:
             camera=self.allows_capture("camera"),
             screen=self.allows_capture("screen"),
             panic=self._panic,
+            private_session=self._private_session,
         )
 
     def snapshot(self) -> PrivacySnapshot:
@@ -240,6 +251,7 @@ class PrivacyService:
             zone_active=self._active_zone is not None,
             safe_mode=self._safe_mode(),
             panic=self._panic,
+            private_session=self._private_session,
             capture_disabled=frozenset(
                 kind for kind in CAPTURE_KINDS if not self._capture.get(kind, False)
             ),
@@ -263,6 +275,7 @@ class PrivacyService:
     def allows_memory_write(self) -> bool:
         return (
             self._mode is not PrivacyMode.PRIVATE
+            and not self._private_session
             and self._active_zone is None
             and not self._safe_mode()
         )
@@ -390,6 +403,27 @@ class PrivacyService:
         current = self.effective_capture()
         await publish(self._bus, E.PRIVACY_CAPTURE_CHANGED, current)
         return current
+
+    def set_private_session(self, active: bool, *, by: str) -> bool:
+        """Switch private mode; True when it changed.
+
+        Only `nox.private.PrivateSession` calls this, for a spoken command at this machine or a
+        local UI. No tool, no model output and no remote or stream source leads here.
+        """
+        active = bool(active)
+        if active == self._private_session:
+            return False
+        self._private_session = active
+        set_private_logging(active)
+        self._audit.append(
+            actor=by,
+            action="private_session.set",
+            target="on" if active else "off",
+            decision="allow",
+            result="ok",
+        )
+        log.info("privacy.private_session_changed", active=active)
+        return True
 
     async def set_panic(self, active: bool, *, by: str = "user") -> None:
         if active == self._panic:

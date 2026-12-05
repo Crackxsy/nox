@@ -27,6 +27,7 @@ export interface CaptureIndicatorProps {
   capture: CaptureFlags;
   connected: boolean;
   privacyMode: string;
+  privateSession?: boolean;
   muted: boolean;
 }
 
@@ -35,14 +36,17 @@ export function CaptureIndicator({
   capture,
   connected,
   privacyMode,
+  privateSession = false,
   muted,
 }: CaptureIndicatorProps) {
   const active = ITEMS.filter((i) => capture[i.key]).map((i) => t(i.label));
-  const summary = !connected
+  const capturing = !connected
     ? t('capture_unknown')
     : active.length > 0
       ? `${active.join(', ')} ${t('capture_active').toLowerCase()}`
       : t('capture_none');
+  const hidden = connected && privateSession;
+  const summary = hidden ? `${t('private_mode')} · ${capturing}` : capturing;
   const title = `${summary} · ${t('privacy')}: ${privacyMode}${muted ? ` · ${t('muted')}` : ''}`;
 
   return (
@@ -70,6 +74,11 @@ export function CaptureIndicator({
       {connected && active.length > 0 && (
         <span aria-hidden="true" className="pet-capture-word">
           {active[0]}
+        </span>
+      )}
+      {hidden && (
+        <span aria-hidden="true" className="pet-capture-private">
+          {t('private_mode')}
         </span>
       )}
       {!connected && (

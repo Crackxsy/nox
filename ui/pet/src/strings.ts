@@ -23,6 +23,7 @@ const DE = {
   capture_camera: 'Kamera',
   capture_cloud: 'Cloud-Anfrage',
   privacy: 'Privatsphäre',
+  private_mode: 'Privatmodus',
   muted: 'stumm',
   offline: 'offline',
 } as const;
@@ -40,6 +41,7 @@ const EN: Record<PetKey, string> = {
   capture_camera: 'Camera',
   capture_cloud: 'Cloud request',
   privacy: 'Privacy',
+  private_mode: 'Private mode',
   muted: 'muted',
   offline: 'offline',
 };
