@@ -322,6 +322,12 @@ export const en: Record<CoreKey, string> = {
   perm_title: 'May Nox do this?',
   perm_sentence: 'Nox wants to {0}: {1}',
   perm_sentence_no_target: 'Nox wants to {0}.',
+  perm_detail_label: 'Exactly this happens',
+  perm_detail_cut: 'Only the beginning is shown, {0} more characters follow.',
+  perm_detail_more: 'Show everything',
+  perm_detail_less: 'Show less',
+  perm_detail_truncated:
+    'Too long to show in full: part of the middle is missing. If in doubt, deny.',
   perm_area: 'Area',
   perm_tool: 'Tool',
   perm_action: 'Action',

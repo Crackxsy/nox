@@ -526,7 +526,7 @@ async def test_with_a_pin_a_device_pairs_only_with_the_right_one(core: NoxCore) 
     core.security.gate = SecurityChangeGate(
         core.security.pin, required=True, audit=core.security.audit
     )
-    core.security.pin.set_pin("4711", by="test")
+    core.security.pin.set_pin("471100", by="test")
 
     paired = await _pair(core)
     async with await _connect(core) as ws:

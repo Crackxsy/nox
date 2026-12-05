@@ -372,3 +372,38 @@ describe('how a question ended elsewhere', () => {
     expect(region.textContent).toBe(t('perm_decided_elsewhere'));
   });
 });
+
+describe('the whole call', () => {
+  const command = `command: echo <b>hi</b> | tee ${'a'.repeat(900)} end-marker`;
+  const full = { ...PROMPT, action: 'run', target: 'complex:0123456789abcdef', detail: command };
+
+  it('shows the beginning, offers the rest, and never reads it as markup', () => {
+    show({ queue: [full] });
+    const detail = screen.getByTestId('perm-detail');
+    expect(detail.textContent).toBe(command.slice(0, 600));
+    expect(detail.querySelector('b')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: t('perm_detail_more') }));
+    expect(detail.textContent).toBe(command);
+  });
+
+  it('keeps the fingerprint of a command line out of the sentence', () => {
+    show({ queue: [full] });
+    expect(document.querySelector('.ask-what')?.textContent).not.toContain('complex:');
+  });
+
+  it('warns when a part had to be left out', () => {
+    show({ queue: [{ ...full, detail: 'short', detailTruncated: true }] });
+    expect(screen.getByRole('note').textContent).toBe(t('perm_detail_truncated'));
+  });
+
+  it('takes the text and the cut flag from the core', () => {
+    const parsed = parsePermissionRequested({
+      request_id: 'r',
+      tool: 'shell',
+      action: 'run',
+      detail: 'command: ls',
+      detail_truncated: true,
+    });
+    expect([parsed?.detail, parsed?.detailTruncated]).toEqual(['command: ls', true]);
+  });
+});

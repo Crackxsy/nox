@@ -33,6 +33,7 @@ from nox.core.state import PrivacyMode
 from nox.security._events import publish, publish_nowait
 from nox.security._logging import get_logger
 from nox.security.audit_sink import SafeAuditLog
+from nox.security.display import visible
 from nox.security.model import (
     AuditLog,
     Decision,
@@ -1103,7 +1104,9 @@ class DefaultPermissionEngine:
             action=request.action,
             mode=request.mode,
             risk=request.risk.value,
-            target=request.target,
+            target=visible(request.target, keep_newlines=False),
+            detail=request.detail,
+            detail_truncated=request.detail_truncated,
             expires_at=expires.isoformat(),
             # 0 when "remember" would create no grant, so no prompt offers it.
             remember_ttl_s=(
@@ -1250,6 +1253,8 @@ class DefaultPermissionEngine:
         only. A complex command, a command line, `git`, an interpreter or a declared network is
         never remembered; a permanent grant exists only through the visible dashboard list.
         """
+        if request.detail_truncated:
+            return False  # nobody can allow for later what they could not read in full
         scope = self._remember_scope(request)
         if scope is None:
             return False

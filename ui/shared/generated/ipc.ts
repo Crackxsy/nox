@@ -393,6 +393,8 @@ export interface PermissionRequested {
   mode: string;
   risk: string;
   target?: string;
+  detail?: string;
+  detail_truncated?: boolean;
   expires_at?: string;
   remember_ttl_s?: number;
   voice_satellite?: string;

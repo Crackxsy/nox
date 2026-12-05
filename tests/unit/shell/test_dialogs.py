@@ -115,3 +115,19 @@ def test_dialog_asks_for_the_pin_only_while_nox_controls_a_pc(qapp: Any) -> None
         "pin": "4711",
     }
     assert "pin" not in d.decision(False)  # a "deny" never carries it
+
+
+def test_dialog_shows_the_whole_command_instead_of_its_fingerprint(qapp: Any) -> None:
+    command = "command: echo <b>x</b> | tee " + "a" * 900 + " end-marker"
+    request = {
+        "request_id": "q",
+        "tool": "shell",
+        "action": "run",
+        "target": "complex:0123456789abcdef",
+        "detail": command,
+    }
+    dialog = PermissionDialog(request, language="en")
+    assert dialog.detail is not None and dialog.detail.isReadOnly()
+    assert dialog.detail.toPlainText() == command
+    assert "complex:" not in dialog.box.text()
+    assert PermissionDialog({"request_id": "q", "tool": "x", "action": "y"}).detail is None

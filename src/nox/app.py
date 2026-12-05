@@ -206,6 +206,10 @@ class NoxCore:
             data_dir=Path(config.paths.data_dir),
         )
         self._started = False
+        #: Whether there is something to take down: set when `start()` begins, so a boot that
+        #: failed half way is cleaned up too.
+        self._building = False
+        self._state_restored = False
         # True until `start()` has run to its end; the heartbeat carries it so the supervisor can
         # tell a core that is still installing from one that hangs.
         self._booting = True
@@ -216,6 +220,7 @@ class NoxCore:
 
     async def start(self) -> None:
         """Build every component, in order. See the module docstring for why this order."""
+        self._building = True
         self._prepare_filesystem_and_logging()
         # First, so a stall anywhere in the boot below is reported with the code that caused it.
         self._loop_watch = LoopWatch(asyncio.get_running_loop())
@@ -225,6 +230,7 @@ class NoxCore:
         await self._open_database()
         self._build_bus_and_state()
         await self._restore_state()
+        self._state_restored = True
         await self._build_security()
         await self._build_ipc()
         self._reclaim_on_nox_os()
@@ -635,14 +641,18 @@ class NoxCore:
         component that fails to stop is named in the log, because "was never there" and "would not
         go down" are different problems and used to look the same.
         """
-        if not self._started:
-            return
+        if not self._building:
+            return  # never started, or stopped already
+        self._building = False
         self._started = False
         log.info("core.stopping", reason=reason)
-        if self.state is not None:
-            await self.state.update("system.level", SystemLevel.STOPPING.value, reason="stop")
-        if self.bus is not None:
-            await self.bus.publish(Event(name=E.SYSTEM_STOPPING))
+        try:
+            if self.state is not None and self._state_restored:
+                await self.state.update("system.level", SystemLevel.STOPPING.value, reason="stop")
+            if self.bus is not None:
+                await self.bus.publish(Event(name=E.SYSTEM_STOPPING))
+        except Exception as exc:  # noqa: BLE001 - saying goodbye must not keep anything open
+            log.warning("core.stop_announce_failed", error=f"{type(exc).__name__}: {exc}")
         for task in list(self._tasks):
             task.cancel()
         if self.provider_card is not None:
@@ -712,7 +722,9 @@ class NoxCore:
             # The state manager is closed here rather than in `_stoppable`, because it needs its
             # final checkpoint written first and `close()` is what flushes the rest.
             try:
-                await self.state.checkpoint(immediate=True, reason="shutdown")
+                # A boot that never read the saved state must not write defaults over it.
+                if self._state_restored:
+                    await self.state.checkpoint(immediate=True, reason="shutdown")
                 await self.state.close()
             except Exception as exc:  # noqa: BLE001 - a lost checkpoint must not block shutdown
                 log.warning("core.state_close_failed", error=f"{type(exc).__name__}: {exc}")

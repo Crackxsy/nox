@@ -426,6 +426,14 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   `check-image.sh` and the QEMU boot test check all of it, including an SSH on/off round trip.
 
 ### Fixed
+- **A confirmation says what will happen.** It shows the whole command, address and arguments
+  instead of a fingerprint or only a tool name, with invisible characters written out and secrets
+  hidden. A browser action is refused when the page changed while the question waited.
+- A boot that fails half way is now shut down completely (ports, database, workers).
+- A failed audit write is shown in health, and actions of medium risk or higher do not run without
+  a record. The log filter also hides Twitch tokens, short bearer tokens, `?token=` in addresses,
+  user names in paths, IBANs and `x-api-key`/`cookie`/`private_key`/`jwt` values.
+- A new security PIN needs at least 6 characters; shorter PINs set earlier keep working.
 - **Twitch chat: the rules judge what is really sent, and the limits count every attempt.** The link
   and command-prefix checks now also run on the text after the mention cap and the cut, so a line
   like "@a @b foo dot @com" (the third mention loses its `@` and the words become a domain) is

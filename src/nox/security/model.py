@@ -63,6 +63,11 @@ class PermissionRequest(BaseModel):
     #: its registry): a node's label, or this core's name while nodes are paired. Shown only:
     #: never matched, never serialised with the request.
     device_name: str = Field(default="", max_length=96, exclude=True, repr=False)
+    #: The whole call, readable (`nox.security.display`), for the confirmation prompt only:
+    #: never matched, logged or serialised with the request.
+    detail: str = Field(default="", exclude=True, repr=False)
+    #: Part of `detail` was left out for length. Such a call cannot be remembered.
+    detail_truncated: bool = Field(default=False, exclude=True)
 
 
 class PermissionResult(BaseModel):

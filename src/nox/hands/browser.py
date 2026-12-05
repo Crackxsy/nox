@@ -47,6 +47,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import ipaddress
+import re
 import time
 import uuid
 from collections.abc import Awaitable, Callable
@@ -536,6 +537,21 @@ def _origin_target(payload: dict[str, Any]) -> str:
     return f"origin:{origin or 'invalid'}"
 
 
+_SECRET_FIELD = re.compile(r"(?i)passw|passwd|pwd|\bpin\b|secret|token|cvc|cvv")
+
+
+def _without_fragment(url: str) -> str:
+    return url.split("#", 1)[0]
+
+
+def _action_preview(payload: dict[str, Any]) -> dict[str, Any]:
+    """The action as the confirmation shows it. Text for a password-like field stays hidden."""
+    shown = dict(payload)
+    if shown.get("text") and _SECRET_FIELD.search(str(shown.get("selector", ""))):
+        shown["text"] = f"[hidden, {len(str(shown['text']))} characters]"
+    return shown
+
+
 def register_browser_tools(registry: ToolRegistry, session: BrowserSession) -> None:
     """Register the six `browser.*` tools onto `registry`, all served by `session`."""
 
@@ -563,6 +579,10 @@ def register_browser_tools(registry: ToolRegistry, session: BrowserSession) -> N
     def actor(action: str) -> Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]:
         async def handler(payload: dict[str, Any]) -> dict[str, Any]:
             model = TypeInput.model_validate({"text": "", **payload})
+            asked_on = str(payload.get("page_url") or "")
+            if asked_on and _without_fragment(session.current_url) != _without_fragment(asked_on):
+                # The person agreed to this action on that page, not on whatever is open now.
+                return {"ok": False, "error": "browser.page_changed"}
             return await guarded(
                 lambda: session.act(
                     action, origin=model.origin, selector=model.selector, text=model.text
@@ -570,6 +590,11 @@ def register_browser_tools(registry: ToolRegistry, session: BrowserSession) -> N
             )
 
         return handler
+
+    async def note_page(payload: dict[str, Any]) -> None:
+        # Part of the payload, so the confirmation names the page and the handler checks it.
+        if session.current_url:
+            payload["page_url"] = session.current_url
 
     reads: list[tuple[str, str, type[BaseModel], Any, Callable[[dict[str, Any]], str]]] = [
         (
@@ -628,5 +653,7 @@ def register_browser_tools(registry: ToolRegistry, session: BrowserSession) -> N
                 local=False,
                 rememberable=True,
                 targets=_origin_target,
+                prepare=note_page,
+                preview=_action_preview,
             )
         )

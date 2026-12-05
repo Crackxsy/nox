@@ -339,6 +339,12 @@ export const de = {
   perm_title: 'Darf Nox das?',
   perm_sentence: 'Nox möchte {0}: {1}',
   perm_sentence_no_target: 'Nox möchte {0}.',
+  perm_detail_label: 'Genau das passiert',
+  perm_detail_cut: 'Nur der Anfang ist zu sehen, {0} Zeichen folgen.',
+  perm_detail_more: 'Alles anzeigen',
+  perm_detail_less: 'Weniger anzeigen',
+  perm_detail_truncated:
+    'Zu lang, um alles zu zeigen: in der Mitte fehlt ein Teil. Im Zweifel ablehnen.',
   perm_area: 'Bereich',
   perm_tool: 'Werkzeug',
   perm_action: 'Aktion',

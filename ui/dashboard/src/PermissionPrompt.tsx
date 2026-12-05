@@ -95,7 +95,45 @@ function bucket(left: number | null): number | null {
   return found;
 }
 
-const FOCUSABLE = 'button:not(:disabled), input:not(:disabled), summary, a[href]';
+const FOCUSABLE = 'button:not(:disabled), input:not(:disabled), summary, a[href], [tabindex="0"]';
+
+/** What fits without "Alles anzeigen". */
+const SHORT_LINES = 8;
+const SHORT_CHARS = 600;
+
+export function shortDetail(detail: string): string {
+  return detail.split('\n').slice(0, SHORT_LINES).join('\n').slice(0, SHORT_CHARS);
+}
+
+/** The whole call as text - never markup - with its beginning first and the rest one click away. */
+function CallDetail({ t, detail, truncated }: { t: T; detail: string; truncated: boolean }) {
+  const [open, setOpen] = useState(false);
+  const short = shortDetail(detail);
+  const long = short.length < detail.length;
+  return (
+    <div className="ask-detail">
+      <p className="label">{t('perm_detail_label')}</p>
+      {/* A box that scrolls has to be reachable with the keyboard. */}
+      {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex */}
+      <pre className="code ask-pre" tabIndex={0} aria-label={t('perm_detail_label')} data-testid="perm-detail">
+        {open || !long ? detail : short}
+      </pre>
+      {truncated && (
+        <p role="note" className="alert">
+          {t('perm_detail_truncated')}
+        </p>
+      )}
+      {long && (
+        <p className="ask-more">
+          {!open && <span className="hint">{fill(t('perm_detail_cut'), detail.length - short.length)} </span>}
+          <button type="button" className="btn btn--plain" aria-expanded={open} onClick={() => setOpen(!open)}>
+            {t(open ? 'perm_detail_less' : 'perm_detail_more')}
+          </button>
+        </p>
+      )}
+    </div>
+  );
+}
 
 /* ------------------------------------------------------------------ body - */
 
@@ -240,15 +278,17 @@ function PromptBody({
   });
 
   const action = auditActionLabel(t, prompt.action);
+  // A free command line's target is only its fingerprint; the command itself is shown below.
+  const target = prompt.detail && prompt.target.startsWith('complex:') ? '' : prompt.target;
   // On a paired PC the device is named on its own and in bold: "Nox möchte auf **Laptop** löschen".
   const sentence = prompt.device ? (
     <Filled
-      pattern={t(prompt.target ? 'perm_sentence_device' : 'perm_sentence_device_no_target')}
-      args={[prompt.device, action, prompt.target]}
+      pattern={t(target ? 'perm_sentence_device' : 'perm_sentence_device_no_target')}
+      args={[prompt.device, action, target]}
       strong={[0]}
     />
-  ) : prompt.target ? (
-    fill(t('perm_sentence'), action, prompt.target)
+  ) : target ? (
+    fill(t('perm_sentence'), action, target)
   ) : (
     fill(t('perm_sentence_no_target'), action)
   );
@@ -268,6 +308,9 @@ function PromptBody({
       <p id={`${idBase}-sentence`} className="ask-what">
         {sentence}
       </p>
+      {prompt.detail && (
+        <CallDetail key={prompt.id} t={t} detail={prompt.detail} truncated={prompt.detailTruncated === true} />
+      )}
       <p id={`${idBase}-risk`} className="ask-when">
         {prompt.risk && (
           <span className={`badge badge--risk badge--risk-${prompt.risk}`}>

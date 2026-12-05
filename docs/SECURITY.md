@@ -269,6 +269,17 @@ conversation sat idle for an hour (`conversation_idle_s`) - in both cases the ne
 history and a new model session. Nox has no context compaction; the warm session keeps everything
 until then.
 
+## What a confirmation shows
+
+A question shows the whole call, not only its target: the command line, the address, every
+argument. It is built from the very arguments the tool receives afterwards, so changing them while
+the question waits changes nothing. Control, direction-override and zero-width characters are
+written out as `[U+....]`; secret values are shown as `[hidden]`. A call too long to show in full
+says so and cannot be remembered. A click or typing in the browser names the page, and is refused
+if the page changed in the meantime. The full text goes only to clients that may answer (desktop
+dialog, dashboard, paired devices) - plugins and workers get the question without it - and it is
+never written to a log or the audit. There is no way to confirm by voice.
+
 ## Audit logging
 
 Append-only, hash-chained (`prev_hash`/`hash`, SHA-256 over the canonical JSON of each entry plus
@@ -277,12 +288,19 @@ is detectable, not just discouraged. Logged: every security decision, mode/priva
 kill/panic event, config change, tool execution with side effects, memory deletion, and plugin
 lifecycle event. The audit log itself is designed to never contain secrets or raw private content.
 
+A write that fails is not silent: the health entry `security.audit_write` reports it. A tool call of
+medium risk or higher is recorded *before* it runs and is refused when that record cannot be
+written (fail closed). Reading, Stopp, privacy changes and the kill switch never wait for the log:
+making Nox do less must always work.
+
 ## PIN
 
 Protects: hard-prohibition-adjacent settings, profile rule edits, an audit-log reset, and resuming
 after a *security-path* kill (see "Kill switch" above — a user-initiated kill needs no PIN).
 Stored as an Argon2id hash in the keyring (`nox/security/pin`); 5 failed attempts trigger a 15
-minute lockout, itself audited.
+minute lockout, itself audited, and a correct PIN starts the count again. A new PIN has at least
+6 characters. A shorter one set earlier keeps working; after it is used, the health entry
+`security.pin` suggests a longer one.
 
 ## Command sandbox on Linux
 
