@@ -6,7 +6,7 @@ from typing import Any
 
 from PySide6.QtWidgets import QSystemTrayIcon
 
-from nox.shell.tray import NoxTray
+from nox.shell.tray import TrayController
 
 
 def test_a_left_click_opens_the_dashboard_and_hides_nothing(qapp: Any) -> None:
@@ -15,7 +15,7 @@ def test_a_left_click_opens_the_dashboard_and_hides_nothing(qapp: Any) -> None:
     def record(name: str) -> Any:
         return lambda *_args: pressed.append(name)
 
-    tray = NoxTray(
+    tray = TrayController(
         on_toggle_pet=record("pet"),
         on_privacy=record("privacy"),
         on_mute=record("mute"),
