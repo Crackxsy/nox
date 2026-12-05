@@ -137,7 +137,7 @@ describe('VoiceModelTile', () => {
     render(<VoiceModelTile t={t} lang="de" client={client} />);
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toContain('ConnectError');
-    expect(alert.textContent).toContain('Piper');
+    expect(alert.textContent).toContain('bleibt Nox stumm');
   });
 
   it('says which engine is selected when it is not Supertonic', async () => {
