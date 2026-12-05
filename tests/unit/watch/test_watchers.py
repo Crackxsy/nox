@@ -134,7 +134,7 @@ def add(repo: WatcherRepository, **overrides: Any) -> WatcherRow:
 def test_paths_anchors_and_numbers() -> None:
     data = {"structured": {"items": [{"price": "12,99 EUR"}]}, "content": "a\nXY 77 x +12 Min\nb"}
     assert resolve(data, "structured.items.0.price") == "12,99 EUR"
-    assert resolve(data, "content", "xy 12") == "x +12 Min"
+    assert resolve(data, "content", "xy 77") == "x +12 Min"
     assert resolve(data, "structured.nope") is MISSING
     assert resolve(data, "content", "ICE 1") is MISSING
     assert number("12,99 EUR") == 12.99 and number(True) is None and number("none") is None
