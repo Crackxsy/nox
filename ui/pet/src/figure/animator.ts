@@ -15,6 +15,12 @@ const POSTURE_TAU = 0.25;
 const BLINK_S = 0.16;
 const FEED_MS = 2600;
 const HOP_HZ = 2.2;
+/** The figure is small on screen: an ordinary voice has to open the mouth well. */
+const MOUTH_GAIN = 1.35;
+/** While talking the whole figure moves with the voice: up with each syllable, a slow sway. */
+const VOICE_LIFT = 0.014;
+const SWAY_RAD = 0.035;
+const SWAY_HZ = 0.55;
 /** How long a play-once clip (the farewell) counts as movement. */
 const FAREWELL_MS = 2500;
 /** Highest rates while nothing but idling happens: calm breathing needs no more. */
@@ -90,16 +96,18 @@ export class FigureAnimator {
 
     this.busy = moving || fed || bounce > 0 || mouth > 0.01 || d.talking || farewell;
 
-    const morphs = { ...this.morphs, reden: d.badge === null || d.badge === 'offline_mode' ? clamp(mouth) : 0 };
+    const voiced = d.badge === null || d.badge === 'offline_mode' ? clamp(mouth * MOUTH_GAIN) : 0;
+    const morphs = { ...this.morphs, reden: voiced };
     morphs.zu = Math.max(morphs.zu, blink);
+    const sway = d.talking && !o.reduced ? SWAY_RAD * voiced * Math.sin(2 * Math.PI * SWAY_HZ * t) : 0;
     return {
       clip: d.clip,
       once: d.once,
       // reduced motion: the clips hold one pose; face and mouth still tell the state
       speed: o.reduced ? 0 : d.speed,
       morphs,
-      tilt: this.tilt,
-      lift: this.lift + hop,
+      tilt: this.tilt + sway,
+      lift: this.lift + hop + (o.reduced ? 0 : VOICE_LIFT * voiced),
       // the figure's light breathes with the voice
       glow: this.glow * (1 + 0.35 * morphs.reden),
     };

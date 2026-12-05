@@ -45,13 +45,22 @@ function moves(mesh: Mesh, i: number): boolean {
   return false;
 }
 
+/** Below this a smile leaves the eyes alone; above the second value it shuts them into arcs. */
+const SMILE_EYES_FROM = 0.35;
+const SMILE_EYES_FULL = 0.7;
+
 /**
  * Morph targets add up. On an eye that goes wrong: a blink on top of a wide-eyed face, or two faces
  * at once, push the lids through each other. So the expressions share one eye (their sum stays at
- * most 1) and give way to `zu` as the eye shuts. Mouth and brows are not touched.
+ * most 1) and give way to `zu` as the eye shuts. A half-closed smiling eye looks sunken, so an eye
+ * smiles fully or not at all. Mouth and brows are not touched.
  */
 function settleEye(slot: MorphSlot): void {
   const { influences, index } = slot;
+  if (index.froh !== undefined) {
+    const x = Math.min(1, Math.max(0, (influences[index.froh] - SMILE_EYES_FROM) / (SMILE_EYES_FULL - SMILE_EYES_FROM)));
+    influences[index.froh] = x * x * (3 - 2 * x);
+  }
   let sum = 0;
   for (const name of EXPRESSIVE) {
     const i = index[name];
