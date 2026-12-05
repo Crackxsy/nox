@@ -122,6 +122,7 @@ class SecurityContext:
         # telling it about the switch afterwards keeps that dependency explicit; it used to be a
         # one-element list closed over as a mutable cell.
         privacy = PrivacyService.from_config(config.privacy, bus=bus, audit=audit, clock=clock)
+        audit.private_session = lambda: privacy.private_session
         killswitch = KillSwitchService(bus=bus, audit=audit, privacy=privacy, clock=clock)
         privacy.set_safe_mode_source(killswitch.is_engaged)
         panic = PanicModeService(killswitch)

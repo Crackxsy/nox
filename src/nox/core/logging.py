@@ -78,6 +78,40 @@ def pii_filter(
     return event_dict
 
 
+#: A name Nox chose itself ("orchestrator.turn_failed"), as opposed to a sentence.
+_EVENT_NAME = re.compile(r"[a-z0-9_]+(?:[._][a-z0-9_]+)+")
+#: String values that stay readable in private mode: set by the logging setup or by Nox's code.
+_PRIVATE_SAFE_KEYS = frozenset({"level", "logger", "timestamp", "request_id", "tool"})
+PRIVATE_LOG_VALUE = "<private>"
+
+_private = False
+
+
+def set_private_logging(active: bool) -> None:
+    """Private mode: while on, no log line of this process carries free text."""
+    global _private
+    _private = active
+
+
+def private_filter(
+    _logger: Any, _method: str, event_dict: MutableMapping[str, Any]
+) -> MutableMapping[str, Any]:
+    """structlog processor, an allowlist: while private mode is on, numbers, booleans, the event
+    name and a few ids stay; every other value, including exception texts and third-party
+    messages, is replaced."""
+    if not _private:
+        return event_dict
+    for key, value in list(event_dict.items()):
+        if key.startswith("_") or key in _PRIVATE_SAFE_KEYS:
+            continue
+        if value is None or isinstance(value, bool | int | float):
+            continue
+        if key == "event" and isinstance(value, str) and _EVENT_NAME.fullmatch(value):
+            continue
+        event_dict[key] = PRIVATE_LOG_VALUE
+    return event_dict
+
+
 _handlers: list[logging.Handler] = []
 
 
@@ -111,6 +145,7 @@ def configure_logging(
     ]
     if pii:
         shared.append(pii_filter)
+    shared.append(private_filter)  # last: it sees everything the others produced
 
     structlog.configure(
         processors=[*shared, structlog.stdlib.ProcessorFormatter.wrap_for_formatter],

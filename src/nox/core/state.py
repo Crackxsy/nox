@@ -137,6 +137,8 @@ class PrivacyState(BaseModel):
     screen: bool = False
     cloud_request_active: bool = False
     panic: bool = False
+    #: Private mode, switched on by the user (`nox.private`): nothing said is persisted.
+    private_session: bool = False
 
 
 class VoiceState(BaseModel):
