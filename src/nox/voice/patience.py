@@ -2,8 +2,11 @@
 
 Two things are observed, both as plain lengths in milliseconds: silences inside a sentence after
 which the speaker went on, and sentences that were cut off - speech that started again right after
-the end was decided. The waiting time is a little more than most of those pauses, always between
-`FLOOR_MS` and `CEILING_MS`. Nothing about what was said is kept: the store is a list of integers.
+the end was decided. The waiting time is a little more than most of those pauses, between
+`FLOOR_MS` and `CEILING_MS`. It is also what stands between the kill phrase and its recognition,
+and silence inside a segment counts towards the kill watchdog's length limit, so neither learning
+nor an adjustment raises it above what that limit leaves (`KILL_ROOM_MS`) - unless the configured
+value is higher already. Nothing about what was said is kept: the store is a list of integers.
 """
 
 from __future__ import annotations
@@ -20,11 +23,14 @@ from nox.voice._logging import get_logger
 
 log = get_logger(__name__)
 
-__all__ = ["CEILING_MS", "CONTINUATION_MS", "FLOOR_MS", "Patience"]
+__all__ = ["CEILING_MS", "CONTINUATION_MS", "FLOOR_MS", "KILL_ROOM_MS", "Patience"]
 
 #: The learned or adjusted waiting time never leaves these bounds.
 FLOOR_MS = 350
 CEILING_MS = 2000
+#: What the kill watchdog's limit has to keep free beside the waiting time: the audio kept from
+#: before the speech and the kill phrase itself.
+KILL_ROOM_MS = 1500
 #: Shorter silences are the gaps between words, not pauses.
 MIN_PAUSE_MS = 150
 #: Speech that starts again this soon after the end of a sentence was still that sentence.
@@ -39,10 +45,18 @@ MARGIN_MS = 150
 
 class Patience:
     def __init__(
-        self, *, base_ms: int, learn: bool = True, adjust_ms: int = 0, store: Path | None = None
+        self,
+        *,
+        base_ms: int,
+        learn: bool = True,
+        adjust_ms: int = 0,
+        store: Path | None = None,
+        kill_watchdog_max_ms: int = 2500,
     ) -> None:
-        """`base_ms` is the configured silence that ends an utterance."""
+        """`base_ms` is the configured silence that ends an utterance, `kill_watchdog_max_ms`
+        the longest segment the kill-phrase watchdog still looks at."""
         self._base_ms = base_ms
+        self._ceiling_ms = min(CEILING_MS, max(base_ms, kill_watchdog_max_ms - KILL_ROOM_MS))
         self._store = store
         self._learn = learn
         self._adjust_ms = adjust_ms
@@ -74,7 +88,7 @@ class Patience:
         if learned is None and not self._adjust_ms:
             return self._base_ms
         wanted = (self._base_ms if learned is None else learned) + self._adjust_ms
-        return min(CEILING_MS, max(FLOOR_MS, wanted))
+        return min(self._ceiling_ms, max(FLOOR_MS, wanted))
 
     def configure(self, *, learn: bool, adjust_ms: int) -> None:
         with self._lock:

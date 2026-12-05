@@ -156,6 +156,11 @@ class Segmenter:
     def forced(self) -> bool:
         return self._forced
 
+    @property
+    def speaking(self) -> bool:
+        """A segment is open and its last frame was speech."""
+        return self._active and self._silence_run == 0
+
     def reset(self) -> None:
         self._pre_roll.clear()
         self._speech_run = 0
@@ -186,14 +191,6 @@ class Segmenter:
             self._forced = False
             return None
         return self._finish(forced=True)
-
-    def hold(self, frame: np.ndarray) -> None:
-        """Keep a frame as pre-roll without letting it open a segment (Nox's own tone is
-        sounding). Only meaningful while no segment is open."""
-        self._speech_run = 0
-        self._pre_roll.append(frame)
-        while self._ms(len(self._pre_roll)) > self.pre_roll_ms:
-            self._pre_roll.popleft()
 
     def push(self, frame: np.ndarray) -> SegmentEvent | None:
         speech = self.vad.is_speech(frame)

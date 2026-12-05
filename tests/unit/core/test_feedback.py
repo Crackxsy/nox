@@ -148,6 +148,39 @@ async def test_the_receipt_is_a_tone_and_a_nod() -> None:
     assert (signs.cues, signs.moves) == (["done"], ["happy"])
 
 
+@pytest.mark.parametrize(
+    ("flashes", "sounds", "routing", "silent"),
+    [
+        (False, False, "private", False),
+        (False, True, "stream", False),
+        (True, False, "stream", True),
+        (False, True, "private", True),
+    ],
+)
+async def test_a_receipt_needs_a_movement_or_a_tone_that_got_out(
+    flashes: bool, sounds: bool, routing: str, silent: bool
+) -> None:
+    _, signs, config, state, _ = make(silent_receipt=True, sounds=sounds)
+    config.voice.channels.routing = routing  # type: ignore[assignment]
+
+    async def flash(expression: str, intensity: float, seconds: float) -> bool:
+        return flashes
+
+    feedback = Feedback(config=config, state=state, play=signs.play, flash=flash)
+    assert await feedback.receipt(feedback.mark()) is silent
+
+
+async def test_during_a_game_the_confirmation_is_said() -> None:
+    orch, _, _, speaker, _ = make_orchestrator()
+    feedback, signs, _, _, bus = make(silent_receipt=True)
+    await bus.fire(E.SYSTEM_MODE_CHANGED, {"game_running": True})
+    orch.feedback = feedback
+    orch.preset_gate = Gate(Receipt("Abend ist an."))
+    await orch.handle_text("abendmodus", language="de", channel="voice")
+    assert [r.text for r in speaker.said] == ["Abend ist an."]
+    assert (signs.cues, signs.moves) == ([], [])
+
+
 async def test_a_run_that_asked_for_permission_is_spoken() -> None:
     feedback, _, _, _, bus = make(silent_receipt=True)
     before = feedback.mark()

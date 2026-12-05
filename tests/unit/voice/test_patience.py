@@ -11,6 +11,7 @@ import pytest
 from nox.core.config import VoiceConfig
 from nox.voice.patience import Patience
 from nox.voice.pipeline import DefaultVoicePipeline, PipelineConfig
+from nox.voice.stt.wake_gate import WakeGateConfig
 from nox.voice.vad import EnergyVad, Segmenter, SegmentKind
 from tests.unit.fakes import wait_until
 from tests.unit.voice.conftest import (
@@ -29,16 +30,41 @@ def test_nothing_learned_and_nothing_adjusted_keeps_the_configured_wait() -> Non
     assert Patience(base_ms=2800).wait_ms() == 2800
 
 
-@pytest.mark.parametrize(("adjust", "wait"), [(250, 650), (-400, 350), (1200, 1600)])
+@pytest.mark.parametrize(("adjust", "wait"), [(250, 650), (-400, 350), (1200, 1000)])
 def test_an_adjustment_is_added_within_the_floor(adjust: int, wait: int) -> None:
     assert Patience(base_ms=400, adjust_ms=adjust).wait_ms() == wait
 
 
 def test_the_ceiling_holds() -> None:
-    assert Patience(base_ms=1500, adjust_ms=1200).wait_ms() == 2000
-    patience = Patience(base_ms=400)
+    assert Patience(base_ms=1500, adjust_ms=1200, kill_watchdog_max_ms=9000).wait_ms() == 2000
+    patience = Patience(base_ms=400, kill_watchdog_max_ms=9000)
     patience.observe([9000] * 12)
     assert patience.wait_ms() == 2000
+
+
+@pytest.mark.parametrize(
+    ("base", "limit", "wait"), [(400, 2500, 1000), (400, 3000, 1500), (400, 0, 400)]
+)
+def test_learning_never_waits_longer_than_the_kill_watchdog_leaves_room_for(
+    base: int, limit: int, wait: int
+) -> None:
+    patience = Patience(base_ms=base, adjust_ms=1200, kill_watchdog_max_ms=limit)
+    patience.observe([9000] * 12)
+    assert patience.wait_ms() == wait
+
+
+def test_a_configured_wait_above_that_room_is_kept_but_not_raised() -> None:
+    assert Patience(base_ms=1500, adjust_ms=1200).wait_ms() == 1500
+
+
+def test_a_kill_phrase_after_other_speech_and_the_longest_wait_still_fits_the_watchdog() -> None:
+    patience = Patience(base_ms=400)
+    patience.observe([9000] * 12)
+    seg = Segmenter(vad=EnergyVad(), end_silence_ms=patience.wait_ms())
+    signal = np.concatenate([noise(300), tone(1200), noise(1300)])  # "Nox Notaus", then silence
+    events = [e for e in (seg.push(f) for f in frames_of(signal)) if e is not None]
+    assert events[-1].kind == SegmentKind.END
+    assert events[-1].duration_ms <= WakeGateConfig().kill_watchdog_max_ms
 
 
 def test_nothing_is_learned_from_too_few_pauses() -> None:
@@ -157,6 +183,22 @@ async def test_a_television_in_the_room_teaches_nothing(
     await wait_until(lambda: pipeline.utterances == 2, what="utterances were not processed")
     await pipeline.stop()
     assert patience.samples == ()
+
+
+async def test_speech_right_after_a_request_that_is_not_for_nox_teaches_no_pause(
+    audio_in: FakeAudioInput, audio_out: FakeAudioOutput
+) -> None:
+    patience = Patience(base_ms=300)
+    stt = FakeStt("Nox wie spät ist es")
+    pipeline, _ = _pipeline(audio_in, audio_out, stt, patience)
+    await pipeline.start()
+    audio_in.push_all(_with_pause())
+    await wait_until(lambda: len(patience.samples) == 1, what="the request taught nothing")
+    stt.text = "Das war ein guter Save"
+    audio_in.push_all(_with_pause())
+    await wait_until(lambda: pipeline.utterances == 2, what="utterances were not processed")
+    await pipeline.stop()
+    assert patience.samples == (240,)
 
 
 async def test_a_changed_setting_reaches_the_running_segmenter(

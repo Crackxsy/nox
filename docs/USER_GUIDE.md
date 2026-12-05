@@ -265,18 +265,20 @@ cannot be turned off or hidden by configuration — if something is being captur
 
 All of this is under Settings → *Voice* (in German: *Stimme*), and most of it can be said aloud.
 
-- **Let me finish.** Nox learns how long you pause and waits accordingly, always between 0.35 and
-  2 seconds. Only pause lengths are stored (`voice_patience.json` in the data directory), never
-  words. Say "lass mich ausreden" / "let me finish" to wait longer, "antworte schneller" /
-  "answer faster" to wait less, "stop learning my pauses" to switch it off and forget.
+- **Let me finish.** Nox learns how long you pause and waits accordingly, between 0.35 seconds and
+  1 second with the default settings - longer would delay the kill phrase. Only pause lengths are
+  stored (`voice_patience.json` in the data directory), never words. Say "lass mich ausreden" /
+  "let me finish" to wait longer, "antworte schneller" / "answer faster" to wait less, "stop
+  learning my pauses" to switch it off and forget.
 - **Sign while waiting.** When an answer to something you said takes more than 1.5 seconds, the
   figure moves once (or a soft sound plays, if you choose that). Say "Zwischenzeichen aus".
 - **Quiet confirmation** (off by default). A preset that worked is answered with a tone and a short
   happy look; the words still appear in the chat. Questions, errors, anything that asked for your
-  permission and a switch into stream mode are always spoken. Say "stille Quittung an".
+  permission and a switch into stream mode are always spoken - and so is the confirmation when
+  neither the movement nor the tone can get out, as during a game. Say "stille Quittung an".
 - **Sounds.** Soft tones for heard, done, a question back and an error, computed by Nox itself.
   They play only on your private device, never while muted, after the emergency stop or during a
-  game. Say "Töne aus".
+  game. Nox keeps listening while one sounds. Say "Töne aus".
 
 ## 6. Troubleshooting
 

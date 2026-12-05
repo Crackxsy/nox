@@ -823,6 +823,7 @@ async def run_worker(service: str, hub_url: str, token: str, voice_cfg: VoiceCon
                 learn=cfg.patience.learn,
                 adjust_ms=cfg.patience.adjust_ms,
                 store=Path(cfg.patience.store) if cfg.patience.store else None,
+                kill_watchdog_max_ms=cfg.stt.kill_watchdog_max_ms,
             ),
             input_devices=input_device_names,
             prefetch_allowed=ResourceGate(cfg.tts.prefetch_cpu_ceiling, SystemLoad()).free,

@@ -133,7 +133,8 @@ class Feedback:
         return Mark(self._questions, self._mode())
 
     async def receipt(self, before: Mark) -> bool:
-        """Acknowledge a command without a sentence. False: say the sentence after all."""
+        """Acknowledge a command without a sentence. False: say the sentence after all -
+        also when neither a movement nor a tone got out (a game, no figure, tones off)."""
         if not self._config.voice.feedback.silent_receipt or self._muted or self._killed:
             return False
         if self._questions != before.questions:
@@ -141,9 +142,9 @@ class Feedback:
         mode = self._mode()
         if mode == Mode.STREAM.value and before.mode != mode:
             return False  # going live is never acknowledged by a nod alone
-        await self.move("happy", 1.0)
-        await self.cue("done")
-        return True
+        moved = await self.move("happy", 1.0)
+        played = await self.cue("done")
+        return moved or played
 
     async def failure(self) -> None:
         await self.cue("error")
