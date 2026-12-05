@@ -62,9 +62,9 @@ HIDDEN_IN_A_PROMPT = [
     (f"echo {JWT}", JWT),
     (f"PASS oauth:{TWITCH}", TWITCH),
     ('curl -H "Authorization: Bearer ab12cd34" https://example.org', "ab12cd34"),
-    ("authorization: token s3cr3tvalue", "s3cr3tvalue"),
-    ("x-api-key: k-123456", "k-123456"),
-    ("Cookie: session=deadbeef01", "deadbeef01"),
+    ('curl -H "authorization: token s3cr3tvalue" https://example.org', "s3cr3tvalue"),
+    ("curl -H 'x-api-key: k-123456' https://example.org", "k-123456"),
+    ('curl -H"Cookie: session=deadbeef01; theme=dark" https://example.org', "deadbeef01"),
     ("https://example.org/cb?access_token=zz99yy88", "zz99yy88"),
     ("https://example.org/ws?x=1&token=a1b2c3d4&y=2", "a1b2c3d4"),
     ("git clone https://user:s3cretpw@example.org/r.git", "s3cretpw"),
@@ -107,6 +107,19 @@ UNCHANGED = [
     "start ghp_tools.exe",
     "Authorization: Bearer evil.example/payload1",
     "https://example.org/?token=format.com",
+    # A header name outside quotes: the next word is an argument of its own.
+    "rm -rf cookie: Fotos2024",
+    "curl -T C:/example/notes.txt -H Cookie: 0x5DB8D822",
+    "rmdir /s /q x-api-key: Backup2024",
+    "authorization: token s3cr3tvalue",
+    'curl -H "Cookie:" Backup2024',
+    'rm -rf "Cookie: " Fotos2024',
+    # The quotes around these words belong to something else.
+    'echo "a" cookie: Fotos2024 "b"',
+    'echo "a\n" cookie: Fotos2024 "b"',
+    "echo don't & rm -rf cookie: Fotos2024 & echo can't",
+    r"rm -rf \"cookie: Fotos2024\"",
+    'echo ^"cookie: Fotos2024^"',
 ]
 
 

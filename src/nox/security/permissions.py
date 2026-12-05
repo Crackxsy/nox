@@ -1152,9 +1152,14 @@ class DefaultPermissionEngine:
     def reply(
         self, grant_id: str, decision: Decision, *, remember: bool = False, by: str = "user"
     ) -> bool:
-        """Resolve a pending confirmation; False when unknown, already decided or timed out."""
+        """Resolve a pending confirmation; False when unknown, already decided or timed out - or
+        for an "allow" of a call too long to show in full, which stays open to be denied."""
         pending = self._pending.get(grant_id)
         if pending is None or pending.future.done():
+            return False
+        if decision is Decision.ALLOW and pending.request.detail_truncated:
+            # Nobody could read what would run, whatever the answering client offered.
+            log.warning("security.truncated_allow_refused", tool=pending.request.tool, by=by)
             return False
         pending.future.set_result((decision, remember, by))
         return True

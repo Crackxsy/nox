@@ -52,8 +52,8 @@ core, never by the plugin (`nox.stream.obs_requests`, wired through `nox.plugins
   transitions, the local replay buffer) and reads that may return secrets (profile parameters,
   persistent data) are confirmed; "remember for this session" covers that one request type only.
   Each type has an allow-list of request fields; anything else in the request makes it high.
-- **High** - asked every time, never remembered (`NEVER_REMEMBERED`, enforced by the engine, the
-  shell's cache and the dialog): deleting or renaming, going live (any route), recording, the
+- **High** - asked every time, never remembered (`NEVER_REMEMBERED`, enforced by the engine and
+  the dialog): deleting or renaming, going live (any route), recording, the
   virtual camera, showing/hiding sources, turning filters off, unmuting, volume, audio tracks and
   monitoring, studio-mode transitions, switches outside the plugin's `scene_set`, sources or
   settings beyond the harmless allow-list (text, colour, size), replaced settings
@@ -109,6 +109,9 @@ a hand-written `cmd:git push`, or the older `cmd:<path>#<hash> <subcommand>` tha
 remaining arguments - matches nothing. Complex commands, command lines, `git`, interpreters and any
 command with declared network egress are asked every time; a permanent grant exists only through
 the visible list in the dashboard.
+
+Such a grant exists in the core only: the desktop shell keeps no answers of its own, and every
+question the core still asks is shown.
 
 When the session ends, every session grant (`session:` and `cmd:`) is revoked
 (`DefaultPermissionEngine.end_session`, audited as `grant.session_end` with its reason): when a
@@ -276,13 +279,15 @@ argument. It is built from the very arguments the tool receives afterwards, so c
 the question waits changes nothing. Control, direction-override and zero-width characters are
 written out as `[U+....]`. In doubt nothing is hidden: `[hidden]` stands only for a token in the
 exact shape its issuer gives it, an opaque value in an `Authorization`, `Cookie` or `x-api-key`
-header or a URL's secret parameter, the password in a URL, and a single-word argument named like a
-secret. A name such as `password=` or `--key` inside a command hides nothing. A single word without
-a dot, slash or colon cannot be told from a password, so an argument named like a secret hides it
-even if it is meant as a name. Logs mask more strictly, with rules of their own. A call with something
-hidden, or one too long to show in full, says so and cannot be remembered. Folded text has to be
-opened before the call can be allowed; a call with its middle left out can only be denied. A click or typing in the browser
-names the page, and is refused if the page changed in the meantime. Typed text is hidden only when
+header whose name and value stand in the same pair of quotes, or in a URL's secret parameter, the
+password in a URL, and a single-word argument named like a secret. A name such as `password=` or
+`--key` inside a command hides nothing, and neither does a header name outside quotes. A single
+word without a dot, slash or colon cannot be told from a password, so an argument named like a
+secret hides it even if it is meant as a name. Logs mask more strictly, with rules of their own. A
+call with something hidden, or one too long to show in full, says so and cannot be remembered.
+Folded text has to be opened before the call can be allowed; a call with its middle left out can
+only be denied (the core refuses an "allow" for it, whichever client sends one). A click or typing
+in the browser names the page, and is refused if the page changed in the meantime. Typed text is hidden only when
 the element on the page is a password, one-time-code or card field (its type or `autocomplete`, not
 the selector the model gave), and is not typed if the element stops being one. The full text goes only to clients that may answer (desktop
 dialog, dashboard, paired devices) - plugins and workers get the question without it - and it is

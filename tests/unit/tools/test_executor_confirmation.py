@@ -450,3 +450,56 @@ async def test_stopp_during_the_record_keeps_the_call_from_running(
 
     assert result.ok is False and result.error == ERR_PERMISSION_DENIED
     assert seen == []
+
+
+async def test_a_call_too_long_to_show_cannot_be_allowed_by_any_client(
+    registry: ToolRegistry,
+    engine: DefaultPermissionEngine,
+    audit: SqliteAuditLog,
+    bus: FakeBus,
+    killswitch: FakeKillSwitch,
+) -> None:
+    seen: list[dict[str, Any]] = []
+    registry.register(recording_spec(seen, "notes.save"))
+    executor = make_executor(registry, engine, audit, bus, killswitch)
+    answers: list[bool] = []
+
+    async def allow_then_deny() -> None:
+        event = await bus.wait_for(E.SECURITY_PERMISSION_REQUESTED)
+        grant_id = event.payload["request_id"]
+        answers.append(engine.reply(grant_id, Decision.ALLOW, remember=True))
+        answers.append(engine.reply(grant_id, Decision.DENY))
+
+    result, _ = await asyncio.gather(
+        executor.call("nox.chat", "notes.save", {"command": "x" * 30_000}, mode="coding"),
+        allow_then_deny(),
+    )
+
+    assert answers == [False, True]
+    assert result.ok is False and seen == []
+
+
+async def test_remember_is_a_grant_of_the_core_and_the_next_call_is_not_asked(
+    registry: ToolRegistry,
+    engine: DefaultPermissionEngine,
+    audit: SqliteAuditLog,
+    bus: FakeBus,
+    killswitch: FakeKillSwitch,
+) -> None:
+    seen: list[dict[str, Any]] = []
+    registry.register(recording_spec(seen, "notes.save"))
+    executor = make_executor(registry, engine, audit, bus, killswitch)
+
+    async def allow_for_later() -> None:
+        event = await bus.wait_for(E.SECURITY_PERMISSION_REQUESTED)
+        engine.reply(event.payload["request_id"], Decision.ALLOW, remember=True)
+
+    await asyncio.gather(
+        executor.call("nox.chat", "notes.save", {"command": "x"}, mode="coding"),
+        allow_for_later(),
+    )
+    bus.published.clear()
+    result = await executor.call("nox.chat", "notes.save", {"command": "x"}, mode="coding")
+
+    assert result.ok is True and len(seen) == 2
+    assert not [e for e in bus.published if e.name == E.SECURITY_PERMISSION_REQUESTED]

@@ -5,8 +5,8 @@ Two uses with opposite needs, so two separate sets of rules:
 - `mask_for_prompt` is for a confirmation. The person has to see every program and destination, so
   in doubt it hides NOTHING. A name such as `password=` or `--key` says nothing about what follows
   in a command, so names alone never hide anything there. Hidden are only: tokens with the exact
-  shape their issuer gives them, an opaque value in a `Authorization`/`Cookie`/`x-api-key` header
-  or a URL's secret parameter, and the password part of a URL (never its host).
+  shape their issuer gives them, an opaque value in a quoted `Authorization`/`Cookie`/`x-api-key`
+  header or a URL's secret parameter, and the password part of a URL (never its host).
 - `mask_personal` is for logs. There hiding too much is harmless: it hides whatever a name calls
   secret (`mask_secrets`), whole headers, and e-mail addresses, IBANs, the user name in paths and
   long opaque strings.
@@ -65,12 +65,17 @@ _OPAQUE_VALUE = (
     r"(?=[A-Za-z0-9_+\-]*[0-9])(?=[A-Za-z0-9_+\-]*[A-Za-z])(?!-)[A-Za-z0-9_+\-]{6,}={0,2}"
     r"(?![A-Za-z0-9_+\-=./\\:@])"
 )
+#: Matched only against what stands between one pair of quotes, from its first character on.
 _SHOWN_HEADER = re.compile(
-    r"(?i)\b((?:authorization|set-cookie|cookie|x-api-key)[ \t]*:[ \t]*"
+    r"(?i)\A((?:authorization|set-cookie|cookie|x-api-key)[ \t]*:[ \t]*"
     r"(?:(?:bearer|basic|token)[ \t]+)?(?:[A-Za-z0-9_\-]+=)?)"
     r"(?!(?:bearer|basic|token)\b)"
     rf"({_OPAQUE_VALUE})"
 )
+#: A quoted stretch, paired from left to right.
+_QUOTED = re.compile(r"\"[^\"]*\"|'[^']*'")
+#: A quote behind an escape character: which quotes pair up can no longer be told.
+_ESCAPED_QUOTE = re.compile(r"[\\`^][\"']")
 _SHOWN_QUERY = re.compile(
     r"(?i)(://[^\s\"'`<>|;&?#]*\?(?:[^\s\"'`<>|;#]*?&)?"
     r"(?:access_token|refresh_token|auth_token|token|api_key|apikey|client_secret|secret"
@@ -120,10 +125,25 @@ _HOME = re.compile(
 )
 
 
+def _mask_quoted_headers(text: str) -> str:
+    """Hide a header's value only when a quote opens right before the header's name and the value
+    stands inside that same pair. Without quotes the word after `cookie:` is an argument of its
+    own - a folder to delete, a host to send to - and stays visible."""
+    if _ESCAPED_QUOTE.search(text):
+        return text
+
+    def quoted(match: re.Match[str]) -> str:
+        whole = match.group(0)
+        inner = _SHOWN_HEADER.sub(lambda m: m.group(1) + HIDDEN, whole[1:-1])
+        return whole[0] + inner + whole[-1]
+
+    return _QUOTED.sub(quoted, text)
+
+
 def mask_for_prompt(text: str) -> str:
     """`text` as a confirmation shows it. In doubt nothing is hidden."""
-    text = _SHOWN_TOKEN.sub(HIDDEN, text)
-    for pattern in (_SHOWN_TWITCH, _SHOWN_HEADER, _SHOWN_QUERY, _SHOWN_URL_PASSWORD):
+    text = _mask_quoted_headers(_SHOWN_TOKEN.sub(HIDDEN, text))
+    for pattern in (_SHOWN_TWITCH, _SHOWN_QUERY, _SHOWN_URL_PASSWORD):
         text = pattern.sub(lambda m: m.group(1) + HIDDEN, text)
     return text
 
