@@ -220,6 +220,25 @@ export function App({
     };
   }, [overlay, status]);
 
+  // The desktop pet reads private mode on every (re)connect, so the indicator is right even when
+  // the switch happened while this page was not connected.
+  useEffect(() => {
+    if (overlay || status !== 'online') return;
+    const client = clientRef.current;
+    if (!client) return;
+    let cancelled = false;
+    client
+      .request('state.get', {})
+      .then((reply) => {
+        const on = privateSessionFromSnapshot(reply);
+        if (!cancelled && on !== null) setState((s) => ({ ...s, privateSession: on }));
+      })
+      .catch((err: unknown) => console.info('pet.private_session_unread', reasonOf(err)));
+    return () => {
+      cancelled = true;
+    };
+  }, [overlay, status]);
+
   // Sprite variants (#19): fetch + validate + preload the whole set before showing anything. Any
   // failure logs a reason and leaves `sprite` null, which renders the procedural variant instead.
   useEffect(() => {
@@ -432,6 +451,7 @@ export function App({
           capture={state.capture}
           connected={state.connected}
           privacyMode={state.privacyMode}
+          privateSession={state.privateSession}
           muted={state.muted}
         />
       )}

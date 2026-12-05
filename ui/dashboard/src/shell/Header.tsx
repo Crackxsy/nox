@@ -106,6 +106,17 @@ export function Header({
       </button>
 
       <div className="top-r">
+        {state.privateSession && (
+          <button
+            type="button"
+            className="chip chip--private"
+            aria-haspopup="dialog"
+            onClick={() => setMenu('privacy')}
+          >
+            {t('private_chip')}
+          </button>
+        )}
+
         {waiting > 0 && (
           <button
             type="button"
@@ -213,6 +224,7 @@ export function Header({
           </button>
         </div>
         <ChunkBoundary t={t}><Suspense fallback={<div className="skeleton skeleton-row" />}>
+          <PrivateSwitch t={t} state={state} client={client} device={device} />
           <PrivacyChoice t={t} state={state} client={client} device={device} />
         </Suspense></ChunkBoundary>
         <div className="dlg-foot">

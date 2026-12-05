@@ -196,6 +196,47 @@ export interface PrivacyChoiceProps {
   device: boolean;
 }
 
+/** The switch for private mode, with the sentence the core answered (it names a cloud provider). */
+export function PrivateSwitch({ t, state, client, device }: PrivacyChoiceProps) {
+  const [said, setSaid] = useState('');
+  const { busy, error, run } = useIpcAction(client, t);
+  const on = state.privateSession;
+
+  const toggle = () => {
+    void run('private', async (c) => {
+      const reply: unknown = await api.setPrivateSession(c, !on);
+      setSaid(isRecord(reply) ? str(reply.message) : '');
+    });
+  };
+
+  return (
+    <div className="field">
+      <p className="hint">{t('private_desc')}</p>
+      <div className="btns">
+        <button
+          type="button"
+          className="btn"
+          aria-pressed={on}
+          disabled={client === null || device || busy === 'private'}
+          onClick={toggle}
+        >
+          {t(on ? 'private_turn_off' : 'private_turn_on')}
+        </button>
+      </div>
+      {said && (
+        <p role="status" className="note">
+          {said}
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="note note--warn">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
 export function PrivacyChoice({ t, state, client, device }: PrivacyChoiceProps) {
   const name = useId();
   const current = state.privacyMode ?? '';

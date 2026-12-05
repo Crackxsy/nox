@@ -349,6 +349,12 @@ code,
   cursor: default;
 }
 
+.chip--private {
+  border-color: var(--accent-ink);
+  border-width: 2px;
+  font-weight: 700;
+}
+
 .chip--wait {
   border-color: var(--lamp);
   background: var(--lamp);

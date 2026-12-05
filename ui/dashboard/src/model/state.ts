@@ -52,6 +52,8 @@ export interface DashboardState {
   providers: Provider[] | null;
   voice: VoiceInfo | null;
   privacyMode: string | null;
+  /** Private mode: nothing said is saved. */
+  privateSession: boolean;
   capture: CaptureFlags | null;
   mode: string | null;
   muted: boolean | null;
@@ -89,6 +91,7 @@ export const INITIAL_STATE: DashboardState = {
   providers: null,
   voice: null,
   privacyMode: null,
+  privateSession: false,
   capture: null,
   mode: null,
   muted: null,

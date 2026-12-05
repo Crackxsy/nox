@@ -98,6 +98,9 @@ export const api = {
       ...(pin ? { pin } : {}),
       ...(confirmed ? { confirmed: true } : {}),
     }),
+  /** Private mode on or off; local dashboard only. Answers with the confirmation sentence. */
+  setPrivateSession: (c: IpcClient, active: boolean) =>
+    c.request('privacy.private_session', { active }),
   setMode: (c: IpcClient, mode: string) => c.request('mode.set', { mode }),
   setMuted: (c: IpcClient, muted: boolean) => c.request('voice.mute', { muted }),
   kill: (c: IpcClient, reason: string) => c.request('security.kill', { reason, origin: 'ui' }),
