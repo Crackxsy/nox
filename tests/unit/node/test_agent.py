@@ -382,6 +382,34 @@ async def test_a_core_that_is_not_the_paired_one_is_never_served(
     assert len(ws.sent) == 1  # the hello, and nothing else
 
 
+async def test_an_old_core_that_sends_the_protocol_as_its_version_is_still_served(
+    tmp_path: Path,
+) -> None:
+    identity = NodeIdentity(
+        node_id="a" * 32,
+        name="Laptop",
+        core_host="127.0.0.1",
+        core_port=1,
+        node_port=1,
+        ca_fingerprint="b" * 64,
+        paired_at=datetime.now(UTC),
+    )
+    result = {
+        "node_id": identity.node_id,
+        "core_id": identity.ca_fingerprint,
+        "compatible": True,
+        "node_protocol": [1, 1],
+        "serverInfo": {"name": "nox-core", "version": "1"},
+    }
+    ws = _ScriptedSocket({"jsonrpc": "2.0", "id": 1, "result": result})
+    gate = NodeGate(default_tools(FakeNotifier()), NodeManifest(), None)
+    agent = NodeAgent(NodeHome(tmp_path / "h"), NodeKeyStore(tmp_path / "k", None), gate, None)
+    stop = asyncio.Event()
+    stop.set()
+    assert await agent._session(ws, identity, stop) == "stopped"  # type: ignore[arg-type]
+    assert agent.compatible
+
+
 async def test_arguments_that_are_not_an_object_are_refused_even_without_fields(
     rig: Rig, listener: NodeListener
 ) -> None:

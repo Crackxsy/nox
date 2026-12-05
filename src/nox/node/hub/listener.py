@@ -44,6 +44,7 @@ from websockets.asyncio.server import Server, ServerConnection, serve
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Request, Response
 
+from nox import __version__
 from nox.core.logging import get_logger
 from nox.lan.tls import TlsMaterial, node_server_context, permitted_address
 from nox.mcp.client import McpClient, McpClientError, WebSocketTransport
@@ -429,7 +430,7 @@ class NodeListener:
                     "engaged": bool(self._kill_engaged is not None and self._kill_engaged()),
                     # The satellite methods this core understands: a node sends no other.
                     "features": sorted(p.FEATURES) if self.on_satellite is not None else [],
-                    "serverInfo": {"name": "nox-core", "version": str(p.NODE_PROTOCOL)},
+                    "serverInfo": {"name": "nox-core", "version": __version__},
                 },
             }
         )
@@ -480,7 +481,7 @@ class NodeListener:
                                     self._kill_engaged is not None and self._kill_engaged()
                                 ),
                                 "features": [],
-                                "serverInfo": {"name": "nox-core", "version": str(p.NODE_PROTOCOL)},
+                                "serverInfo": {"name": "nox-core", "version": __version__},
                             },
                         }
                     )

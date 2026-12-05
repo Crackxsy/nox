@@ -21,12 +21,13 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 from websockets.exceptions import ConnectionClosed, InvalidMessage, InvalidStatus
 
+from nox import __version__
 from nox.lan.tls import TlsMaterial, ensure_tls, issue_client_certificate
 from nox.node.hub import listener as listener_module
 from nox.node.hub.listener import MAX_PENDING_BLOBS, MAX_VIOLATIONS, NodeListener
 from nox.node.hub.pairing import NodePairing
 from nox.node.hub.repo import NodeRepository
-from nox.node.wire.protocol import MAX_RESULT_BYTES
+from nox.node.wire.protocol import MAX_RESULT_BYTES, NODE_PROTOCOL_RANGE
 from tests.unit.node.support import (
     client_context,
     greet,
@@ -104,6 +105,7 @@ async def test_an_outdated_node_is_accepted_but_marked_incompatible(
     ws = await open_node(listener, client_context(tls, node))
     answer = await greet(ws, node_protocol=99)
     assert answer["result"]["compatible"] is False
+    assert answer["result"]["serverInfo"]["version"] == __version__
     await _connected(listener, node.node_id)
     assert listener.sessions[node.node_id].compatible is False
     await ws.close()
@@ -643,3 +645,14 @@ async def test_a_refused_method_is_audited_escaped(
         await ws.close()
     finally:
         await server.stop()
+
+
+async def test_the_answer_names_the_core_version_beside_the_protocol(
+    listener: NodeListener, pairing: NodePairing, tls: TlsMaterial, tmp_path: Path
+) -> None:
+    node = await pair_node(pairing, tmp_path)
+    ws = await open_node(listener, client_context(tls, node))
+    result = (await greet(ws))["result"]
+    assert result["serverInfo"] == {"name": "nox-core", "version": __version__}
+    assert result["node_protocol"] == list(NODE_PROTOCOL_RANGE)
+    await ws.close()
