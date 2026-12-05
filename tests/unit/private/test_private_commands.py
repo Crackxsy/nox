@@ -9,6 +9,11 @@ from nox.private.phrases import match_private_command
 from tests.unit.fakes import FakeBus, FakeRouter, FakeSpeaker, FakeState, FakeTurns
 
 
+class Allowed:
+    def allows_memory_write(self) -> bool:
+        return True
+
+
 @pytest.mark.parametrize(
     "text", ["Nox, privat", "Nox, privat.", "Privatmodus an", "Hey Nox, private mode", "go private"]
 )
@@ -55,6 +60,7 @@ async def test_only_the_local_microphone_reaches_the_switch(channel: str) -> Non
         router=FakeRouter(bus),
         speaker=FakeSpeaker(),
         turns=FakeTurns(),
+        memory_policy=Allowed(),
         system_prompt=lambda: "You are Nox.",
     )
     orchestrator.private_command = command
