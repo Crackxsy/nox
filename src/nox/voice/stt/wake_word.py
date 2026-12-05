@@ -100,6 +100,9 @@ class WakeMatch:
     #: ("Treffen mit Anna am 3. Mai um 18:30 Uhr?"). Names and numbers must reach the memory and the
     #: language model as Whisper wrote them.
     remainder: str
+    #: The name was transcribed as the wake word or a known spelling of it, not only as
+    #: something close to it ("no", "ox"). What opens a window for later speech needs this.
+    exact: bool = False
 
 
 #: Characters between the wake word and the request that are not part of the request.
@@ -130,11 +133,12 @@ class WakeWordMatcher:
         while start < len(tokens) and tokens[start] in GREETINGS and start < 2:
             start += 1
         addressed = start < len(tokens) and is_wake_token(tokens[start], name=self.name)
+        exact = addressed and (tokens[start] == self.name or tokens[start] in WAKE_SPELLINGS)
         if addressed:
             remainder = text[words[owner[start]].end() :].lstrip(_SEPARATORS)
         else:
             remainder = text.strip()
-        return WakeMatch(addressed=addressed, kill=kill, remainder=remainder)
+        return WakeMatch(addressed=addressed, kill=kill, remainder=remainder, exact=exact)
 
     def _has_kill_phrase(self, tokens: list[str]) -> bool:
         for i, tok in enumerate(tokens):

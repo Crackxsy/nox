@@ -349,3 +349,51 @@ async def test_the_request_after_a_lone_name_is_addressed_once(
         ("wie spät ist es", True),
     ]
     await p.stop()
+
+
+async def _say(audio_in: FakeAudioInput) -> None:
+    audio_in.push_all(utterance())
+    await settle(50)
+
+
+def _texts(rec: Recorder) -> list[str]:
+    return [pl["text"] for n, pl in rec.events if n == E.VOICE_TRANSCRIPT_READY]
+
+
+@pytest.mark.parametrize("sound_alike", ["No.", "Ox."])
+async def test_a_word_that_only_sounds_like_the_name_opens_no_window(
+    audio_in: FakeAudioInput, audio_out: FakeAudioOutput, sound_alike: str
+) -> None:
+    stt = Sentences(sound_alike, "mach das Licht aus")
+    p, rec, _ = make_pipeline(audio_in, audio_out, stt=stt, require_wake_word=True)
+    await p.start()
+    await _say(audio_in)
+    await _say(audio_in)
+    assert "mach das Licht aus" not in _texts(rec)
+    await p.stop()
+
+
+@pytest.mark.parametrize("interruption", ["mute", "capture gate", "kill reset"])
+async def test_an_interruption_ends_the_window_after_a_lone_name(
+    audio_in: FakeAudioInput, audio_out: FakeAudioOutput, interruption: str
+) -> None:
+    stt = Sentences("Knox.", "mach das Licht aus")
+    p, rec, gate = make_pipeline(audio_in, audio_out, stt=stt, require_wake_word=True)
+    await p.start()
+    await _say(audio_in)
+    assert _texts(rec) == [""]
+
+    if interruption == "mute":
+        await p.set_muted(True)
+        await p.set_muted(False)
+    elif interruption == "capture gate":
+        gate["allowed"] = False
+        await p.refresh_gate()
+        gate["allowed"] = True
+        await p.refresh_gate()
+    else:
+        await p.reset_kill()
+
+    await _say(audio_in)
+    assert _texts(rec) == [""]
+    await p.stop()

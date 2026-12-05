@@ -20,7 +20,9 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   voice health line says "cannot hear", why, and what to run. The same goes for a voice that
   cannot load ("cannot speak").
 - **Voice: "Nox" - pause - request works in `continuous` mode.** After the name alone, the next
-  sentence starting within 8 s is addressed to Nox, also without a wake-word model.
+  sentence starting within 8 s is addressed to Nox, also without a wake-word model. Only the name or a known
+  spelling opens this window, not a word that merely sounds close; mute, a closed capture gate
+  and a kill end it.
 - **Voice: virtual output devices count as unknown**, not as silent, so the echo threshold applies.
 - **Voice: the worker steps back from a game.** It runs at normal priority instead of above
   normal, drops to below normal while a game is in the foreground (`voice.performance`), and

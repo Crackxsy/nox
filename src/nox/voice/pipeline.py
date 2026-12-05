@@ -207,6 +207,7 @@ class DefaultVoicePipeline:
         self._kill_latched = False
         #: Until when (clock) a sentence that starts counts as addressed: the name was said alone.
         self._follow_up_until = float("-inf")
+        self._follow_up_void_before = float("-inf")
         self._stopped = False
         self._started = False
         self._speaking = False
@@ -332,6 +333,8 @@ class DefaultVoicePipeline:
         This is what opens and closes the capture device, which is why it is async: in `ptt_only`
         the device is not merely ignored while PTT is up, it is not open at all.
         """
+        if not self.gate_open():
+            self._drop_follow_up()
         active = self.capture_active()
         async with self._device_lock:
             await self._set_device_enabled(active)
@@ -408,7 +411,14 @@ class DefaultVoicePipeline:
             # A stop that did not wait for this reopen (see `stop`) must not be undone by it.
             await self._audio_in.set_enabled(self.capture_active() and not self._stopped)
 
+    def _drop_follow_up(self) -> None:
+        """Mute, a closed capture gate and a kill end the wait for the request after a lone
+        name - also for a name that is still being transcribed."""
+        self._follow_up_until = float("-inf")
+        self._follow_up_void_before = self._clock()
+
     async def reset_kill(self) -> None:
+        self._drop_follow_up()
         self._kill_latched = False
         await self.refresh_gate()
 
@@ -437,6 +447,7 @@ class DefaultVoicePipeline:
         )
 
     async def stop(self) -> None:
+        self._drop_follow_up()
         self._stopped = True
         self._started = False
         # Under the device lock, so a reopen that is opening the device right now finishes first
@@ -680,7 +691,12 @@ class DefaultVoicePipeline:
         # right after it is meant for Nox - once, also without an acoustic wake-word model.
         follow_up = ended_at - duration_ms / 1000.0 <= self._follow_up_until
         addressed = forced or match.addressed or follow_up or decision is GateDecision.WAKE
-        bare_name = match.addressed and not match.remainder
+        bare_name = (
+            match.exact
+            and not match.remainder
+            and ended_at >= self._follow_up_void_before
+            and self.gate_open()
+        )
         self._follow_up_until = ended_at + BARE_NAME_FOLLOW_UP_S if bare_name else float("-inf")
         if not addressed and self.config.require_wake_word:
             log.debug("voice.unaddressed_dropped", duration_ms=transcript.duration_ms)
@@ -735,6 +751,7 @@ class DefaultVoicePipeline:
         if muted == self._muted:
             return
         self._muted = muted
+        self._drop_follow_up()
         await self.refresh_gate()
         await self._emit(E.VOICE_MUTED, {"muted": muted})
 
