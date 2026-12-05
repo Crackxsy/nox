@@ -136,6 +136,7 @@ _TEXT = {
         ),
         "detail": "Genau das passiert",
         "detail_cut": "Zu lang, um alles zu zeigen: ein Teil fehlt. Im Zweifel ablehnen.",
+        "detail_masked": "Geheime Werte sind verdeckt ([hidden]). Ausgeführt wird mit ihnen.",
         "agent": "Wer fragt",
         "tool": "Werkzeug",
         "action": "Aktion",
@@ -162,6 +163,7 @@ _TEXT = {
         "pin_hint": "Nox is controlling mouse and keyboard on a PC: allowing now needs the PIN.",
         "detail": "Exactly this happens",
         "detail_cut": "Too long to show in full: part is missing. If in doubt, deny.",
+        "detail_masked": "Secret values are hidden ([hidden]). What runs contains them.",
         "agent": "Asked by",
         "tool": "Tool",
         "action": "Action",
@@ -295,6 +297,8 @@ class PermissionDialog:
             heading = t["detail"]
             if request.get("detail_truncated"):
                 heading = f"{heading}\n{t['detail_cut']}"
+            if request.get("detail_masked"):
+                heading = f"{heading}\n{t['detail_masked']}"
             self._add_rows(QLabel(heading), self._detail_box(shown, heading))
         self.pin_label = QLabel(t["pin"])
         self.pin = QLineEdit()

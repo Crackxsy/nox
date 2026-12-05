@@ -68,6 +68,8 @@ class PermissionRequest(BaseModel):
     detail: str = Field(default="", exclude=True, repr=False)
     #: Part of `detail` was left out for length. Such a call cannot be remembered.
     detail_truncated: bool = Field(default=False, exclude=True)
+    #: A value in `detail` is hidden. Such a call cannot be remembered either.
+    detail_masked: bool = Field(default=False, exclude=True)
 
 
 class PermissionResult(BaseModel):

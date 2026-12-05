@@ -17,6 +17,7 @@ Two boundaries are enforced in this module rather than left to the caller:
 
 from __future__ import annotations
 
+import asyncio
 from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, Field, StrictBool
@@ -30,7 +31,7 @@ from nox.core.modes import switch_mode
 from nox.core.state import Mode, PrivacyMode, SystemLevel
 from nox.ipc import pet_view
 from nox.ipc.dispatch import EmptyPayload, RequestContext
-from nox.ipc.errors import ERR_PERMISSION, ERR_UNAVAILABLE, IpcError
+from nox.ipc.errors import ERR_PERMISSION, ERR_UNAVAILABLE, ERR_VALIDATION, IpcError
 from nox.ipc.roles import CONFIRMING_ROLES, DEVICE_ROLE, LOCAL_UI_ROLES, UI_ROLES
 from nox.memory.capture import turn_origin
 from nox.security.access import Allow, Approval
@@ -55,6 +56,7 @@ __all__ = [
     "PrivacySet",
     "SecurityKill",
     "SecurityPanic",
+    "SecurityPinSet",
     "SecurityResume",
     "StateGet",
     "VoiceMute",
@@ -104,6 +106,14 @@ class SecurityKill(BaseModel):
 
 class SecurityPanic(BaseModel):
     origin: str = "ui"
+
+
+class SecurityPinSet(BaseModel):
+    """`security.pin.set`: set, change or (with an empty `new_pin`) remove the security PIN."""
+
+    #: The PIN in force now; needed as soon as there is one.
+    current_pin: str = Field(default="", max_length=128)
+    new_pin: str = Field(default="", max_length=128)
 
 
 class SecurityResume(BaseModel):
@@ -196,6 +206,8 @@ class CoreHandlers:
         reg("security.kill", SecurityKill, self.kill, roles=(*ui, "supervisor"))
         reg("security.panic", SecurityPanic, self.panic, roles=(*ui, "supervisor"))
         reg("security.resume", SecurityResume, self.resume, roles=(*LOCAL_UI_ROLES, "supervisor"))
+        # `nox pin` on this computer only: whoever sets the PIN decides what it protects.
+        reg("security.pin.set", SecurityPinSet, self.pin_set, roles=("shell",))
         reg(
             "security.permission.reply",
             PermissionReply,
@@ -334,6 +346,27 @@ class CoreHandlers:
             await core.bus.publish(Event(name=E.SYSTEM_STARTED, payload={"resumed": True}))
             core.ensure_voice_worker()
         return {"ok": ok}
+
+    async def pin_set(self, ctx: RequestContext, p: SecurityPinSet) -> dict[str, Any]:
+        """The first PIN needs no proof; changing or removing one needs the old one, with the
+        same lockout as everywhere else."""
+        assert self._core.security is not None
+        pin = self._core.security.pin
+        if pin.is_set():
+            status = await pin.verify_pin_async(p.current_pin, by=ctx.role)
+            if not status.ok:
+                reason = "locked" if status.locked else "wrong_pin"
+                raise IpcError(
+                    ERR_PERMISSION, "the current PIN is not right", details={"reason": reason}
+                )
+        if not p.new_pin:
+            await asyncio.to_thread(pin.clear_pin, by=ctx.role)
+            return {"ok": True}
+        try:
+            await asyncio.to_thread(pin.set_pin, p.new_pin, by=ctx.role)
+        except ValueError as exc:
+            raise IpcError(ERR_VALIDATION, str(exc), details={"reason": "too_short"}) from exc
+        return {"ok": True}
 
     async def permission_reply(self, ctx: RequestContext, p: PermissionReply) -> dict[str, Any]:
         """The first answer wins. A paired device answers this one request only: its "always" is

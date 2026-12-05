@@ -6,7 +6,8 @@ the person and is never matched, logged or audited.
 
 - Control, direction-override and zero-width characters appear as `[U+....]`.
 - Secret values are hidden (`nox.core.redact.mask_secrets`); everything that decides what a call
-  does stays.
+  does stays. Structures are always walked into, never hidden as a whole.
+- A call with something hidden says so and cannot be remembered.
 - A very long call is cut in the middle, says how much is missing, and cannot be remembered.
 """
 
@@ -16,7 +17,7 @@ import json
 import re
 import unicodedata
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, NamedTuple
 
 from nox.core.logging import is_secret_key
 from nox.core.redact import HIDDEN, mask_secrets
@@ -51,38 +52,67 @@ def visible(text: str, *, keep_newlines: bool = True) -> str:
     return "".join(out)
 
 
-#: A value hidden for its name alone: one word, not a path, nothing a shell would act on. A
-#: `secret_file: /etc/x` decides what the call does and stays visible.
-_OPAQUE = re.compile(r"(?i)(?:(?:bearer|basic|token)\s+)?(?![./~\\])[^\s$`;|&<>()]+")
+#: A value hidden for its name alone: one word, not a path, option or address, and nothing a
+#: shell would act on. A `secret_file: /etc/x` decides what the call does and stays visible.
+_OPAQUE = re.compile(
+    r"(?i)(?:(?:bearer|basic|token)[ \t]+)?(?![./~\\\-])(?!.*://)[^\s$`;|&<>(){}*?]+"
+)
+
+
+class Detail(NamedTuple):
+    """What a confirmation shows, and what it could not show."""
+
+    text: str
+    #: Part of it was left out for length.
+    truncated: bool
+    #: A value was hidden: the person does not see everything that runs.
+    masked: bool
 
 
 def _hide_for_name(key: str, value: Any) -> bool:
-    if value in (None, "") or not is_secret_key(key):
+    """Only a single value is ever hidden for its name: a structure is walked into, and a switch
+    (`auth: false`) decides what happens."""
+    if isinstance(value, bool) or not is_secret_key(key):
         return False
-    return not isinstance(value, str) or _OPAQUE.fullmatch(value) is not None
+    if isinstance(value, int | float):
+        return True
+    return isinstance(value, str) and _OPAQUE.fullmatch(value) is not None
 
 
-def _masked(value: Any, depth: int = 0) -> Any:
-    if depth > _MAX_DEPTH:
-        # Never silently shorter than what runs: say it as JSON text instead of walking on.
-        return mask_secrets(json.dumps(value, ensure_ascii=False, default=str))
-    if isinstance(value, str):
-        return mask_secrets(value)
-    if isinstance(value, Mapping):
-        return {
-            str(key): HIDDEN if _hide_for_name(str(key), item) else _masked(item, depth + 1)
-            for key, item in value.items()
-        }
-    if isinstance(value, list | tuple):
-        return [_masked(item, depth + 1) for item in value]
-    return value
+class _Masker:
+    def __init__(self) -> None:
+        self.hid_something = False
+
+    def text(self, text: str) -> str:
+        shown = mask_secrets(text)
+        self.hid_something = self.hid_something or shown != text
+        return shown
+
+    def value(self, value: Any, depth: int = 0) -> Any:
+        if depth > _MAX_DEPTH:
+            # Never silently shorter than what runs: say it as JSON text instead of walking on.
+            return self.text(json.dumps(value, ensure_ascii=False, default=str))
+        if isinstance(value, str):
+            return self.text(value)
+        if isinstance(value, Mapping):
+            shown: dict[str, Any] = {}
+            for key, item in value.items():
+                if _hide_for_name(str(key), item):
+                    self.hid_something = True
+                    shown[str(key)] = HIDDEN
+                else:
+                    shown[str(key)] = self.value(item, depth + 1)
+            return shown
+        if isinstance(value, list | tuple):
+            return [self.value(item, depth + 1) for item in value]
+        return value
 
 
 def describe_arguments(arguments: Mapping[str, Any]) -> str:
     """One `name: value` entry per argument. Further lines of a value are indented, so a value
     can never pass for another argument. Unset arguments are left out."""
     lines: list[str] = []
-    for key, value in _masked(arguments).items():
+    for key, value in arguments.items():
         if value is None:
             continue
         if isinstance(value, str):
@@ -97,11 +127,12 @@ def describe_arguments(arguments: Mapping[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def confirmation_detail(arguments: Mapping[str, Any]) -> tuple[str, bool]:
-    """(the text to show, whether part of it had to be left out)."""
-    text = visible(describe_arguments(arguments))
+def confirmation_detail(arguments: Mapping[str, Any]) -> Detail:
+    """The text to show for a call with these arguments."""
+    masker = _Masker()
+    text = visible(describe_arguments(masker.value(arguments)))
     if len(text) <= MAX_DETAIL_CHARS:
-        return text, False
+        return Detail(text, False, masker.hid_something)
     missing = len(text) - _HEAD_CHARS - _TAIL_CHARS
     cut = f"\n\n[... {missing} characters not shown ...]\n\n"
-    return text[:_HEAD_CHARS] + cut + text[-_TAIL_CHARS:], True
+    return Detail(text[:_HEAD_CHARS] + cut + text[-_TAIL_CHARS:], True, masker.hid_something)

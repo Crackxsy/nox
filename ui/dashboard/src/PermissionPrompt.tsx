@@ -106,7 +106,7 @@ export function shortDetail(detail: string): string {
 }
 
 /** The whole call as text - never markup - with its beginning first and the rest one click away. */
-function CallDetail({ t, detail, truncated }: { t: T; detail: string; truncated: boolean }) {
+function CallDetail({ t, detail, truncated, masked }: { t: T; detail: string; truncated: boolean; masked: boolean }) {
   const [open, setOpen] = useState(false);
   const short = shortDetail(detail);
   const long = short.length < detail.length;
@@ -121,6 +121,11 @@ function CallDetail({ t, detail, truncated }: { t: T; detail: string; truncated:
       {truncated && (
         <p role="note" className="alert">
           {t('perm_detail_truncated')}
+        </p>
+      )}
+      {masked && (
+        <p role="note" className="alert">
+          {t('perm_detail_masked')}
         </p>
       )}
       {long && (
@@ -309,7 +314,13 @@ function PromptBody({
         {sentence}
       </p>
       {prompt.detail && (
-        <CallDetail key={prompt.id} t={t} detail={prompt.detail} truncated={prompt.detailTruncated === true} />
+        <CallDetail
+          key={prompt.id}
+          t={t}
+          detail={prompt.detail}
+          truncated={prompt.detailTruncated === true}
+          masked={prompt.detailMasked === true}
+        />
       )}
       <p id={`${idBase}-risk`} className="ask-when">
         {prompt.risk && (

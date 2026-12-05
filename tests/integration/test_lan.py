@@ -103,6 +103,7 @@ ADMINISTRATION = (
     "secrets.set",
     "secrets.delete",
     "privacy.set",
+    "security.pin.set",  # `nox pin`, on the computer only
     "security.resume",
     "personality.set",
     "twitch.auth.start",
@@ -472,7 +473,7 @@ async def test_nox_devices_lists_the_paired_devices(core: NoxCore) -> None:
 async def test_nox_unpair_removes_a_lost_phone_by_name(core: NoxCore) -> None:
     from nox.lan.terminal import unpair_in_terminal
 
-    _with_pin(core, "4711")  # the computer itself needs no PIN to narrow access
+    _with_pin(core, "471100")  # the computer itself needs no PIN to narrow access
     paired = await _pair(core, "Sam's phone")
     ws = await _connect(core)
     client_id = f"device:{paired['device_id']}"
@@ -535,7 +536,7 @@ async def test_with_a_pin_a_device_pairs_only_with_the_right_one(core: NoxCore) 
         assert without.kind is Kind.ERROR and without.payload["code"] == ERR_PERMISSION
         wrong = await _request(ws, paired["client_id"], "lan.pair.start", {"pin": "0000"})
         assert wrong.kind is Kind.ERROR and wrong.payload["code"] == ERR_PERMISSION
-        right = await _request(ws, paired["client_id"], "lan.pair.start", {"pin": "4711"})
+        right = await _request(ws, paired["client_id"], "lan.pair.start", {"pin": "471100"})
         assert right.kind is Kind.RESPONSE and len(right.payload["code"]) == 8
 
 
@@ -588,13 +589,13 @@ async def test_a_device_needs_the_pin_to_allow_something_risky(core: NoxCore) ->
         denied = await _request(ws, paired["client_id"], "security.permission.reply", deny)
         assert denied.kind is Kind.RESPONSE and denied.payload["ok"] is True
 
-        _with_pin(core, "4711")
+        _with_pin(core, "471100")
         grant = _ask(core, Risk.HIGH)
         allow["grant_id"] = grant
         without = await _request(ws, paired["client_id"], "security.permission.reply", allow)
         assert without.payload["details"]["reason"] == "pin_required"
         right = await _request(
-            ws, paired["client_id"], "security.permission.reply", {**allow, "pin": "4711"}
+            ws, paired["client_id"], "security.permission.reply", {**allow, "pin": "471100"}
         )
         assert right.kind is Kind.RESPONSE and right.payload["ok"] is True
 
@@ -620,14 +621,14 @@ async def test_a_device_needs_the_pin_to_approve_a_plan(core: NoxCore) -> None:
 
 async def test_the_pc_removes_a_lost_phone_without_the_pin(core: NoxCore) -> None:
     """A thief must not be able to block the removal by locking the PIN."""
-    _with_pin(core, "4711")
+    _with_pin(core, "471100")
     paired = await _pair(core)
     removed = await _local(core, "dashboard", "lan.unpair", {"device_id": paired["device_id"]})
     assert removed["ok"] is True
 
 
 async def test_three_wrong_pins_remove_the_device(core: NoxCore) -> None:
-    _with_pin(core, "4711")
+    _with_pin(core, "471100")
     paired = await _pair(core)
     async with await _connect(core) as ws:
         await _auth(ws, token=paired["token"], role="device", client_id=paired["client_id"])
@@ -643,7 +644,7 @@ async def test_three_wrong_pins_remove_the_device(core: NoxCore) -> None:
     assert all(d.revoked for d in _lan(core).devices.devices() if d.id == paired["device_id"])
     # The PIN itself is not locked: the owner still uses it.
     assert core.security is not None
-    status = await core.security.pin.verify_pin_async("4711", by="test")
+    status = await core.security.pin.verify_pin_async("471100", by="test")
     assert status.ok
 
 
@@ -795,6 +796,7 @@ LOCKED_SNAPSHOT = frozenset(
         "remote.unpair",
         "secrets.delete",
         "secrets.set",
+        "security.pin.set",
         "security.resume",
         "skills.activate",
         "skills.deactivate",

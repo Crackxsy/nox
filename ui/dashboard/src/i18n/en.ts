@@ -327,6 +327,7 @@ export const en: Record<CoreKey, string> = {
   perm_detail_cut: 'Only the beginning is shown, {0} more characters follow.',
   perm_detail_more: 'Show everything',
   perm_detail_less: 'Show less',
+  perm_detail_masked: 'Secret values are hidden ([hidden]). What runs contains them.',
   perm_detail_truncated:
     'Too long to show in full: part of the middle is missing. If in doubt, deny.',
   perm_area: 'Area',

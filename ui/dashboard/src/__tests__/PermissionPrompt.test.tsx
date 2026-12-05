@@ -396,6 +396,11 @@ describe('the whole call', () => {
     expect(screen.getByRole('note').textContent).toBe(t('perm_detail_truncated'));
   });
 
+  it('warns when a value is hidden', () => {
+    show({ queue: [{ ...full, detail: 'token: [hidden]', detailMasked: true }] });
+    expect(screen.getByRole('note').textContent).toBe(t('perm_detail_masked'));
+  });
+
   it('takes the text and the cut flag from the core', () => {
     const parsed = parsePermissionRequested({
       request_id: 'r',
@@ -403,7 +408,8 @@ describe('the whole call', () => {
       action: 'run',
       detail: 'command: ls',
       detail_truncated: true,
+      detail_masked: true,
     });
-    expect([parsed?.detail, parsed?.detailTruncated]).toEqual(['command: ls', true]);
+    expect([parsed?.detail, parsed?.detailTruncated, parsed?.detailMasked]).toEqual(['command: ls', true, true]);
   });
 });

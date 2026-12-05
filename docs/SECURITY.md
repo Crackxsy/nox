@@ -274,9 +274,12 @@ until then.
 A question shows the whole call, not only its target: the command line, the address, every
 argument. It is built from the very arguments the tool receives afterwards, so changing them while
 the question waits changes nothing. Control, direction-override and zero-width characters are
-written out as `[U+....]`; secret values are shown as `[hidden]`. A call too long to show in full
-says so and cannot be remembered. A click or typing in the browser names the page, and is refused
-if the page changed in the meantime. The full text goes only to clients that may answer (desktop
+written out as `[U+....]`; secret values are shown as `[hidden]`. A mask only ever replaces letters,
+digits and `._~+/-`, so shell syntax and line breaks stay readable. A call with something hidden, or
+one too long to show in full, says so and cannot be remembered. A click or typing in the browser
+names the page, and is refused if the page changed in the meantime. Typed text is hidden only when
+the element on the page is a password, one-time-code or card field (its type or `autocomplete`, not
+the selector the model gave), and is not typed if the element stops being one. The full text goes only to clients that may answer (desktop
 dialog, dashboard, paired devices) - plugins and workers get the question without it - and it is
 never written to a log or the audit. There is no way to confirm by voice.
 
@@ -299,7 +302,9 @@ Protects: hard-prohibition-adjacent settings, profile rule edits, an audit-log r
 after a *security-path* kill (see "Kill switch" above — a user-initiated kill needs no PIN).
 Stored as an Argon2id hash in the keyring (`nox/security/pin`); 5 failed attempts trigger a 15
 minute lockout, itself audited, and a correct PIN starts the count again. A new PIN has at least
-6 characters. A shorter one set earlier keeps working; after it is used, the health entry
+6 characters. It is set, changed and removed on the computer Nox runs on with `nox pin set` and
+`nox pin remove` while Nox is running (both ask with hidden input; changing and removing need the
+old PIN, and wrong ones count towards the lockout). A shorter one set earlier keeps working; after it is used, the health entry
 `security.pin` suggests a longer one.
 
 ## Command sandbox on Linux

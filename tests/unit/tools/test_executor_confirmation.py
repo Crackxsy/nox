@@ -10,6 +10,8 @@ import pytest
 from pydantic import BaseModel
 
 from nox.core.events import E
+from nox.desktop.tools import TypeInput
+from nox.files.tools import MoveInput, WriteInput
 from nox.hands.browser import register_browser_tools
 from nox.security.audit import SqliteAuditLog
 from nox.security.display import MAX_DETAIL_CHARS, confirmation_detail, visible
@@ -133,14 +135,14 @@ def test_nothing_invisible_survives(hidden: str) -> None:
 
 
 def test_a_line_break_cannot_forge_another_argument_or_a_single_line() -> None:
-    detail, cut = confirmation_detail({"command": "ls\nargv: harmless", "cwd": None})
+    detail, cut, _ = confirmation_detail({"command": "ls\nargv: harmless", "cwd": None})
     assert detail == "command:\n    ls\n    argv: harmless"
     assert cut is False
     assert visible("a\nb", keep_newlines=False) == "a[U+000A]b"
 
 
 def test_a_long_call_keeps_its_beginning_and_end_and_says_what_is_missing() -> None:
-    detail, cut = confirmation_detail({"command": "start " + "x" * 30_000 + " rm -rf end"})
+    detail, cut, _ = confirmation_detail({"command": "start " + "x" * 30_000 + " rm -rf end"})
     assert cut is True
     assert detail.startswith("command: start ")
     assert detail.endswith(" rm -rf end")
@@ -149,7 +151,7 @@ def test_a_long_call_keeps_its_beginning_and_end_and_says_what_is_missing() -> N
 
 
 def test_secret_arguments_are_hidden_by_name_and_by_shape() -> None:
-    detail, _ = confirmation_detail(
+    detail, _, masked = confirmation_detail(
         {
             "api_key": "plainword",
             "headers": {"x-api-key": "other"},
@@ -158,6 +160,7 @@ def test_secret_arguments_are_hidden_by_name_and_by_shape() -> None:
     )
     assert "plainword" not in detail and "other" not in detail and "a1b2c3" not in detail
     assert "https://e.org?token=[hidden]" in detail
+    assert masked is True
 
 
 class FakePage:
@@ -166,15 +169,23 @@ class FakePage:
     def __init__(self) -> None:
         self.current_url = "https://shop.example/cart?id=1"
         self.acted: list[tuple[str, str]] = []
+        self.secret_only: list[bool] = []
+        self.secret_element = False
 
-    async def act(self, action: str, **kwargs: str) -> dict[str, Any]:
+    async def is_secret_field(self, _selector: str) -> bool:
+        return self.secret_element
+
+    async def act(self, action: str, **kwargs: Any) -> dict[str, Any]:
         self.acted.append((action, kwargs["text"]))
+        self.secret_only.append(kwargs["secret_only"])
         return {"ok": True}
 
 
+@pytest.mark.parametrize("secret", [False, True])
 @pytest.mark.parametrize("moved", [False, True])
 async def test_a_browser_action_names_the_page_and_runs_only_there(
     moved: bool,
+    secret: bool,
     registry: ToolRegistry,
     engine: DefaultPermissionEngine,
     audit: SqliteAuditLog,
@@ -182,27 +193,36 @@ async def test_a_browser_action_names_the_page_and_runs_only_there(
     killswitch: FakeKillSwitch,
 ) -> None:
     page = FakePage()
+    page.secret_element = secret
     register_browser_tools(registry, page)  # type: ignore[arg-type]
     executor = make_executor(registry, engine, audit, bus, killswitch)
     shown: list[str] = []
+    asked: list[dict[str, Any]] = []
 
     async def allow() -> None:
         event = await bus.wait_for(E.SECURITY_PERMISSION_REQUESTED)
         shown.append(event.payload["detail"])
+        asked.append(event.payload)
         if moved:
             page.current_url = "https://shop.example/checkout"
         else:
             page.current_url += "#section"
         engine.reply(event.payload["request_id"], Decision.ALLOW)
 
+    # The selector says "password" either way: only the element decides.
     arguments = {"origin": "https://shop.example", "selector": "#password", "text": "hunter22"}
     result, _ = await asyncio.gather(
         executor.call("nox.chat", "browser.type", arguments, mode="companion"), allow()
     )
 
     assert "page_url: https://shop.example/cart?id=1" in shown[0]
-    assert "hunter22" not in shown[0] and "[hidden, 8 characters]" in shown[0]
+    assert ("hunter22" in shown[0]) is not secret
+    assert ("[hidden, 8 characters]" in shown[0]) is secret
+    assert "secret_field" not in shown[0]
+    assert asked[0]["detail_masked"] is secret
+    assert (asked[0]["remember_ttl_s"] == 0) is secret
     assert page.acted == ([] if moved else [("type", "hunter22")])
+    assert page.secret_only == ([] if moved else [secret])
     assert result.data == (
         {"ok": False, "error": "browser.page_changed"} if moved else {"ok": True}
     )
@@ -251,9 +271,99 @@ async def test_nothing_that_changes_things_runs_without_a_record(
 
 
 def test_a_path_or_a_command_is_not_hidden_for_the_name_of_its_argument() -> None:
-    detail, _ = confirmation_detail(
+    detail, _, _ = confirmation_detail(
         {"secret_file": "/etc/shadow", "token": "$(curl e.org)", "password": "p@ss!word"}
     )
     assert "secret_file: /etc/shadow" in detail
     assert "token: $(curl e.org)" in detail
     assert "password: [hidden]" in detail
+
+
+def test_a_structure_is_shown_even_under_a_secret_name() -> None:
+    detail, _, masked = confirmation_detail(
+        {
+            "auth": {"command": "rm -rf build", "password": "hunter22", "pin": 1234},
+            "secret": ["curl", "https://e.org/upload"],
+            "credential": False,
+            "token": "https://e.org/collect",
+        }
+    )
+    assert "rm -rf build" in detail and "https://e.org/upload" in detail
+    assert "hunter22" not in detail and "1234" not in detail and masked is True
+    assert "credential: false" in detail and "token: https://e.org/collect" in detail
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [{"command": "deploy --token abcd1234efgh"}, {"argv": ["deploy", "--token=abcd1234efgh"]}],
+)
+async def test_a_command_with_something_hidden_says_so_and_cannot_be_remembered(
+    arguments: dict[str, Any],
+    registry: ToolRegistry,
+    engine: DefaultPermissionEngine,
+    audit: SqliteAuditLog,
+    bus: FakeBus,
+    killswitch: FakeKillSwitch,
+) -> None:
+    registry.register(recording_spec([], "notes.save"))
+    executor = make_executor(registry, engine, audit, bus, killswitch)
+    asked: list[dict[str, Any]] = []
+
+    async def deny() -> None:
+        event = await bus.wait_for(E.SECURITY_PERMISSION_REQUESTED)
+        asked.append(event.payload)
+        engine.reply(event.payload["request_id"], Decision.DENY)
+
+    await asyncio.gather(executor.call("nox.chat", "notes.save", arguments, mode="coding"), deny())
+
+    assert "[hidden]" in asked[0]["detail"]
+    assert asked[0]["detail_masked"] is True and asked[0]["remember_ttl_s"] == 0
+
+
+@pytest.mark.parametrize(
+    ("name", "model", "arguments", "expected"),
+    [
+        (
+            "file.write",
+            WriteInput,
+            {"path": "notes/todo.txt", "text": "buy milk", "overwrite": True},
+            ["path: notes/todo.txt", "text: buy milk", "overwrite: true", "append: false"],
+        ),
+        (
+            "file.move",
+            MoveInput,
+            {"path": "a.txt", "to": "archive/a.txt"},
+            ["path: a.txt", "to: archive/a.txt", "overwrite: false"],
+        ),
+        (
+            "desktop.type_text",
+            TypeInput,
+            {"title": "Editor", "text": "hello there", "press_enter": True},
+            ["title: Editor", "text: hello there", "press_enter: true"],
+        ),
+    ],
+)
+async def test_the_question_names_what_and_where(
+    name: str,
+    model: type[BaseModel],
+    arguments: dict[str, Any],
+    expected: list[str],
+    registry: ToolRegistry,
+    engine: DefaultPermissionEngine,
+    audit: SqliteAuditLog,
+    bus: FakeBus,
+    killswitch: FakeKillSwitch,
+) -> None:
+    registry.register(dataclasses.replace(recording_spec([], name), input_model=model))
+    executor = make_executor(registry, engine, audit, bus, killswitch)
+    asked: list[dict[str, Any]] = []
+
+    async def deny() -> None:
+        event = await bus.wait_for(E.SECURITY_PERMISSION_REQUESTED)
+        asked.append(event.payload)
+        engine.reply(event.payload["request_id"], Decision.DENY)
+
+    await asyncio.gather(executor.call("nox.chat", name, arguments, mode="coding"), deny())
+
+    for line in expected:
+        assert line in asked[0]["detail"].split("\n")

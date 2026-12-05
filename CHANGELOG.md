@@ -513,7 +513,12 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 
 - **A confirmation says what will happen.** It shows the whole command, address and arguments
   instead of a fingerprint or only a tool name, with invisible characters written out and secrets
-  hidden. A browser action is refused when the page changed while the question waited.
+  hidden. A mask only replaces letters, digits and `._~+/-`, so shell syntax stays readable; a call
+  with something hidden says so and cannot be remembered. Typed text is hidden only for a field
+  that really takes a password, code or card number. A browser action is refused when the page
+  changed while the question waited.
+- **A security PIN can be set on Windows and Linux.** `nox pin set` and `nox pin remove`; until now
+  only claiming a Nox-OS box could set one.
 - A failed audit write is shown in health, and actions of medium risk or higher do not run without
   a record. The log filter also hides Twitch tokens, short bearer tokens, `?token=` in addresses,
   user names in paths, IBANs and `x-api-key`/`cookie`/`private_key`/`jwt` values.

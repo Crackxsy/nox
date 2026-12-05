@@ -165,6 +165,8 @@ export interface PermissionPrompt {
   detail?: string;
   /** Part of `detail` was too long to send. */
   detailTruncated?: boolean;
+  /** A value in `detail` is hidden. */
+  detailMasked?: boolean;
   risk: string;
   /** When no answer becomes "no", in this browser's clock (epoch ms); null when not known. */
   deadline: number | null;
@@ -207,6 +209,7 @@ export function parsePermissionRequested(payload: unknown, skewMs = 0): Permissi
     target: str(p.target) ? p.target : '',
     detail: str(p.detail) ? p.detail : '',
     detailTruncated: p.detail_truncated === true,
+    detailMasked: p.detail_masked === true,
     risk: str(p.risk) ? p.risk : '',
     deadline: Number.isFinite(expires) ? expires - skewMs : null,
     rememberTtlS: ttl > 0 ? ttl : 0,

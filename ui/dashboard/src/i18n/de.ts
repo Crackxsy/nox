@@ -344,6 +344,7 @@ export const de = {
   perm_detail_cut: 'Nur der Anfang ist zu sehen, {0} Zeichen folgen.',
   perm_detail_more: 'Alles anzeigen',
   perm_detail_less: 'Weniger anzeigen',
+  perm_detail_masked: 'Geheime Werte sind verdeckt ([hidden]). Ausgeführt wird mit ihnen.',
   perm_detail_truncated:
     'Zu lang, um alles zu zeigen: in der Mitte fehlt ein Teil. Im Zweifel ablehnen.',
   perm_area: 'Bereich',

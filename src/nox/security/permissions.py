@@ -1107,6 +1107,7 @@ class DefaultPermissionEngine:
             target=visible(request.target, keep_newlines=False),
             detail=request.detail,
             detail_truncated=request.detail_truncated,
+            detail_masked=request.detail_masked,
             expires_at=expires.isoformat(),
             # 0 when "remember" would create no grant, so no prompt offers it.
             remember_ttl_s=(
@@ -1253,7 +1254,7 @@ class DefaultPermissionEngine:
         only. A complex command, a command line, `git`, an interpreter or a declared network is
         never remembered; a permanent grant exists only through the visible dashboard list.
         """
-        if request.detail_truncated:
+        if request.detail_truncated or request.detail_masked:
             return False  # nobody can allow for later what they could not read in full
         scope = self._remember_scope(request)
         if scope is None:

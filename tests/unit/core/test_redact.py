@@ -57,6 +57,63 @@ def test_shell_syntax_after_a_secret_stays_visible() -> None:
     assert shown == "password=[hidden];rm -rf ~/x"
 
 
+#: One text per masking pattern; `{}` is where something follows the secret.
+PER_PATTERN = [
+    "password=hunter22{}tail1234",
+    "tool --token abcd1234{}tail1234",
+    "Bearer abcd1234{}tail1234",
+    "Authorization: token abcd1234{}tail1234",
+    "Cookie: session=abcd1234{}tail1234",
+    "oauth:abcd1234{}tail1234",
+    "eyJhbGciOiJI.eyJzdWIiOiIx.c2ln{}tail1234",
+    "sk-aaaaaaaaaaaaaaaaaaaa{}tail1234",
+    "https://user:abcd1234{}tail1234@example.org/",
+    "https://user:abcd1234@example.org/{}",
+    "password={}abcd1234",
+    "password:{}abcd1234",
+    "tool --token{}abcd1234",
+    "Bearer{}abcd1234",
+    "Authorization:{}abcd1234",
+    "https://user:{}abcd1234@example.org/",
+]
+META = "$`;|&<>(){}[]*?!#%^\\\"' \t\r\n@"
+
+
+def _meta(text: str) -> str:
+    return "".join(char for char in text.replace("[hidden]", "") if char in META)
+
+
+@pytest.mark.parametrize("template", PER_PATTERN)
+@pytest.mark.parametrize("meta", [*META, "$(", "&&", "\n"])
+def test_no_pattern_ever_replaces_shell_syntax(template: str, meta: str) -> None:
+    text = template.format(meta)
+    assert _meta(mask_secrets(text)) == _meta(text)
+
+
+@pytest.mark.parametrize("template", [*PER_PATTERN[:8], PER_PATTERN[9]])
+def test_every_pattern_in_that_list_does_hide_something(template: str) -> None:
+    assert "[hidden]" in mask_secrets(template.format(" "))
+
+
+def test_a_url_password_cannot_swallow_a_command() -> None:
+    text = "curl http://a:x;rm${IFS}-rf${IFS}build@example.org"
+    assert mask_secrets(text) == text
+
+
+def test_a_secret_name_at_the_end_of_a_line_hides_nothing_below() -> None:
+    text = "echo password:\nshutdown"
+    assert mask_secrets(text) == text
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["Cookie: abcd!efgh99", "https://user:pw!x%y*z@example.org/r.git"],
+)
+def test_logs_hide_such_a_value_as_a_whole(text: str) -> None:
+    masked = mask_personal(text)
+    assert "efgh99" not in masked and "x%y" not in masked
+
+
 PERSONAL = [
     (r"open C:\Users\Jane Roe\notes.txt failed", "Jane Roe"),
     ("open C:\\\\Users\\\\jroe\\\\a.db", "jroe"),

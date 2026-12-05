@@ -230,8 +230,16 @@ class ToolExecutor:
             decided_by = "user"
             # Made from the very payload the handler gets below: shown is what runs.
             shown = spec.preview(payload) if spec.preview is not None else payload
-            detail, cut = confirmation_detail(shown)
-            request = request.model_copy(update={"detail": detail, "detail_truncated": cut})
+            detail = confirmation_detail(shown)
+            # A preview that shows another value than the one that runs hides it as well.
+            replaced = any(value != payload.get(key) for key, value in shown.items())
+            request = request.model_copy(
+                update={
+                    "detail": detail.text,
+                    "detail_truncated": detail.truncated,
+                    "detail_masked": detail.masked or replaced,
+                }
+            )
             grant_id = self._permission_engine.request_confirmation(request)
             confirmed = await self._permission_engine.await_confirmation(grant_id)
             decision = confirmed.decision
