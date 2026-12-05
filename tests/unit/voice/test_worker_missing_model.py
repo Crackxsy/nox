@@ -152,7 +152,7 @@ def test_a_model_nox_cannot_download_is_said_so() -> None:
     pinned = engine_health("ok", "missing", "small")
     unpinned = engine_health("ok", "missing", "medium")
 
-    assert pinned is not None and "run `nox voice setup`" in pinned[1]
+    assert pinned is not None and "download it in the dashboard" in pinned[1]
     assert unpinned is not None and "tiny, base or small" in unpinned[1]
 
 
@@ -201,4 +201,4 @@ async def test_what_the_worker_reports_when_ready_reaches_the_health_line() -> N
     status, reason = await next(c for c in checks if c.name == "voice").probe()
     assert status is HealthStatus.LIMITED
     assert reason.startswith(CANNOT_HEAR)
-    assert "`nox voice setup`" in reason
+    assert "download it in the dashboard" in reason

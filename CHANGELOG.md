@@ -23,6 +23,11 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   and keeps it in the tray tooltip.
 
 ### Added
+- **Voice and hearing without a terminal.** The first start has a fourth step that offers the
+  voice files and the speech-recognition model, each with size, license and its own button; the
+  speech model also has a tile under Settings -> Voice (`voice.hearing.*`, same privacy rules as
+  the voice download). Texts no longer claim that Piper speaks until the download: Nox ships no
+  Piper voice files and cannot fetch them.
 - **Pet: Funzel, a 3D figure (`pet.variant: funzel`).** Drawn with three.js in its own lazy chunk
   (the other creatures do not download it; about 160 KB gzip, budget 175). All functional states and the 21
   expressions map to six animations and morph targets, the mouth follows `tts.level`, it blinks,

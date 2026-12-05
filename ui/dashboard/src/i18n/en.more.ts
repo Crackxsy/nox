@@ -755,9 +755,21 @@ export const enMore: Record<MoreKey, string> = {
   caps_watch_error: 'Last error: {0}',
   caps_watch_delete: 'Delete',
   caps_watch_delete_failed: 'Not deleted: {0}',
+  voicehearing_title: 'Hearing',
+  voicehearing_hint:
+    'To understand you, Nox needs the Whisper speech model. It is not part of the install; Nox only fetches it when you click "Download" here. It runs on this computer only.',
+  voicehearing_loading: 'Checking speech recognition …',
+  voicehearing_unavailable: 'The speech recognition download cannot be reached right now.',
+  voicehearing_model: 'Speech model',
+  voicehearing_present: 'present',
+  voicehearing_missing: 'missing',
+  voicehearing_running: 'Downloading speech recognition …',
+  voicehearing_out_done: 'Downloaded. Nox hears you from its next start.',
+  voicehearing_out_failed: 'The download failed ({0}). Without the model Nox does not understand you.',
+  voicehearing_unpinned: 'Nox cannot download this size. Choose tiny, base or small.',
   voicemodel_title: 'Voice',
   voicemodel_hint:
-    'Nox speaks with Supertonic 3 – natural, on the processor, no graphics card needed. The model files are not part of the install; Nox only fetches them when you click "Download" here. Until then Nox speaks with Piper.',
+    'Nox speaks with Supertonic 3 – natural, on the processor, no graphics card needed. The model files are not part of the install; Nox only fetches them when you click "Download" here. Without this download Nox stays silent.',
   voicemodel_loading: 'Checking the voice files …',
   voicemodel_unavailable: 'The voice download cannot be reached right now.',
   voicemodel_engine: 'Speech generated with',
@@ -771,7 +783,7 @@ export const enMore: Record<MoreKey, string> = {
   voicemodel_license_openrail:
     'The model files are licensed under OpenRAIL-M: free to use, commercially too, but with conditions. One of them: it must be clear that the voice is AI-generated. Nox says so on stream by itself – once per stream in the chat and with a small label on the overlay (can be turned off under Integrations).',
   voicemodel_other_engine:
-    '{0} is selected. You can still fetch the Supertonic files now; Nox uses them once "Generate speech with" is set to Supertonic.',
+    '{0} is selected. Nox neither ships nor downloads voice files for it. Download Supertonic here and set "Generate speech with" to Supertonic.',
   voicemodel_blocked: 'In privacy mode "{0}" Nox downloads nothing.',
   voicemodel_download: 'Download',
   voicemodel_running: 'Downloading the voice files …',
@@ -781,7 +793,7 @@ export const enMore: Record<MoreKey, string> = {
   voicemodel_out_already_present: 'The files are already there; nothing was downloaded.',
   voicemodel_out_privacy_blocked:
     'Not downloaded: in the current privacy mode Nox fetches nothing from the network.',
-  voicemodel_out_failed: 'The download failed ({0}). Nox keeps speaking with Piper.',
+  voicemodel_out_failed: 'The download failed ({0}). Without the files Nox stays silent.',
   localai_title: 'Local AI',
   localai_hint:
     'A language model that runs on this computer. Nox measures RAM and VRAM, recommends a model that fits, downloads it through Ollama and checks it before saving it.',
@@ -919,6 +931,9 @@ export const enMore: Record<MoreKey, string> = {
   ux_first_privacy_title: 'How private should Nox be?',
   ux_first_voice_title: 'Which voice should Nox have?',
   ux_first_voice_unknown: 'The voices cannot be read right now. You can pick one later under Settings › Voice.',
+  ux_first_download_title: 'Speaking and hearing',
+  ux_first_download_hint:
+    'Both are optional and can be downloaded later under Settings › Voice. After a download, quit Nox from the tray icon and start it again.',
   ux_first_later: 'You can change everything later in Settings.',
   ux_first_next: 'Next',
   ux_first_done: 'Done',

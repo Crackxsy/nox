@@ -29,12 +29,12 @@ def _hearing_detail(hearing: str, stt_model: str) -> str:
         return f"speech recognition did not load; {_SEE_LOG}"
     if stt_model in WHISPER_REVISIONS:
         return (
-            f"the speech model '{stt_model}' is not installed; run `nox voice setup`, "
-            "then restart Nox"
+            f"the speech model '{stt_model}' is not installed; download it in the dashboard "
+            "(Settings -> Voice), then restart Nox"
         )
     return (
         f"the speech model '{stt_model}' is not installed and Nox cannot download it; choose "
-        "tiny, base or small in Settings -> Voice and run `nox voice setup`, or place the files "
+        "tiny, base or small in Settings -> Voice and download it there, or place the files "
         "yourself (`nox voice setup` says where)"
     )
 

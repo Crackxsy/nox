@@ -68,8 +68,9 @@ flow covers the name, privacy and voice, and the rest is under Settings. The ste
    guess) and shows you which one is really available on your machine right now.
 7. **Nox's voice** (optional) — Nox speaks with Supertonic 3, whose model files (about 400 MB)
    are not part of the install. The wizard offers to download them now, with progress; the
-   suggested answer is yes when they are missing. Declining is fine: Nox speaks with Piper until
-   you fetch them later (see §5, *Voice*).
+   suggested answer is yes when they are missing. Declining is fine: Nox stays silent until
+   you fetch them later (see §5, *Voice*). The dashboard's first start offers the same
+   downloads, voice and speech recognition, without a terminal.
 
 Every step has a safe default and can be skipped; skipped steps simply keep whatever
 `config/defaults.yaml` already specifies. The wizard only ever writes to your personal
@@ -152,9 +153,10 @@ cannot be turned off or hidden by configuration — if something is being captur
   Dashboard → Settings → *Voice* (in German: *Stimme*) shows what is missing, the size and the
   license, and downloads with a progress bar; `nox voice setup` does the same in a terminal.
   Nothing is downloaded in the privacy modes *offline* and *private*. The new voice is used from
-  Nox's next start; until then Nox speaks with Piper, and the voice health says `limited`.
+  Nox's next start; until then Nox stays silent, and the voice health says what is missing.
   The speech recognition model (Whisper) is separate: `nox onboard` and `nox voice setup` ask
-  before downloading it (`tiny`, `base`, `small`; Nox downloads no other size). Without it Nox can
+  before downloading it, and the dashboard has a *Hearing* tile with a button (`tiny`, `base`,
+  `small`; Nox downloads no other size). Without it Nox can
   speak but not hear, and the voice health says "cannot hear" and what to run.
 - **AI voice on stream**: the voice model's license (OpenRAIL-M) asks for synthetic speech to be
   disclosed, so on stream Nox posts one short line in the Twitch chat per stream ("Kurzer Hinweis:
