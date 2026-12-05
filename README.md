@@ -323,8 +323,8 @@ click under *Settings → Voice* in the dashboard (it shows what is missing, the
 and a progress bar), in the optional step of `nox onboard`, or with `nox voice setup` (asks first;
 `--yes` skips the question). None of them downloads anything in the privacy modes `offline` or
 `private`. The voice worker loads its engine at start, so the new voice is used from Nox's next
-start. Until then - and whenever Supertonic cannot load (files missing, extra not installed,
-unknown voice) - Nox speaks with Piper, and the voice health shows `limited` with the reason.
+start. Until then Nox stays silent. Piper only takes over when its voice files are in
+`<models>/piper/` - Nox neither ships nor downloads them; the voice health says what is wrong.
 `voice.tts.voice` picks one of `F1`–`F5` / `M1`–`M5` (empty = `F3`; the dashboard lists the
 installed ones), `voice.tts.steps` (1-32, default 5) trades speed for a slightly more natural
 sound. The explicit `nox voice download-supertonic` / `python -m nox.worker --download-supertonic`

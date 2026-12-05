@@ -9,3 +9,4 @@ src/nox/_commit.txt export-subst
 *.wav binary
 *.onnx binary
 *.ico binary
+*.bin binary

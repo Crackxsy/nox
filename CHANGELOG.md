@@ -8,7 +8,35 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 
 ## [Unreleased]
 
+### Fixed
+- **`/health` no longer repeats the speech detector's exception texts.** The energy-fallback note
+  says `model_missing`, `hash_unknown`, `load_failed`, `run_failed` or `too_slow`; the text, which
+  can name folders on this machine, goes to the worker's log only. `/health` needs no sign-in.
+- **A left click on the tray icon opens the dashboard.** It used to hide the figure; showing
+  and hiding Nox is in the tray menu.
+- **A first start that speaks, or says why not.** `scripts/setup.ps1` installs the
+  `voice-supertonic` extra the default voice needs, like the other installers. The wizard no
+  longer points at a dashboard address without a session token (which only shows "no token") and
+  gives a start command that works from a source checkout. The shell opens the dashboard by itself
+  on the first start. When the `voice` health line says the
+  voice worker is not running, or that Nox cannot speak or hear, the shell shows a notification
+  and keeps it in the tray tooltip.
+
 ### Added
+- **Voice and hearing without a terminal.** The first start has a fourth step that offers the
+  voice files and the speech-recognition model, each with size, license and its own button; the
+  speech model also has a tile under Settings -> Voice (`voice.hearing.*`, same privacy rules as
+  the voice download). Texts no longer claim that Piper speaks until the download: Nox ships no
+  Piper voice files and cannot fetch them.
+- **Pet: Funzel, a 3D figure (`pet.variant: funzel`).** Drawn with three.js in its own lazy chunk
+  (the other creatures do not download it; about 160 KB gzip, budget 175). All functional states and the 21
+  expressions map to six animations and morph targets, the mouth follows `tts.level`, it blinks,
+  privacy, muted, error and offline are labelled, frames drop while idle or resting and stop while
+  the window is hidden, reduced motion holds the poses, and without WebGL or the model the plain 2D
+  pet appears. The renderer knows only clip and morph names, so another model with the same names
+  needs no code. New runtime dependency: `three` (MIT). The model (about 56,000 triangles) adds 3 MB to the pet page, the
+  installer and the release's UI archive. **`funzel` is the new default**: it applies to every
+  installation that never chose a creature, not only to new ones; a saved choice stays.
 - **Voice: the speech model is never downloaded by itself.** `faster-whisper` fetched its model
   from Hugging Face on first use - unasked, unpinned, also in the privacy modes `offline` and
   `private`. The engine now only reads from disk and reports a missing model with the command to

@@ -69,6 +69,7 @@ export const en: Record<CoreKey, string> = {
   option_routing_stream: 'Only the stream',
   option_routing_both: 'Both',
   option_routing_mute: 'Nobody',
+  option_pet_funzel: 'Funzel (3D)',
   option_pet_neutral: 'Plain (drawn)',
   option_pet_imp: 'Imp (drawn)',
   option_pet_fox: 'Fox (drawn)',
@@ -82,7 +83,7 @@ export const en: Record<CoreKey, string> = {
   option_pet_koalaflughund: 'Koala bat',
   option_pet_chamster: 'Chamster',
   setting_pet_variant_hint:
-    'The drawn shapes need no pictures. The others are photographed creatures that breathe, blink and have their own pictures for sleeping, lying down and eating.',
+    'Funzel is a 3D figure whose mouth moves when Nox speaks; without 3D support the plain shape appears. The drawn shapes need no pictures. The others are photographed creatures that breathe, blink and have their own pictures for sleeping, lying down and eating.',
   option_lang_de: 'German',
   option_lang_en: 'English',
   option_stt_ui: 'Same as the interface language',

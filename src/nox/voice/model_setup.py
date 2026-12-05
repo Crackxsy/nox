@@ -40,6 +40,7 @@ from nox.voice.models import (
     engine_files,
     files_size,
     models_root,
+    whisper_folder,
     whisper_installed,
 )
 
@@ -150,6 +151,24 @@ def model_status(configured_engine: str, root: Path) -> ModelStatus:
     )
 
 
+def hearing_status(stt_model: str, root: Path) -> ModelStatus:
+    """The speech-recognition model, as `voice.hearing.status` shows it. A size without a pinned
+    revision cannot be downloaded: while it is missing it has no files to offer (`files` 0)."""
+    directory = root / "faster-whisper"
+    present = whisper_installed(directory, stt_model)
+    size = WHISPER_SIZES_MB.get(stt_model, 0) * 1_000_000
+    return ModelStatus(
+        engine=stt_model,
+        configured_engine=stt_model,
+        directory=whisper_folder(directory, stt_model),
+        files=1 if present or stt_model in WHISPER_REVISIONS else 0,
+        missing=() if present else ("model.bin",),
+        size_bytes=size,
+        missing_bytes=0 if present else size,
+        license="MIT",
+    )
+
+
 # ---- the worker side of a dashboard download ----------------------------------------------------
 
 
@@ -196,6 +215,26 @@ class JsonProgress:
         self._emit({"type": "result", "code": code})
 
 
+def download_whisper_with_json_progress(
+    model: str,
+    directory: Path,
+    out: JsonProgress,
+    *,
+    download: WhisperDownloadFn = download_whisper,
+) -> int:
+    """`python -m nox.worker --download-whisper <size> --progress-json`. The downloader library
+    reports no progress of its own, so there are only log and result lines."""
+    out.log(f"downloading whisper {model}")
+    try:
+        download(model, directory)
+    except Exception as exc:  # noqa: BLE001 - the tile shows the reason
+        out.log(f"failed {type(exc).__name__}: {str(exc)[:200]}")
+        out.result(1)
+        return 1
+    out.result(0)
+    return 0
+
+
 def download_with_json_progress(engine: str, target_dir: Path, out: JsonProgress) -> int:
     """`python -m nox.worker --download-<engine> --progress-json`."""
     code = download_engine(engine, target_dir, echo=out.log, progress=out.progress)
@@ -236,11 +275,13 @@ TEXTS: dict[str, dict[str, str]] = {
         "ask": "Jetzt herunterladen (etwa {mb} MB)?",
         "declined": (
             "Nicht heruntergeladen. Später: im Dashboard (Einstellungen -> Stimme) oder mit "
-            "`nox voice setup`. Bis dahin spricht Nox mit Piper."
+            "`nox voice setup`. Ohne sie bleibt Nox stumm."
         ),
         "progress": "  {pct:>3} %  ({done} von {total} MB)",
         "done": "Fertig. Nox spricht mit der neuen Stimme ab dem nächsten Start.",
-        "failed": "Der Download ist fehlgeschlagen (Code {code}). Bis dahin spricht Nox mit Piper.",
+        "failed": (
+            "Der Download ist fehlgeschlagen (Code {code}). Ohne die Dateien bleibt Nox stumm."
+        ),
         "whisper_intro": (
             "Spracherkennung (Whisper {model}): etwa {mb} MB von Hugging Face "
             "(Revision {revision}), nach {dir}"
@@ -278,11 +319,11 @@ TEXTS: dict[str, dict[str, str]] = {
         "ask": "Download now (about {mb} MB)?",
         "declined": (
             "Not downloaded. Later: in the dashboard (Settings -> Voice) or with `nox voice "
-            "setup`. Until then Nox speaks with Piper."
+            "setup`. Without them Nox stays silent."
         ),
         "progress": "  {pct:>3} %  ({done} of {total} MB)",
         "done": "Done. Nox speaks with the new voice from its next start.",
-        "failed": "The download failed (code {code}). Until then Nox speaks with Piper.",
+        "failed": "The download failed (code {code}). Without the files Nox stays silent.",
         "whisper_intro": (
             "Speech recognition (Whisper {model}): about {mb} MB from Hugging Face "
             "(revision {revision}), into {dir}"

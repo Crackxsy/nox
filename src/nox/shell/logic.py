@@ -90,6 +90,8 @@ class ShellModel(BaseModel):
     click_through: bool = False
     #: The paired PCs Nox controls mouse and keyboard on right now (node ids).
     node_control: list[str] = Field(default_factory=list)
+    #: "speak", "hear", "both" or "" - what the voice health line says is missing.
+    voice_problem: str = ""
 
     def apply_event(self, name: str, payload: dict[str, Any]) -> set[str]:
         """Apply an IPC event; return the set of changed field names."""
@@ -185,7 +187,60 @@ def tray_tooltip(model: ShellModel, language: str = "de") -> str:
         parts.append(("Aufnahme: " if de else "capture: ") + ", ".join(caps))
     if model.muted:
         parts.append("stumm" if de else "muted")
+    if model.voice_problem:
+        short = _VOICE_PROBLEM_SHORT[model.voice_problem]
+        parts.append(short[0] if de else short[1])
     return " | ".join(parts)
+
+
+#: The beginnings of the core's `voice` health reasons the shell reacts to.
+CANNOT_SPEAK = "cannot speak"
+CANNOT_HEAR = "cannot hear"
+CANNOT_BOTH = "cannot speak and cannot hear"
+WORKER_DOWN = "worker not running"
+
+_VOICE_PROBLEM_SHORT = {
+    "speak": ("kann nicht sprechen", "cannot speak"),
+    "hear": ("kann nicht hören", "cannot hear"),
+    "both": ("Sprache aus", "voice not working"),
+}
+
+_VOICE_PROBLEM_TEXT = {
+    "speak": (
+        "Ich kann gerade nicht sprechen: keine Stimme geladen. Antworten stehen im Dashboard. "
+        "Abhilfe: „nox voice setup“, dann Nox neu starten.",
+        "I cannot speak right now: no voice is loaded. Answers are in the dashboard. "
+        "Fix: run `nox voice setup`, then restart Nox.",
+    ),
+    "hear": (
+        "Ich kann gerade nicht hören: die Spracherkennung ist nicht geladen. "
+        "Schreib mir im Dashboard. Details: „nox doctor“.",
+        "I cannot hear right now: speech recognition is not loaded. "
+        "Type to me in the dashboard. Details: `nox doctor`.",
+    ),
+    "both": (
+        "Ich kann gerade weder sprechen noch hören. Schreib mir im Dashboard. "
+        "Details: „nox doctor“.",
+        "I can neither speak nor hear right now. Type to me in the dashboard. "
+        "Details: `nox doctor`.",
+    ),
+}
+
+
+def voice_problem(reason: str) -> str:
+    """The `voice` health reason -> "speak", "hear", "both" or "" (nothing to tell the user)."""
+    if reason.startswith(CANNOT_BOTH) or reason == WORKER_DOWN:
+        return "both"
+    if reason.startswith(CANNOT_SPEAK):
+        return "speak"
+    if reason.startswith(CANNOT_HEAR):
+        return "hear"
+    return ""
+
+
+def voice_problem_text(problem: str, language: str = "de") -> str:
+    text = _VOICE_PROBLEM_TEXT[problem]
+    return text[0] if language.startswith("de") else text[1]
 
 
 def parse_hotkey(combo: str) -> frozenset[str]:

@@ -241,8 +241,9 @@ pet:
   greeting_enabled: true         # speak the startup greeting (the speech policy still decides)
   quiet_in_private_modes: true    # no unsolicited speech (greeting, hints) while privacy mode is
                                    # private or offline; replies to you are never blocked
-  variant: neutral                # which creature the pet window draws. `neutral`, `imp`, `fox`,
-                                   # `owl` and `cat` are drawn in code (ui/pet/src/variants) and
+  variant: funzel                 # which creature the pet window draws. `funzel` is the 3D figure
+                                   # (WebGL; without it the page draws `neutral`).
+                                   # `neutral`, `imp`, `fox`, `owl` and `cat` are drawn in code (ui/pet/src/variants) and
                                    # need no art. The seven photographed creatures are picked as
                                    # `sprite:<id>`, and each one breathes, blinks, flicks an ear
                                    # and has art for sleeping, lying down and eating:

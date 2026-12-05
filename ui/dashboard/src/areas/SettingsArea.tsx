@@ -223,6 +223,7 @@ export default function SettingsArea(props: SettingsAreaProps) {
       body = (
         <>
           <VoiceModelTile t={t} lang={lang} client={client} />
+          <VoiceModelTile kind="hearing" t={t} lang={lang} client={client} />
           {forms}
           <details className="more">
             <summary>{t('ux_set_voice_live')}</summary>
