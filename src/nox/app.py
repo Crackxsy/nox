@@ -43,6 +43,7 @@ from nox.core.boot.extensions import DEFAULT_EXTENSIONS, install_extensions, sto
 from nox.core.boot.greeting import GREETING, greeting_text
 from nox.core.boot.health import core_health_checks
 from nox.core.boot.persistence import DbTurnStore, open_database
+from nox.core.boot.retention import keep_purging
 from nox.core.boot.workers import WorkerProcess, WorkerSpeaker, WorkerSupervisor
 from nox.core.bus import AsyncEventBus
 from nox.core.config import NoxConfig
@@ -235,6 +236,7 @@ class NoxCore:
         await self._build_assistant_services()
         self._register_kill_switch_hooks()
         self._build_stream_services()
+        self._start_text_retention()
         self._start_voice_worker()
         await self._install_extensions()
         await self._announce_started()
@@ -597,6 +599,12 @@ class NoxCore:
     def _start_voice_worker(self) -> None:
         if self.voice_enabled:
             self.workers.spawn("voice")
+
+    def _start_text_retention(self) -> None:
+        """Delete expired conversation and chat text: now, then every hour until shutdown."""
+        assert self.db is not None and self.security is not None
+        assert self.orchestrator is not None and isinstance(self.orchestrator.turns, DbTurnStore)
+        self.spawn_task(keep_purging(self.orchestrator.turns, self.db, self.security.audit))
 
     def _reclaim_on_nox_os(self) -> None:
         """Nox-OS only: if root forgot the owner (a reclaim marker on the card), every pairing,
