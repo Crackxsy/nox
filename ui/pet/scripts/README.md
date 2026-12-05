@@ -212,5 +212,7 @@ looks up names only (`src/figure/contract.ts`):
 No embedded images (the pet page's content security policy stays as it is). Export from Blender as
 "glTF separate", and check the JSON for paths and names before committing. `funzel` was made for
 Nox (procedural Blender scripts, no third-party art) and is under the repository's licence.
-Its mesh has about 139,000 triangles; 40,000 to 60,000 would be enough for a 260 px window.
+Its mesh has about 56,000 triangles: the Blender export (139,000) was reduced with glTF-Transform's
+`simplifyPrimitive` (ratio 0.15, error 0.006) on the primitives **without** morph targets only.
+Simplifying lids and eyeballs lets the eyeball poke through a shut lid.
 

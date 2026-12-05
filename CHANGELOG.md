@@ -15,7 +15,7 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   privacy, muted, error and offline are labelled, frames drop while idle or resting and stop while
   the window is hidden, reduced motion holds the poses, and without WebGL or the model the plain 2D
   pet appears. The renderer knows only clip and morph names, so another model with the same names
-  needs no code. New runtime dependency: `three` (MIT). The model adds 5.3 MB to the pet page, the
+  needs no code. New runtime dependency: `three` (MIT). The model (about 56,000 triangles) adds 3 MB to the pet page, the
   installer and the release's UI archive. **`funzel` is the new default**: it applies to every
   installation that never chose a creature, not only to new ones; a saved choice stays.
 - **Voice: a long answer is one continuous stream.** While a sentence is heard, the sentences
