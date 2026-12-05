@@ -513,8 +513,12 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 - **A slow audit-chain check no longer stops Nox.** The check every 30 seconds held the
   database lock for the whole walk, and a walk that took longer than 30 seconds counted as a
   broken chain, which engages the kill switch. The walk now reads in blocks and runs across
-  health rounds. A broken chain, a failing verifier and a walk that does not end within ten
-  minutes still engage it. The boot checkpoint covers only rows that were actually verified.
+  health rounds. While no result is available, or the running walk is older than 30 seconds, the
+  check says `limited` (not verified) instead of intact. A broken chain, a failing verifier and a
+  walk that does not end within five minutes still engage the kill switch. The boot checkpoint
+  covers only rows that were actually verified.
+- **A boot that fails half way is cleaned up.** `stop()` did nothing until the start had
+  finished, so the database, the hub's port and the session token were left behind.
 - **A late barge-in report cannot cancel the next turn.** `tts.interrupted` is matched to the turn
   by the sentence it names (the utterance id starts with the turn's request id); an interruption of
   an earlier turn's sentence, of a notice or of nothing is ignored, and a cancellation decided for

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import re
 import sqlite3
 from pathlib import Path
 from typing import Any
@@ -68,11 +69,7 @@ def _fail_at(core: NoxCore, step: str, monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_every_boot_step_is_covered() -> None:
     source = inspect.getsource(NoxCore.start)
-    called = [
-        line.split("self.")[1].split("(")[0]
-        for line in source.splitlines()
-        if "self._" in line and "(" in line
-    ]
+    called = re.findall(r"self\.(_\w+)\(", source)
     assert set(called) - {"_prepare_filesystem_and_logging"} == set(BOOT_STEPS)
 
 
