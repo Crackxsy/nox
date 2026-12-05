@@ -18,10 +18,11 @@ Two boundaries are enforced in this module rather than left to the caller:
 from __future__ import annotations
 
 import asyncio
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, Field, StrictBool
 
+from nox.core.config.assistant import WhisperModel
 from nox.core.config.speech import voice_section_for_worker
 from nox.core.events import E, Event
 from nox.core.logging import get_logger
@@ -38,6 +39,7 @@ from nox.security.access import Allow, Approval
 from nox.security.constants import RESUME_ROLES, USER_KILL_ORIGINS
 from nox.security.gate import PinRequiredError, relaxes_privacy
 from nox.security.model import Decision, Risk
+from nox.voice.engine_status import HearingState, SpeechState
 
 if TYPE_CHECKING:
     from nox.app import NoxCore
@@ -159,6 +161,11 @@ class WorkerRegister(BaseModel):
 
 class WorkerReady(BaseModel):
     service: str
+    #: Voice worker only: which engines loaded (`nox.voice.engine_status`), and the configured
+    #: speech model when it did not.
+    speech: SpeechState = "ok"
+    hearing: HearingState = "ok"
+    stt_model: WhisperModel | Literal[""] = ""
 
 
 class WorkerHeartbeat(BaseModel):
@@ -168,6 +175,8 @@ class WorkerHeartbeat(BaseModel):
     #: from every worker that has no microphone and from a voice worker that is not capturing yet.
     capture: str = ""
     capture_reason: str = ""
+    #: A note about the input side that is not a failure, for the voice health line.
+    capture_hint: str = ""
     #: The voice worker's 95th-percentile silence between two sentences of one answer (ms) and how
     #: many gaps that is over; absent until a long enough answer was spoken.
     speech_gap_p95_ms: float | None = None
@@ -525,6 +534,7 @@ class CoreHandlers:
         worker = core.workers.get(p.service)
         if worker is None or worker.client_id != ctx.client_id:
             raise IpcError(ERR_UNAVAILABLE, f"{p.service!r} has not registered on this connection")
+        worker.speech, worker.hearing, worker.stt_model = p.speech, p.hearing, p.stt_model
         worker.registered.set()
         log.info("worker.ready", service=p.service, client=ctx.client_id)
         core.spawn_task(core.health.run_once())
@@ -535,7 +545,9 @@ class CoreHandlers:
         worker = next((w for w in core.workers.all() if w.client_id == ctx.client_id), None)
         if worker is not None:
             core.workers.note_speech_gap(worker, p.speech_gap_p95_ms, p.speech_gaps)
-        if worker is not None and core.workers.note_capture(worker, p.capture, p.capture_reason):
+        if worker is not None and core.workers.note_capture(
+            worker, p.capture, p.capture_reason, p.capture_hint
+        ):
             # The microphone started or stopped working: the voice health tile says so now, not at
             # the next scheduled probe.
             assert core.health is not None
