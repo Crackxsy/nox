@@ -9,6 +9,9 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 ## [Unreleased]
 
 ### Fixed
+- **`/health` no longer repeats the speech detector's exception texts.** The energy-fallback note
+  says `model_missing`, `hash_unknown`, `load_failed`, `run_failed` or `too_slow`; the text, which
+  can name folders on this machine, goes to the worker's log only. `/health` needs no sign-in.
 - **A left click on the tray icon opens the dashboard.** It used to hide the figure; showing
   and hiding Nox is in the tray menu.
 - **A first start that speaks, or says why not.** `scripts/setup.ps1` installs the

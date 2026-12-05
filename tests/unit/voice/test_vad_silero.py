@@ -248,9 +248,8 @@ def test_a_failing_model_hands_over_to_the_energy_detector_and_says_why() -> Non
     assert resilient.engine == "energy"
     status, text = resilient.health()
     assert status is HealthStatus.LIMITED
-    assert "energy fallback" in text
-    assert "RuntimeError: session gone" in text
-    assert resilient.degraded_reason.startswith("RuntimeError")
+    assert text == "speech detection: energy fallback (run_failed)"
+    assert resilient.degraded_reason == "run_failed"
 
 
 def test_a_detector_that_is_too_slow_hands_over_too() -> None:
@@ -264,7 +263,7 @@ def test_a_detector_that_is_too_slow_hands_over_too() -> None:
     assert resilient.engine == "silero"
     resilient.is_speech(block())
     assert resilient.engine == "energy"
-    assert "2 blocks in a row over 40 ms" in resilient.degraded_reason
+    assert resilient.degraded_reason == "too_slow"
 
 
 def test_without_a_primary_the_energy_detector_answers_with_the_reason() -> None:
@@ -373,8 +372,10 @@ def test_a_missing_model_gives_the_energy_detector_and_a_reason(
     monkeypatch.setattr(vad_silero, "bundled_model_path", lambda: None)
     vad = build_vad(models_dir=tmp_path)
     assert vad.engine == "energy"
-    assert vad.health()[0] is HealthStatus.LIMITED
-    assert vad_silero.MODEL_FILE in vad.health()[1]
+    assert vad.health() == (
+        HealthStatus.LIMITED,
+        "speech detection: energy fallback (model_missing)",
+    )
 
 
 def test_a_model_that_cannot_be_opened_gives_the_energy_detector(tmp_path: Path) -> None:
@@ -385,7 +386,7 @@ def test_a_model_that_cannot_be_opened_gives_the_energy_detector(tmp_path: Path)
 
     vad = build_vad(models_dir=tmp_path, open_model=refuse)
     assert vad.engine == "energy"
-    assert "onnxruntime is not installed" in vad.health()[1]
+    assert vad.degraded_reason == "load_failed"
 
 
 def test_a_usable_model_gives_the_neural_detector_with_the_configured_thresholds(
@@ -400,6 +401,68 @@ def test_a_usable_model_gives_the_neural_detector_with_the_configured_thresholds
     )
     assert vad.engine == "silero"
     assert [vad.is_speech(block()) for _ in range(3)] == [True, True, False]
+
+
+# ---- what the health line may say ------------------------------------------------------------
+
+
+class RecordingLog:
+    def __init__(self) -> None:
+        self.details: list[str] = []
+
+    def warning(self, _event: str, **fields: Any) -> None:
+        self.details.append(str(fields.get("detail", "")))
+
+    def info(self, _event: str, **_fields: Any) -> None:
+        return None
+
+
+@pytest.mark.parametrize(
+    ("error", "code"),
+    [
+        (SileroModelError("cannot be loaded: SECRET"), "load_failed"),
+        (SileroModelError("not a known build: SECRET", "hash_unknown"), "hash_unknown"),
+        (PermissionError(13, "denied", "SECRET"), "load_failed"),
+    ],
+)
+def test_health_gets_a_fixed_code_and_the_log_gets_the_text(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: Exception, code: str
+) -> None:
+    recorded = RecordingLog()
+    monkeypatch.setattr(vad_silero, "log", recorded)
+    (tmp_path / vad_silero.MODEL_FILE).write_bytes(b"x")
+
+    def refuse(_path: Path) -> Any:
+        raise error
+
+    vad = build_vad(models_dir=tmp_path, open_model=refuse)
+    assert vad.health()[1] == f"speech detection: energy fallback ({code})"
+    assert "SECRET" in recorded.details[0]
+
+
+def test_a_failure_while_running_keeps_its_text_out_of_the_health_line(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    recorded = RecordingLog()
+    monkeypatch.setattr(vad_silero, "log", recorded)
+    session = ScriptedSession()
+    session.fail = RuntimeError("SECRET")
+    resilient = ResilientVad(SileroVad(session), EnergyVad())
+    resilient.is_speech(block())
+    assert "SECRET" not in resilient.health()[1]
+    assert recorded.details == ["RuntimeError: SECRET"]
+
+
+def test_the_errors_the_model_checks_raise_carry_their_code(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(vad_silero, "bundled_model_path", lambda: None)
+    with pytest.raises(SileroModelError) as missing:
+        find_model("", tmp_path)
+    (tmp_path / "m.onnx").write_bytes(b"x")
+    with pytest.raises(SileroModelError) as unknown:
+        verify_model(tmp_path / "m.onnx")
+    assert (missing.value.code, unknown.value.code) == ("model_missing", "hash_unknown")
 
 
 # ---- the real model -----------------------------------------------------------------------------
