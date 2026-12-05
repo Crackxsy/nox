@@ -60,9 +60,9 @@ Nox is **pre-1.0**. Honest state of the `develop` branch (the latest release is 
 | Voice: push-to-talk, wake word, local STT (faster-whisper) + TTS (Supertonic 3 by default, Piper as the fallback, Kokoro) | Works, needs the `voice` extras and a model download (one click in the dashboard); see [Voice](#voice-microphone-and-speech) |
 | AI routing: Claude Code CLI → Ollama → deterministic rules fallback | Works; each provider reports its real health |
 | Memory: SQLite + `sqlite-vec`, vault indexing | Works; first start indexes the whole vault once |
-| Twitch chat bot, OBS scene control, Funken ledger, dashboard Stream page | Works (stream and rocket_league profiles) |
+| Twitch chat bot, OBS scene control, Funken ledger, stream controls on the dashboard | Works (stream and rocket_league profiles) |
 | Telegram bridge | Works once a bot token is set |
-| Smart home via Home Assistant: lights, sockets, scenes, media, thermostats, blinds, dashboard Zuhause page | Works against the documented API; never tested against a real instance yet — see [Home Assistant](#home-assistant-smart-home) |
+| Smart home via Home Assistant: lights, sockets, scenes, media, thermostats, blinds, dashboard room controls | Works against the documented API; never tested against a real instance yet — see [Home Assistant](#home-assistant-smart-home) |
 | Rocket League coach | Stage 1 works: game detection, HUD capture and calibration, replay parsing, short callouts. A first on-screen analysis (classical OpenCV colour heuristics) exists but is off by default and its thresholds are not calibrated on real matches; coaching quality is early |
 | Tools in a conversation: anything on the dashboard is reachable by typing or saying it | Works; the model is offered only what the active profile allows |
 | Capability catalogue: what Nox can do, may do, and cannot do, as data | Works; "I have no entry for that" is a real answer |
@@ -107,7 +107,7 @@ tests on Windows, on Linux (x86-64 and ARM64) and, for the node, on macOS.
   - **Python 3.13 from [python.org](https://www.python.org/downloads/)** — *not* the Microsoft
     Store build: Store Python virtualises `%APPDATA%`, so Nox's runtime token files end up
     somewhere other tools cannot read and startup fails with `token_acl_failed`.
-  - **Node.js 20 or newer** to build the two UIs (the core serves the built bundles).
+  - **Node.js 20.19 or newer, or 22.12 or newer**, to build the two UIs (the core serves the built bundles).
 - **For the Linux server or a node:** see the guides in the table above; Python and the built
   dashboard come with the installer.
 - **A way for Nox to think** — without one, Nox gives only canned rule answers (it greets you, tells
@@ -242,7 +242,7 @@ nothing is written back, and no Google or school account is ever handed to Nox.
    **Integrate calendar** → copy the **Secret address in iCal format**.
 2. **School timetable**: in WebUntis, **Profile → Sharing** → copy the ICS link (other timetable
    systems that export an `.ics` URL work the same way).
-3. Paste each address in the dashboard under **Einstellungen → Integrationen → Kalender**, or
+3. Paste each address in the dashboard under **Einstellungen → Über dich** (calendar), or
    store it with `.venv\Scripts\python.exe -m nox.cli secrets set nox/calendar/google_ics_url`
    (and `nox/calendar/school_ics_url`). The address *is* the credential - anyone who has it can
    read the whole calendar - so it lives in the secret store (the Windows Credential Manager) like a token and is
@@ -258,7 +258,7 @@ the `companion` and `stream` profiles' egress allow-lists; another provider's ho
 **Reminders** need no setup. "Erinner mich morgen um 9 an den Zahnarzt" is stored in the database
 (`reminder.set`), survives a restart and is spoken when due - once, as a toast too, respecting
 mute and quiet zones but not the proactive budget, because you asked for exactly this at exactly
-this time. The **Zuhause** page opens with **Dein Tag**: today's appointments, the reminders
+this time. **Heute** shows **Dein Tag**: today's appointments, the reminders
 (spoken ones greyed out), the next few after today, and a field to add one by hand.
 
 ### Telegram (mobile bridge)
@@ -328,7 +328,7 @@ posts one line to the Twitch chat - "Kurzer Hinweis: Die Stimme von Nox ist KI-g
 English equivalent, by `identity.speech_language`; `chat_text` replaces it) - once per session,
 not again on a reconnect, and the OBS overlay shows a small, semi-transparent "KI-Stimme" label in
 its corner (`overlay_label`; empty = no label). The desktop pet does not show the label. Both are
-editable under *Settings → Integrations* and apply at the next start.
+editable under *Settings → Stream* and apply at the next start.
 
 Switch with `voice.tts.engine: kokoro` in `%APPDATA%\Nox\user.yaml` and restart. Kokoro was added
 to get bundled builds out from under the GPL (see [`NOTICE`](NOTICE)); it does not get there on its

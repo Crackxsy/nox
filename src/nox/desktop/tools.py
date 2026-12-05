@@ -14,7 +14,7 @@ wrong one of the two costs the user work.
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any, Protocol
+from typing import Any, Protocol, cast
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -35,6 +35,8 @@ __all__ = ["InputGuard", "register_desktop_tools"]
 PROCESS_LIMIT = 25
 
 GamePids = Callable[[], set[int]]
+#: (window title, process name) -> whether a privacy zone covers it.
+Zoned = Callable[[str, str], bool]
 
 
 class InputGuard(Protocol):
@@ -129,6 +131,21 @@ def _one(windows: list[WindowInfo], ref: WindowRef) -> WindowInfo | dict[str, An
             "candidates": [_as_dict(window) for window in found],
         }
     return found[0]
+
+
+class _OutsideZones:
+    """`probe` without the windows of a privacy zone: their titles are never listed, offered as a
+    candidate or matched by name - a tool result may go to a cloud model."""
+
+    def __init__(self, probe: WindowProbe, zoned: Zoned) -> None:
+        self._probe = probe
+        self._zoned = zoned
+
+    def windows(self) -> list[WindowInfo]:
+        return [w for w in self._probe.windows() if not self._zoned(w.title, w.process_name)]
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._probe, name)
 
 
 def _build_windows(probe: WindowProbe, game_pids: GamePids) -> ToolSpec:
@@ -308,6 +325,7 @@ def register_desktop_tools(
     game_pids: GamePids,
     *,
     input_guard: InputGuard | None = None,
+    zoned: Zoned | None = None,
 ) -> None:
     """Register the `desktop.*` tools. `input_guard` is computer use's self-approval lock."""
     actions = (
@@ -337,13 +355,15 @@ def register_desktop_tools(
             "close",
         ),
     )
-    specs = [_build_windows(probe, game_pids), _build_processes()]
+    # What the tools may see; the actions themselves stay the real probe's.
+    seen = probe if zoned is None else cast(WindowProbe, _OutsideZones(probe, zoned))
+    specs = [_build_windows(seen, game_pids), _build_processes()]
     specs += [
-        _window_action(name, description, risk, act, probe, game_pids, verb=verb)
+        _window_action(name, description, risk, act, seen, game_pids, verb=verb)
         for name, description, risk, act, verb in actions
     ]
     specs.append(_build_stop(game_pids))
-    specs.append(_build_type(probe, game_pids, input_guard or _TitleGuard()))
+    specs.append(_build_type(seen, game_pids, input_guard or _TitleGuard()))
     for spec in specs:
         registry.register(spec)
     log.info("desktop.tools_registered", count=len(specs))

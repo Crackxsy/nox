@@ -269,3 +269,26 @@ async def test_typing_asks_the_user_first() -> None:
     register_desktop_tools(registry, FakeProbe([]), set)
 
     assert registry.get("desktop.type_text").risk is Risk.HIGH
+
+
+async def test_a_window_in_a_privacy_zone_is_neither_listed_nor_matched() -> None:
+    probe = FakeProbe([CHROME_A, EDITOR])
+    registry = ToolRegistry()
+    register_desktop_tools(
+        registry, probe, lambda: set(), zoned=lambda title, process: process == "notepad.exe"
+    )
+    windows = registry.get("desktop.windows")
+    close = registry.get("desktop.window_close")
+    assert windows is not None and close is not None
+
+    listed = await windows.handler({})
+    refused = await close.handler({"title": "notizen"})
+
+    assert [w["handle"] for w in listed["windows"]] == [CHROME_A.handle]
+    assert "notizen" not in repr(listed)
+    assert refused["ok"] is False and "candidates" not in refused
+    assert (await close.handler({"handle": EDITOR.handle}))["ok"] is False
+    typing = registry.get("desktop.type_text")
+    assert typing is not None
+    typed = await typing.handler({"title": "notizen", "text": "x"})
+    assert typed == {"ok": False, "error": "no open window matches 'notizen'"}

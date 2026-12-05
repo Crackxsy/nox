@@ -122,7 +122,12 @@ async def test_events_are_dispatched(obs_server) -> None:
 
 
 async def test_reconnects_with_backoff_after_the_server_drops(obs_server) -> None:
-    client = _make_client(obs_server, "s3cret")
+    identified_at_drop: list[bool] = []
+
+    async def on_disconnected(_reason: str) -> None:
+        identified_at_drop.append(client.identified)
+
+    client = _make_client(obs_server, "s3cret", on_disconnected=on_disconnected)
     client.start()
     try:
         await _wait_until(lambda: client.identified)
@@ -130,9 +135,14 @@ async def test_reconnects_with_backoff_after_the_server_drops(obs_server) -> Non
         # Force-close every live connection from the server side.
         for ws in list(obs_server._clients):
             await ws.close()
-        await _wait_until(lambda: client.identified is False)
-        await _wait_until(lambda: obs_server.identify_count > first_identify_count, timeout=5.0)
-        assert client.identified is True
+        # One condition: the server counts an Identify before the client has read the answer, and
+        # a quick reconnect can pass between two looks at "identified is False" - so what the
+        # client said at the drop is taken from its own callback.
+        await _wait_until(
+            lambda: obs_server.identify_count > first_identify_count and client.identified,
+            timeout=5.0,
+        )
+        assert identified_at_drop == [False]
     finally:
         await client.stop()
 

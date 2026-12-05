@@ -66,6 +66,9 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   twice (provisioned with portal and claim; fresh with the window expiring).
 
 ### Changed
+- Windows in a privacy zone are no longer listed by `desktop.windows` or matched by window
+  actions. The documentation now says plainly that plugins are not sandboxed, what reaches a
+  cloud AI and Telegram, how to copy your data and uninstall, and where settings are today.
 - **The device side of the node code is cut along its responsibilities** (`nox.node.device`): the seven
   modules above the size rule in `docs/CODE_STANDARDS.md` (`safe_fs`, `agent`, `cli`, `voice`,
   `world`, `hands`, `update`) are now packages of modules of 100 to 570 lines, each saying what it

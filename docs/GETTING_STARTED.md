@@ -18,7 +18,7 @@ This page is for the **Windows desktop companion**. You need:
   Windows-only. The core alone can also run on Linux as a server, and other computers can join as
   nodes - the README's [Requirements](../README.md#requirements) list what runs where.
 - **Python 3.13 from python.org** - *not* the Microsoft Store build, which sandboxes paths.
-- **Node.js 20+**, to build the two web UIs the core serves.
+- **Node.js 20.19+ or 22.12+**, to build the two web UIs the core serves.
 - **A way for Nox to think**, or it can only give canned answers: the **Claude Code CLI** (needs a
   Claude account you sign in with) for cloud-grade reasoning, **Ollama** for a local model, or both.
   Without either, Nox falls back to a fixed rule set that greets you, tells the time and date,
@@ -115,12 +115,12 @@ start at all - see
   conversation on its own; the list is under *Einstellungen → Was Nox über dich weiß*, where any
   fact can be forgotten.
 - **"Erinner mich in zehn Minuten an den Tee."** It will say so when the time comes, and the
-  reminder is on the Zuhause page under *Dein Tag* until then. Connect a calendar there
-  (*Einstellungen → Integrationen → Kalender*) and **"was steht heute an?"** answers with your
+  reminder is on the **Heute** page under *Dein Tag* until then. Connect a calendar there
+  (*Einstellungen → Über dich*) and **"was steht heute an?"** answers with your
   appointments.
 - Give it a folder (`files.roots` in the settings) and ask **"was liegt in meinen Downloads?"**
 - Ask for a picture of something: **"zeig mir den Speicherverbrauch als Balkendiagramm"** - it
-  appears on the Board page.
+  appears under **Nox → Ansichten**.
 - Shift-click the creature to give it a treat.
 
 Nothing dangerous is on by default. There are no folders in `files.roots`, no presets, no

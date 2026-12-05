@@ -1,9 +1,10 @@
 # Plugin authoring guide
 
 Audience: third-party plugin developers. A Nox plugin is **a manifest plus a worker process** — the
-manifest is validated before anything is ever spawned, and everything the worker can do at runtime
-is scoped to exactly what that manifest declared. Nothing a plugin does can widen what the core
-already validated (`nox.plugins.manifest`, `nox.plugins.api`).
+manifest is validated before anything is ever spawned, and everything the worker can do *through
+Nox* is scoped to exactly what that manifest declared (`nox.plugins.manifest`, `nox.plugins.api`).
+That is not a sandbox: the worker is an ordinary process with the user's rights, so people have to
+trust a plugin's code before enabling it (see "Plugin boundary" in [`SECURITY.md`](SECURITY.md)).
 
 For a worked example, read `plugins/obs/manifest.yaml` and `plugins/obs/src/` (or the smaller
 `plugins/echo/` for the minimal skeleton) alongside this guide.

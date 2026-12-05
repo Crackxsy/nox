@@ -85,9 +85,16 @@ and treat the data folder like your documents.
 
 ## What ever leaves your device, and under what conditions
 
-- **Nothing, unless you chose a cloud AI provider** (e.g. Claude Code). In that case, the portion
-  of a conversation/request relevant to answering it is sent to that provider under its own terms
-  — Nox does not add a second destination.
+- **What you say to Nox goes to the AI that answers.** The default is the privacy mode BALANCED
+  with a cloud AI first (Claude Code, if it is installed and signed in). It gets your words, the
+  conversation and what Nox's tools returned for the answer - under that provider's terms. Such
+  results can be sensitive: when Nox looks at your open windows, the **window titles and program
+  names** go along (a title often names a document, a website or a person); the same holds for
+  file names and contents it reads for you and for calendar entries. Windows in a privacy zone
+  are left out of the window list. For nothing to leave, use PRIVATE or OFFLINE mode, or a local
+  AI only.
+- **Telegram**, only if you enable the Mobile Companion: your messages and Nox's answers pass
+  through Telegram's servers. Bot chats are not end-to-end encrypted.
 - **Cloud vision** (if/when a vision feature is enabled) only sends a screenshot to a cloud
   provider in **FULL** privacy mode, and never while a privacy zone is active for that window.
 - **Local-only providers** (Ollama) never leave the machine, in any privacy mode.
@@ -126,7 +133,9 @@ You can mark apps/windows (by process name or title pattern) as zones Nox should
 banking, password managers, email, private chats, personal documents, and Discord are zoned by
 default. While a zone is the foreground window: no capture, no screenshot, no clipboard read, and
 no memory write referencing it. Zone detection happens locally (it only looks at the foreground
-window's title/process name) and that detection itself never leaves the machine.
+window's title/process name) and that detection itself never leaves the machine. A window that
+matches a zone is also left out when Nox lists the open windows, and cannot be named for a
+window action (the list of running programs is not filtered).
 
 ## How to inspect or delete your data
 

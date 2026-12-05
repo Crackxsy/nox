@@ -90,13 +90,31 @@ time to change these answers.
   worker/plugin, turns capture off, and shows the pet as unavailable. Trigger it via:
   - the hotkey `ctrl+alt+shift+k` (works even if the core has hung — the supervisor owns this path),
   - the tray menu,
-  - the dashboard,
+  - the dashboard (its **Stopp** button, or `Ctrl+Alt+Pause` while the dashboard has focus),
   - the pet's own menu,
   - the spoken phrase **"Nox, Notaus"** (matched locally by the voice worker, never routed through
     the AI).
   A kill you triggered yourself resumes with a normal click/hotkey. A kill the security layer
   triggered on its own (tamper detection, a broken audit chain, panic mode) requires your PIN to
   resume — this is deliberate, not a bug.
+
+### Keeping a copy of your data
+
+Stop Nox first, then copy the data folder (`nox where` prints it) and, if it lies elsewhere, the
+vault folder. Treat the copy like your documents: it is not encrypted. Secrets are not in these
+folders - they stay in the operating system's secret store, so after moving to another computer you
+sign in to Twitch, OBS, Telegram and your calendars again.
+
+### Uninstalling
+
+- **Windows:** quit Nox from the tray, then remove it under *Windows Settings → Apps*. The
+  uninstaller removes the program and deliberately leaves your data folder and vault. Running from
+  source, delete the cloned folder.
+- **Linux and Raspberry Pi:** follow the uninstall steps in
+  [`RASPBERRY_PI.md`](RASPBERRY_PI.md); deleting data is a separate step there.
+- **To remove your data too:** delete the data folder (move the vault out first if you want to
+  keep your notes), and delete the entries whose name starts with `nox/` from the Windows
+  Credential Manager.
 
 ## 4. Privacy modes, zones, and the capture indicator
 
@@ -125,8 +143,9 @@ cannot be turned off or hidden by configuration — if something is being captur
 - **Giving the pet a treat**: shift-click the creature, or press Shift+Enter while it has focus. It
   eats, and it cheers up a little more than it does from an ordinary click. It curls up when it
   sleeps and lies down when it is bored, on its own.
-- **Choosing the creature**: Dashboard → Settings → *Nox window* → *How Nox looks* (in German:
-  *Nox-Fenster* → *Aussehen von Nox*). Seven photographed creatures - Meereswolf, Eulenfuchs,
+- **Choosing the creature**: Dashboard → Settings → *Nox* → *How Nox looks* (in German:
+  *Einstellungen* → *Nox* → *Aussehen von Nox*). Until you choose, Nox is the plain
+  placeholder shape `neutral`. Seven photographed creatures - Meereswolf, Eulenfuchs,
   Katzendrache, Mottenkatze, Kaninchenkatze, Koala-Flughund and Chamster - each breathe, blink,
   flick an ear, and have their own pictures for sleeping, lying down and eating; a preview shows the
   one you picked. The five drawn shapes need no pictures at all. The change applies at once,
@@ -141,7 +160,7 @@ cannot be turned off or hidden by configuration — if something is being captur
 - **AI voice on stream**: the voice model's license (OpenRAIL-M) asks for synthetic speech to be
   disclosed, so on stream Nox posts one short line in the Twitch chat per stream ("Kurzer Hinweis:
   Die Stimme von Nox ist KI-generiert.") and the OBS overlay shows a small "KI-Stimme" label in a
-  corner. Change the text or the label, or turn it off, under Settings → *Integrations* - if you
+  corner. Change the text or the label, or turn it off, under Settings → *Stream* - if you
   turn it off, saying so on stream is up to you.
 - **What Nox knows about you**: durable facts from your conversations - people, games, projects,
   dated plans - are learned on their own a little after the conversation goes quiet, kept in every
@@ -149,7 +168,7 @@ cannot be turned off or hidden by configuration — if something is being captur
   forgotten and one can be typed in. Nothing is learned while the privacy mode forbids memory
   writes, and what the model writes down is checked before it enters a prompt: one plain line,
   never an instruction. "Merk dir ..." still works and outranks what Nox inferred.
-- **Your day**: *Dein Tag* on the Zuhause page shows today's appointments from your calendars
+- **Your day**: *Dein Tag* on the **Heute** page shows today's appointments from your calendars
   (Google Calendar and a school timetable as private iCal addresses, stored as secrets - see the
   README's calendar section) and your reminders. "Erinner mich morgen um 9 an den Zahnarzt" is
   stored, survives a restart and is spoken when due, once; it respects mute and quiet zones. "Was
@@ -162,7 +181,7 @@ cannot be turned off or hidden by configuration — if something is being captur
   key (`docs/SECURITY.md`, "OBS control").
   - **Chat commands** viewers can use: `!befehle` lists them (`!commands` in English), `!rps`,
     `!funken` and `!streamplan` (`!schedule`). Set the text for `!streamplan` under Einstellungen →
-    Integrationen (`stream.twitch.schedule_text`, one line).
+    System → more options (`stream.twitch.schedule_text`, one line).
   - **Funken for taking part:** viewers earn Funken by chatting, cheering bits, subscribing,
     gifting subs and raiding - only while the stream is live. Other chat bots (Nightbot,
     StreamElements, ...) are ignored by Nox; add more under `stream.twitch.ignored_chatters`.
@@ -229,7 +248,7 @@ cannot be turned off or hidden by configuration — if something is being captur
   guessed. It distinguishes what is not built, what this profile forbids, what is missing a token,
   and what Nox will never do - and it says "I have no entry for that" instead of a false no.
 - **Board**: when numbers are clearer looked at than read out, Nox draws them - a table, a bar or
-  line chart, a list of facts, or a note - and they appear on the Board page. Nox can only choose
+  line chart, a list of facts, or a note - and they appear under **Nox → Ansichten**. Nox can only choose
   between those five shapes and fill in the values; it cannot send the dashboard anything to
   execute.
 - **Plans**: for work with several steps, Nox writes down what it intends to do and waits for you

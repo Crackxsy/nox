@@ -89,6 +89,19 @@ because those tend to be numerous and shallow:
 - A bare `pytest` must stay hermetic: anything that needs a real service, device, network or toolchain
   is marked `e2e`, `network`, `hardware` or `spike`.
 
+### Flaky tests
+
+A test that fails without a code change is a bug, not bad luck.
+
+- **No blind re-runs.** Read the log first (`gh run view --log-failed`). Re-run only a failure that
+  is clearly outside the code (a download that timed out), and say so in the pull request.
+- **Fix it or open an issue the same day**, with the run's link. A second unexplained failure of the
+  same test makes the fix the next piece of work on that area.
+- **No automatic retries and no silent skipping.** A test may be quarantined only with an issue
+  linked next to the `skip` mark, and only until that issue is fixed.
+- **The usual cause:** waiting for one condition and then asserting another that is set later (the
+  server saw the message, the client has not read the answer yet). Wait for the state you assert.
+
 ## This is a public repository
 
 Everything committed here - code, comments, tests, fixtures, docs, commit messages and pull-request

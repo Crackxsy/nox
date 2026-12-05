@@ -463,10 +463,16 @@ Known limits, accepted:
   installer (install with the rules, `nox sandbox firewall show`, the probe reports confined, a
   shell command and declared egress work, uninstall leaves no filter) is still to be done by hand.
 
-## Plugin sandboxing boundary
+## Plugin boundary (not a sandbox)
+
+**A plugin is not caged.** An installed plugin runs as an ordinary process with your user's
+rights: its code could read your files or open network connections on its own. The limits below
+bound what it can do *through Nox*, and the egress guard inside its worker catches mistakes, not
+a hostile plugin. Only enable plugins whose code you trust. The one exception is a skill Nox
+built itself, which runs only inside the operating system's sandbox.
 
 A plugin is a manifest (`plugins/<id>/manifest.yaml`) plus a worker process; nothing is spawned
-before its manifest validates. A plugin can only: register tools inside its own `<id>.` namespace
+before its manifest validates. Through the core, a plugin can only: register tools inside its own `<id>.` namespace
 (never a hard-prohibited name), emit/listen to the exact event names its manifest lists, read the
 exact `nox/<id>/...` secret names it declared (the core resolves them; the value never persists in
 the plugin process beyond the call), and reach only the `host:port` entries in its own
