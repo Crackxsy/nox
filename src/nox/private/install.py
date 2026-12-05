@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict
 from nox.core.logging import get_logger
 from nox.ipc.dispatch import RequestContext
 from nox.ipc.roles import LOCAL_UI_ROLES
+from nox.private.phrases import match_private_command
 from nox.private.session import PrivateSession
 
 log = get_logger(__name__)
@@ -42,8 +43,16 @@ def install(core: Any) -> PrivateRuntime:
     async def _set(ctx: RequestContext, payload: PrivateSet) -> dict[str, Any]:
         # `LOCAL_UI_ROLES` only: no paired device, phone bridge, plugin, node or overlay.
         message = await session.set(payload.active, by=ctx.role, language=language)
+        await orchestrator.say_notice(message, language)
         return {"ok": True, "active": session.active, "message": message}
 
+    async def _spoken(text: str, spoken_language: str) -> str | None:
+        wanted = match_private_command(text)
+        if wanted is None:
+            return None
+        return await session.set(wanted, by="voice", language=spoken_language)
+
+    orchestrator.private_command = _spoken
     core.registry.register("privacy.private_session", PrivateSet, _set, roles=LOCAL_UI_ROLES)
 
     # The restored state checkpoint may still say "on" from before the stop; the switch is off.

@@ -308,6 +308,9 @@ class Orchestrator:
     #: Set by `nox.private`: whether private mode is on. Its turns are never stored; they are
     #: kept here, in memory only, so the running conversation still has its history.
     private_session: Callable[[], bool] = lambda: False
+    #: Set by `nox.private`: the spoken command for private mode. Asked only about words from
+    #: this machine's microphone; returns the confirmation, or None when it was no command.
+    private_command: Callable[[str, str], Awaitable[str | None]] | None = None
     _private_history: deque[tuple[str, RecordedTurn]] = field(
         default_factory=lambda: deque(maxlen=PRIVATE_HISTORY_MAX)
     )
@@ -498,6 +501,11 @@ class Orchestrator:
         if self.on_conversation_end is not None:
             self.on_conversation_end(conversation.id)
 
+    async def say_notice(self, text: str, language: str) -> None:
+        """Say something Nox itself has to tell the user, unless speaking is held back (mute,
+        a running game) - the same rule as for a failure notice."""
+        await self._say_failure(text, language, uuid.uuid4().hex)
+
     async def end_private_session(self) -> None:
         """Private mode ended: drop what was held in memory for it. Every conversation starts
         over, so neither the history nor a warm model session carries the private part on."""
@@ -620,6 +628,22 @@ class Orchestrator:
         # `from_satellites`, as an untrusted turn's), and "neues Gespräch" does not discard the
         # conversation or end its grants: the text goes on like any other untrusted turn.
         satellite = channel.startswith(UNTRUSTED_CONVERSATIONS)
+        # Exactly the local voice channel: typed chat, phone bridge, stream and node satellites
+        # never reach the switch, whatever they say.
+        if channel == VOICE_CHANNEL and self.private_command is not None:
+            spoken = await self.private_command(text, language)
+            if spoken is not None:
+                turn = Turn(request_id=request_id, text=text, fast_path="private_mode")
+                turn.conversation = self.conversation_for(channel)
+                turn.unrecordable = True  # the command itself is not kept either way
+                return await self._deliver_fast_path(
+                    turn,
+                    spoken,
+                    language,
+                    speak=speak_enabled,
+                    on_chunk=on_chunk,
+                    started=started,
+                )
         if is_new_conversation_request(text) and not satellite:
             self.new_conversation(channel)
             turn = Turn(request_id=request_id, text=text, fast_path="new_conversation")
