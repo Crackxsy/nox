@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import threading
 from collections import deque
 from collections.abc import Iterable
 from pathlib import Path
@@ -46,6 +47,9 @@ class Patience:
         self._learn = learn
         self._adjust_ms = adjust_ms
         self._pauses: deque[int] = deque(maxlen=MAX_SAMPLES)
+        #: `observe` runs in a worker thread (it writes the file), settings arrive on the loop:
+        #: switching learning off must not be undone by a write that is still on its way.
+        self._lock = threading.Lock()
         if learn:
             self._pauses.extend(self._read())
         else:
@@ -73,19 +77,19 @@ class Patience:
         return min(CEILING_MS, max(FLOOR_MS, wanted))
 
     def configure(self, *, learn: bool, adjust_ms: int) -> None:
-        self._adjust_ms = adjust_ms
-        self._learn = learn
-        if not learn:
-            self._forget()
+        with self._lock:
+            self._adjust_ms = adjust_ms
+            self._learn = learn
+            if not learn:
+                self._forget()
 
     def observe(self, pauses_ms: Iterable[int]) -> None:
-        if not self._learn:
-            return
         kept = [min(int(p), CEILING_MS) for p in pauses_ms if p >= MIN_PAUSE_MS]
-        if not kept:
-            return
-        self._pauses.extend(kept)
-        self._write()
+        with self._lock:
+            if not self._learn or not kept:
+                return
+            self._pauses.extend(kept)
+            self._write()
 
     def _read(self) -> list[int]:
         if self._store is None or not self._store.is_file():
