@@ -272,7 +272,7 @@ def test_a_chain_walk_lets_others_use_the_database_between_chunks(
 
     def append_from_another_thread() -> None:
         appended.append(
-            audit.append(actor="a", tool="t", action="x", decision="allow", result="ok")
+            audit.append(actor="a", tool="t", action="x", target="", decision="allow", result="ok")
         )
 
     def hashing(entry: dict[str, object], prev_hash: str) -> str:
