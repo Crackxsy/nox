@@ -511,6 +511,9 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 
 ### Fixed
 
+- **Two barge-ins in a row no longer cut the first one short.** A turn that is already being
+  cancelled is not cancelled a second time, so its clean-up runs to the end.
+
 - **The dashboard keeps its provider card and leaderboard under a lock.** `ai.providers` and
   `stream.funken.top` only read, and are no longer refused while Nox controls mouse and keyboard.
 
