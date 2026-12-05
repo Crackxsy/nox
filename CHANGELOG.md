@@ -10,7 +10,7 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 
 ### Added
 - **Pet: Funzel, a 3D figure (`pet.variant: funzel`).** Drawn with three.js in its own lazy chunk
-  (the other creatures do not download it; budget 190 KB gzip). All functional states and the 21
+  (the other creatures do not download it; about 160 KB gzip, budget 175). All functional states and the 21
   expressions map to six animations and morph targets, the mouth follows `tts.level`, it blinks,
   privacy, muted, error and offline are labelled, frames drop while idle or resting and stop while
   the window is hidden, reduced motion holds the poses, and without WebGL or the model the plain 2D

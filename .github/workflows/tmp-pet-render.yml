@@ -38,13 +38,28 @@ jobs:
             await page.goto(`http://localhost:4173/pet/?animate=1&variant=funzel&size=300&lang=de&expression=${state}`);
             await page.addStyleTag({ content: 'body{background:#3a4150 !important}' });
             const ready = await page.waitForSelector('.pet-figure[data-ready="true"]', { timeout: 30000 }).then(() => true, () => false);
-            await page.waitForTimeout(1500 + (i % 4) * 130);
+            // past the first blink
+            await page.waitForTimeout(3000 + (i % 4) * 130);
             console.log('state', state, 'ready', ready);
             shots.push({ state, data: (await page.screenshot()).toString('base64') });
           }
           const sheet = await browser.newPage({ viewport: { width: 1280, height: 400 } });
           await sheet.setContent('<body style="margin:0;display:grid;grid-template-columns:repeat(4,320px);background:#000;color:#fff;font:14px sans-serif">' + shots.map((s) => `<div><img src="data:image/png;base64,${s.data}"><div>${s.state}</div></div>`).join('') + '</body>');
           await sheet.screenshot({ path: '/tmp/shots/sheet.png', fullPage: true });
+          const near = await browser.newPage({ viewport: { width: 320, height: 340 }, deviceScaleFactor: 2 });
+          const faces = [];
+          for (const state of ['speaking', 'normal', 'sleeping', 'scared']) {
+            await near.goto(`http://localhost:4173/pet/?animate=1&variant=funzel&size=300&lang=de&expression=${state}`);
+            await near.waitForSelector('.pet-figure[data-ready="true"]', { timeout: 30000 });
+            await near.waitForTimeout(3000);
+            for (let n = 0; n < (state === 'speaking' ? 9 : 1); n += 1) {
+              faces.push({ state, data: (await near.screenshot({ clip: { x: 60, y: 40, width: 200, height: 150 } })).toString('base64') });
+              await near.waitForTimeout(70);
+            }
+          }
+          const closeups = await browser.newPage({ viewport: { width: 1600, height: 300 } });
+          await closeups.setContent('<body style="margin:0;display:grid;grid-template-columns:repeat(4,400px);background:#000;color:#fff;font:14px sans-serif">' + faces.map((s) => `<div><img src="data:image/png;base64,${s.data}"><div>${s.state}</div></div>`).join('') + '</body>');
+          await closeups.screenshot({ path: '/tmp/shots/faces.png', fullPage: true });
           await browser.close();
           JS
           sleep 3

@@ -11,7 +11,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 
-const BUDGETS = { index: 100_000, ReliefPet: 16_000, reliefFile: 4_000, FigurePet: 190_000 };
+const BUDGETS = { index: 100_000, ReliefPet: 16_000, reliefFile: 4_000, FigurePet: 175_000 };
 
 const dir = join(import.meta.dirname, '..', 'dist', 'assets');
 const sizes = {};

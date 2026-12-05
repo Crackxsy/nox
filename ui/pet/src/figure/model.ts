@@ -18,7 +18,7 @@ import {
   Vector3,
 } from 'three';
 
-import { type ClipName, IDLE_CLIP, MORPHS, type MorphName, type Pose } from './contract';
+import { type ClipName, FACE_MORPHS, IDLE_CLIP, MORPHS, type MorphName, type Pose } from './contract';
 
 export const CROSSFADE_S = 0.35;
 /** The pose a held clip (reduced motion, still frames) shows, as a fraction of its length. */
@@ -29,6 +29,40 @@ interface MorphSlot {
   index: Partial<Record<MorphName, number>>;
   /** What the clips alone say: the mixer only writes a weight when it changes, so keep it. */
   fromClips: number[];
+  /** `zu` moves this mesh, so it is part of an eye. */
+  eye: boolean;
+}
+
+const EXPRESSIVE = FACE_MORPHS.filter((name) => name !== 'zu');
+
+/** Whether the morph target `i` really displaces the mesh (exporters list all names on all). */
+function moves(mesh: Mesh, i: number): boolean {
+  const target = mesh.geometry.morphAttributes.position?.[i];
+  if (!target) return false;
+  for (let v = 0; v < target.count; v += 1) {
+    if (Math.abs(target.getX(v)) + Math.abs(target.getY(v)) + Math.abs(target.getZ(v)) > 1e-5) return true;
+  }
+  return false;
+}
+
+/**
+ * Morph targets add up. On an eye that goes wrong: a blink on top of a wide-eyed face, or two faces
+ * at once, push the lids through each other. So the expressions share one eye (their sum stays at
+ * most 1) and give way to `zu` as the eye shuts. Mouth and brows are not touched.
+ */
+function settleEye(slot: MorphSlot): void {
+  const { influences, index } = slot;
+  let sum = 0;
+  for (const name of EXPRESSIVE) {
+    const i = index[name];
+    if (i !== undefined) sum += influences[i];
+  }
+  const shut = index.zu === undefined ? 0 : Math.min(1, influences[index.zu]);
+  const scale = ((sum > 1 ? 1 / sum : 1) * (1 - shut));
+  for (const name of EXPRESSIVE) {
+    const i = index[name];
+    if (i !== undefined) influences[i] *= scale;
+  }
 }
 
 export interface Framing {
@@ -81,7 +115,8 @@ export class FigureModel {
         index[name] = dictionary[name];
         found.add(name);
       }
-      this.slots.push({ influences, index, fromClips: influences.slice() });
+      const eye = index.zu !== undefined && moves(node, index.zu);
+      this.slots.push({ influences, index, eye, fromClips: influences.slice() });
     });
     this.morphNames = MORPHS.filter((m) => found.has(m));
 
@@ -137,15 +172,18 @@ export class FigureModel {
         // the voice alone owns the mouth; a face adds to what the clip already shows
         slot.influences[i] = name === 'reden' ? pose.morphs.reden : Math.max(slot.fromClips[i], pose.morphs[name]);
       }
+      if (slot.eye) settleEye(slot);
     }
     this.root.rotation.z = pose.tilt;
     this.root.position.y = pose.lift * this.framing.size.y;
     for (const light of this.lights) light.material.emissiveIntensity = light.base * pose.glow;
   }
 
-  /** The current weight of a morph on the first mesh that has it (tests, preview stats). */
-  weight(name: MorphName): number | null {
+  /** The current weight of a morph on the first mesh that has it, optionally only among the eyes
+   * or the rest (tests). */
+  weight(name: MorphName, eye?: boolean): number | null {
     for (const slot of this.slots) {
+      if (eye !== undefined && slot.eye !== eye) continue;
       const i = slot.index[name];
       if (i !== undefined) return slot.influences[i];
     }

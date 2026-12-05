@@ -17,7 +17,7 @@ import { FigureModel } from './model';
 
 const FOV = 28;
 /** Room around the figure for waving arms and hops. */
-const MARGIN = 1.16;
+const MARGIN = 1.2;
 const MAX_PIXEL_RATIO = 2;
 
 export interface FigureScene {

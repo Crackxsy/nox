@@ -76,13 +76,23 @@ describe('the shipped figure', () => {
     const base = () => {
       model.apply(pose(), 1, true);
       model.apply(pose({ speed: 0 }), 0);
-      return model.weight('froh')!;
+      return model.weight('froh', false)!;
     };
     const before = base();
     model.apply(pose({ speed: 0, morphs: { ...noMorphs(), froh: 1 } }), 0);
-    expect(model.weight('froh')).toBe(1);
+    expect(model.weight('froh', false)).toBe(1);
     model.apply(pose({ speed: 0 }), 0);
-    expect(model.weight('froh')).toBeCloseTo(before);
+    expect(model.weight('froh', false)).toBeCloseTo(before);
+  });
+
+  it('shuts the eyes without the expression pushing through them, mouth untouched', () => {
+    const face = pose({ speed: 0, morphs: { ...noMorphs(), ueberrascht: 1, froh: 1 } });
+    model.apply(face, 0, true);
+    expect(model.weight('froh', true)! + model.weight('ueberrascht', true)!).toBeLessThanOrEqual(1.0001);
+    expect(model.weight('froh', false)).toBe(1);
+    model.apply({ ...face, morphs: { ...face.morphs, zu: 1 } }, 0);
+    expect(model.weight('ueberrascht', true)).toBe(0);
+    expect(model.weight('ueberrascht', false)).toBe(1);
   });
 
   it('refuses a model without the idle animation', () => {
