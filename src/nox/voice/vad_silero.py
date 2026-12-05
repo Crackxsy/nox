@@ -11,7 +11,8 @@ configured path, `<models_dir>/silero`, and the copy that ships inside the `fast
 package (the `voice` extra always has it), and its SHA-256 must be one of `KNOWN_MODEL_SHA256`
 before ONNX Runtime ever parses it. A file that is missing, unknown, of an unexpected shape or
 that fails to run is not an error for the user: `build_vad` hands back the energy detector and the
-health line says why (`ResilientVad`).
+health line says why (`ResilientVad`) - as one of a few fixed words, because that line is part of
+`/health`, which needs no authentication. Exception texts and paths go to the worker's log only.
 
 How a frame becomes a decision:
 
@@ -58,9 +59,21 @@ KNOWN_MODEL_SHA256: frozenset[str] = frozenset(
 )
 _EXPECTED_INPUTS = frozenset({"input", "h", "c"})
 
+#: All the health line may say about an unusable detector.
+MODEL_MISSING = "model_missing"
+HASH_UNKNOWN = "hash_unknown"
+LOAD_FAILED = "load_failed"
+RUN_FAILED = "run_failed"
+TOO_SLOW = "too_slow"
+
 
 class SileroModelError(RuntimeError):
-    """The neural detector cannot be used; the message says why, in words a log line can carry."""
+    """The neural detector cannot be used. The message says why, for the log; `code` is the word
+    for the health line."""
+
+    def __init__(self, message: str, code: str = LOAD_FAILED) -> None:
+        super().__init__(message)
+        self.code = code
 
 
 class Session(Protocol):
@@ -105,16 +118,19 @@ def find_model(configured: str = "", models_dir: Path | None = None) -> Path:
         if candidate.is_file():
             return candidate
     if configured:
-        raise SileroModelError("the configured model file does not exist")
+        raise SileroModelError("the configured model file does not exist", MODEL_MISSING)
     raise SileroModelError(
-        f"no {MODEL_FILE} found (neither under the models folder nor in faster-whisper)"
+        f"no {MODEL_FILE} found (neither under the models folder nor in faster-whisper)",
+        MODEL_MISSING,
     )
 
 
 def verify_model(path: Path, *, known: frozenset[str] = KNOWN_MODEL_SHA256) -> None:
     digest = sha256_of(path)
     if digest not in known:
-        raise SileroModelError(f"the model file is not a known Silero VAD build (sha256 {digest})")
+        raise SileroModelError(
+            f"the model file is not a known Silero VAD build (sha256 {digest})", HASH_UNKNOWN
+        )
 
 
 def open_session(path: Path) -> Session:
@@ -253,8 +269,8 @@ class ResilientVad:
     """The neural detector with the energy detector behind it.
 
     Starts on `primary`; the first exception it raises, or a run of over-budget blocks, switches to
-    `fallback` for good (the reason is logged once and shown by `health`). `primary=None` means the
-    neural detector could not be built at all and `reason` says why.
+    `fallback` for good (the details are logged once, `health` shows the code). `primary=None` means
+    the neural detector could not be built at all and `reason` is the code saying why.
     """
 
     def __init__(
@@ -298,20 +314,21 @@ class ResilientVad:
         try:
             decision = primary.is_speech(frame)
         except Exception as exc:  # noqa: BLE001 - any failure of the model hands over to energy
-            self._degrade(f"{type(exc).__name__}: {exc}")
+            self._degrade(RUN_FAILED, f"{type(exc).__name__}: {exc}")
             return self._fallback.is_speech(frame)
         if primary.over_budget:
             self._degrade(
-                f"{primary.slow_run} blocks in a row over {primary.params.budget_ms:g} ms"
+                TOO_SLOW,
+                f"{primary.slow_run} blocks in a row over {primary.params.budget_ms:g} ms",
             )
             return self._fallback.is_speech(frame)
         return decision
 
-    def _degrade(self, reason: str) -> None:
+    def _degrade(self, code: str, detail: str) -> None:
         self._primary = None
-        self._reason = reason
+        self._reason = code
         self._fallback.reset()
-        log.warning("voice.vad_degraded", using="energy", reason=reason)
+        log.warning("voice.vad_degraded", using="energy", reason=code, detail=detail)
 
 
 def build_vad(
@@ -326,7 +343,7 @@ def build_vad(
     """The speech detector for the capture loop; never raises.
 
     `engine="energy"` is the deliberate choice of the simple detector; `silero` falls back to it,
-    with the reason, when the model or the runtime is unusable.
+    with the reason's code, when the model or the runtime is unusable.
     """
     energy = fallback if fallback is not None else EnergyVad()
     if engine == "energy":
@@ -335,8 +352,10 @@ def build_vad(
         path = find_model(configured_model, models_dir)
         session = (open_model or open_session)(path)
         primary = SileroVad(session, params)
-    except SileroModelError as exc:
-        log.warning("voice.vad_unavailable", using="energy", reason=str(exc))
-        return ResilientVad(None, energy, reason=str(exc))
+    except (SileroModelError, OSError) as exc:  # OSError: a model file that cannot be read
+        code = exc.code if isinstance(exc, SileroModelError) else LOAD_FAILED
+        detail = f"{type(exc).__name__}: {exc}"
+        log.warning("voice.vad_unavailable", using="energy", reason=code, detail=detail)
+        return ResilientVad(None, energy, reason=code)
     log.info("voice.vad_ready", engine="silero", model=path.name)
     return ResilientVad(primary, energy)

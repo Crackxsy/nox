@@ -46,7 +46,8 @@ def test_without_a_model_the_chain_uses_energy_and_says_so(tmp_path: Path) -> No
     chain = build(voice_config(tmp_path))
     assert chain.vad.engine == "energy"
     assert chain.notes().startswith("speech detection: energy fallback")
-    assert vad_silero.MODEL_FILE in chain.notes()
+    assert "(model_missing)" in chain.notes()
+    assert str(tmp_path) not in chain.notes()
 
 
 def test_the_energy_engine_chosen_in_the_settings_is_not_a_note(tmp_path: Path) -> None:
@@ -85,7 +86,7 @@ def test_a_model_that_cannot_be_opened_is_reported_not_raised(
     monkeypatch.setattr(vad_silero, "open_session", refuse)
     chain = build(voice_config(tmp_path))
     assert chain.vad.health()[0] is HealthStatus.LIMITED
-    assert "the model cannot be loaded: broken" in chain.notes()
+    assert "(load_failed)" in chain.notes() and "broken" not in chain.notes()
     assert not chain.segmenter.vad.is_speech(np.zeros(480, dtype=np.float32))
 
 
