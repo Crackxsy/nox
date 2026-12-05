@@ -274,24 +274,25 @@ until then.
 
 ## What a confirmation shows
 
-A question shows the whole call, not only its target: the command line, the address, every
-argument. It is built from the very arguments the tool receives afterwards, so changing them while
-the question waits changes nothing. Control, direction-override and zero-width characters are
-written out as `[U+....]`. In doubt nothing is hidden: `[hidden]` stands only for a token in the
-exact shape its issuer gives it, an opaque value in an `Authorization`, `Cookie` or `x-api-key`
-header whose name and value stand in the same pair of quotes, or in a URL's secret parameter, the
-password in a URL, and a single-word argument named like a secret. A name such as `password=` or
-`--key` inside a command hides nothing, and neither does a header name outside quotes. A single
-word without a dot, slash or colon cannot be told from a password, so an argument named like a
-secret hides it even if it is meant as a name. Logs mask more strictly, with rules of their own. A
+A question shows the whole call, not only its target: the command line, the address, every argument.
+It is built from the very arguments the tool receives afterwards, so changing them while the
+question waits changes nothing. Control, direction-override and zero-width characters are written
+out as `[U+....]`. In doubt nothing is hidden. In a command line or any other free text, `[hidden]`
+stands only for a token in the exact shape its issuer gives it: a header value, a URL parameter or
+password, and whatever follows `password=` or `--key` are shown, because no rule can tell them from
+a program or destination in every shell. A structured field is hidden by its name: a single-word
+argument or `headers` entry called like a secret (`Authorization`, `Cookie`, `x-api-key`,
+`password`). A single word without a dot, slash or colon cannot be told from a password, so such a
+field hides it even if it is meant as a name. Logs mask more strictly, with rules of their own. A
 call with something hidden, or one too long to show in full, says so and cannot be remembered.
 Folded text has to be opened before the call can be allowed; a call with its middle left out can
 only be denied (the core refuses an "allow" for it, whichever client sends one). A click or typing
-in the browser names the page, and is refused if the page changed in the meantime. Typed text is hidden only when
-the element on the page is a password, one-time-code or card field (its type or `autocomplete`, not
-the selector the model gave), and is not typed if the element stops being one. The full text goes only to clients that may answer (desktop
-dialog, dashboard, paired devices) - plugins and workers get the question without it - and it is
-never written to a log or the audit. There is no way to confirm by voice.
+in the browser names the page, and is refused if the page changed in the meantime. Typed text is
+hidden only when the element on the page is a password, one-time-code or card field (its type or
+`autocomplete`, not the selector the model gave), and is not typed if the element stops being one.
+The full text goes only to clients that may answer (desktop dialog, dashboard, paired devices) -
+plugins and workers get the question without it - and it is never written to a log or the audit.
+There is no way to confirm by voice.
 
 ## Audit logging
 

@@ -158,8 +158,8 @@ def test_secret_arguments_are_hidden_by_name_and_by_shape() -> None:
             "url": "https://e.org?token=a1b2c3",
         }
     )
-    assert "plainword" not in detail and "other" not in detail and "a1b2c3" not in detail
-    assert "https://e.org?token=[hidden]" in detail
+    assert "plainword" not in detail and "other" not in detail
+    assert "https://e.org?token=a1b2c3" in detail  # free text: only exact token shapes are hidden
     assert masked is True
 
 
@@ -296,8 +296,8 @@ def test_a_structure_is_shown_even_under_a_secret_name() -> None:
 @pytest.mark.parametrize(
     "arguments",
     [
-        {"command": 'curl -H "Authorization: Bearer abcd1234efgh" https://e.org'},
-        {"argv": ["curl", "https://user:abcd1234@example.org"]},
+        {"extra": {"Authorization": "Bearer abcd1234efgh"}},
+        {"argv": ["git", "push", "ghp_" + "Ab1" * 12]},
     ],
 )
 async def test_a_command_with_something_hidden_says_so_and_cannot_be_remembered(
@@ -450,6 +450,12 @@ async def test_stopp_during_the_record_keeps_the_call_from_running(
 
     assert result.ok is False and result.error == ERR_PERMISSION_DENIED
     assert seen == []
+
+
+@pytest.mark.parametrize("name", ["Authorization", "Cookie", "set-cookie", "x-api-key"])
+def test_a_structured_header_field_is_hidden_by_its_name(name: str) -> None:
+    detail, _, masked = confirmation_detail({"headers": {name: "abcd1234efgh"}})
+    assert detail == f'headers: {{"{name}": "[hidden]"}}' and masked is True
 
 
 async def test_a_call_too_long_to_show_cannot_be_allowed_by_any_client(
