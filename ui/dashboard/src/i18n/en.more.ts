@@ -738,7 +738,7 @@ export const enMore: Record<MoreKey, string> = {
   caps_watch_lede: 'Nox checks something for you regularly and tells you when it happens.',
   caps_watch_empty: 'No watchers',
   caps_watch_empty_hint:
-    'You create watchers in chat or by voice, for example: “Tell me when the RB 40 is delayed.”',
+    'You create watchers in chat or by voice, for example: “Tell me when the XY 12 is delayed.”',
   caps_watch_rule: 'checks {0} every {1} min: {2}',
   caps_watch_op_lt: 'less than {0}',
   caps_watch_op_gt: 'greater than {0}',

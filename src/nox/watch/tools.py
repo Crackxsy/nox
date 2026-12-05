@@ -39,7 +39,7 @@ class WatchCreateInput(BaseModel):
         min_length=3,
         max_length=200,
         description="What to tell the user when it happens, in their words "
-        "(e.g. 'Dein Zug RB 40 hat Verspaetung').",
+        "(e.g. 'Dein Zug XY 12 hat Verspaetung').",
     )
     tool: str = Field(
         min_length=3,
@@ -57,7 +57,7 @@ class WatchCreateInput(BaseModel):
         default="",
         max_length=80,
         description="For text answers: only look at the rest of the line after this literal text "
-        "(e.g. the train line 'RB 40' on a timetable page).",
+        "(e.g. the train line 'XY 12' on a timetable page).",
     )
     op: Op = Field(description="lt / gt (numbers), contains (text or list), changed.")
     value: str | float | int | None = Field(
