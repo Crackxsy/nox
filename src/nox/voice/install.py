@@ -14,7 +14,11 @@ from typing import Any
 
 from nox.voice._logging import get_logger
 from nox.voice.model_setup import configured_models_root
-from nox.voice.service import VoiceModelService, register_voice_model_ipc
+from nox.voice.service import (
+    HearingModelService,
+    VoiceModelService,
+    register_voice_model_ipc,
+)
 
 log = get_logger(__name__)
 
@@ -46,8 +50,17 @@ def install(core: Any) -> VoiceModelService:
         engine=engine, models_root=root, privacy_mode=privacy_mode, on_spawn=joined
     )
     register_voice_model_ipc(core.registry, service)
+    hearing = HearingModelService(
+        engine=lambda: str(config.voice.stt.model),
+        models_root=root,
+        privacy_mode=privacy_mode,
+        on_spawn=joined,
+    )
+    register_voice_model_ipc(core.registry, hearing, "voice.hearing")
+    service.companion = hearing
     bus = getattr(core, "bus", None)
     if bus is not None:
         service.watch(bus)
+        hearing.watch(bus)
     log.info("voice.model_service_installed")
     return service

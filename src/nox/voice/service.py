@@ -3,6 +3,8 @@
     voice.model.status    {}  -> which model files exist, what is missing, the last run's state
     voice.model.download  {}  -> {ok, reason?, ...status}; the run continues in the background and
                                  the tile polls `status`
+    voice.hearing.*           -> the same two for the speech-recognition model
+                                 (`HearingModelService`)
 
 Clicking "download" is the consent. The core does not fetch the files itself - it may reach the
 network only through the egress guard, and the model host is on none of its allow-lists - but
@@ -32,14 +34,21 @@ from nox.ipc.dispatch import EmptyPayload, RequestContext, RequestRegistry
 from nox.ipc.roles import LOCAL_UI_ROLES
 from nox.voice._logging import get_logger
 from nox.voice.model_setup import (
+    ModelStatus,
     download_allowed,
+    hearing_status,
     model_status,
     parse_progress_line,
 )
 
 log = get_logger(__name__)
 
-__all__ = ["VoiceModelService", "register_voice_model_ipc", "spawn_download"]
+__all__ = [
+    "HearingModelService",
+    "VoiceModelService",
+    "register_voice_model_ipc",
+    "spawn_download",
+]
 
 #: How many characters of the downloader's last words survive into the outcome.
 _DETAIL_MAX = 300
@@ -113,6 +122,22 @@ class VoiceModelService:
         self.outcome: str | None = None
         self.detail = ""
         self.progress: dict[str, Any] | None = None
+        #: A second service installed alongside this one; stopped with it.
+        self.companion: VoiceModelService | None = None
+
+    def _model(self) -> ModelStatus:
+        return model_status(self._engine(), self._root())
+
+    def _argv(self, engine: str) -> list[str]:
+        return [
+            self._python,
+            "-m",
+            "nox.worker",
+            f"--download-{engine}",
+            "--progress-json",
+            "--models-dir",
+            str(self._root()),
+        ]
 
     @property
     def running(self) -> bool:
@@ -121,7 +146,7 @@ class VoiceModelService:
     def status(self) -> dict[str, Any]:
         mode = self._privacy_mode()
         return {
-            **model_status(self._engine(), self._root()).to_payload(),
+            **self._model().to_payload(),
             "running": self.running,
             "outcome": self.outcome,
             "detail": self.detail,
@@ -135,13 +160,17 @@ class VoiceModelService:
     def download(self) -> dict[str, Any]:
         if self.running:
             return {"ok": False, "reason": "running", **self.status()}
-        status = model_status(self._engine(), self._root())
+        status = self._model()
         mode = self._privacy_mode()
         self.progress = None
         self.detail = ""
         if status.present:
             self.outcome = "already_present"
             return {"ok": True, **self.status()}
+        if not status.files:
+            self.outcome = "failed"
+            self.detail = "Nox has no download for this model"
+            return {"ok": False, "reason": "unavailable", **self.status()}
         if not download_allowed(mode):
             # Refused before anything is started: not even a process that could reach the network.
             self.outcome = "privacy_blocked"
@@ -151,15 +180,7 @@ class VoiceModelService:
         self.outcome = None
         self._abort_reason = ""
         self._directory = status.directory
-        argv = [
-            self._python,
-            "-m",
-            "nox.worker",
-            f"--download-{status.engine}",
-            "--progress-json",
-            "--models-dir",
-            str(self._root()),
-        ]
+        argv = self._argv(status.engine)
         self._task = asyncio.get_running_loop().create_task(
             self._run(argv, status.engine), name="nox-voice-model-download"
         )
@@ -208,7 +229,7 @@ class VoiceModelService:
             self._finish_privacy_abort(engine)
             return
         code = exit_code if code is None else code
-        after = model_status(self._engine(), self._root())
+        after = self._model()
         if code == 0 and after.present:
             self.outcome = "done"
             self.detail = ""
@@ -266,7 +287,8 @@ class VoiceModelService:
         self.progress = None
         directory = self._directory
         if directory is not None and directory.is_dir():
-            for part in directory.rglob("*.part"):
+            # `.incomplete` is what the speech model's downloader leaves behind.
+            for part in (*directory.rglob("*.part"), *directory.rglob("*.incomplete")):
                 try:
                     part.unlink()
                 except OSError as exc:
@@ -274,6 +296,8 @@ class VoiceModelService:
         log.info("voice.model_download_stopped", engine=engine, privacy_mode=self._abort_reason)
 
     async def stop(self) -> None:
+        if self.companion is not None:
+            await self.companion.stop()
         for unsub in self._unsubs:
             unsub()
         self._unsubs.clear()
@@ -285,7 +309,29 @@ class VoiceModelService:
             await asyncio.gather(self._task, return_exceptions=True)
 
 
-def register_voice_model_ipc(registry: RequestRegistry, service: VoiceModelService) -> None:
+class HearingModelService(VoiceModelService):
+    """The same download rules for the speech-recognition model; `engine` is the configured
+    `voice.stt.model`."""
+
+    def _model(self) -> ModelStatus:
+        return hearing_status(self._engine(), self._root())
+
+    def _argv(self, engine: str) -> list[str]:
+        return [
+            self._python,
+            "-m",
+            "nox.worker",
+            "--download-whisper",
+            engine,
+            "--progress-json",
+            "--models-dir",
+            str(self._root()),
+        ]
+
+
+def register_voice_model_ipc(
+    registry: RequestRegistry, service: VoiceModelService, prefix: str = "voice.model"
+) -> None:
     async def status(_ctx: RequestContext, _payload: EmptyPayload) -> dict[str, Any]:
         return service.status()
 
@@ -294,5 +340,5 @@ def register_voice_model_ipc(registry: RequestRegistry, service: VoiceModelServi
         return service.download()
 
     # Downloading a few hundred MB onto this machine is administration: the local UI only.
-    registry.register("voice.model.status", EmptyPayload, status, roles=LOCAL_UI_ROLES)
-    registry.register("voice.model.download", EmptyPayload, download, roles=LOCAL_UI_ROLES)
+    registry.register(f"{prefix}.status", EmptyPayload, status, roles=LOCAL_UI_ROLES)
+    registry.register(f"{prefix}.download", EmptyPayload, download, roles=LOCAL_UI_ROLES)

@@ -147,3 +147,41 @@ describe('VoiceModelTile', () => {
     await waitFor(() => expect(screen.getByText(/Eingestellt ist Piper/)).toBeTruthy());
   });
 });
+
+describe('the hearing tile', () => {
+  const HEARING = {
+    ...MISSING,
+    engine: 'small',
+    configured_engine: 'small',
+    files: 1,
+    missing: ['model.bin'],
+    size_bytes: 480_000_000,
+    missing_bytes: 480_000_000,
+    license: 'MIT',
+  };
+
+  it('shows the size and asks the core only for the speech model', async () => {
+    const { client, sent } = fakeClient({
+      'voice.hearing.status': [HEARING],
+      'voice.hearing.download': [{ ...HEARING, running: true }],
+    });
+    await act(async () => {
+      render(<VoiceModelTile kind="hearing" t={t} lang="de" client={client} />);
+    });
+    expect(screen.getByText(/480 MB/)).toBeTruthy();
+    expect(sent).toEqual(['voice.hearing.status']);
+    await act(async () => screen.getByRole('button', { name: t('voicemodel_download') }).click());
+    expect(sent).toContain('voice.hearing.download');
+    expect(sent.some((name) => name.startsWith('voice.model.'))).toBe(false);
+  });
+
+  it('says so when the chosen size cannot be downloaded', async () => {
+    const { client } = fakeClient({ 'voice.hearing.status': [{ ...HEARING, engine: 'medium', files: 0 }] });
+    await act(async () => {
+      render(<VoiceModelTile kind="hearing" t={t} lang="de" client={client} />);
+    });
+    expect(screen.getByText(t('voicehearing_unpinned'))).toBeTruthy();
+    expect(screen.queryByRole('button', { name: t('voicemodel_download') })).toBeNull();
+  });
+});
+

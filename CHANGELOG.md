@@ -9,6 +9,11 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 ## [Unreleased]
 
 ### Added
+- **Voice and hearing without a terminal.** The first start has a fourth step that offers the
+  voice files and the speech-recognition model, each with size, license and its own button; the
+  speech model also has a tile under Settings -> Voice (`voice.hearing.*`, same privacy rules as
+  the voice download). Texts no longer claim that Piper speaks until the download: Nox ships no
+  Piper voice files and cannot fetch them.
 - **Voice: the speech model is never downloaded by itself.** `faster-whisper` fetched its model
   from Hugging Face on first use - unasked, unpinned, also in the privacy modes `offline` and
   `private`. The engine now only reads from disk and reports a missing model with the command to
