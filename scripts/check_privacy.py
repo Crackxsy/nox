@@ -316,26 +316,37 @@ PATCH_OPTIONS = (
 
 
 def added_lines(root: Path, sha: str) -> Iterator[tuple[str, int, str]]:
-    """`(path, line number, line)` of everything one commit adds. A merge commit adds nothing of
-    its own here; what it brings in is checked as the tree and as the commits that wrote it."""
-    return patch_additions(git(root, "show", "--format=", *PATCH_OPTIONS, sha, "--"))
+    """`(path, line number, line)` of everything one commit adds. For a merge commit that is its
+    combined diff: the files that match none of the parents, with what was written while
+    resolving a conflict. `--cc` is said out loud so that no `log.diffMerges` setting of the
+    machine can switch it off."""
+    return patch_additions(git(root, "show", "--format=", "--cc", *PATCH_OPTIONS, sha, "--"))
 
 
 def patch_additions(patch: str) -> Iterator[tuple[str, int, str]]:
-    """`(path, line number, line)` of every line a unified diff adds."""
-    path, number, in_hunk = "", 0, False
+    """`(path, line number, line)` of every line a unified or combined diff adds.
+
+    A combined diff (a merge) starts every line with one marker per parent and its hunk header
+    with one `@` more than that. All markers are cut off, and a line counts as added when any of
+    them says so."""
+    path, number, columns = "", 0, 0
     for line in patch.split("\n"):
-        if line.startswith("diff --git "):
-            path, in_hunk = "", False
-        elif not in_hunk and line.startswith("+++ "):
+        if line.startswith(("diff --git ", "diff --cc ", "diff --combined ")):
+            path, columns = "", 0
+        elif not columns and line.startswith("+++ "):
             path = line[6:].rstrip("\t") if line.startswith("+++ b/") else ""
             if Path(path).suffix.lower() in BINARY_SUFFIXES:
                 path = ""
         elif line.startswith("@@"):
-            header = re.match(r"@@ -\S+ \+(\d+)", line)
-            number, in_hunk = int(header.group(1)) if header else 0, True
-        elif in_hunk and path and line.startswith("+"):
-            yield path, number, line[1:].replace("\0", "")
+            header = re.match(r"(@@+) (?:-\S+ )+\+(\d+)", line)
+            columns = len(header.group(1)) - 1 if header else 1
+            number = int(header.group(2)) if header else 0
+        elif columns:
+            marks = line[:columns]
+            if len(marks) < columns or marks.strip(" +"):
+                continue  # a removed line, "\ No newline at end of file", the end of the patch
+            if path and "+" in marks:
+                yield path, number, line[columns:].replace("\0", "")
             number += 1
 
 
