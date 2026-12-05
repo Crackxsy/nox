@@ -692,6 +692,7 @@ async def test_a_device_sees_whether_a_pin_is_set_but_no_local_detail(core: NoxC
 #: name here must only read or stop: a state-changing `x.status` turns this red on purpose.
 CALM_SNAPSHOT = frozenset(
     {
+        "ai.providers",
         "ai.setup.status",
         "clip.list",
         "config.effective",
@@ -725,6 +726,7 @@ CALM_SNAPSHOT = frozenset(
         "security.pin.status",
         "skills.list",
         "state.get",
+        "stream.funken.top",
         "stream.overlay.status",
         "stream.session.status",
         "twitch.auth.status",
@@ -741,7 +743,6 @@ CALM_SNAPSHOT = frozenset(
 #: this list or into `CALM_SNAPSHOT` - nothing is left undecided by default.
 LOCKED_SNAPSHOT = frozenset(
     {
-        "ai.providers",
         "ai.setup.check",
         "ai.setup.start",
         "capabilities.report",
@@ -800,7 +801,6 @@ LOCKED_SNAPSHOT = frozenset(
         "skills.deactivate",
         "skills.forget",
         "stream.audio_track.setup",
-        "stream.funken.top",
         "stream.overlay.revoke",
         "stream.overlay.setup",
         "twitch.auth.disconnect",

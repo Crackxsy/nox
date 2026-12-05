@@ -87,7 +87,10 @@ CALM_UI_REQUESTS: frozenset[str] = frozenset(
     {"state.get", "health.get", "health.history", "config.effective", "config.get",
      "security.kill", "security.panic", "security.pin.status", "voice.mute", "plugin.status",
      "secrets.status", "security.permission.reply", "security.permission.pending",
-     "personality.get", "day.today"}
+     "personality.get", "day.today",
+     # Reads the dashboard renders with. `ai.providers` probes as the periodic health check does
+     # (no input of the caller reaches it); the leaderboard never lists an opted-out viewer.
+     "ai.providers", "stream.funken.top"}
 )  # fmt: skip
 #: Talking to Nox: while Nox controls mouse and keyboard on a paired PC these need no PIN - from
 #: anywhere but the browser on that very PC, so Nox cannot type instructions to itself

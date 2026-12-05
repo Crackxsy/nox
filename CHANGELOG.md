@@ -511,6 +511,9 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 
 ### Fixed
 
+- **The dashboard keeps its provider card and leaderboard under a lock.** `ai.providers` and
+  `stream.funken.top` only read, and are no longer refused while Nox controls mouse and keyboard.
+
 - **A paired device is told the core's version.** `serverInfo.version` in the node protocol's
   answer carried the protocol number; the protocol range stays in `node_protocol`.
 
