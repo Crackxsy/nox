@@ -316,27 +316,83 @@ PATCH_OPTIONS = (
 
 
 def added_lines(root: Path, sha: str) -> Iterator[tuple[str, int, str]]:
-    """`(path, line number, line)` of everything one commit adds. A merge commit adds nothing of
-    its own here; what it brings in is checked as the tree and as the commits that wrote it."""
-    return patch_additions(git(root, "show", "--format=", *PATCH_OPTIONS, sha, "--"))
+    """`(path, line number, line)` of everything one commit adds. For a merge commit that is its
+    combined diff: the files that match none of the parents, with what was written while
+    resolving a conflict. `--cc` is said out loud so that no `log.diffMerges` setting of the
+    machine can switch it off."""
+    return patch_additions(git(root, "show", "--format=", "--cc", *PATCH_OPTIONS, sha, "--"))
+
+
+#: git's C-style escapes in a quoted file name.
+_C_ESCAPE = re.compile(rb"\\([0-7]{3}|.)")
+_C_CHARS = {
+    b"a": b"\a",
+    b"b": b"\b",
+    b"f": b"\f",
+    b"n": b"\n",
+    b"r": b"\r",
+    b"t": b"\t",
+    b"v": b"\v",
+}
+
+
+def _unescape(match: re.Match[bytes]) -> bytes:
+    code = match.group(1)
+    return bytes([int(code, 8) & 0xFF]) if len(code) == 3 else _C_CHARS.get(code, code)
+
+
+def patch_path(name: str) -> str:
+    """The file a `+++ ` line names, "" only for `/dev/null`. git puts a name with a quote, a
+    backslash or a control character in C-style quotes. A name in any other shape is kept as it
+    is, so that the file's lines are read in any case."""
+    name = name.rstrip("\t")
+    if name == "/dev/null":
+        return ""
+    if len(name) > 1 and name[0] == name[-1] == '"':
+        name = _C_ESCAPE.sub(_unescape, name[1:-1].encode()).decode("utf-8", errors="replace")
+    return name.removeprefix("b/") or name
+
+
+def _text_only(held: list[tuple[str, int, str]]) -> list[tuple[str, int, str]]:
+    """The added lines of a file with a binary suffix: read like any text unless they hold a NUL
+    byte, the rule `read_text` applies to the tree."""
+    return [] if any("\0" in line for _, _, line in held) else held
 
 
 def patch_additions(patch: str) -> Iterator[tuple[str, int, str]]:
-    """`(path, line number, line)` of every line a unified diff adds."""
-    path, number, in_hunk = "", 0, False
+    """`(path, line number, line)` of every line a unified or combined diff adds.
+
+    A combined diff (a merge) starts every line with one marker per parent and its hunk header
+    with one `@` more than that. All markers are cut off, and a line counts as added when any of
+    them says so. For a merge the file's name is read too (line 0), and its lines are read
+    whatever the suffix says."""
+    path, number, columns, combined = "", 0, 0, False
+    held: list[tuple[str, int, str]] = []
     for line in patch.split("\n"):
-        if line.startswith("diff --git "):
-            path, in_hunk = "", False
-        elif not in_hunk and line.startswith("+++ "):
-            path = line[6:].rstrip("\t") if line.startswith("+++ b/") else ""
-            if Path(path).suffix.lower() in BINARY_SUFFIXES:
-                path = ""
+        if line.startswith(("diff --git ", "diff --cc ", "diff --combined ")):
+            yield from _text_only(held)
+            path, columns, held = "", 0, []
+            combined = not line.startswith("diff --git ")
+        elif not columns and line.startswith("+++ "):
+            path = patch_path(line[4:])
+            if combined and path:
+                yield path, 0, path
         elif line.startswith("@@"):
-            header = re.match(r"@@ -\S+ \+(\d+)", line)
-            number, in_hunk = int(header.group(1)) if header else 0, True
-        elif in_hunk and path and line.startswith("+"):
-            yield path, number, line[1:].replace("\0", "")
+            header = re.match(r"(@@+) (?:-\S+ )+\+(\d+)", line)
+            columns = len(header.group(1)) - 1 if header else 1
+            number = int(header.group(2)) if header else 0
+        elif columns:
+            marks = line[:columns]
+            if len(marks) < columns or marks.strip(" +"):
+                continue  # a removed line, "\ No newline at end of file", the end of the patch
+            if path and "+" in marks:
+                text = line[columns:]
+                if not combined and Path(path).suffix.lower() in BINARY_SUFFIXES:
+                    held.append((path, number, text))
+                else:
+                    yield path, number, text.replace("\0", "")
             number += 1
+    yield from _text_only(held)
 
 
 def check_identity(commit_label: str, role: str, email: str) -> list[Finding]:
