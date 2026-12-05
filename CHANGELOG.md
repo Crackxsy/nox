@@ -710,6 +710,33 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   the Rocket League detection and the plugin now share one definition, and a test holds the two
   data files to it.
 
+### Changed (Nox for anybody)
+- **Speech recognition follows your language.** `voice.stt.language` now defaults to `ui`: Nox
+  listens in the interface language chosen at setup (and follows it when you change it), instead
+  of always German. Whisper's vocabulary hint is worded in the language being transcribed. The
+  setup's first question defaults to the operating system's language. A value you set yourself
+  stays. **If your interface is English but you speak German to Nox**, set *Recognition language*
+  to German (Settings, Voice).
+- **Only Google's calendar host is allowed out of the box.** A timetable provider that used to be
+  on the `companion` and `stream` egress allow-lists and on `security.read_only_hosts` by default
+  is no longer there. **If a calendar feed of yours lives on any host but Google's**, add that host
+  to the new `security.calendar_feed_hosts` in your `user.yaml` (e.g.
+  `[calendar.example.org]`); those two profiles may then read it, and only read it. No shipped
+  profile has to be edited. `security.read_only_hosts` stays available; only the egress guard
+  enforces it, on Nox's own guarded requests, not the browser tools.
+- **Vault folder defaults have no sorting numbers**: `pm.epics_dir` is `Epics`, `pm.stories_dir`
+  is `Stories`, `creative.vault_folder` is `Creative Projects`, and the research profile's note
+  rule matches any `Research` folder. Existing vaults keep working: when the plain folder does not
+  exist, a single folder of the same name behind a number (`07 - Epics`) is used.
+
+### Added (repository privacy)
+- **A privacy guard for this public repository** (`scripts/check_privacy.py`, CI job "Privacy
+  guard"): home folders, drive paths, private network addresses and mail addresses in files, and
+  for new commits the signature addresses, messages, added lines and the branch name. An optional
+  private-term check with keyed fingerprints (`scripts/privacy_terms.py`) reports itself as not
+  active until it is set up, and an optional local hook reads a block list kept outside the
+  repository. See `docs/PRIVACY_GUARD.md`.
+
 
 ## [0.5.0] - 2026-10-14
 
@@ -1409,7 +1436,7 @@ yet either._
 - Shell stayed offline for the whole session once the first bridge connect failed, and could
   not follow a supervisor-restarted core (stale session token). It now re-reads the runtime
   files, retries every 3 s, drops a bridge after two failed pings, and reloads the pet page.
-- `pm` extension refused to start because `08 - Epics/Epics Overview.md` (a map note) was
+- `pm` extension refused to start because `Epics/Epics Overview.md` (a map note) was
   parsed as a work item; only files matching the project's own work-item naming pattern are
   parsed as work items now.
 - `nox doctor` warns when the venv runs on Microsoft-Store Python (virtualized `%APPDATA%`,

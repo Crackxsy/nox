@@ -354,6 +354,7 @@ const OPTION_KEYS: Record<string, Record<string, Key>> = {
     auto: 'option_lang_auto',
   },
   'voice.stt.language': {
+    ui: 'option_stt_ui',
     de: 'option_lang_de',
     en: 'option_lang_en',
     auto: 'option_stt_auto',

@@ -82,10 +82,10 @@ def _config(tmp_path: Path, vault_dir: Path):
 @pytest.fixture
 def vault_dir(tmp_path: Path) -> Path:
     root = tmp_path / "vault"
-    (root / "08 - Epics").mkdir(parents=True)
-    (root / "09 - Stories").mkdir(parents=True)
-    (root / "08 - Epics" / "EPIC-13 Test Epic.md").write_text(_EPIC_NOTE, encoding="utf-8")
-    (root / "09 - Stories" / "ST-13-01 Todo Story.md").write_text(_STORY_NOTE, encoding="utf-8")
+    (root / "Epics").mkdir(parents=True)
+    (root / "Stories").mkdir(parents=True)
+    (root / "Epics" / "EPIC-13 Test Epic.md").write_text(_EPIC_NOTE, encoding="utf-8")
+    (root / "Stories" / "ST-13-01 Todo Story.md").write_text(_STORY_NOTE, encoding="utf-8")
     return root
 
 
@@ -162,7 +162,7 @@ async def test_update_status_confirmed_writes_vault_index_and_project_state(core
     assert runtime.index.get("ST-13-01").status == "in_progress"
     assert core.state.get("project.active_story") == "ST-13-01"
 
-    on_disk = (core.config.paths.vault_dir / "09 - Stories" / "ST-13-01 Todo Story.md").read_text(
+    on_disk = (core.config.paths.vault_dir / "Stories" / "ST-13-01 Todo Story.md").read_text(
         encoding="utf-8"
     )
     assert "status: in_progress" in on_disk

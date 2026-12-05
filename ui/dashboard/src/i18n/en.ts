@@ -85,6 +85,7 @@ export const en: Record<CoreKey, string> = {
     'The drawn shapes need no pictures. The others are photographed creatures that breathe, blink and have their own pictures for sleeping, lying down and eating.',
   option_lang_de: 'German',
   option_lang_en: 'English',
+  option_stt_ui: 'Same as the interface language',
   option_stt_auto: 'Automatic (stays German unless clearly English)',
   option_whisper_tiny: 'Tiny – fastest, understands the least',
   option_whisper_base: 'Small – fast, imprecise',

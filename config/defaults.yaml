@@ -109,7 +109,8 @@ voice:
     engine: faster-whisper
     model: small
     device: cpu
-    language: de                 # de | en | auto (auto stays German unless clearly English)
+    language: ui                 # ui (the interface language chosen at setup) | de | en |
+                                 # auto (auto stays German unless clearly English)
     vocabulary: [Nox, Stream, streamen, Twitch, OBS, Szene, Clip, Chat, Minecraft, Rocket League]
     vad: true
     wake_word: "Nox"
@@ -374,8 +375,8 @@ clips:                          # the clip pipeline. Your recording folder is on
   quarantine_days: 30             # discarded clips are moved here, never hard-deleted
 
 pm:                              # project management, reading and writing notes in your vault
-  epics_dir: "08 - Epics"
-  stories_dir: "09 - Stories"
+  epics_dir: "Epics"             # or the same name behind a sorting number ("07 - Epics")
+  stories_dir: "Stories"
   projects_note: "Projects.md"   # single list note; this vault has no per-project folder yet
   watch_debounce_s: 1.5
   focus_max_items: 5
@@ -483,7 +484,7 @@ creative:                        # detecting creative applications. The patterns
                                  # deliberately narrow: not detecting an app is cheaper than
                                  # announcing a session that is not happening.
   hysteresis_s: 15.0             # how long a match must hold before the mode switches
-  vault_folder: "16 - Creative Projects"
+  vault_folder: "Creative Projects"
   app_patterns:
     blender:
       - { process: "blender.exe" }

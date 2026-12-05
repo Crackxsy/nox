@@ -119,7 +119,7 @@ def test_every_place_a_login_can_stand_in_an_irc_line_is_checked(
         ("at 2001:db8::1 now", "an IP address"),
         ("full 2001:0db8:0000:0000:0000:0000:0000:0001", "an IP address"),
         ("mail someone@mail.example please", "e-mail address"),
-        ("mail first.last@sub.domain.museum", "e-mail address"),
+        ("mail first.last@sub.domain.example", "e-mail address"),
         ("see https://somewhere.example/page", "a link to 'somewhere.example'"),
         ("see ftp://files.somewhere.example", "a link to"),
         ("see somewhere.example/page", "a link or host name"),

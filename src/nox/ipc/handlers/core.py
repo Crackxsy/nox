@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, Field, StrictBool
 
+from nox.core.config.speech import voice_section_for_worker
 from nox.core.events import E, Event
 from nox.core.logging import get_logger
 from nox.core.modes import DEFAULT_PROFILE as MODE_DEFAULT_PROFILE
@@ -483,7 +484,7 @@ class CoreHandlers:
         # register and ready the worker is still loading its engines, and health says `limited`.
         log.info("worker.registered", service=p.service, client=ctx.client_id, pid=p.pid)
         core.spawn_task(core.health.run_once())
-        return {"ok": True, "config": core.config.voice.model_dump(mode="json")}
+        return {"ok": True, "config": voice_section_for_worker(core.config)}
 
     async def worker_ready(self, ctx: RequestContext, p: WorkerReady) -> dict[str, Any]:
         core = self._core

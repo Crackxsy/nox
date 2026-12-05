@@ -143,6 +143,7 @@ class EgressGuard:
         global_allowlist: Sequence[str] = (),
         loopback_allowlist: Sequence[str] = (),
         read_only_hosts: Sequence[str] = (),
+        calendar_feed_hosts: Sequence[str] = (),
         transport_factory: Callable[[], httpx.AsyncBaseTransport] | None = None,
     ) -> None:
         self._profile = profile
@@ -150,10 +151,12 @@ class EgressGuard:
         self._audit = SafeAuditLog(audit, tool="network")
         self._global_allowlist = tuple(global_allowlist)
         self._loopback_allowlist = tuple(loopback_allowlist)
-        #: Hosts that may only be read, never written to - school platforms above all. A request
-        #: to one of these with any method other than GET or HEAD is denied before it is sent,
-        #: whatever the allow-list says. Entries use the same host grammar as the allow-list.
+        #: Hosts that may only be read, never written to. A request to one of these with any
+        #: method other than GET or HEAD is denied before it is sent, whatever the allow-list
+        #: says. Entries use the same host grammar as the allow-list.
         self._read_only_hosts = tuple(read_only_hosts)
+        #: Host names of the user's calendar feeds (`security.calendar_feed_hosts`).
+        self._calendar_feed_hosts = tuple(calendar_feed_hosts)
         self._transport_factory = transport_factory or default_transport
 
     def loopback_allowlist(self) -> tuple[str, ...]:
@@ -232,11 +235,25 @@ class EgressGuard:
         for entry in allowlist:
             if entry_matches(entry, host_l, port):
                 return EgressDecision(allowed=True, rule_id=f"{source}.allowlist", reason=entry)
+        feed = self._calendar_feed_entry(profile, host_l, port, method)
+        if feed is not None:
+            return EgressDecision(allowed=True, rule_id="user.calendar_feed_hosts", reason=feed)
         return EgressDecision(
             allowed=False,
             rule_id=f"{source}.default_deny",
             reason="host:port not on the allow-list",
         )
+
+    def _calendar_feed_entry(
+        self, profile: Profile, host: str, port: int, method: str
+    ) -> str | None:
+        """The user's calendar host that lets this request through, if any: reading only, over
+        the HTTPS port, in a profile that has calendar feeds and may use the network at all."""
+        if method.upper() not in ("GET", "HEAD") or port != 443:
+            return None
+        if not (profile.calendar_feeds and profile.cloud_allowed):
+            return None
+        return next((e for e in self._calendar_feed_hosts if value_matches(host, e)), None)
 
     def authorize(self, host: str, port: int, *, scheme: str = "https", method: str = "") -> None:
         """Check and audit one request; raises `EgressDenied` when it is not allowed.

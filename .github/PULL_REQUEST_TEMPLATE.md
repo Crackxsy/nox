@@ -27,7 +27,7 @@
 - [ ] No secret, key, token or password in code, config, tests, fixtures, logs, prompts or docs.
 - [ ] Every new outbound connection goes through the egress guard and a profile allowlist entry.
 - [ ] No telemetry of any kind was added.
-- [ ] No personal data (real names, e-mail addresses, employer names, machine paths) — placeholders only.
+- [ ] No personal data (real names, e-mail addresses, employer names, machine paths) — placeholders only, also in commit messages, the branch name and this text (`docs/PRIVACY_GUARD.md`).
 - [ ] No stub that silently reports success; unavailable features report `limited`/`unavailable` with a real reason.
 
 ## Anything a reviewer should know

@@ -26,8 +26,8 @@ from tests.unit.fakes import FakeBus
 
 def make_core(db: Database, vault_dir: Path) -> Any:
     pm_cfg = SimpleNamespace(
-        epics_dir="08 - Epics",
-        stories_dir="09 - Stories",
+        epics_dir="Epics",
+        stories_dir="Stories",
         projects_note="Projects.md",
         focus_max_items=5,
         watch_debounce_s=0.05,
