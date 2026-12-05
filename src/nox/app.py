@@ -38,7 +38,12 @@ from nox.ai.base import AiProvider
 from nox.ai.config import AiConfig
 from nox.ai.prompting import DECIDED_PERSONALITY_BLOCK, build_system_prompt, format_facts
 from nox.ai.router import DefaultRouter
-from nox.core.boot.ai import ProviderCard, build_providers, build_router
+from nox.core.boot.ai import (
+    ProviderCard,
+    build_providers,
+    build_router,
+    free_gpu_for_games,
+)
 from nox.core.boot.extensions import DEFAULT_EXTENSIONS, install_extensions, stop_extensions
 from nox.core.boot.greeting import GREETING, greeting_text
 from nox.core.boot.health import core_health_checks
@@ -437,6 +442,7 @@ class NoxCore:
             # An empty folder of its own: no CLAUDE.md or project settings can reach the session.
             claude_workdir=Path(self.config.paths.runtime_dir) / "claude",
         )
+        free_gpu_for_games(self.bus, self.ai_providers)
         self.router = build_router(
             self.ai_providers,
             ai_config,
