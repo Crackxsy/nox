@@ -56,6 +56,14 @@ EDITABLE_PATHS: dict[str, str] = {
     # to both - the stream track plus monitoring on the headphones. Picked from a list.
     "voice.channels.private_device": "voice",
     "voice.channels.stream_device": "voice",
+    # How long Nox waits at a pause (`nox.voice.patience`) and its signs (`nox.core.feedback`).
+    # All of them can also be changed by saying so (`nox.core.feedback_intents`).
+    "voice.patience.learn": "voice",
+    "voice.patience.adjust_ms": "voice",
+    "voice.feedback.sounds": "voice",
+    "voice.feedback.waiting_sign": "voice",
+    "voice.feedback.waiting_after_s": "voice",
+    "voice.feedback.silent_receipt": "voice",
     "privacy.capture.microphone": "privacy",
     "privacy.capture.camera": "privacy",
     "privacy.capture.screen": "privacy",
@@ -125,6 +133,12 @@ LIVE_APPLY_PATHS: frozenset[str] = frozenset(
         "voice.channels.private_device",
         "voice.channels.stream_device",
         "voice.channels.routing",
+        "voice.patience.learn",
+        "voice.patience.adjust_ms",
+        "voice.feedback.sounds",
+        "voice.feedback.waiting_sign",
+        "voice.feedback.waiting_after_s",
+        "voice.feedback.silent_receipt",
         "desktop.computer_use.enabled",
         "presets.enabled",
         "presets.actions",

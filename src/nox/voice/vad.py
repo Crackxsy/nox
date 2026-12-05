@@ -115,6 +115,8 @@ class SegmentEvent:
     audio: np.ndarray | None = None
     duration_ms: int = 0
     forced: bool = False
+    #: Lengths of the silences inside the utterance after which speech went on, in ms.
+    pauses_ms: tuple[int, ...] = ()
 
 
 @dataclass
@@ -142,6 +144,7 @@ class Segmenter:
     _speech_run: int = field(default=0, init=False)
     _silence_run: int = field(default=0, init=False)
     _buffer: list[np.ndarray] = field(default_factory=list, init=False)
+    _pauses: list[int] = field(default_factory=list, init=False)
     _active: bool = field(default=False, init=False)
     _forced: bool = field(default=False, init=False)
 
@@ -158,6 +161,7 @@ class Segmenter:
         self._speech_run = 0
         self._silence_run = 0
         self._buffer = []
+        self._pauses = []
         self._active = False
         self._forced = False
         self.vad.reset()
@@ -183,12 +187,22 @@ class Segmenter:
             return None
         return self._finish(forced=True)
 
+    def hold(self, frame: np.ndarray) -> None:
+        """Keep a frame as pre-roll without letting it open a segment (Nox's own tone is
+        sounding). Only meaningful while no segment is open."""
+        self._speech_run = 0
+        self._pre_roll.append(frame)
+        while self._ms(len(self._pre_roll)) > self.pre_roll_ms:
+            self._pre_roll.popleft()
+
     def push(self, frame: np.ndarray) -> SegmentEvent | None:
         speech = self.vad.is_speech(frame)
         if self._active:
             self._buffer.append(frame)
             if speech:
                 self._speech_run += 1
+                if self._silence_run:
+                    self._pauses.append(self._ms(self._silence_run))
                 self._silence_run = 0
             else:
                 self._silence_run += 1
@@ -223,6 +237,7 @@ class Segmenter:
             else np.zeros(0, dtype=np.float32)
         )
         duration_ms = int(round(audio.size * 1000 / self.sample_rate))
+        pauses, self._pauses = tuple(self._pauses), []
         self._active = False
         self._forced = False
         self._buffer = []
@@ -231,4 +246,4 @@ class Segmenter:
         self._pre_roll.clear()
         if duration_ms < self.min_segment_ms:
             return SegmentEvent(SegmentKind.ABORT, None, duration_ms, forced=forced)
-        return SegmentEvent(SegmentKind.END, audio, duration_ms, forced=forced)
+        return SegmentEvent(SegmentKind.END, audio, duration_ms, forced=forced, pauses_ms=pauses)

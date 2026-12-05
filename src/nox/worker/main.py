@@ -43,9 +43,11 @@ from nox.voice._logging import get_logger
 from nox.voice.base import Transcript, TtsRequest, VoicePipeline
 from nox.voice.capture_chain import build_capture_chain
 from nox.voice.engine_status import HearingState, SpeechState
+from nox.voice.patience import Patience
 from nox.voice.pipeline import DefaultVoicePipeline, Emit, PipelineConfig
 from nox.voice.prefetch import ResourceGate, SystemLoad
 from nox.voice.stt.wake_gate import WakeGate
+from nox.voice.tones import CUES
 from nox.worker.heartbeat import heartbeat_loop
 
 log = get_logger(__name__)
@@ -194,6 +196,9 @@ class VoiceWorker:
         self.client.handle("voice.mute", self._on_voice_mute)
         self.client.handle("voice.language.set", self._on_language_set)
         self.client.handle("voice.latency", self._on_voice_latency)
+        self.client.handle("voice.patience.set", self._on_patience_set)
+        if "tts" in self.capabilities:
+            self.client.handle("voice.cue", self._on_cue)
         if "tts" in self.capabilities:
             self.client.handle("voice.devices.list", self._on_devices_list)
             self.client.handle("voice.devices.set", self._on_devices_set)
@@ -310,6 +315,22 @@ class VoiceWorker:
             return {"ok": False}
         config.language = language
         return {"ok": True}
+
+    async def _on_patience_set(self, payload: dict[str, Any], _req: Any = None) -> dict[str, Any]:
+        """How long to wait at a pause changed: apply it to the running microphone."""
+        apply = getattr(self.pipeline, "set_patience", None)
+        learn, adjust_ms = payload.get("learn"), payload.get("adjust_ms")
+        if apply is None or not isinstance(learn, bool) or type(adjust_ms) is not int:
+            return {"ok": False}
+        return {"ok": bool(apply(learn=learn, adjust_ms=adjust_ms))}
+
+    async def _on_cue(self, payload: dict[str, Any], _req: Any = None) -> dict[str, Any]:
+        """Play one of the short tones; the core decides whether one is wanted at all."""
+        play = getattr(self.pipeline, "play_cue", None)
+        cue = payload.get("cue")
+        if play is None or cue not in CUES or self.status.killed:
+            return {"ok": False}
+        return {"ok": bool(await play(cue))}
 
     # ---- inbound events --------------------------------------------------------------------------
 
@@ -797,6 +818,12 @@ async def run_worker(service: str, hub_url: str, token: str, voice_cfg: VoiceCon
             barge_threshold=chain.guard.barge_threshold,
             echo_possible=chain.echo_possible,
             wake_gate=build_wake_gate(cfg),
+            patience=Patience(
+                base_ms=pipeline_config.end_silence_ms,
+                learn=cfg.patience.learn,
+                adjust_ms=cfg.patience.adjust_ms,
+                store=Path(cfg.patience.store) if cfg.patience.store else None,
+            ),
             input_devices=input_device_names,
             prefetch_allowed=ResourceGate(cfg.tts.prefetch_cpu_ceiling, SystemLoad()).free,
         )

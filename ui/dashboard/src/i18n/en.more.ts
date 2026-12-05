@@ -890,6 +890,7 @@ export const enMore: Record<MoreKey, string> = {
   ux_set_voice_sound: 'How Nox sounds',
   ux_set_voice_where: 'Where Nox can be heard',
   ux_set_voice_when: 'When Nox listens',
+  ux_set_voice_signs: 'Waiting and signs',
   ux_set_voice_live: 'What the voice reports right now',
   ux_set_voice_wake: 'listens for “{0}”',
   ux_set_stream: 'Stream',

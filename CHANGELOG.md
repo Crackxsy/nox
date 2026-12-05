@@ -8,6 +8,15 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 
 ## [Unreleased]
 
+### Added
+- **Voice: let me finish.** Nox learns the length of your pauses (numbers only) and waits
+  accordingly, within fixed bounds; "lass mich ausreden" / "answer faster" adjust it.
+- **Voice: a sign while waiting.** One movement or soft sound when an answer takes a while.
+- **Voice: quiet confirmation** (off by default): a preset that worked gets a tone and a nod
+  instead of a sentence. Questions, errors and security-relevant cases are always spoken.
+- **Voice: Nox's own sounds** for heard, done, a question back and an error, generated in code,
+  quiet, switchable, and kept out of the speech input.
+
 ### Fixed
 - **A left click on the tray icon opens the dashboard.** It used to hide the figure; showing
   and hiding Nox is in the tray menu.

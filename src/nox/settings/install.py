@@ -31,6 +31,7 @@ from pydantic import BaseModel, Field
 
 from nox.core.config import PresetsConfig
 from nox.core.config.speech import STT_FOLLOWS_INTERFACE
+from nox.core.feedback_intents import SettingsGate
 from nox.core.logging import get_logger
 from nox.ipc.dispatch import EmptyPayload, RequestContext
 from nox.ipc.errors import ERR_PERMISSION, IpcError
@@ -194,7 +195,41 @@ def build_appliers(core: _Core) -> dict[str, Applier]:
         # Read before every input event, so switching it off ends a running session at once.
         config.desktop.computer_use.enabled = bool(value)
 
+    async def push_patience() -> None:
+        """Hand the waiting time to the running voice worker; one that starts later reads it."""
+        ask = voice_worker_request(core)
+        if ask is None:
+            return
+        patience = config.voice.patience
+        try:
+            await ask(
+                "voice.patience.set", {"learn": patience.learn, "adjust_ms": patience.adjust_ms}
+            )
+        except Exception as exc:  # noqa: BLE001 - the setting is saved; the worker reads it later
+            log.warning("settings.patience_not_applied", error=type(exc).__name__)
+
+    async def set_patience_learn(value: Any) -> None:
+        config.voice.patience.learn = bool(value)
+        await push_patience()
+
+    async def set_patience_adjust(value: Any) -> None:
+        config.voice.patience.adjust_ms = int(value)
+        await push_patience()
+
+    def feedback_applier(name: str) -> Applier:
+        async def apply(value: Any) -> None:
+            # Read before every sign, so the next one already follows it.
+            setattr(config.voice.feedback, name, value)
+
+        return apply
+
     return {
+        "voice.patience.learn": set_patience_learn,
+        "voice.patience.adjust_ms": set_patience_adjust,
+        "voice.feedback.sounds": feedback_applier("sounds"),
+        "voice.feedback.waiting_sign": feedback_applier("waiting_sign"),
+        "voice.feedback.waiting_after_s": feedback_applier("waiting_after_s"),
+        "voice.feedback.silent_receipt": feedback_applier("silent_receipt"),
         "desktop.computer_use.enabled": set_computer_use,
         "identity.name": set_identity_name,
         "identity.user_display_name": set_user_display_name,
@@ -289,6 +324,12 @@ def install(core: _Core) -> SettingsRuntime:
         bus=core.bus,
         gate=security.gate,
     )
+    if core.orchestrator is not None:
+
+        async def apply_spoken(values: dict[str, Any]) -> Mapping[str, Any]:
+            return await editor.apply(values, by="voice")
+
+        core.orchestrator.settings_gate = SettingsGate(config=cfg, apply=apply_spoken)
     hooks = getattr(core, "secret_name_hooks", None)
     secrets = SecretsService(
         security.secrets,

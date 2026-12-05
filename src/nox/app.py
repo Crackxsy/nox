@@ -54,6 +54,7 @@ from nox.core.bus import AsyncEventBus
 from nox.core.config import NoxConfig
 from nox.core.events import E, Event
 from nox.core.extension import ExtensionRuntime
+from nox.core.feedback import Feedback
 from nox.core.health import Check, HealthService
 from nox.core.jobobject import JobObject
 from nox.core.logging import configure_logging, get_logger, shutdown_logging
@@ -102,6 +103,7 @@ from nox.plugins.manager import (
 from nox.security.access import AccessPolicy
 from nox.security.killswitch import KillReport
 from nox.security.service import SecurityContext
+from nox.settings.devices import voice_worker_request
 from nox.skills.worker_launch import SkillWorkerLauncher, sandbox_factory_for
 from nox.stream.booking import FunkenBooking
 from nox.stream.funken import FunkenService
@@ -512,6 +514,11 @@ class NoxCore:
         self.orchestrator.failure_may_speak = lambda: policy.may_report_failure(
             self._current_mode()
         )[0]
+        feedback = Feedback(
+            config=config, state=self.state, play=self._play_cue, flash=self.pet.flash
+        )
+        feedback.attach(self.bus)
+        self.orchestrator.feedback = feedback
         self.orchestrator.mode_gate = ModeGate(
             switch=self._switch_mode,
             current_mode=self._current_mode,
@@ -524,6 +531,12 @@ class NoxCore:
             language=lambda: self.config.identity.ui_language,
         )
         self.bus.subscribe(E.VOICE_CAPTURE_NOTICE, notices.on_event)
+
+    async def _play_cue(self, cue: str) -> bool:
+        ask = voice_worker_request(self)
+        if ask is None:
+            return False
+        return bool((await ask("voice.cue", {"cue": cue})).get("ok"))
 
     def _end_permission_session(self, _conversation: str) -> None:
         """A conversation was discarded: "remember for this session" ends with it."""

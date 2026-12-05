@@ -261,6 +261,23 @@ cannot be turned off or hidden by configuration — if something is being captur
   profile); the creative plugin detects creative applications and inspects artifact files. A
   dedicated research assistant is not built.
 
+### Waiting and signs
+
+All of this is under Settings → *Voice* (in German: *Stimme*), and most of it can be said aloud.
+
+- **Let me finish.** Nox learns how long you pause and waits accordingly, always between 0.35 and
+  2 seconds. Only pause lengths are stored (`voice_patience.json` in the data directory), never
+  words. Say "lass mich ausreden" / "let me finish" to wait longer, "antworte schneller" /
+  "answer faster" to wait less, "stop learning my pauses" to switch it off and forget.
+- **Sign while waiting.** When an answer to something you said takes more than 1.5 seconds, the
+  figure moves once (or a soft sound plays, if you choose that). Say "Zwischenzeichen aus".
+- **Quiet confirmation** (off by default). A preset that worked is answered with a tone and a short
+  happy look; the words still appear in the chat. Questions, errors, anything that asked for your
+  permission and a switch into stream mode are always spoken. Say "stille Quittung an".
+- **Sounds.** Soft tones for heard, done, a question back and an error, computed by Nox itself.
+  They play only on your private device, never while muted, after the emergency stop or during a
+  game. Say "Töne aus".
+
 ## 6. Troubleshooting
 
 - **`nox doctor`** prints an honest environment report: config load status, database/vault paths,

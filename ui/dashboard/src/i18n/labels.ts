@@ -347,6 +347,12 @@ const OPTION_KEYS: Record<string, Record<string, Key>> = {
     both: 'option_routing_both',
     mute: 'option_routing_mute',
   },
+  'voice.feedback.waiting_sign': {
+    off: 'option_waiting_off',
+    motion: 'option_waiting_motion',
+    sound: 'option_waiting_sound',
+    both: 'option_waiting_both',
+  },
   'identity.ui_language': { de: 'option_lang_de', en: 'option_lang_en' },
   'identity.speech_language': {
     de: 'option_lang_de',

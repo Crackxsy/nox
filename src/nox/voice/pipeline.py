@@ -58,7 +58,7 @@ from nox.voice.barge_in import (
     ThresholdSource,
     is_stop_phrase,
 )
-from nox.voice.base import AudioInput, AudioOutput, SttEngine, TtsEngine, TtsRequest
+from nox.voice.base import AudioInput, AudioOutput, Channel, SttEngine, TtsEngine, TtsRequest
 from nox.voice.capture_health import (
     CaptureMonitor,
     CaptureNotice,
@@ -68,9 +68,12 @@ from nox.voice.echo_text import SpokenLog, Verdict, Words, judge
 from nox.voice.edges import MAX_FADE_MS, SILENCE_THRESHOLD_DB, fade_edges, trim_silence
 from nox.voice.latency import LatencySummary, LatencyTracker, TurnTicket, noting_first_chunk
 from nox.voice.levels import pace_levels
+from nox.voice.patience import CONTINUATION_MS, Patience
 from nox.voice.prefetch import BYTES_PER_SAMPLE, MAX_LOOKAHEAD, PrefetchedSpeech
 from nox.voice.stt.wake_gate import GateDecision, WakeGate
 from nox.voice.stt.wake_word import WakeWordMatcher
+from nox.voice.tones import SAMPLE_RATE as CUE_RATE
+from nox.voice.tones import tone
 from nox.voice.tts.clips import ClipNotFoundError
 from nox.voice.tts.normalize import normalize_for_speech
 from nox.voice.vad import EnergyVad, Segmenter, SegmentEvent, SegmentKind
@@ -152,6 +155,10 @@ class _Utterance:
     #: silent then. A stop phrase hushes what the user was talking over, and nothing newer.
     over_generation: int | None = None
     own_words: tuple[Words, ...] = ()
+    #: Pause lengths inside the segment, and how long after the end of the one before it the
+    #: speaker went on (None: not soon enough to be the same sentence).
+    pauses_ms: tuple[int, ...] = ()
+    resumed_after_ms: int | None = None
 
 
 class DefaultVoicePipeline:
@@ -175,6 +182,7 @@ class DefaultVoicePipeline:
         prefetch_allowed: Callable[[], bool] = lambda: True,
         barge_threshold: ThresholdSource | None = None,
         echo_possible: Callable[[], bool] = lambda: False,
+        patience: Patience | None = None,
     ) -> None:
         """`clock` and `sleep` are injected for tests. `input_devices` lists the input devices'
         names: a change while the microphone is down makes the supervisor try again at once.
@@ -184,7 +192,8 @@ class DefaultVoicePipeline:
         `barge_threshold` is where an input-side rule (echo over loudspeakers) asks for a stricter
         barge-in; `nox.voice.barge_in` says what it may and may not do. `echo_possible` says
         whether the microphone can hear Nox; only then are transcripts compared with what Nox
-        just said (`nox.voice.echo_text`)."""
+        just said (`nox.voice.echo_text`). `patience` decides how long a pause ends an utterance and
+        learns from the pauses of what was said to Nox."""
         self._audio_in = audio_in
         self._audio_out = audio_out
         self._stt = stt
@@ -200,6 +209,15 @@ class DefaultVoicePipeline:
             min_segment_ms=self.config.min_utterance_ms,
         )
         self._wake = WakeWordMatcher(self.config.wake_word)
+        self._patience = patience
+        if patience is not None:
+            self._segmenter.end_silence_ms = patience.wait_ms()
+        #: End of the last utterance (clock) and the silence that decided it.
+        self._last_end: tuple[float, int] | None = None
+        self._resumed_after_ms: int | None = None
+        self._previous_addressed = False
+        #: Until when (clock) the microphone may still hear one of Nox's tones.
+        self._cue_until = float("-inf")
         # No gate passed in = the text fallback: every segment is transcribed and the wake word is
         # matched on the transcript instead.
         self._gate = wake_gate or WakeGate()
@@ -492,6 +510,14 @@ class DefaultVoicePipeline:
                 continue
             self._supervisor.note_frame()
             self.frames_seen += 1
+            if (
+                self._clock() < self._cue_until
+                and not self._segmenter.active
+                and self._echo_possible()
+            ):
+                # Nox's own tone must not open a segment; the audio stays as pre-roll.
+                self._segmenter.hold(frame)
+                continue
             # The detector sees every frame, so a wake word spoken *before* the segment opened
             # still counts; the inference itself happens in `_detect_loop`, off this loop.
             self._detect_queue.put_nowait(frame)
@@ -565,6 +591,7 @@ class DefaultVoicePipeline:
         if event.kind == SegmentKind.START:
             self._segment_over = self._generation if self._busy_speaking else None
             self._segment_opened_at = self._clock()
+            self._resumed_after_ms = self._gap_since_last_end()
             await self._emit(E.VOICE_INPUT_STARTED, {"forced": event.forced})
             if self._busy_speaking and self.config.barge_in:
                 if event.forced:
@@ -574,6 +601,11 @@ class DefaultVoicePipeline:
         elif event.kind == SegmentKind.END and event.audio is not None:
             self._barge.disarm()
             ended_at = self._clock()
+            # A segment cut at the maximum length or by a key says nothing about pauses.
+            ended_by_silence = not event.forced and event.duration_ms < self.config.max_utterance_ms
+            self._last_end = (
+                (ended_at, self._segmenter.end_silence_ms) if ended_by_silence else None
+            )
             await self._emit(E.VOICE_INPUT_STOPPED, {"duration_ms": event.duration_ms})
             self._pending.put_nowait(
                 _Utterance(
@@ -583,6 +615,8 @@ class DefaultVoicePipeline:
                     ended_at=ended_at,
                     over_generation=self._segment_over,
                     own_words=self._own_words(forced=event.forced),
+                    pauses_ms=event.pauses_ms,
+                    resumed_after_ms=self._resumed_after_ms,
                 )
             )
         elif event.kind == SegmentKind.ABORT:
@@ -590,6 +624,15 @@ class DefaultVoicePipeline:
             await self._emit(
                 E.VOICE_INPUT_STOPPED, {"duration_ms": event.duration_ms, "dropped": True}
             )
+
+    def _gap_since_last_end(self) -> int | None:
+        """How long the speaker really paused, when a segment opens right after the last one
+        ended and Nox has not started to answer; None otherwise."""
+        if self._last_end is None or self._busy_speaking:
+            return None
+        ended_at, silence_ms = self._last_end
+        gap_ms = (self._clock() - ended_at) * 1000
+        return int(gap_ms) + silence_ms if gap_ms <= CONTINUATION_MS else None
 
     def _own_words(self, *, forced: bool) -> tuple[Words, ...]:
         """What the microphone may have heard of Nox during the segment that just ended. A key
@@ -610,6 +653,8 @@ class DefaultVoicePipeline:
                     ended_at=utterance.ended_at,
                     over_generation=utterance.over_generation,
                     own_words=utterance.own_words,
+                    pauses_ms=utterance.pauses_ms,
+                    resumed_after_ms=utterance.resumed_after_ms,
                 )
             except asyncio.CancelledError:
                 raise
@@ -625,7 +670,10 @@ class DefaultVoicePipeline:
         ended_at: float,
         over_generation: int | None = None,
         own_words: tuple[Words, ...] = (),
+        pauses_ms: tuple[int, ...] = (),
+        resumed_after_ms: int | None = None,
     ) -> None:
+        previous_addressed, self._previous_addressed = self._previous_addressed, False
         if not self.gate_open() and not forced:
             return
         decision = self._gate.decide(duration_ms=duration_ms, ptt=forced or self._ptt_active)
@@ -714,12 +762,38 @@ class DefaultVoicePipeline:
         )
         await self._emit(E.VOICE_TRANSCRIPT_READY, ready.model_dump(mode="json"))
         if addressed:
+            silence_ms = (
+                self.config.end_silence_ms
+                if self._patience is None
+                else self._segmenter.end_silence_ms
+            )
             self._latency.begin(
                 ended_at=ended_at,
                 transcribed_at=transcribed_at,
                 published_at=self._clock(),
-                endpoint_ms=0.0 if forced else float(self.config.end_silence_ms),
+                endpoint_ms=0.0 if forced else float(silence_ms),
             )
+        self._previous_addressed = addressed
+        if not forced and over_generation is None:
+            # Only what was said to Nox teaches it, never a television in the room.
+            observed = list(pauses_ms) if addressed else []
+            if previous_addressed and resumed_after_ms is not None:
+                observed.append(resumed_after_ms)
+            await self._learn_pauses(observed)
+
+    async def _learn_pauses(self, pauses_ms: list[int]) -> None:
+        if self._patience is None or not pauses_ms:
+            return
+        await asyncio.to_thread(self._patience.observe, pauses_ms)
+        self._segmenter.end_silence_ms = self._patience.wait_ms()
+
+    def set_patience(self, *, learn: bool, adjust_ms: int) -> bool:
+        """Apply the settings from the next frame on; False without a patience rule."""
+        if self._patience is None:
+            return False
+        self._patience.configure(learn=learn, adjust_ms=adjust_ms)
+        self._segmenter.end_silence_ms = self._patience.wait_ms()
+        return True
 
     async def push_to_talk(self, pressed: bool) -> None:
         if pressed:
@@ -818,6 +892,41 @@ class DefaultVoicePipeline:
                 return
             speech.withheld = False
             speech.audio.start()
+
+    async def play_cue(self, cue: str) -> bool:
+        """One of Nox's short tones (`nox.voice.tones`) on the private device. False when it was
+        left out: muted, stopped, killed, while Nox speaks, or while the user is speaking."""
+        pcm = tone(cue)
+        if not self._may_play_cue():
+            return False
+        async with self._say_lock:
+            if not self._may_play_cue():
+                return False
+            tail_s = self.config.echo_tail_ms / 1000.0
+            self._cue_until = self._clock() + len(pcm) / (BYTES_PER_SAMPLE * CUE_RATE) + tail_s
+
+            async def chunks() -> AsyncIterator[bytes]:
+                yield pcm
+
+            try:
+                await self._audio_out.play(
+                    chunks(), CUE_RATE, Channel.PRIVATE, utterance_id=f"cue:{cue}"
+                )
+            except (AudioUnavailableError, ValueError) as exc:
+                log.warning("voice.cue_failed", cue=cue, error=type(exc).__name__)
+                return False
+            finally:
+                self._cue_until = self._clock() + tail_s
+        return True
+
+    def _may_play_cue(self) -> bool:
+        return not (
+            self._stopped
+            or self._muted
+            or self._kill_latched
+            or self._busy_speaking
+            or self._segmenter.active
+        )
 
     async def _drop(self, request: TtsRequest) -> None:
         """A sentence the user interrupted before it started: it ends like any interrupted one."""
