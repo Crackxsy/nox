@@ -510,6 +510,7 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   `check-image.sh` and the QEMU boot test check all of it, including an SSH on/off round trip.
 
 ### Fixed
+
 - **A slow audit-chain check no longer stops Nox.** The check every 30 seconds held the
   database lock for the whole walk, and a walk that took longer than 30 seconds counted as a
   broken chain, which engages the kill switch. The walk now reads in blocks and runs across
@@ -523,6 +524,10 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   Ollama keep-alive, so the model never left VRAM. It is now preloaded once; afterwards only real
   requests keep it loaded. While a game from `sensors.game.process_names` runs, nothing is
   preloaded, requests run on the CPU and the loaded chat model is unloaded.
+- **Expired text is now really deleted.** Conversation turns and Twitch chat text past their
+  retention window (7 days by default) are removed when Nox starts and every hour; until now
+  nothing called the cleanup. With `privacy.retention.raw_transcripts_days: 0` no turn is
+  deleted.
 - **A late barge-in report cannot cancel the next turn.** `tts.interrupted` is matched to the turn
   by the sentence it names (the utterance id starts with the turn's request id); an interruption of
   an earlier turn's sentence, of a notice or of nothing is ignored, and a cancellation decided for

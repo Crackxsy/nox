@@ -35,6 +35,7 @@ BOOT_STEPS = (
     "_build_assistant_services",
     "_register_kill_switch_hooks",
     "_build_stream_services",
+    "_start_text_retention",
     "_start_voice_worker",
     "_install_extensions",
     "_announce_started",
