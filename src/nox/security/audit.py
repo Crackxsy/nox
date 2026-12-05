@@ -42,6 +42,10 @@ Clock = Callable[[], datetime]
 #: are short by design; anything deeper is a caller passing a whole object by mistake.
 _MAX_REDACT_DEPTH = 6
 
+#: How many rows a chain walk reads per hold of the shared lock. Hashing happens outside the lock,
+#: so a walk over a long history does not stop every other database access for its whole length.
+VERIFY_CHUNK_ROWS = 500
+
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS audit_log (
     seq          INTEGER PRIMARY KEY,
@@ -302,30 +306,46 @@ class SqliteAuditLog:
         """
         checkpoint = self._checkpoint()
         start_hash, start_seq = checkpoint if checkpoint is not None else (GENESIS_HASH, 1)
-        verification = self._verify_from(start_hash, start_seq)
-        if verification.ok:
-            self._write_checkpoint()
+        verification, head = self._walk(start_hash, start_seq)
+        if verification.ok and head is not None:
+            self._write_checkpoint(*head)
         return verification
 
     def _verify_from(self, prev_hash: str, expected_seq: int) -> ChainVerification:
+        return self._walk(prev_hash, expected_seq)[0]
+
+    def _walk(
+        self, prev_hash: str, expected_seq: int
+    ) -> tuple[ChainVerification, tuple[int, str] | None]:
+        """Verify chunk by chunk, taking the lock only to read. Returns the verdict and the
+        `(seq, hash)` of the last row verified (None when no row was). Reading in pieces is sound
+        because rows are append-only: what was verified stays, what is appended meanwhile chains
+        onto it and is read by a later chunk or the next walk."""
         checked = 0
-        with self._lock:
-            cursor = self._conn.execute(
-                # _COLUMNS is a module constant, never caller input.
-                "SELECT " + ", ".join(_COLUMNS) + " FROM audit_log WHERE seq >= ? ORDER BY seq ASC",  # noqa: S608
-                (expected_seq,),
-            )
-            for row in cursor:
+        head: tuple[int, str] | None = None
+        # _COLUMNS is a module constant, never caller input.
+        query = (
+            "SELECT " + ", ".join(_COLUMNS) + " FROM audit_log"  # noqa: S608
+            " WHERE seq >= ? ORDER BY seq ASC LIMIT ?"
+        )
+        while True:
+            with self._lock:
+                rows = self._conn.execute(query, (expected_seq, VERIFY_CHUNK_ROWS)).fetchall()
+            for row in rows:
                 entry = dict(zip(_COLUMNS, row, strict=True))
                 seq = int(entry["seq"])
-                if seq != expected_seq or entry["prev_hash"] != prev_hash:
-                    return ChainVerification(ok=False, first_bad_seq=seq, checked=checked)
-                if self.compute_hash(entry, prev_hash) != entry["hash"]:
-                    return ChainVerification(ok=False, first_bad_seq=seq, checked=checked)
+                if (
+                    seq != expected_seq
+                    or entry["prev_hash"] != prev_hash
+                    or self.compute_hash(entry, prev_hash) != entry["hash"]
+                ):
+                    return ChainVerification(ok=False, first_bad_seq=seq, checked=checked), head
                 prev_hash = str(entry["hash"])
+                head = (seq, prev_hash)
                 expected_seq = seq + 1
                 checked += 1
-        return ChainVerification(ok=True, first_bad_seq=None, checked=checked)
+            if len(rows) < VERIFY_CHUNK_ROWS:
+                return ChainVerification(ok=True, first_bad_seq=None, checked=checked), head
 
     def _checkpoint(self) -> tuple[str, int] | None:
         """`(hash, next_seq)` to resume verification from, or None when nothing is recorded."""
@@ -337,11 +357,10 @@ class SqliteAuditLog:
             return None
         return str(row[1]), int(row[0]) + 1
 
-    def _write_checkpoint(self) -> None:
+    def _write_checkpoint(self, last_seq: int, last_hash: str) -> None:
+        """Record the last row a walk actually verified - not the current end of the log, which
+        may already hold rows no walk has seen."""
         with self._lock:
-            last_seq, last_hash = self._last()
-            if last_seq == 0:
-                return
             self._conn.execute(
                 "INSERT INTO audit_verify_checkpoint (id, seq, hash, verified_at)"
                 " VALUES (1, ?, ?, ?)"
