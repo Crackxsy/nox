@@ -116,8 +116,8 @@ cannot be turned off or hidden by configuration — if something is being captur
 **Private mode** is for a conversation you do not want kept. Say "Nox, privat" (or "Nox, private
 mode") and later "Nox, privat aus" (or "Nox, private mode off"), or use the privacy menu in the
 dashboard. The sentence has to be the whole command; push-to-talk or the wake word applies as for
-anything else. Nox confirms aloud (not while muted or in a game; a spoken command is answered like
-any other). The pet's capture chip and the dashboard header show *Private mode* while it is on.
+anything else. A spoken command is answered aloud like any other; after a switch in the dashboard
+Nox says the confirmation unless it is muted or a game is running. The pet's capture chip and the dashboard header show *Private mode* while it is on.
 Nox then saves nothing of the conversation, and refuses to set reminders or take notes. A cloud
 model, if allowed, still receives the text. It is off after a restart. `PRIVACY.md` lists exactly
 what is and is not covered.

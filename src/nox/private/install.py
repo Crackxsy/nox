@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict
@@ -30,6 +30,8 @@ class PrivateRuntime:
 
     session: PrivateSession
     reset: asyncio.Task[Any] | None = None
+    #: Confirmations being spoken, held so they are not collected mid-sentence.
+    speaking: set[asyncio.Task[None]] = field(default_factory=set)
 
 
 def install(core: Any) -> PrivateRuntime:
@@ -43,7 +45,10 @@ def install(core: Any) -> PrivateRuntime:
     async def _set(ctx: RequestContext, payload: PrivateSet) -> dict[str, Any]:
         # `LOCAL_UI_ROLES` only: no paired device, phone bridge, plugin, node or overlay.
         message = await session.set(payload.active, by=ctx.role, language=language)
-        await orchestrator.say_notice(message, language)
+        # Not awaited: the answer to the dashboard must not wait for the sentence to be spoken.
+        spoken = asyncio.create_task(orchestrator.say_notice(message, language))
+        runtime.speaking.add(spoken)
+        spoken.add_done_callback(runtime.speaking.discard)
         return {"ok": True, "active": session.active, "message": message}
 
     async def _spoken(text: str, spoken_language: str) -> str | None:
