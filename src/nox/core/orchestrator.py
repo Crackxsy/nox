@@ -653,6 +653,9 @@ class Orchestrator:
                 turn, reply, language, speak=speak_enabled, on_chunk=on_chunk, started=started
             )
         turn = Turn(request_id=request_id, text=text, conversation=self.conversation_for(channel))
+        # Before the first await: words said in private mode stay unrecordable even when the
+        # mode is switched off while the turn is still being prepared.
+        self._note_privacy(turn)
 
         if self.preset_gate is not None:
             if satellite:

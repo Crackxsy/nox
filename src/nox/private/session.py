@@ -63,9 +63,11 @@ class PrivateSession:
     async def set(self, active: bool, *, by: str, language: str) -> str:
         """Switch and return the confirmation to say. The cloud notice comes only with the
         switch that turned the mode on, not with a repeated request."""
-        changed = self._privacy.set_private_session(active, by=by)
-        if changed and not active:
+        if not active and self.active:
+            # While the mode is still on: a turn that is cancelled here must not be stored, and
+            # what it still audits or logs must not carry its words.
             await self._conversations.end_private_session()
+        changed = self._privacy.set_private_session(active, by=by)
         await self._state.update("privacy.private_session", active, reason="private_mode")
         cloud = changed and active and self._privacy.allows_cloud()
         return confirmation(language, active=active, cloud=cloud)

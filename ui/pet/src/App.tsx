@@ -18,6 +18,7 @@ import {
   INITIAL_STATE,
   type PetState,
   aiVoiceLabelFromSnapshot,
+  privateSessionFromSnapshot,
   deriveAnim,
   reduceEvent,
   stillState,

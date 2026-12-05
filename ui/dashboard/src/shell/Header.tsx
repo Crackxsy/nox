@@ -22,6 +22,7 @@ import { Sheet } from './Sheet';
 /** The menus' forms load when a menu opens (the start bundle stays small). */
 const ModeChoice = lazy(() => withCopy(() => import('./choices')).then((m) => ({ default: m.ModeChoice })));
 const MuteSwitch = lazy(() => withCopy(() => import('./choices')).then((m) => ({ default: m.MuteSwitch })));
+const PrivateSwitch = lazy(() => withCopy(() => import('./choices')).then((m) => ({ default: m.PrivateSwitch })));
 const PrivacyChoice = lazy(() => withCopy(() => import('./choices')).then((m) => ({ default: m.PrivacyChoice })));
 
 const PRESENCE_KEY = {

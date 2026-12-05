@@ -5,6 +5,7 @@ Each test fails if its sink ignored the mode. All text is made up.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Iterator
 from pathlib import Path
@@ -15,7 +16,7 @@ import pytest
 from nox.core.boot.persistence import DbTurnStore
 from nox.core.config import NoxConfig
 from nox.core.logging import configure_logging, get_logger, set_private_logging, shutdown_logging
-from nox.core.orchestrator import Orchestrator
+from nox.core.orchestrator import Orchestrator, TurnContext
 from nox.data.db import Database
 from nox.data.repos import MemoryItemRepository, SessionRepository, TurnRepository
 from nox.ipc.dispatch import RequestRegistry
@@ -106,6 +107,25 @@ async def test_turns_are_not_stored_but_stay_in_memory_until_the_mode_ends(world
     assert SECRET not in _history(world), "dropped with the mode"
     assert SECRET not in world.table("turns")
     assert "Was war eben?" in world.table("turns")
+
+
+async def test_switching_off_during_a_turn_does_not_store_it(world: World) -> None:
+    started = asyncio.Event()
+
+    async def slow_context(_text: str) -> TurnContext:
+        started.set()
+        await asyncio.sleep(30)
+        return TurnContext()
+
+    world.orchestrator.context_provider = slow_context
+    await world.on()
+    running = asyncio.create_task(world.orchestrator.handle_text(SECRET, speak=False))
+    await started.wait()
+    await world.off()
+    with pytest.raises(asyncio.CancelledError):
+        await running
+
+    assert SECRET not in world.table("turns")
 
 
 async def test_nothing_is_handed_to_fact_capture(world: World) -> None:
