@@ -37,7 +37,10 @@ async def core(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
     user_config.write_text(yaml.safe_dump({}), encoding="utf-8")
     monkeypatch.setenv("NOX_USER_CONFIG", str(user_config))
     monkeypatch.setenv("NOX_CONFIG_DEFAULTS", str(DEFAULTS_PATH))
-    instance = NoxCore(_config(tmp_path), voice=False)
+    # Equal start and end means "never quiet": with the default window (23:00-08:00) these tests
+    # would fail for nine hours every night, because nothing unprompted is spoken then.
+    awake = {"quiet_hours": {"start": "00:00", "end": "00:00"}}
+    instance = NoxCore(_config(tmp_path, attention=awake), voice=False)
     await asyncio.wait_for(instance.start(), timeout=120)
     try:
         yield instance
