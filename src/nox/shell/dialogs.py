@@ -135,7 +135,7 @@ _TEXT = {
             "Nox steuert gerade Maus und Tastatur auf einem PC: Erlauben braucht jetzt die PIN."
         ),
         "detail": "Genau das passiert",
-        "detail_cut": "Zu lang, um alles zu zeigen: ein Teil fehlt. Im Zweifel ablehnen.",
+        "detail_cut": "Zu lang, um alles zu zeigen: ein Teil fehlt. Nur Ablehnen ist möglich.",
         "detail_masked": "Geheime Werte sind verdeckt ([hidden]). Ausgeführt wird mit ihnen.",
         "agent": "Wer fragt",
         "tool": "Werkzeug",
@@ -162,7 +162,7 @@ _TEXT = {
         "pin": "Security PIN",
         "pin_hint": "Nox is controlling mouse and keyboard on a PC: allowing now needs the PIN.",
         "detail": "Exactly this happens",
-        "detail_cut": "Too long to show in full: part is missing. If in doubt, deny.",
+        "detail_cut": "Too long to show in full: part is missing. It can only be denied.",
         "detail_masked": "Secret values are hidden ([hidden]). What runs contains them.",
         "agent": "Asked by",
         "tool": "Tool",
@@ -312,7 +312,10 @@ class PermissionDialog:
             self.pin.setVisible(False)
         self.allow_button = self.box.addButton(t["allow"], QMessageBox.ButtonRole.AcceptRole)
         self.deny_button = self.box.addButton(t["deny"], QMessageBox.ButtonRole.RejectRole)
-        label = remember_label(request, language)
+        # A call with its middle left out is never allowed: nobody can read what would run.
+        cut = bool(request.get("detail_truncated"))
+        self.allow_button.setEnabled(not cut)
+        label = None if cut else remember_label(request, language)
         # As long as the core keeps the grant - never "always", never at high risk.
         self.remember_button = (
             self.box.addButton(label, QMessageBox.ButtonRole.YesRole) if label else None

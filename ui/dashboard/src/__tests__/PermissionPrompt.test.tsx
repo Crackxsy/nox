@@ -396,6 +396,21 @@ describe('the whole call', () => {
     expect(screen.getByRole('note').textContent).toBe(t('perm_detail_truncated'));
   });
 
+  it('allows a folded call only after it was opened', () => {
+    show({ queue: [full] });
+    const allow = screen.getByRole('button', { name: t('perm_allow') }) as HTMLButtonElement;
+    expect(allow.disabled).toBe(true);
+    expect(screen.getByText(t('perm_detail_open_first'))).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: t('perm_detail_more') }));
+    expect(allow.disabled).toBe(false);
+  });
+
+  it('does not offer to allow a call with its middle left out', () => {
+    show({ queue: [{ ...full, detailTruncated: true, rememberTtlS: 600 }] });
+    expect(screen.queryByRole('button', { name: t('perm_allow') })).toBeNull();
+    expect(screen.getByRole('button', { name: t('perm_deny') })).toBeTruthy();
+  });
+
   it('warns when a value is hidden', () => {
     show({ queue: [{ ...full, detail: 'token: [hidden]', detailMasked: true }] });
     expect(screen.getByRole('note').textContent).toBe(t('perm_detail_masked'));

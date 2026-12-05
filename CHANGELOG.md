@@ -513,8 +513,11 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 
 - **A confirmation says what will happen.** It shows the whole command, address and arguments
   instead of a fingerprint or only a tool name, with invisible characters written out and secrets
-  hidden. A mask only replaces letters, digits and `._~+/-`, so shell syntax stays readable; a call
-  with something hidden says so and cannot be remembered. Typed text is hidden only for a field
+  hidden. In doubt a question hides nothing: only tokens in their issuer's exact
+  shape, opaque header and URL secrets and URL passwords, never a program, path or host; logs mask
+  more strictly. A call with something hidden says so and cannot be remembered. Folded text has to be
+  opened before it can be allowed, a call too long to show can only be denied, and Stopp pressed
+  while the call is being recorded keeps it from running. Typed text is hidden only for a field
   that really takes a password, code or card number. A browser action is refused when the page
   changed while the question waited.
 - **A security PIN can be set on Windows and Linux.** `nox pin set` and `nox pin remove`; until now

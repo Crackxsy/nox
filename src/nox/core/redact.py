@@ -1,14 +1,18 @@
 """What may not be written down or shown: secret values, and (for logs) personal data.
 
-Two uses with different needs, so two functions:
+Two uses with opposite needs, so two separate sets of rules:
 
-- `mask_secrets` is for a confirmation prompt. The person has to see everything that decides what
-  a call does, so only opaque secret values are hidden. No pattern replaces anything but a run of
-  token characters (`_CHARS`): shell syntax (`$ ( ) ; | & < > { } * ? ! # % ^ backslash, backticks,
-  quotes, spaces, line breaks) never belongs to a mask, so nothing that runs can hide behind one.
-  A secret with such a character in it is shown in part rather than hidden too much.
-- `mask_personal` is for logs and adds e-mail addresses, IBANs, the user name in paths and long
-  opaque strings; there hiding too much is harmless, so headers and URL passwords go as a whole.
+- `mask_for_prompt` is for a confirmation. The person has to see every program and destination, so
+  in doubt it hides NOTHING. A name such as `password=` or `--key` says nothing about what follows
+  in a command, so names alone never hide anything there. Hidden are only: tokens with the exact
+  shape their issuer gives them, an opaque value in a `Authorization`/`Cookie`/`x-api-key` header
+  or a URL's secret parameter, and the password part of a URL (never its host).
+- `mask_personal` is for logs. There hiding too much is harmless: it hides whatever a name calls
+  secret (`mask_secrets`), whole headers, and e-mail addresses, IBANs, the user name in paths and
+  long opaque strings.
+
+Neither replaces anything but a run of token characters in `mask_for_prompt` and `mask_secrets`:
+shell syntax, quotes, spaces and line breaks never belong to a mask.
 """
 
 from __future__ import annotations
@@ -47,15 +51,61 @@ _PREFIXED = re.compile(
     r"\b(?:sk-[A-Za-z0-9_\-]{12,}|gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{20,}"
     r"|xox[abprs]-[A-Za-z0-9\-]{10,}|AKIA[0-9A-Z]{16}|\d{6,}:[A-Za-z0-9_\-]{30,})"
 )
+#: User info ends before the first `/ ? #`: what follows one of those is path, and an `@` there
+#: does not turn the host before it into a password.
 _URL_PASSWORD = re.compile(
-    rf"(?i)\b([a-z][a-z0-9+.\-]*://[A-Za-z0-9._~+\-]+:)({_CHARS}+={{0,2}})(?=@)"
+    r"(?i)\b([a-z][a-z0-9+.\-]*://[A-Za-z0-9._~+\-]+:)([A-Za-z0-9._~+\-]+={0,2})(?=@)"
 )
 
-#: Logs only: the whole header value or URL password, whatever it consists of.
+# ---- confirmation only ---------------------------------------------------------------------------
+
+#: A value a prompt may hide: letters and digits mixed, and nothing a host, path or file name
+#: needs (no dot, slash, backslash or colon), followed by nothing that would continue one.
+_OPAQUE_VALUE = (
+    r"(?=[A-Za-z0-9_+\-]*[0-9])(?=[A-Za-z0-9_+\-]*[A-Za-z])(?!-)[A-Za-z0-9_+\-]{6,}={0,2}"
+    r"(?![A-Za-z0-9_+\-=./\\:@])"
+)
+_SHOWN_HEADER = re.compile(
+    r"(?i)\b((?:authorization|set-cookie|cookie|x-api-key)[ \t]*:[ \t]*"
+    r"(?:(?:bearer|basic|token)[ \t]+)?(?:[A-Za-z0-9_\-]+=)?)"
+    r"(?!(?:bearer|basic|token)\b)"
+    rf"({_OPAQUE_VALUE})"
+)
+_SHOWN_QUERY = re.compile(
+    r"(?i)(://[^\s\"'`<>|;&?#]*\?(?:[^\s\"'`<>|;#]*?&)?"
+    r"(?:access_token|refresh_token|auth_token|token|api_key|apikey|client_secret|secret"
+    rf"|password|signature)=)({_OPAQUE_VALUE})"
+)
+#: No `.` in the password and a host right after the `@`.
+_SHOWN_URL_PASSWORD = re.compile(
+    r"(?i)\b([a-z][a-z0-9+.\-]*://[A-Za-z0-9._~+\-]*:)([A-Za-z0-9_~+\-]+={0,2})(?=@[A-Za-z0-9\[])"
+)
+#: Tokens in exactly the shape their issuer makes them, standing on their own: never part of a
+#: longer name, a path or a host (`sk-my-backups`, `eyJ-host.example`).
+_SHOWN_TOKEN = re.compile(
+    r"(?<![A-Za-z0-9_.\-/\\])(?:"
+    r"sk-(?:ant-|proj-|svcacct-)?(?=[A-Za-z0-9_\-]*[0-9])(?=[A-Za-z0-9_\-]*[a-z])"
+    r"(?=[A-Za-z0-9_\-]*[A-Z])[A-Za-z0-9_\-]{32,}"
+    r"|gh[pousr]_[A-Za-z0-9]{36,}"
+    r"|github_pat_[A-Za-z0-9_]{50,}"
+    r"|xox[abprs]-[0-9]{6,}-[A-Za-z0-9\-]{10,}"
+    r"|AKIA[0-9A-Z]{16}"
+    r"|[0-9]{8,10}:[A-Za-z0-9_\-]{35}"
+    # A signed JWT: two JSON parts and a signature longer than any top-level domain.
+    r"|eyJ[A-Za-z0-9_\-]{8,}\.eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{40,}"
+    r")(?![A-Za-z0-9_.\-/\\])"
+)
+_SHOWN_TWITCH = re.compile(r"\b(oauth:)([a-z0-9]{30})(?![A-Za-z0-9_.\-/\\])")
+
+# ---- logs only -----------------------------------------------------------------------------------
+
+#: The whole header value or URL password, whatever it consists of.
 _LOG_HEADER = re.compile(
     r"(?i)\b((?:authorization|set-cookie|cookie)\s*:\s*(?:token\s+)?)(?!bearer\b|basic\b|token\b|\[hidden\])([^\s\"'$`;|&<>()]{4,})"
 )
-_LOG_URL_PASSWORD = re.compile(r"(?i)\b([a-z][a-z0-9+.\-]*://[^/\s:@\"']+:)([^/\s@\"'$`]+)(?=@)")
+_LOG_URL_PASSWORD = re.compile(
+    r"(?i)\b([a-z][a-z0-9+.\-]*://[^/?#\s:@\"']+:)([^/?#\s@\"'$`]+)(?=@)"
+)
 
 _EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 _HEX = re.compile(r"\b[0-9a-fA-F]{32,}\b")
@@ -70,8 +120,16 @@ _HOME = re.compile(
 )
 
 
+def mask_for_prompt(text: str) -> str:
+    """`text` as a confirmation shows it. In doubt nothing is hidden."""
+    text = _SHOWN_TOKEN.sub(HIDDEN, text)
+    for pattern in (_SHOWN_TWITCH, _SHOWN_HEADER, _SHOWN_QUERY, _SHOWN_URL_PASSWORD):
+        text = pattern.sub(lambda m: m.group(1) + HIDDEN, text)
+    return text
+
+
 def mask_secrets(text: str) -> str:
-    """`text` with opaque secret values replaced by `[hidden]`."""
+    """For logs: `text` with everything that looks or is named like a secret hidden."""
     text = _JWT.sub(HIDDEN, text)
     text = _PREFIXED.sub(HIDDEN, text)
     for pattern in (_TWITCH, _SCHEME, _HEADER, _URL_PASSWORD, _ASSIGNED, _OPTION):

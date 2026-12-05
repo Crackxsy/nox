@@ -346,7 +346,8 @@ export const de = {
   perm_detail_less: 'Weniger anzeigen',
   perm_detail_masked: 'Geheime Werte sind verdeckt ([hidden]). Ausgeführt wird mit ihnen.',
   perm_detail_truncated:
-    'Zu lang, um alles zu zeigen: in der Mitte fehlt ein Teil. Im Zweifel ablehnen.',
+    'Zu lang, um alles zu zeigen: in der Mitte fehlt ein Teil. Deshalb lässt es sich nur ablehnen.',
+  perm_detail_open_first: 'Erlauben geht, nachdem du „Alles anzeigen“ geöffnet hast.',
   perm_area: 'Bereich',
   perm_tool: 'Werkzeug',
   perm_action: 'Aktion',

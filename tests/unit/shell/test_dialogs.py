@@ -131,3 +131,19 @@ def test_dialog_shows_the_whole_command_instead_of_its_fingerprint(qapp: Any) ->
     assert dialog.detail.toPlainText() == command
     assert "complex:" not in dialog.box.text()
     assert PermissionDialog({"request_id": "q", "tool": "x", "action": "y"}).detail is None
+
+
+def test_dialog_cannot_allow_a_call_with_its_middle_left_out(qapp: Any) -> None:
+    request = {
+        "request_id": "r",
+        "tool": "shell",
+        "action": "run",
+        "risk": "medium",
+        "remember_ttl_s": 600,
+        "detail": "command: start [... 9 characters not shown ...] end",
+    }
+    whole = PermissionDialog(request)
+    cut = PermissionDialog({**request, "detail_truncated": True})
+    assert whole.allow_button.isEnabled() and whole.remember_button is not None
+    assert not cut.allow_button.isEnabled() and cut.remember_button is None
+    assert cut.deny_button.isEnabled()

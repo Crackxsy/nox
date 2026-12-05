@@ -5,8 +5,9 @@ what is shown is what runs. The permission decision stays bound to the `target`;
 the person and is never matched, logged or audited.
 
 - Control, direction-override and zero-width characters appear as `[U+....]`.
-- Secret values are hidden (`nox.core.redact.mask_secrets`); everything that decides what a call
-  does stays. Structures are always walked into, never hidden as a whole.
+- Secret values are hidden only when they cannot be a program or a destination
+  (`nox.core.redact.mask_for_prompt`); in doubt they are shown. Structures are always walked into,
+  never hidden as a whole.
 - A call with something hidden says so and cannot be remembered.
 - A very long call is cut in the middle, says how much is missing, and cannot be remembered.
 """
@@ -20,7 +21,7 @@ from collections.abc import Mapping
 from typing import Any, NamedTuple
 
 from nox.core.logging import is_secret_key
-from nox.core.redact import HIDDEN, mask_secrets
+from nox.core.redact import HIDDEN, mask_for_prompt
 
 MAX_DETAIL_CHARS = 20_000
 _HEAD_CHARS = 15_000
@@ -52,10 +53,11 @@ def visible(text: str, *, keep_newlines: bool = True) -> str:
     return "".join(out)
 
 
-#: A value hidden for its name alone: one word, not a path, option or address, and nothing a
-#: shell would act on. A `secret_file: /etc/x` decides what the call does and stays visible.
+#: A value hidden for its name alone: one word that cannot be a path, a host, an address or an
+#: option (no dot, slash, backslash or colon), and nothing a shell would act on. `auth:
+#: login.example` or `secret: keys/prod` decide what the call does and stay visible.
 _OPAQUE = re.compile(
-    r"(?i)(?:(?:bearer|basic|token)[ \t]+)?(?![./~\\\-])(?!.*://)[^\s$`;|&<>(){}*?]+"
+    r"(?i)(?:(?:bearer|basic|token)[ \t]+)?(?![~\-])(?!localhost\Z)[^\s./\\:$`;|&<>(){}*?]+"
 )
 
 
@@ -84,7 +86,7 @@ class _Masker:
         self.hid_something = False
 
     def text(self, text: str) -> str:
-        shown = mask_secrets(text)
+        shown = mask_for_prompt(text)
         self.hid_something = self.hid_something or shown != text
         return shown
 
@@ -115,6 +117,8 @@ def describe_arguments(arguments: Mapping[str, Any]) -> str:
     for key, value in arguments.items():
         if value is None:
             continue
+        # A name with a line break in it could write further argument lines of its own.
+        key = visible(str(key), keep_newlines=False)
         if isinstance(value, str):
             text = value.replace("\r\n", "\n")
         else:

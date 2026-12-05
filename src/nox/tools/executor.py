@@ -259,7 +259,7 @@ class ToolExecutor:
                 error=ERR_PERMISSION_DENIED,
             )
 
-        if self._killswitch.is_engaged():
+        def stopped() -> ToolResult:
             log.warning("tools.call_blocked_kill_switch", tool=name)
             return self._finish(
                 agent=agent,
@@ -274,6 +274,9 @@ class ToolExecutor:
                 ok=False,
                 error=ERR_PERMISSION_DENIED,
             )
+
+        if self._killswitch.is_engaged():
+            return stopped()
 
         if risk in _RECORDED_FIRST:
             # Fail closed: nothing that changes things runs unless it can be written down first.
@@ -295,6 +298,10 @@ class ToolExecutor:
                     ok=False,
                     error=ERR_AUDIT_UNAVAILABLE,
                 )
+            # Writing it down takes a moment, and Stopp may have been pressed during it. Nothing
+            # between this check and the handler's own cancellation watch yields.
+            if self._killswitch.is_engaged():
+                return stopped()
 
         try:
             tainted = False

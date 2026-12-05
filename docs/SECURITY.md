@@ -274,9 +274,14 @@ until then.
 A question shows the whole call, not only its target: the command line, the address, every
 argument. It is built from the very arguments the tool receives afterwards, so changing them while
 the question waits changes nothing. Control, direction-override and zero-width characters are
-written out as `[U+....]`; secret values are shown as `[hidden]`. A mask only ever replaces letters,
-digits and `._~+/-`, so shell syntax and line breaks stay readable. A call with something hidden, or
-one too long to show in full, says so and cannot be remembered. A click or typing in the browser
+written out as `[U+....]`. In doubt nothing is hidden: `[hidden]` stands only for a token in the
+exact shape its issuer gives it, an opaque value in an `Authorization`, `Cookie` or `x-api-key`
+header or a URL's secret parameter, the password in a URL, and a single-word argument named like a
+secret. A name such as `password=` or `--key` inside a command hides nothing. A single word without
+a dot, slash or colon cannot be told from a password, so an argument named like a secret hides it
+even if it is meant as a name. Logs mask more strictly, with rules of their own. A call with something
+hidden, or one too long to show in full, says so and cannot be remembered. Folded text has to be
+opened before the call can be allowed; a call with its middle left out can only be denied. A click or typing in the browser
 names the page, and is refused if the page changed in the meantime. Typed text is hidden only when
 the element on the page is a password, one-time-code or card field (its type or `autocomplete`, not
 the selector the model gave), and is not typed if the element stops being one. The full text goes only to clients that may answer (desktop
