@@ -93,7 +93,7 @@
   category: routines
   kind: solve
   prompt: "Sag mir jeden Morgen Bescheid, wenn meine Bahn laut {web}/fahrplan.html Verspätung hat."
-  followup: "Die XY 12."
+  followup: "Die XY 77."
   checks:
     - tool_called: "watch\\.create"
     # The tool answering is not the watcher existing: watch.create reports a refusal as data.

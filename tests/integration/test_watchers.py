@@ -18,7 +18,7 @@ from tests._ports import free_port_base
 
 pytestmark = pytest.mark.timeout(240)
 
-PAGE = {"text": "07:12 XY 12 Nordstadt 5 puenktlich"}
+PAGE = {"text": "07:12 XY 77 Nordstadt 5 puenktlich"}
 
 
 class Empty(BaseModel):
@@ -84,10 +84,10 @@ async def test_exactly_one_report_cooldown_and_restart(tmp_path: Path) -> None:
                 "companion",
                 "watch.create",
                 {
-                    "title": "XY 12 hat Verspaetung",
+                    "title": "XY 77 hat Verspaetung",
                     "tool": "page.read",
                     "path": "content",
-                    "near": "XY 12",
+                    "near": "XY 77",
                     "op": "contains",
                     "value": "Min",
                     "value_from": "user",
@@ -108,12 +108,12 @@ async def test_exactly_one_report_cooldown_and_restart(tmp_path: Path) -> None:
         scheduler = core.extensions["watch"].scheduler
 
         assert await scheduler.tick() == []  # on time: nothing
-        PAGE["text"] = "07:12 XY 12 Nordstadt 5 +12 Min"
+        PAGE["text"] = "07:12 XY 77 Nordstadt 5 +12 Min"
         _due_now(core)
         assert await scheduler.tick() == [watcher_id]
         _due_now(core)
         assert await scheduler.tick() == []  # same delay: not news
-        PAGE["text"] = "07:12 XY 12 Nordstadt 5 +20 Min"
+        PAGE["text"] = "07:12 XY 77 Nordstadt 5 +20 Min"
         _due_now(core)
         assert await scheduler.tick() == []  # new value, inside the cooldown
     finally:

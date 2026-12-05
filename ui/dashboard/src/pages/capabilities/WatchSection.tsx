@@ -2,7 +2,7 @@
  * "Wächter": what Nox checks regularly because somebody said "sag mir, wenn ...".
  *
  * Watchers are created in chat or by voice, never here — the page says so when there are none.
- * Each row reads as a sentence ("prüft web.fetch alle 15 min: enthält „Min“ nach „XY 12“"),
+ * Each row reads as a sentence ("prüft web.fetch alle 15 min: enthält „Min“ nach „XY 77“"),
  * followed by what the last check saw, the last error, and when it last reported.
  */
 
@@ -24,7 +24,7 @@ const OP_KEYS: Record<string, Key> = {
   changed: 'caps_watch_op_changed',
 };
 
-/** "enthält „Min“ nach „XY 12“" — the condition as words; an unknown operator stays visible. */
+/** "enthält „Min“ nach „XY 77“" — the condition as words; an unknown operator stays visible. */
 function conditionText(t: T, condition: WatchCondition): string {
   const key = OP_KEYS[condition.op];
   const value = condition.value ?? '';

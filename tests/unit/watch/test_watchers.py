@@ -44,7 +44,7 @@ class Result:
 class Page:
     """A fake web page whose text the test changes, served by a fake read-only tool."""
 
-    text: str = "07:12 XY 12 Nordstadt 5 puenktlich\n07:20 RE 7 Suedhafen 2 puenktlich"
+    text: str = "07:12 XY 77 Nordstadt 5 puenktlich\n07:20 YZ 3 Suedhafen 2 puenktlich"
     calls: list[dict[str, Any]] = field(default_factory=list)
 
     async def call(self, name: str, args: dict[str, Any]) -> Result:
@@ -112,11 +112,11 @@ def scheduler(
 
 def add(repo: WatcherRepository, **overrides: Any) -> WatcherRow:
     values: dict[str, Any] = {
-        "title": "Dein Zug XY 12 hat Verspaetung",
+        "title": "Dein Zug XY 77 hat Verspaetung",
         "tool": "web.fetch",
         "args": {"url": "http://127.0.0.1/fahrplan.html"},
         "path": "content",
-        "near": "XY 12",
+        "near": "XY 77",
         "op": Op.CONTAINS,
         "value": "Min",
         "interval_min": 5,
@@ -132,7 +132,7 @@ def add(repo: WatcherRepository, **overrides: Any) -> WatcherRow:
 
 
 def test_paths_anchors_and_numbers() -> None:
-    data = {"structured": {"items": [{"price": "12,99 EUR"}]}, "content": "a\nXY 12 x +12 Min\nb"}
+    data = {"structured": {"items": [{"price": "12,99 EUR"}]}, "content": "a\nXY 77 x +12 Min\nb"}
     assert resolve(data, "structured.items.0.price") == "12,99 EUR"
     assert resolve(data, "content", "xy 12") == "x +12 Min"
     assert resolve(data, "structured.nope") is MISSING
@@ -178,14 +178,14 @@ async def test_a_delay_is_reported_exactly_once_and_the_cooldown_holds(
     watcher = add(repo)
     sched = scheduler(repo, page, registry, clock, reports)
     assert await sched.tick() == []  # on time
-    page.text = "07:12 XY 12 Nordstadt 5 +12 Min"
+    page.text = "07:12 XY 77 Nordstadt 5 +12 Min"
     clock.advance(5)
     assert await sched.tick() == [watcher.id]
     assert reports == [(watcher.id, "Nordstadt 5 +12 Min")]
     for _ in range(4):  # the same delay is not news, however often it is checked
         clock.advance(5)
         assert await sched.tick() == []
-    page.text = "07:12 XY 12 Nordstadt 5 +20 Min"
+    page.text = "07:12 XY 77 Nordstadt 5 +20 Min"
     clock.advance(5)
     assert await sched.tick() == []  # a new value, but inside the cooldown
     clock.advance(60)
@@ -214,7 +214,7 @@ async def test_state_survives_a_restart_and_nothing_is_reported_twice(
     path = tmp_path / "nox.db"
     first = Database(path)
     first.migrate()
-    page, clock, reports = Page(text="XY 12 x +12 Min"), Clock(), list[tuple[str, str]]()
+    page, clock, reports = Page(text="XY 77 x +12 Min"), Clock(), list[tuple[str, str]]()
     watcher = add(WatcherRepository(first))
     assert await scheduler(WatcherRepository(first), page, registry, clock, reports).tick()
     first.close()
@@ -302,7 +302,7 @@ async def test_tool_errors_and_missing_values_are_recorded_not_reported(
 async def test_nothing_is_checked_while_nothing_could_deliver_a_report(
     db: Database, registry: ToolRegistry
 ) -> None:
-    repo, page = WatcherRepository(db), Page(text="XY 12 +12 Min")
+    repo, page = WatcherRepository(db), Page(text="XY 77 +12 Min")
     add(repo)
 
     async def report(_w: WatcherRow, _v: str) -> None:
@@ -324,11 +324,11 @@ async def test_nothing_is_checked_while_nothing_could_deliver_a_report(
 
 def create_payload(**overrides: Any) -> dict[str, Any]:
     payload: dict[str, Any] = {
-        "title": "Zug XY 12 verspaetet",
+        "title": "Zug XY 77 verspaetet",
         "tool": "web.fetch",
         "args": {"url": "http://x/fahrplan.html"},
         "path": "content",
-        "near": "XY 12",
+        "near": "XY 77",
         "op": "contains",
         "value": "Min",
         "value_from": "user",

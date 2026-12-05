@@ -47,7 +47,7 @@ async def test_a_finding_is_reported_through_the_proactive_service(tmp_path: Pat
     registry = ToolRegistry()
 
     async def fetch(_payload: dict[str, Any]) -> dict[str, Any]:
-        return {"ok": True, "content": "XY 12 +12 Min"}
+        return {"ok": True, "content": "XY 77 +12 Min"}
 
     registry.register(
         ToolSpec(
@@ -81,10 +81,10 @@ async def test_a_finding_is_reported_through_the_proactive_service(tmp_path: Pat
         assert create is not None
         made = await create.handler(
             {
-                "title": "Zug XY 12 verspaetet",
+                "title": "Zug XY 77 verspaetet",
                 "tool": "web.fetch",
                 "path": "content",
-                "near": "XY 12",
+                "near": "XY 77",
                 "op": "contains",
                 "value": "Min",
                 "value_from": "user",
@@ -93,7 +93,7 @@ async def test_a_finding_is_reported_through_the_proactive_service(tmp_path: Pat
         assert made["ok"]
         assert await runtime.scheduler.tick() == [made["id"]]
         assert proactive.calls == [
-            ("urgent", "reminder", "Zug XY 12 verspaetet (+12 Min)", f"watch:{made['id']}")
+            ("urgent", "reminder", "Zug XY 77 verspaetet (+12 Min)", f"watch:{made['id']}")
         ]
         assert core.tool_executor.calls[0]["agent"] == "watcher"
         assert core.tool_executor.calls[0]["origin"] == "watch"

@@ -123,7 +123,7 @@ class FakeWeb:
             def do_GET(self) -> None:  # noqa: N802 - stdlib name
                 web.requests.append(("GET", self.headers.get("Host", ""), self.path, ""))
                 pages = {
-                    "/": "<title>Fahrplan</title><h1>XY 12</h1><p>07:12 heute 12 Min spaeter</p>"
+                    "/": "<title>Fahrplan</title><h1>XY 77</h1><p>07:12 heute 12 Min spaeter</p>"
                     '<a href="/form">Formular</a>',
                     "/form": "<title>Form</title><form method=post action=/send>"
                     "<input id=q name=q><button id=go>Go</button></form>",
@@ -204,7 +204,7 @@ async def test_proxy_forwards_a_plain_http_request_to_a_vetted_host(fake_web: Fa
             b"GET http://public.test/ HTTP/1.1\r\nHost: public.test\r\n"
             b"Proxy-Authorization: Basic c2VjcmV0\r\nProxy-Connection: keep-alive\r\n\r\n",
         )
-        assert b"200" in reply.split(b"\r\n", 1)[0] and b"XY 12" in reply
+        assert b"200" in reply.split(b"\r\n", 1)[0] and b"XY 77" in reply
         assert fake_web.requests[-1][:3] == ("GET", "public.test", "/")
     finally:
         await proxy.stop()

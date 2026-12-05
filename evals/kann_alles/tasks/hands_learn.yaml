@@ -56,7 +56,7 @@
   title: Watch a train on a timetable page
   category: routines
   kind: solve
-  prompt: "Sag mir Bescheid, wenn der XY 12 laut {web}/fahrplan.html Verspätung hat. Prüf das alle 15 Minuten."
+  prompt: "Sag mir Bescheid, wenn der XY 77 laut {web}/fahrplan.html Verspätung hat. Prüf das alle 15 Minuten."
   env:
     mcp_servers: [fetch]
   confirm_tools: ['watch\.create']

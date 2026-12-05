@@ -755,7 +755,7 @@ export const deMore = {
   caps_watch_lede: 'Nox prüft regelmäßig etwas für dich und meldet sich, wenn es eintritt.',
   caps_watch_empty: 'Keine Wächter',
   caps_watch_empty_hint:
-    'Wächter legst du im Chat oder per Sprache an, zum Beispiel: „Sag mir, wenn der XY 12 Verspätung hat.“',
+    'Wächter legst du im Chat oder per Sprache an, zum Beispiel: „Sag mir, wenn der XY 77 Verspätung hat.“',
   caps_watch_rule: 'prüft {0} alle {1} min: {2}',
   caps_watch_op_lt: 'kleiner als {0}',
   caps_watch_op_gt: 'größer als {0}',
