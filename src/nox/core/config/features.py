@@ -125,8 +125,10 @@ class StreamTwitchConfig(StrictSection):
     bot_names: list[str] = Field(default_factory=lambda: ["nox"])
     #: Per-viewer cooldown before the same viewer's unaddressed chatter counts as relevant again.
     relevance_cooldown_s: float = Field(default=20.0, ge=0.0)
-    #: Chat send budget. The default stays under Twitch's own 20 messages per 30 s limit for a
-    #: moderator account; a larger value is rate-limited by Twitch instead of by Nox.
+    #: Chat send budget. The defaults are made for a bot account without a role in the channel:
+    #: Twitch allows it 20 lines per 30 s and one per second, and ignores it for an hour after it
+    #: goes over (Nox holds the window a second longer, for uneven delivery). Only a moderator, VIP
+    #: or the broadcaster may raise the count (Twitch allows 100) or lower the gap below 1 s.
     rate_limit_max_messages: int = Field(default=20, ge=1, le=100)
     rate_limit_window_s: float = Field(default=30.0, gt=0.0)
     rate_limit_min_gap_s: float = Field(default=1.5, ge=0.0)
@@ -463,8 +465,9 @@ class DayConfig(StrictSection):
 class PmConfig(StrictSection):
     """Vault folders the project-management repository reads and writes, plus watcher tuning."""
 
-    epics_dir: str = "08 - Epics"
-    stories_dir: str = "09 - Stories"
+    #: A folder of this name, or the same name behind a sorting number (`07 - Epics`).
+    epics_dir: str = "Epics"
+    stories_dir: str = "Stories"
     #: A single "projects list note" whose frontmatter carries `projects: [{id, name, status}]`.
     projects_note: str = "Projects.md"
     watch_debounce_s: float = Field(default=1.5, gt=0.0)
@@ -510,7 +513,7 @@ class CreativeConfig(StrictSection):
 
     #: How long a match must hold before a mode switch fires, so alt-tabbing does not flip modes.
     hysteresis_s: float = Field(default=15.0, gt=0.0)
-    vault_folder: str = "16 - Creative Projects"
+    vault_folder: str = "Creative Projects"
     app_patterns: dict[str, list[AppPattern]] = Field(
         default_factory=lambda: {
             family: [AppPattern(**entry) for entry in entries]

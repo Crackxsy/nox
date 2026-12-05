@@ -104,6 +104,8 @@ class Profile(BaseModel):
     # Restrictions a profile may impose beyond tool permissions (router, egress, memory, capture):
     cloud_allowed: bool = True
     egress_allowlist: list[str] = Field(default_factory=list)  # empty = inherit global allowlist
+    #: The profile may read the user's own calendar feeds (`security.calendar_feed_hosts`).
+    calendar_feeds: bool = False
     # Additive to security.loopback_allowlist: extra loopback services this profile may reach while
     # privacy mode is private or offline - the recording software's control port, say.
     loopback_allowlist: list[str] = Field(default_factory=list)

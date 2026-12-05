@@ -1,0 +1,18 @@
+{"seq": 0, "dir": "note", "text": "Invented OBS session in the shapes obs-websocket 5.x sends: going live and recording, a stream that drops and reconnects, a paused recording, going offline; scene and file names are made up."}
+{"seq": 1, "dir": "server", "event": {"eventType": "CurrentProgramSceneChanged", "eventData": {"sceneName": "Live", "sceneUuid": "00000000-0000-4000-8000-0000000000a1"}}}
+{"seq": 2, "dir": "server", "event": {"eventType": "InputMuteStateChanged", "eventData": {"inputName": "Studio Microphone", "inputUuid": "00000000-0000-4000-8000-0000000000b1", "inputMuted": false}}}
+{"seq": 3, "dir": "server", "event": {"eventType": "StreamStateChanged", "eventData": {"outputActive": false, "outputState": "OBS_WEBSOCKET_OUTPUT_STARTING"}}}
+{"seq": 4, "dir": "server", "event": {"eventType": "StreamStateChanged", "eventData": {"outputActive": true, "outputState": "OBS_WEBSOCKET_OUTPUT_STARTED"}}}
+{"seq": 5, "dir": "server", "event": {"eventType": "RecordStateChanged", "eventData": {"outputActive": false, "outputState": "OBS_WEBSOCKET_OUTPUT_STARTING", "outputPath": null}}}
+{"seq": 6, "dir": "server", "event": {"eventType": "RecordStateChanged", "eventData": {"outputActive": true, "outputState": "OBS_WEBSOCKET_OUTPUT_STARTED", "outputPath": "recordings/example-session.mkv"}}}
+{"seq": 7, "dir": "server", "event": {"eventType": "SceneListChanged", "eventData": {"scenes": [{"sceneIndex": 1, "sceneName": "Start"}, {"sceneIndex": 0, "sceneName": "Live"}]}}}
+{"seq": 8, "dir": "server", "event": {"eventType": "StreamStateChanged", "eventData": {"outputActive": false, "outputState": "OBS_WEBSOCKET_OUTPUT_RECONNECTING"}}}
+{"seq": 9, "dir": "server", "event": {"eventType": "StreamStateChanged", "eventData": {"outputActive": true, "outputState": "OBS_WEBSOCKET_OUTPUT_RECONNECTED"}}}
+{"seq": 10, "dir": "server", "event": {"eventType": "RecordStateChanged", "eventData": {"outputActive": false, "outputState": "OBS_WEBSOCKET_OUTPUT_PAUSED", "outputPath": null}}}
+{"seq": 11, "dir": "server", "event": {"eventType": "RecordStateChanged", "eventData": {"outputActive": true, "outputState": "OBS_WEBSOCKET_OUTPUT_RESUMED", "outputPath": null}}}
+{"seq": 12, "dir": "server", "event": {"eventType": "CurrentProgramSceneChanged", "eventData": {"sceneName": "Pause", "sceneUuid": "00000000-0000-4000-8000-0000000000a2"}}}
+{"seq": 13, "dir": "server", "event": {"eventType": "StreamStateChanged", "eventData": {"outputActive": false, "outputState": "OBS_WEBSOCKET_OUTPUT_STOPPING"}}}
+{"seq": 14, "dir": "server", "event": {"eventType": "StreamStateChanged", "eventData": {"outputActive": false, "outputState": "OBS_WEBSOCKET_OUTPUT_STOPPED"}}}
+{"seq": 15, "dir": "server", "event": {"eventType": "RecordStateChanged", "eventData": {"outputActive": false, "outputState": "OBS_WEBSOCKET_OUTPUT_STOPPING", "outputPath": null}}}
+{"seq": 16, "dir": "server", "event": {"eventType": "RecordStateChanged", "eventData": {"outputActive": false, "outputState": "OBS_WEBSOCKET_OUTPUT_STOPPED", "outputPath": "recordings/example-session.mkv"}}}
+{"seq": 17, "dir": "server", "event": {"eventType": "ExitStarted", "eventData": {}}}

@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, Field, StrictBool
 
+from nox.core.config.speech import voice_section_for_worker
 from nox.core.events import E, Event
 from nox.core.logging import get_logger
 from nox.core.modes import DEFAULT_PROFILE as MODE_DEFAULT_PROFILE
@@ -157,6 +158,10 @@ class WorkerHeartbeat(BaseModel):
     #: from every worker that has no microphone and from a voice worker that is not capturing yet.
     capture: str = ""
     capture_reason: str = ""
+    #: The voice worker's 95th-percentile silence between two sentences of one answer (ms) and how
+    #: many gaps that is over; absent until a long enough answer was spoken.
+    speech_gap_p95_ms: float | None = None
+    speech_gaps: int = 0
 
 
 class FunkenTopRequest(BaseModel):
@@ -479,7 +484,7 @@ class CoreHandlers:
         # register and ready the worker is still loading its engines, and health says `limited`.
         log.info("worker.registered", service=p.service, client=ctx.client_id, pid=p.pid)
         core.spawn_task(core.health.run_once())
-        return {"ok": True, "config": core.config.voice.model_dump(mode="json")}
+        return {"ok": True, "config": voice_section_for_worker(core.config)}
 
     async def worker_ready(self, ctx: RequestContext, p: WorkerReady) -> dict[str, Any]:
         core = self._core
@@ -495,6 +500,8 @@ class CoreHandlers:
     async def worker_heartbeat(self, ctx: RequestContext, p: WorkerHeartbeat) -> dict[str, Any]:
         core = self._core
         worker = next((w for w in core.workers.all() if w.client_id == ctx.client_id), None)
+        if worker is not None:
+            core.workers.note_speech_gap(worker, p.speech_gap_p95_ms, p.speech_gaps)
         if worker is not None and core.workers.note_capture(worker, p.capture, p.capture_reason):
             # The microphone started or stopped working: the voice health tile says so now, not at
             # the next scheduled probe.

@@ -96,6 +96,7 @@ export const de = {
     'Die gezeichneten Formen kommen ohne Bilder aus. Die übrigen sind fotografierte Tiere, die atmen, blinzeln und eigene Bilder fürs Schlafen, Liegen und Fressen haben.',
   option_lang_de: 'Deutsch',
   option_lang_en: 'Englisch',
+  option_stt_ui: 'Wie die Sprache der Oberfläche',
   option_stt_auto: 'Automatisch (bleibt bei Deutsch, außer es ist klar Englisch)',
   option_whisper_tiny: 'Winzig – am schnellsten, versteht am wenigsten',
   option_whisper_base: 'Klein – schnell, ungenau',

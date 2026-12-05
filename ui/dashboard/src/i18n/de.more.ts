@@ -194,6 +194,8 @@ export const deMore = {
   health_status: 'Status',
   health_reason: 'Grund',
   health_generated: 'Stand',
+  health_build: 'Nox {0}, Commit {1}',
+  health_commit_unknown: 'unbekannt',
   health_empty: 'Noch keine Zustandsmeldung erhalten.',
 
   // -- providers ----------------------------------------------------------------------------------
@@ -486,11 +488,11 @@ export const deMore = {
     'Nox liest deine Termine aus privaten iCal-Adressen. Die Adresse ist ein Geheimnis wie ein Passwort und wird im Windows-Anmeldeinformationsspeicher abgelegt, nie in einer Datei.',
   calendar_step_1: 'Google Kalender im Browser öffnen → Einstellungen → den Kalender links wählen.',
   calendar_step_2: 'Unter „Kalender integrieren“ die „Privatadresse im iCal-Format“ kopieren.',
-  calendar_step_3: 'Für den Stundenplan: in WebUntis unter Profil → Freigaben den ICS-Link kopieren.',
+  calendar_step_3: 'Für einen zweiten Kalender, etwa einen Stundenplan: dort den ICS-Link kopieren. Liegt er nicht bei Google, trage seinen Host in user.yaml unter security.calendar_feed_hosts ein.',
   calendar_google_label: 'Google Kalender (private iCal-Adresse)',
   calendar_google_hint: 'Beginnt mit https://calendar.google.com/calendar/ical/ … /basic.ics',
   calendar_school_label: 'Stundenplan (ICS-Link)',
-  calendar_school_hint: 'Zum Beispiel der WebUntis-Export deiner Schule.',
+  calendar_school_hint: 'Zum Beispiel der .ics-Export eines Stunden- oder Dienstplans.',
   home_title: 'Räume und Geräte',
   home_turn_on: 'Einschalten',
   home_turn_off: 'Ausschalten',
@@ -753,7 +755,7 @@ export const deMore = {
   caps_watch_lede: 'Nox prüft regelmäßig etwas für dich und meldet sich, wenn es eintritt.',
   caps_watch_empty: 'Keine Wächter',
   caps_watch_empty_hint:
-    'Wächter legst du im Chat oder per Sprache an, zum Beispiel: „Sag mir, wenn der RB 40 Verspätung hat.“',
+    'Wächter legst du im Chat oder per Sprache an, zum Beispiel: „Sag mir, wenn der XY 77 Verspätung hat.“',
   caps_watch_rule: 'prüft {0} alle {1} min: {2}',
   caps_watch_op_lt: 'kleiner als {0}',
   caps_watch_op_gt: 'größer als {0}',

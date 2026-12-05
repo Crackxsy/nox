@@ -66,7 +66,7 @@ HOME_ENV = "NOX_NODE_HOME"
 APP_ENV = "NOX_NODE_APP"
 #: Written by the node when it ends in order (`nox.node.device.cli.serve.run`); removed before every start.
 CLEAN_EXIT = "clean-exit"
-_VERSION = re.compile(r'^__version__\s*=\s*"(\d+)\.(\d+)\.(\d+)[^"]*"', re.MULTILINE)
+_VERSION = re.compile(r'^__version__\s*=\s*"(\d+)\.(\d+)\.(\d+)([^"]*)"', re.MULTILINE)
 #: The only names a release folder may have (the same rule as `nox.node.device.update`).
 _VERSION_DIR = re.compile(
     r"^\d{1,6}\.\d{1,6}\.\d{1,6}(?:-[0-9A-Za-z]{1,20}(?:\.[0-9A-Za-z]{1,20})*)?$"
@@ -95,12 +95,35 @@ def node_home() -> Path:
     return base / "nox" / "node"
 
 
-def version_of(app: Path) -> tuple[int, int, int] | None:
+def version_of(app: Path) -> str | None:
+    """`__version__` of the copy in `app`, read as text (nothing of it is imported)."""
     try:
         match = _VERSION.search((app / "nox" / "__init__.py").read_text(encoding="utf-8"))
     except OSError:
         return None
-    return (int(match[1]), int(match[2]), int(match[3])) if match else None
+    return f"{match[1]}.{match[2]}.{match[3]}{match[4]}" if match else None
+
+
+def order_of(version: str) -> tuple[int, int, int, int, tuple[tuple[int, int | str], ...]]:
+    """What versions are compared by - the order of `nox.release.manifest.Version` (a test
+    compares them), for both spellings: development (`0.7.0.dev3`) below every candidate
+    (`0.7.0rc1`, `0.7.0-rc1`) below the release `0.7.0`. This file imports nothing of a copy it
+    has not checked, so it has its own few lines."""
+    match = re.match(r"^(\d+)\.(\d+)\.(\d+)(.*)$", version)
+    if match is None:
+        return (0, 0, 0, 0, ())  # not a version: older than every real one
+    suffix = match[4].lstrip("-.")
+    parts: list[tuple[int, int | str]] = []
+    for part in suffix.split(".") if suffix else []:
+        split = re.match(r"^([A-Za-z]+)(\d+)$", part)
+        if part.isdigit():
+            parts.append((0, int(part)))
+        elif split:
+            parts += [(1, split[1]), (0, int(split[2]))]
+        else:
+            parts.append((1, part))
+    stage = 2 if not suffix else 0 if re.match(r"(?i)^dev\d*(?:\.|$)", suffix) else 1
+    return (int(match[1]), int(match[2]), int(match[3]), stage, tuple(parts))
 
 
 # ---- state.json, under the lock nox.node.device.update takes too ---------------------------------------
@@ -207,12 +230,12 @@ def verified(folder: Path) -> bool:
     return True
 
 
-def _candidate(root: Path, name: object, floor: tuple[int, int, int]) -> Path | None:
+def _candidate(root: Path, name: object, floor: str) -> Path | None:
     if not isinstance(name, str) or not _VERSION_DIR.match(name):
         return None
     folder = root / "releases" / name
     found = version_of(folder)
-    if found is None or found <= floor or not verified(folder):
+    if found is None or order_of(found) <= order_of(floor) or not verified(folder):
         return None
     return folder
 
@@ -220,7 +243,7 @@ def _candidate(root: Path, name: object, floor: tuple[int, int, int]) -> Path | 
 def choose(base: Path, root: Path, *, trial: bool = True) -> tuple[Path, str | None]:
     """The copy to start, and the pending version it tries (None when it is not a trial).
     `trial=False` (a one-off command) never starts a trial."""
-    floor = version_of(base) or (0, 0, 0)
+    floor = version_of(base) or "0.0.0"
     # Checking a folder takes a moment (every file is hashed): done without the lock, then the
     # result is applied under it only if the state still names the same versions.
     seen = read_state(root)
@@ -473,7 +496,7 @@ def main(argv: list[str]) -> int:
             return 0
         if argv[:1] == ["--selftest"]:
             app = choose(BASE, root, trial=False)[0]
-            print(f"{'.'.join(map(str, version_of(app) or ()))} {app}")  # noqa: T201
+            print(f"{version_of(app) or ''} {app}")  # noqa: T201
             return run_in_process(app, ["node", "status"])
         if argv:
             print(__doc__, file=sys.stderr)  # noqa: T201

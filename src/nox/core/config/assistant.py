@@ -43,9 +43,10 @@ __all__ = [
 #: Whisper sizes faster-whisper downloads by name. Bigger is more accurate and slower; `small` on
 #: the CPU answers in about a second for a short sentence.
 WhisperModel = Literal["tiny", "base", "small", "medium", "large-v3-turbo"]
-#: `de` and `en` fix the language; `auto` detects it but stays with German unless the audio is
-#: clearly English. Plain detection turned "Hallo Nox" into "Hello Nox" and answered in English.
-SttLanguage = Literal["de", "en", "auto"]
+#: `ui` (the default) follows the interface language (`nox.core.config.speech`). `de` and `en`
+#: fix the language; `auto` detects it but stays with German unless the audio is clearly English.
+#: Plain detection turned "Hallo Nox" into "Hello Nox" and answered in English.
+SttLanguage = Literal["ui", "de", "en", "auto"]
 #: Words Whisper is told to expect. Without them "Lass uns streamen" came back as "striam".
 DEFAULT_STT_VOCABULARY = [
     "Nox",
@@ -65,7 +66,7 @@ class SttConfig(StrictSection):
     engine: str = "faster-whisper"
     model: WhisperModel = "small"
     device: str = "cpu"
-    language: SttLanguage = "de"
+    language: SttLanguage = "ui"
     vocabulary: list[str] = Field(default_factory=lambda: list(DEFAULT_STT_VOCABULARY))
     vad: bool = True
     wake_word: str = "Nox"
@@ -103,8 +104,8 @@ class SttConfig(StrictSection):
     @classmethod
     def _known_language(cls, value: object) -> object:
         if isinstance(value, str) and value not in get_args(SttLanguage):
-            log.warning("config.stt.unknown_language", value=value, using="de")
-            return "de"
+            log.warning("config.stt.unknown_language", value=value, using="ui")
+            return "ui"
         return value
 
 
@@ -121,6 +122,24 @@ class TtsConfig(StrictSection):
     #: Supertonic flow-matching steps: fewer is faster, more is slightly more natural (upstream
     #: uses 8). Ignored by the other engines.
     steps: int = Field(default=5, ge=1, le=32)
+    #: Sentences synthesised while the one before them is still heard, so a long answer has no
+    #: pause at every sentence boundary. 0 = off (each sentence is synthesised when its turn
+    #: comes); 2 is the most that is ever worth the work.
+    prefetch_sentences: int = Field(default=1, ge=0, le=2)
+    #: The most audio one look-ahead sentence may buffer, in seconds.
+    prefetch_buffer_s: float = Field(default=20.0, gt=0.0, le=120.0)
+    #: The look-ahead only starts while the machine's processor load is below this fraction: with
+    #: a game keeping it busy a sentence is synthesised when its turn comes, never in its way.
+    prefetch_cpu_ceiling: float = Field(default=0.85, gt=0.0, le=1.0)
+    #: Fade of the first and last milliseconds of each sentence (no click between sentences).
+    edge_fade_ms: float = Field(default=4.0, ge=0.0, le=20.0)
+    #: Cut the silence the engine leaves in front of and behind each sentence (about half a
+    #: second each on the default engine), so sentences follow each other closely.
+    trim_silence: bool = True
+    #: What counts as silence there, in dBFS.
+    silence_threshold_db: float = Field(default=-50.0, ge=-90.0, le=-20.0)
+    #: Write numbers, dates, units and abbreviations out in words before the engine reads them.
+    normalize_text: bool = True
 
 
 class VoiceChannelsConfig(StrictSection):
@@ -134,6 +153,11 @@ class VoiceConfig(StrictSection):
     tts: TtsConfig = Field(default_factory=TtsConfig)
     channels: VoiceChannelsConfig = Field(default_factory=VoiceChannelsConfig)
     barge_in: bool = True
+    #: Talking over Nox: how much loud speech (milliseconds, at most 300) cuts the answer off, and
+    #: how loud "loud" is (dBFS). A cough or a quiet noise should not end a turn; a loud echo of
+    #: Nox's own voice through loudspeakers can still pass.
+    barge_in_min_ms: int = Field(default=180, ge=0, le=300)
+    barge_in_min_db: float = Field(default=-38.0, ge=-90.0, le=0.0)
     #: Root for the voice model files (`<models_dir>/piper`, `/kokoro`, `/openwakeword`). Empty
     #: resolves to `<paths.data_dir>/models`. The voice worker only ever receives this section of
     #: the configuration, so a moved `paths.data_dir` has to be repeated here.

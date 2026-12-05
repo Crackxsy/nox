@@ -9,6 +9,90 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 ## [Unreleased]
 
 ### Added
+- **Voice: a long answer is one continuous stream.** While a sentence is heard, the sentences
+  already waiting are synthesised ahead (`voice.tts.prefetch_sentences`, default 1, at most 2; a
+  bounded buffer per sentence, `voice.tts.prefetch_buffer_s`; only while the system CPU load is
+  under `voice.tts.prefetch_cpu_ceiling`, default 85 %, so a game keeps its frames). The output
+  device keeps one stream open between sentences and plays silence in the gaps instead of opening
+  and closing the device per sentence; the first and last 4 ms of a sentence are faded
+  (`voice.tts.edge_fade_ms`) so the seam does not click. An interruption cancels the look-ahead on
+  the spot (synthesis stopped, buffered audio dropped). A callout's missing clip is still spoken
+  from its words, before the first chunk only. `TtsRequest.style` (optional emphasis and tempo per
+  sentence) is carried to the engine unchanged; no engine reads it yet and there is no new voice.
+- **Voice: the silence an engine leaves around a sentence is cut.** The default engine puts about
+  0.5 s of silence in front of a sentence and 0.6 to 0.7 s behind it; played one after another that
+  is more than a second of dead air per boundary. The first and last silence is removed at the
+  output (`voice.tts.trim_silence`, threshold `voice.tts.silence_threshold_db`, default -50 dBFS;
+  10 ms in front and 60 ms behind are kept, a pause inside the sentence is not touched). The turn
+  latency is therefore the time to the first *sound*; a test with an output that knows when the
+  first audible sample plays holds the two numbers together.
+- **Voice: one rule for where a sentence ends.** The orchestrator cut answers at every full stop
+  ("am 9. Mai", "z. B.", "Dr. Meier", "ca. 5" became several sentences, each with a pause and a
+  falling voice). It now uses the splitter of the engines (`nox.voice.tts.sentences`): abbreviations,
+  initials, dates and ordinals ("am 9. Mai", "am 22.11. um fünf"), list markers ("1.", "Schritt 2."),
+  decimals and thousands, closing quotes. Text fed in pieces gives the same sentences as the whole
+  text; a number followed by a full stop waits for the word after it.
+- **Voice: numbers, dates, units and abbreviations are said in words** (`nox.voice.tts.normalize`,
+  `voice.tts.normalize_text`, German with a small English table): dates, times, money, units,
+  percent, decimals, ordinals where their ending is certain, "z. B." and the like; deterministic
+  and local. When in doubt the text stays as it is (telephone and account numbers, codes, ratios,
+  ranges, versions, "100%ig", plain four-digit numbers, dates without a year or a word such as
+  "am"), and a full stop that ends a sentence is never removed. A request can opt out
+  (`TtsRequest.normalize`). The text on screen and in events is unchanged.
+- **Voice: the silence between sentences is measured.** `voice.latency` now returns
+  `sentence_gap_ms` (P50/P95 over the last 100 gaps, for sentences that were already waiting),
+  `sentence_gaps`, the budget (95th percentile under 120 ms) and whether it is met. The budget is
+  judged on gaps of the last ten minutes whose sentence was meant to be prepared ahead: gaps behind
+  a sentence that was deliberately not prepared (look-ahead off, or the machine busy with a game)
+  are counted separately and never make health `limited`. The worker heartbeat carries the judged
+  95th percentile, and the voice health line turns `limited` ("speech pauses between sentences")
+  when it is over the budget for at least eight gaps. A test runs the pipeline on a virtual clock
+  and holds it to the budget with the look-ahead, and shows what it costs without.
+- **Voice: talking over Nox is decided in one place and needs real speech.** A detected segment
+  must add up to `voice.barge_in_min_ms` (default 180 ms, at most 300) of speech at or above
+  `voice.barge_in_min_db` (default -38 dBFS), counted from its onset; a short cough or a quiet noise
+  no longer ends an answer. It is a loudness rule, not echo cancellation: a loud echo of Nox's own
+  voice through loudspeakers can still pass. A rule that needs more (loudspeakers) hands a stricter
+  threshold to the same gate (`barge_threshold`) instead of adding a delay of its own. Push-to-talk,
+  the kill phrase and a stop phrase said on its own ("Stopp", "Nox, stop") never wait for it. Set
+  `barge_in_min_ms: 0` for the old behaviour.
+- **A test workshop for the stream code** (`tests/workshop/`, `tests/unit/workshop/`; test support
+  only, nothing ships): a fake OBS that speaks obs-websocket v5 (hello, authentication with its
+  close codes, subscriptions per event category, request statuses, output states with OBS's own
+  `outputActive` values) with a small stateful OBS
+  behind it (scenes, sources, filters, stream / record / replay-buffer outputs) and scripted
+  failures (a refused request, an answer that never comes, a connection cut in the middle of a
+  request, refused connections, a server that never says hello); a fake Twitch chat server with
+  the login, `CAP`, `JOIN`, `ROOMSTATE`, `PING`, chat lines with the full tag set, user notices,
+  `RECONNECT`, Twitch's send rules (20 per 30 s and one per second without a moderator role, an
+  hour of being ignored after going over, no identical message within 30 s) and failures
+  (refused login, refused or cut connections, a connection that goes quiet); two recordings of
+  event shapes with invented content that can be replayed, and a check that keeps recordings
+  free of real names, links, addresses and credentials. Over 150 new tests hold `nox.stream.obs_ws`,
+  the OBS plugin, the Twitch chat client and the Twitch plugin to those fakes (login, wrong
+  password, recovery, request matching, timeouts, cuts in the middle of a request, reconnects and
+  the wait between attempts, notices, the plugin's send budget against Twitch's, health reasons),
+  and the fakes themselves to the specifications with clients that share no code with Nox. No
+  product behaviour changed. Guide: `tests/workshop/README.md`.
+- **Release train** (`docs/RELEASES.md`): three stages - development `X.Y.Z.devN`, candidate
+  `X.Y.ZrcN` (tag `vX.Y.Z-rcN`, GitHub pre-release), release `X.Y.Z` - a release every two weeks
+  with a one-day code freeze, patches at any time, and no release waits for a feature. The version
+  is written in one place (`src/nox/__init__.py`; `develop` is `0.6.0.dev0`); `uv.lock` no longer
+  repeats it, so a new version number alone no longer looks like changed libraries to a node's
+  code-only update. Versions are ordered the same by Nox, the Linux installer and the node
+  launcher (a development build is older than every candidate and release of its number, and
+  `rc10` is newer than `rc2`); a development version is never built into a manifest, signed or
+  installed as a release. A node on a development build asks before it updates, and a plain
+  `nox update` on a candidate waits for its release. `scripts/release_train.py` sets the version,
+  checks a release tag and cuts this changelog.
+- **Which build is running:** `nox --version`, `nox doctor`, `/health` and the dashboard's System
+  page show the version and the short commit, stamped when a copy is made (`unknown` when it cannot
+  be said; installed copies never run git). `nox --version` on its own, which ended in "Missing
+  command" before, now answers.
+- **A dry run of the release** (by hand, and on pull requests that touch the release machinery):
+  builds and checks every release file and the manifest, signs and publishes nothing, and has no
+  access to the signing key. A release now first refuses a tag that does not match the code or a
+  candidate that is not marked as a pre-release.
 - **Voice: the microphone is supervised and says when it is gone.** A capture loop that ends,
   fails or goes quiet while capture should be on is restarted with a growing delay (1, 2, 5, 10,
   then every 30 s, longer still for a microphone that keeps dropping out), the voice health line
@@ -426,14 +510,59 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   `check-image.sh` and the QEMU boot test check all of it, including an SSH on/off round trip.
 
 ### Fixed
+
 - **A confirmation says what will happen.** It shows the whole command, address and arguments
   instead of a fingerprint or only a tool name, with invisible characters written out and secrets
   hidden. A browser action is refused when the page changed while the question waited.
-- A boot that fails half way is now shut down completely (ports, database, workers).
 - A failed audit write is shown in health, and actions of medium risk or higher do not run without
   a record. The log filter also hides Twitch tokens, short bearer tokens, `?token=` in addresses,
   user names in paths, IBANs and `x-api-key`/`cookie`/`private_key`/`jwt` values.
 - A new security PIN needs at least 6 characters; shorter PINs set earlier keep working.
+- **A slow audit-chain check no longer stops Nox.** The check every 30 seconds held the
+  database lock for the whole walk, and a walk that took longer than 30 seconds counted as a
+  broken chain, which engages the kill switch. The walk now reads in blocks and runs across
+  health rounds. While no result is available, or the running walk is older than 30 seconds, the
+  check says `limited` (not verified) instead of intact. A broken chain, a failing verifier and a
+  walk that does not end within five minutes still engage the kill switch. The boot checkpoint
+  covers only rows that were actually verified.
+- **A boot that fails half way is cleaned up.** `stop()` did nothing until the start had
+  finished, so the database, the hub's port and the session token were left behind.
+- **The local model leaves graphics memory to your games.** Every health check refreshed the
+  Ollama keep-alive, so the model never left VRAM. It is now preloaded once; afterwards only real
+  requests keep it loaded. While a game from `sensors.game.process_names` runs, nothing is
+  preloaded, requests run on the CPU and the loaded chat model is unloaded.
+- **Expired text is now really deleted.** Conversation turns and Twitch chat text past their
+  retention window (7 days by default) are removed when Nox starts and every hour; until now
+  nothing called the cleanup. With `privacy.retention.raw_transcripts_days: 0` no turn is
+  deleted.
+- **A late barge-in report cannot cancel the next turn.** `tts.interrupted` is matched to the turn
+  by the sentence it names (the utterance id starts with the turn's request id); an interruption of
+  an earlier turn's sentence, of a notice or of nothing is ignored, and a cancellation decided for
+  a turn that has ended spares the one that followed (`Orchestrator.active_request_id`).
+- **The kill-switch path cannot hang on the microphone.** `stop()` waits for the device lock only
+  up to two seconds (a reopen stuck in the driver), then closes the input anyway, and a reopen that
+  finishes after the stop leaves it closed.
+- **"Ich höre dich wieder." after a mute.** A user who was told that Nox cannot hear them, then
+  muted, is told again when the microphone works after unmuting (it was forgotten with the mute).
+- **Stopping the OBS or Twitch connection works while it is still being opened.** `stop()` could
+  only close a connection the client already held. One that finished opening afterwards was used
+  all the same: the client logged in and ran on, and `stop()` (and with it the plugin's shutdown)
+  waited for it - with OBS for as long as the connection lived, with Twitch until the connection
+  ended or went quiet for the idle timeout. Both clients now drop such a connection unused.
+- **A stream that reconnects stays the same session** (OBS plugin). OBS reports
+  `outputActive: false` while it is starting, stopping, reconnecting or paused, and the plugin read
+  only that flag: a stream that lost its connection for a moment was reported as ended and then as
+  a new session, a broadcast was reported as ended as soon as it began to stop, and a recording
+  produced a "recording stopped" for starting, stopping and pausing. A session now starts on
+  STARTED (or RECONNECTED) and ends only on STOPPED, reconnecting and pausing change nothing, and
+  `obs.recording_changed` is sent only when it says something new.
+- **The Twitch send budget leaves room for uneven delivery.** The default (20 lines per 30 s) is
+  exactly Twitch's limit for a bot without a moderator role, and Twitch counts lines when they
+  arrive: a line that was slower than a later one could put 21 into one window, after which Twitch
+  ignores the bot for an hour. Nox now holds the window one second longer than configured. The
+  setting's description no longer calls the default a moderator limit: above 20, or with a gap
+  under 1 s, the bot account needs to be a moderator, VIP or the broadcaster. The budget is kept in
+  memory, so a restart of the plugin starts it afresh.
 - **Twitch chat: the rules judge what is really sent, and the limits count every attempt.** The link
   and command-prefix checks now also run on the text after the mention cap and the cut, so a line
   like "@a @b foo dot @com" (the third mention loses its `@` and the words become a domain) is
@@ -605,6 +734,33 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 - The default watched-game list (`RocketLeague.exe`) was written out in four places; the sensor,
   the Rocket League detection and the plugin now share one definition, and a test holds the two
   data files to it.
+
+### Changed (Nox for anybody)
+- **Speech recognition follows your language.** `voice.stt.language` now defaults to `ui`: Nox
+  listens in the interface language chosen at setup (and follows it when you change it), instead
+  of always German. Whisper's vocabulary hint is worded in the language being transcribed. The
+  setup's first question defaults to the operating system's language. A value you set yourself
+  stays. **If your interface is English but you speak German to Nox**, set *Recognition language*
+  to German (Settings, Voice).
+- **Only Google's calendar host is allowed out of the box.** A timetable provider that used to be
+  on the `companion` and `stream` egress allow-lists and on `security.read_only_hosts` by default
+  is no longer there. **If a calendar feed of yours lives on any host but Google's**, add that host
+  to the new `security.calendar_feed_hosts` in your `user.yaml` (e.g.
+  `[calendar.example.org]`); those two profiles may then read it, and only read it. No shipped
+  profile has to be edited. `security.read_only_hosts` stays available; only the egress guard
+  enforces it, on Nox's own guarded requests, not the browser tools.
+- **Vault folder defaults have no sorting numbers**: `pm.epics_dir` is `Epics`, `pm.stories_dir`
+  is `Stories`, `creative.vault_folder` is `Creative Projects`, and the research profile's note
+  rule matches any `Research` folder. Existing vaults keep working: when the plain folder does not
+  exist, a single folder of the same name behind a number (`07 - Epics`) is used.
+
+### Added (repository privacy)
+- **A privacy guard for this public repository** (`scripts/check_privacy.py`, CI job "Privacy
+  guard"): home folders, drive paths, private network addresses and mail addresses in files, and
+  for new commits the signature addresses, messages, added lines and the branch name. An optional
+  private-term check with keyed fingerprints (`scripts/privacy_terms.py`) reports itself as not
+  active until it is set up, and an optional local hook reads a block list kept outside the
+  repository. See `docs/PRIVACY_GUARD.md`.
 
 
 ## [0.5.0] - 2026-10-14
@@ -1305,7 +1461,7 @@ yet either._
 - Shell stayed offline for the whole session once the first bridge connect failed, and could
   not follow a supervisor-restarted core (stale session token). It now re-reads the runtime
   files, retries every 3 s, drops a bridge after two failed pings, and reloads the pet page.
-- `pm` extension refused to start because `08 - Epics/Epics Overview.md` (a map note) was
+- `pm` extension refused to start because `Epics/Epics Overview.md` (a map note) was
   parsed as a work item; only files matching the project's own work-item naming pattern are
   parsed as work items now.
 - `nox doctor` warns when the venv runs on Microsoft-Store Python (virtualized `%APPDATA%`,

@@ -3,7 +3,8 @@
 # on Linux - a Raspberry Pi in the living room - so its unit and integration tests run on Linux too,
 # on x86-64 and on ARM64 like the Pi itself.
 #
-# No secrets are used or required, and nothing here talks to a network service beyond the package
+# No secret is required. The one optional secret, `PII_GUARD_KEY`, switches the private-term check
+# on (docs/PRIVACY_GUARD.md); without it that job shows as skipped. Nothing here talks to a network service beyond the package
 # registries (npm/PyPI) and the loopback `ai.rules` provider inside the walking-skeleton integration
 # tests (deterministic, no model, no network) — no telemetry is sent anywhere.
 name: CI
@@ -238,6 +239,10 @@ jobs:
         run: |
           systemctl is-active nox
           curl -fsS http://127.0.0.1:47801/health
+          # The installed copy says which commit it is (git archive stamps it, nox.buildinfo).
+          commit="$(git rev-parse HEAD | cut -c1-12)"
+          nox --version | grep -F "(commit $commit)"
+          curl -fsS http://127.0.0.1:47801/health | grep -F "\"commit\":\"$commit\""
           nox where
           nox doctor || true
           # Answering is not enough: every extension (memory above all) must have started.
@@ -815,6 +820,68 @@ jobs:
         with:
           name: third-party-licenses
           path: docs/THIRD_PARTY_LICENSES.md
+
+  privacy:
+    name: Privacy guard (no personal data)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      terms: ${{ steps.terms.outputs.active }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # commit authors, messages and added lines of the whole range
+
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.13"
+
+      # Home folders, drive paths, private network addresses and mail addresses in every tracked
+      # file; and for the commits this run is about, who signed them, their messages, what they
+      # add and the branch name. Findings never print the value. Exceptions:
+      # scripts/privacy_allowlist.txt. docs/PRIVACY_GUARD.md explains it all.
+      - name: No personal data in files, commits or the branch name
+        env:
+          PRIVACY_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
+          PRIVACY_BEFORE_SHA: ${{ github.event.merge_group.base_sha || github.event.before }}
+        run: python scripts/check_privacy.py --ci
+
+      # Says ACTIVE or NOT ACTIVE (with a warning on the run). Where the secret has to be there -
+      # not for a fork or Dependabot, which never get it - listed terms without a key fail.
+      - name: Is the private-term check active?
+        id: terms
+        env:
+          PII_GUARD_KEY: ${{ secrets.PII_GUARD_KEY }}
+          EXPECT_KEY: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.actor != 'dependabot[bot]' }}
+        run: |
+          if [ "$EXPECT_KEY" = true ]; then
+            python scripts/privacy_terms.py status --expect-key
+          else
+            python scripts/privacy_terms.py status
+          fi
+
+  # A job of its own so that "not active" is visible in the check list as skipped, never as green.
+  privacy-terms:
+    name: Privacy guard (private term list)
+    needs: privacy
+    if: needs.privacy.outputs.terms == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: No listed private term in files, commits or the branch name
+        env:
+          PII_GUARD_KEY: ${{ secrets.PII_GUARD_KEY }}
+          PRIVACY_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
+          PRIVACY_BEFORE_SHA: ${{ github.event.merge_group.base_sha || github.event.before }}
+        run: python scripts/privacy_terms.py scan --ci
 
   e2e:
     name: E2E (Playwright live-core smoke)

@@ -35,12 +35,14 @@ import typer
 from pydantic import BaseModel, ValidationError
 
 from nox.core.config import VoiceConfig
+from nox.core.config.speech import resolve_stt_language
 from nox.core.events import E
 from nox.ipc.errors import IpcError
 from nox.ipc.protocol import Envelope
 from nox.voice._logging import get_logger
 from nox.voice.base import Transcript, TtsRequest, VoicePipeline
 from nox.voice.pipeline import DefaultVoicePipeline, Emit, PipelineConfig
+from nox.voice.prefetch import ResourceGate, SystemLoad
 from nox.voice.stt.wake_gate import WakeGate
 from nox.worker.heartbeat import heartbeat_loop
 
@@ -182,6 +184,7 @@ class VoiceWorker:
             self.client.handle("stt.transcribe", self._on_stt_transcribe)
         self.client.handle("voice.ptt", self._on_voice_ptt)
         self.client.handle("voice.mute", self._on_voice_mute)
+        self.client.handle("voice.language.set", self._on_language_set)
         self.client.handle("voice.latency", self._on_voice_latency)
         if "tts" in self.capabilities:
             self.client.handle("voice.devices.list", self._on_devices_list)
@@ -287,6 +290,16 @@ class VoiceWorker:
         )
         return {"ok": True}
 
+    async def _on_language_set(self, payload: dict[str, Any], _req: Any = None) -> dict[str, Any]:
+        """Listen for another language from the next utterance on (the interface language
+        changed while recognition follows it)."""
+        language = payload.get("language")
+        config = getattr(self.pipeline, "config", None)
+        if language not in ("de", "en") or not isinstance(config, PipelineConfig):
+            return {"ok": False}
+        config.language = language
+        return {"ok": True}
+
     # ---- inbound events --------------------------------------------------------------------------
 
     async def _on_kill_switch(self, _env: Envelope) -> None:
@@ -357,7 +370,14 @@ class VoiceWorker:
         if pipeline is None or not self._pipeline_started or self.status.status != "running":
             return {}
         status, reason = pipeline.capture_health()
-        return {"capture": str(status), "capture_reason": reason}
+        report: dict[str, Any] = {"capture": str(status), "capture_reason": reason}
+        gap = pipeline.latency_summary()
+        # Only the gaps health may judge on: recent ones, and none behind a sentence that was
+        # deliberately not prepared ahead (a game keeping the machine busy is not a fault).
+        if gap.judged_gap_ms is not None:
+            report["speech_gap_p95_ms"] = gap.judged_gap_ms.p95
+            report["speech_gaps"] = gap.judged_gaps
+        return report
 
     async def run(self) -> None:
         # connect -> worker.register -> apply the core's config -> only then build and load the
@@ -444,6 +464,12 @@ class VoiceWorker:
             self._heartbeat_task.cancel()
             await asyncio.gather(self._heartbeat_task, return_exceptions=True)
             self._heartbeat_task = None
+        output = self.audio_output
+        if output is not None and hasattr(output, "close"):
+            try:
+                await output.close()  # the output streams that were kept open between sentences
+            except Exception as exc:  # noqa: BLE001 - the process is ending; the system closes them
+                log.debug("worker.output_close_failed", error=f"{type(exc).__name__}: {exc}")
         await self.client.close()
 
 
@@ -480,9 +506,17 @@ def process_load() -> float | None:
 def pipeline_config_from(voice: VoiceConfig) -> PipelineConfig:
     return PipelineConfig(
         wake_word=voice.stt.wake_word,
-        language=voice.stt.language,
+        language=resolve_stt_language(voice.stt.language),
         barge_in=voice.barge_in,
         listening_mode=voice.stt.listening_mode,
+        prefetch_sentences=voice.tts.prefetch_sentences,
+        prefetch_buffer_s=voice.tts.prefetch_buffer_s,
+        edge_fade_ms=voice.tts.edge_fade_ms,
+        trim_silence=voice.tts.trim_silence,
+        silence_threshold_db=voice.tts.silence_threshold_db,
+        normalize_text=voice.tts.normalize_text,
+        barge_in_min_ms=voice.barge_in_min_ms,
+        barge_in_min_db=voice.barge_in_min_db,
     )
 
 
@@ -679,6 +713,7 @@ async def run_worker(service: str, hub_url: str, token: str, voice_cfg: VoiceCon
             config=pipeline_config_from(cfg),
             wake_gate=build_wake_gate(cfg),
             input_devices=input_device_names,
+            prefetch_allowed=ResourceGate(cfg.tts.prefetch_cpu_ceiling, SystemLoad()).free,
         )
 
     client = IpcClient(
@@ -777,7 +812,8 @@ async def run_selftest(voice_cfg: VoiceConfig, *, seconds: float = 3.0) -> int:
             break
     await audio_in.stop()
     audio = np.concatenate(frames) if frames else np.zeros(0, dtype=np.float32)
-    transcript = await stt.transcribe(audio, audio_in.sample_rate, language=voice_cfg.stt.language)
+    heard_in = resolve_stt_language(voice_cfg.stt.language)
+    transcript = await stt.transcribe(audio, audio_in.sample_rate, language=heard_in)
     echo(
         f"  {transcript.duration_ms} ms audio -> {transcript.latency_ms} ms, "
         f"lang={transcript.language}, "

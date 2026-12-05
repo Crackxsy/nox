@@ -20,7 +20,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-import nox
+from nox import buildinfo
 from nox.ai.base import AiProvider
 from nox.ai.config import AiConfig
 from nox.ai.providers.claude_code import ClaudeCodeProvider
@@ -166,7 +166,7 @@ def _stdout(line: str) -> None:
 
 async def run_doctor(report: Reporter = _stdout) -> int:
     """Report the environment without starting anything: config, folders, models, speech extras."""
-    report(f"nox {nox.__version__} on {sys.platform}, python {sys.version.split()[0]}")
+    report(f"nox {buildinfo.describe()} on {sys.platform}, python {sys.version.split()[0]}")
     try:
         config = build_config(None, None)
     except ConfigError as exc:

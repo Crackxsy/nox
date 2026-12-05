@@ -28,6 +28,7 @@ from typing import Any, Protocol
 import typer
 
 from nox.ai.config import AiConfig, load_ai_config
+from nox.core.config.speech import system_language
 from nox.core.events import HealthStatus
 from nox.paths import DEFAULTS_PATH, nox_home
 
@@ -450,7 +451,7 @@ _PROBE_REQUESTED = "__probe__"
 
 def _ask_language(existing_identity: dict[str, Any]) -> str:
     """The first question. Asked in both languages, because none has been chosen yet."""
-    default = str(existing_identity.get("ui_language", DEFAULT_LANGUAGE))
+    default = str(existing_identity.get("ui_language") or system_language())
     answer = typer.prompt("Sprache / Language (de/en)", default=default).strip().lower()
     return answer if answer in LANGUAGES else DEFAULT_LANGUAGE
 

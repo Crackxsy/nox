@@ -75,6 +75,9 @@ define updates_available \
 define updates_current \
   'Updates: %s ist die neueste Version.' \
   'Updates: %s is the newest version.'
+define candidate_waiting \
+  'Installiert ist die Vorabversion %s. Ihr Release gibt es noch nicht; nichts wurde geändert.' \
+  'The release candidate %s is installed. Its release is not out yet; nothing was changed.'
 define invalid_version \
   'ungültige Version: %s' \
   'invalid version: %s'
@@ -145,6 +148,15 @@ newest_tag() {
   sudo git -C "$SRC" tag --list 'v*' --sort=-v:refname | grep -E '^v[0-9]+[.][0-9]+[.][0-9]+$' | head -n1 || true
 }
 
+#: Whether $1 is a release candidate (vX.Y.Z-rcN).
+is_candidate() { [[ "$1" =~ ^v[0-9]+[.][0-9]+[.][0-9]+-rc[0-9]+$ ]]; }
+
+#: Exit status 0 when the release $2 is at least the one the candidate $1 is a candidate of -
+#: its release or a newer one. `sort -V` alone would put v0.7.0-rc1 above v0.7.0.
+supersedes_candidate() {
+  [ "$(printf '%s\n%s\n' "${1%-rc*}" "$2" | sort -V | tail -n1)" = "$2" ]
+}
+
 #: The version `fetch_target_installer` resolved: its name (a tag, a branch) and its commit.
 target_ref=""
 target_commit=""
@@ -206,7 +218,7 @@ verify_target() {
 update_notice() {
   local installed newest
   installed="$(installed_ref)"
-  if [[ ! "$installed" =~ ^v[0-9]+[.][0-9]+[.][0-9]+$ ]]; then
+  if [[ ! "$installed" =~ ^v[0-9]+[.][0-9]+[.][0-9]+$ ]] && ! is_candidate "$installed"; then
     # A commit from a local checkout (how CI installs) has no newer version to point at.
     [ -n "$installed" ] && [[ ! "$installed" =~ ^[0-9a-f]{40}$ ]] && printf '\n%s\n' "$(msg updates_follow "$installed")"
     return 0
@@ -215,6 +227,12 @@ update_notice() {
     | grep -E '^v[0-9]+[.][0-9]+[.][0-9]+$' | sort -V | tail -n1 || true)"
   if [ -z "$newest" ]; then
     printf '\n%s\n' "$(msg updates_unchecked)"
+  elif is_candidate "$installed"; then
+    if supersedes_candidate "$installed" "$newest"; then
+      printf '\n%s\n' "$(msg updates_available "$newest" "$installed")"
+    else
+      printf '\n%s\n' "$(msg updates_current "$installed")"
+    fi
   elif [ "$newest" != "$installed" ] && [ "$(printf '%s\n%s\n' "$installed" "$newest" | sort -V | tail -n1)" = "$newest" ]; then
     printf '\n%s\n' "$(msg updates_available "$newest" "$installed")"
   else
@@ -248,6 +266,13 @@ case "${1:-}" in
     version=(NOX_ACTION=install "NOX_LANG=$UI_LANG" "NOX_ALLOW_DOWNGRADE=$allow_downgrade")
     if [ -n "$target" ]; then version+=("NOX_REF=$target"); fi
     if fetch_target_installer "$target"; then
+      # A plain `nox update` on a candidate waits for its release: the newest release before it
+      # is older than what runs, and the installer would refuse it as a downgrade.
+      if [ -z "$target" ] && is_candidate "$installed" \
+        && ! supersedes_candidate "$installed" "$target_ref"; then
+        msgln candidate_waiting "$installed"
+        exit 0
+      fi
       verify_target "$target_ref" "$target_commit" "$allow_downgrade" || exit 1
       sudo env "${version[@]}" bash "$installer_copy"
     else

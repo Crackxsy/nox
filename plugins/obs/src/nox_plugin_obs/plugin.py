@@ -31,6 +31,7 @@ import json
 import tempfile
 import time
 import uuid
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -102,6 +103,32 @@ OVERLAY_INPUT = "Nox Overlay"
 VOICE_INPUT = "Nox Voice"
 #: What a virtual audio cable's name contains (VB-Audio Virtual Cable, VoiceMeeter, and the like).
 VIRTUAL_DEVICE_WORDS = ("cable", "voicemeeter", "virtual")
+
+
+#: The `outputState` values after which an output (stream or recording) is running, and the one
+#: after which it is over. Every other state is a step on the way or an interruption - STARTING,
+#: STOPPING, RECONNECTING, PAUSED - and OBS sends `outputActive: false` with all of them, so the
+#: flag alone would end a broadcast that is only reconnecting.
+_OUTPUT_RUNNING_STATES = frozenset(
+    {
+        "OBS_WEBSOCKET_OUTPUT_STARTED",
+        "OBS_WEBSOCKET_OUTPUT_RECONNECTED",
+        "OBS_WEBSOCKET_OUTPUT_RESUMED",
+    }
+)
+_OUTPUT_OVER_STATE = "OBS_WEBSOCKET_OUTPUT_STOPPED"
+
+
+def output_running(data: Mapping[str, Any]) -> bool | None:
+    """What a stream or record state event says: True the output is running, False it is over,
+    None nothing has changed. An event without a state (obs-websocket 5 always sends one) is read
+    by its `outputActive` flag."""
+    state = str(data.get("outputState") or "")
+    if not state:
+        return bool(data.get("outputActive", False))
+    if state in _OUTPUT_RUNNING_STATES:
+        return True
+    return False if state == _OUTPUT_OVER_STATE else None
 
 
 class ObsRequestInput(BaseModel):
@@ -182,6 +209,8 @@ class ObsPlugin:
         self.api = api
         self._current_scene = ""
         self._streaming = False
+        #: What `obs.recording_changed` last said; None until it has said anything.
+        self._recording: bool | None = None
         self._session_id = ""
         self._session_started_at = 0.0
         #: Futures waiting on the next `ReplayBufferSaved` event ( step 4-5): OBS's
@@ -288,12 +317,16 @@ class ObsPlugin:
                 {"previous_scene": previous, "current_scene": self._current_scene, "by": "manual"},
             )
         elif event_type == "StreamStateChanged":
-            await self._on_stream_state(bool(data.get("outputActive", False)))
+            running = output_running(data)
+            if running is not None:
+                await self._on_stream_state(running)
         elif event_type == "RecordStateChanged":
-            await self.api.events.emit(
-                "obs.recording_changed",
-                {"recording": bool(data.get("outputActive", False)), "by": "obs_detected"},
-            )
+            running = output_running(data)
+            if running is not None and running != self._recording:
+                self._recording = running
+                await self.api.events.emit(
+                    "obs.recording_changed", {"recording": running, "by": "obs_detected"}
+                )
         elif event_type == "ReplayBufferSaved":
             path = str(data.get("savedReplayPath", ""))
             waiters, self._replay_waiters = self._replay_waiters, []

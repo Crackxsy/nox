@@ -1,6 +1,6 @@
 """Nightly forgetting job: purges expired `memory_items` and `vault_note_versions` rows, every
 deletion audited (Data Model "Retention" - "deletion is audited"). Turn retention is
-`nox.data.repos.TurnRepository.purge_expired`, already shipped in v0.1 and out of this job's scope;
+`nox.core.boot.retention`'s;
 this job only owns the memory-item side adds.
 """
 

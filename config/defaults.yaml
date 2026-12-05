@@ -109,7 +109,8 @@ voice:
     engine: faster-whisper
     model: small
     device: cpu
-    language: de                 # de | en | auto (auto stays German unless clearly English)
+    language: ui                 # ui (the interface language chosen at setup) | de | en |
+                                 # auto (auto stays German unless clearly English)
     vocabulary: [Nox, Stream, streamen, Twitch, OBS, Szene, Clip, Chat, Minecraft, Rocket League]
     vad: true
     wake_word: "Nox"
@@ -144,11 +145,24 @@ voice:
     streaming: true
     steps: 5                     # Supertonic flow-matching steps, 1-32: fewer = faster,
                                  # more = slightly more natural (upstream default 8)
+    prefetch_sentences: 1        # sentences synthesised while the one before is still heard
+                                 # (0 = off, max 2): no pause at the sentence boundaries
+    prefetch_buffer_s: 20        # most audio one look-ahead sentence may hold in memory
+    prefetch_cpu_ceiling: 0.85   # look-ahead only while system CPU load is below this fraction,
+                                 # so a game keeps its frames (the sentence then waits its turn)
+    edge_fade_ms: 4              # fade of each sentence's first/last ms: no click at the seam
+    trim_silence: true           # cut the silence the engine leaves before/after each sentence
+    silence_threshold_db: -50    # what counts as silence there (dBFS)
+    normalize_text: true         # numbers, dates, units, abbreviations are said as words
   channels:
     private_device: ""           # default output device when empty
     stream_device: ""            # e.g. VB-Audio Cable input, empty = disabled
     routing: private             # private | stream | both | mute
   barge_in: true
+  barge_in_min_ms: 180           # talking over Nox needs this much loud speech (0-300 ms) ...
+  barge_in_min_db: -38           # ... at or above this level (dBFS): a short cough or a quiet
+                                 # noise does not cut the answer off; a loud echo still can.
+                                 # Push-to-talk, "Nox Notaus" and "Stopp" never wait for this
 
 ai:
   router:
@@ -242,9 +256,9 @@ stream:                          # the stream bot. Every rate below is a conserv
     channel: ""                  # channel Nox joins; empty = the twitch plugin never joins one
     bot_names: [nox]             # names/aliases that count as "the bot was addressed"
     relevance_cooldown_s: 20.0   # per-viewer cooldown of the relevance classifier
-    rate_limit_max_messages: 20  # send budget per window; Twitch itself allows 20 per 30 s
+    rate_limit_max_messages: 20  # per window; Twitch: 20 per 30 s (100 for a mod/VIP), over = 1 h ignored
     rate_limit_window_s: 30.0
-    rate_limit_min_gap_s: 1.5    # minimum pause between two chat messages
+    rate_limit_min_gap_s: 1.5    # pause between two messages; under 1 s only for a mod/VIP account
     min_backoff_s: 1.0           # IRC reconnect backoff, doubled up to max_backoff_s
     max_backoff_s: 30.0
     schedule_text: ""            # what !streamplan answers (one line); empty = "no schedule set"
@@ -361,8 +375,8 @@ clips:                          # the clip pipeline. Your recording folder is on
   quarantine_days: 30             # discarded clips are moved here, never hard-deleted
 
 pm:                              # project management, reading and writing notes in your vault
-  epics_dir: "08 - Epics"
-  stories_dir: "09 - Stories"
+  epics_dir: "Epics"             # or the same name behind a sorting number ("07 - Epics")
+  stories_dir: "Stories"
   projects_note: "Projects.md"   # single list note; this vault has no per-project folder yet
   watch_debounce_s: 1.5
   focus_max_items: 5
@@ -470,7 +484,7 @@ creative:                        # detecting creative applications. The patterns
                                  # deliberately narrow: not detecting an app is cheaper than
                                  # announcing a session that is not happening.
   hysteresis_s: 15.0             # how long a match must hold before the mode switches
-  vault_folder: "16 - Creative Projects"
+  vault_folder: "Creative Projects"
   app_patterns:
     blender:
       - { process: "blender.exe" }

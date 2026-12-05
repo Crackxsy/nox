@@ -1,6 +1,6 @@
 """Overview/map notes that live next to the epics and stories are not work items: the repo skips
-them instead of failing the whole `pm` extension on a missing `priority` (2026-09-15, the real
-vault's `08 - Epics/Epics Overview.md`)."""
+them instead of failing the whole `pm` extension on a missing `priority` (as happened with a
+vault's `Epics/Epics Overview.md`)."""
 
 from __future__ import annotations
 

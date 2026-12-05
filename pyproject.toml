@@ -1,6 +1,7 @@
 [project]
 name = "nox"
-version = "0.5.0"
+# Read from src/nox/__init__.py (the only place the version is written).
+dynamic = ["version"]
 description = "Nox - persistent, local-first personal digital companion (desktop pet, voice, stream bot, coach, project manager)."
 readme = "README.md"
 requires-python = ">=3.13"
@@ -38,10 +39,10 @@ dependencies = [
     "typer>=0.27.3",
     # Argon2id for the PIN hash (`nox.security.secrets`). Without it the PIN falls back to
     # PBKDF2-SHA256 and the log says so on every start. MIT.
-    "argon2-cffi>=23.1",
+    "argon2-cffi>=25.1.0",
     # Calendar feeds (`nox.day`): iCalendar parsing and RRULE expansion. BSD-2-Clause and
     # BSD-3-Clause/Apache-2.0 - chosen over recurring-ical-events, which is LGPL.
-    "icalendar>=6.0",
+    "icalendar>=7.3.0",
     "python-dateutil>=2.9",
     # Network access (`nox.lan`): the per-install certificate authority and the server
     # certificate the home network sees. Apache-2.0 OR BSD-3-Clause.
@@ -67,7 +68,7 @@ dev = [
     "pytest-cov>=7.1.0",
     "pytest-timeout>=2.4.0",
     "hypothesis>=6.140.0",
-    "ruff>=0.17.5",
+    "ruff>=0.17.6",
     "mypy>=2.4.1",
     "types-PyYAML",
     "types-psutil",
@@ -91,8 +92,11 @@ Issues = "https://github.com/Crackxsy/nox/issues"
 Changelog = "https://github.com/Crackxsy/nox/blob/main/CHANGELOG.md"
 
 [build-system]
-requires = ["hatchling>=1.32.4"]  # >=1.27: PEP 639 `license = "Apache-2.0"` string support
+requires = ["hatchling>=1.33.0"]  # >=1.27: PEP 639 `license = "Apache-2.0"` string support
 build-backend = "hatchling.build"
+
+[tool.hatch.version]
+path = "src/nox/__init__.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/nox"]

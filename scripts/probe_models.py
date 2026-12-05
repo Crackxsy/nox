@@ -60,7 +60,7 @@ TOOLS = [
 #: German, because that is what the user writes, against English tool names - which is the case
 #: this protocol actually has to survive.
 CASES: list[tuple[str, str | None]] = [
-    ("Was liegt in C:/Users/test/Downloads?", "file.list"),
+    ("Was liegt in C:/Users/<user>/Downloads?", "file.list"),
     ("Welche Fenster sind gerade offen?", "desktop.windows"),
     ("Was kannst du eigentlich gerade alles?", "capabilities.list"),
     ("Erzähl mir einen kurzen Witz.", None),  # must NOT reach for a tool
