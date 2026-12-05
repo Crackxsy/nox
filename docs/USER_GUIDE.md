@@ -131,7 +131,12 @@ cannot be turned off or hidden by configuration — if something is being captur
   eats, and it cheers up a little more than it does from an ordinary click. It curls up when it
   sleeps and lies down when it is bored, on its own.
 - **Choosing the creature**: Dashboard → Settings → *Nox window* → *How Nox looks* (in German:
-  *Nox-Fenster* → *Aussehen von Nox*). Seven photographed creatures - Meereswolf, Eulenfuchs,
+  *Nox-Fenster* → *Aussehen von Nox*). Without a choice Nox is **Funzel**, a small 3D lantern
+  figure: its mouth follows how loud the voice is (it never receives the words), it blinks, and
+  states you must not miss - privacy, muted, error, offline - are spelled out under it. It slows
+  down while idle, draws nothing while hidden and holds still poses with reduced motion. Without
+  WebGL, or if the model cannot be loaded, the plain drawn shape appears instead. Seven
+  photographed creatures - Meereswolf, Eulenfuchs,
   Katzendrache, Mottenkatze, Kaninchenkatze, Koala-Flughund and Chamster - each breathe, blink,
   flick an ear, and have their own pictures for sleeping, lying down and eating; a preview shows the
   one you picked. The five drawn shapes need no pictures at all. The change applies at once,

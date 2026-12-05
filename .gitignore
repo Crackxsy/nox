@@ -42,6 +42,8 @@ config/local*.yaml
 *.gguf
 *.bin
 *.pt
+# the vertex data of the pet's 3D figure is part of the page, not a downloaded model
+!ui/pet/public/models/**/*.bin
 
 # OS / editor
 Thumbs.db

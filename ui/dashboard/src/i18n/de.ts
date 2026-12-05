@@ -80,6 +80,7 @@ export const de = {
   option_routing_stream: 'Nur den Stream',
   option_routing_both: 'Beides',
   option_routing_mute: 'Niemanden',
+  option_pet_funzel: 'Funzel (3D)',
   option_pet_neutral: 'Schlicht (gezeichnet)',
   option_pet_imp: 'Kobold (gezeichnet)',
   option_pet_fox: 'Fuchs (gezeichnet)',
@@ -93,7 +94,7 @@ export const de = {
   option_pet_koalaflughund: 'Koala-Flughund',
   option_pet_chamster: 'Chamster',
   setting_pet_variant_hint:
-    'Die gezeichneten Formen kommen ohne Bilder aus. Die übrigen sind fotografierte Tiere, die atmen, blinzeln und eigene Bilder fürs Schlafen, Liegen und Fressen haben.',
+    'Funzel ist eine 3D-Figur, die beim Sprechen den Mund bewegt; ohne 3D-Unterstützung erscheint die schlichte Form. Die gezeichneten Formen kommen ohne Bilder aus. Die übrigen sind fotografierte Tiere, die atmen, blinzeln und eigene Bilder fürs Schlafen, Liegen und Fressen haben.',
   option_lang_de: 'Deutsch',
   option_lang_en: 'Englisch',
   option_stt_ui: 'Wie die Sprache der Oberfläche',

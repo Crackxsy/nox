@@ -16,6 +16,7 @@ import { PetPreview, previewUrl } from '../pages/settings/PetPreview';
 // The values `PetVariant` in src/nox/core/config/assistant.py offers. The Python side has its own
 // test holding that list to the art on disk; this one holds it to the words.
 const OFFERED = [
+  'funzel',
   'neutral',
   'imp',
   'fox',

@@ -2,7 +2,8 @@
  * Bundle budget for the pet window, run in CI after `npm run build`.
  *
  * The main chunk is what every pet loads; the relief renderer is a lazy chunk fetched only for a
- * creature that has been converted to it. Budgets are gzip -9 bytes with some headroom over what
+ * creature that has been converted to it, the 3D renderer (three.js and its glTF loader, which
+ * make up nearly all of its size) only when a 3D figure is the chosen creature. Budgets are gzip -9 bytes with some headroom over what
  * ships today, so a real regression fails the build and ordinary edits do not.
  */
 
@@ -10,7 +11,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 
-const BUDGETS = { index: 100_000, ReliefPet: 16_000, reliefFile: 4_000 };
+const BUDGETS = { index: 100_000, ReliefPet: 16_000, reliefFile: 4_000, FigurePet: 175_000 };
 
 const dir = join(import.meta.dirname, '..', 'dist', 'assets');
 const sizes = {};
