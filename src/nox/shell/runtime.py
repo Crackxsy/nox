@@ -46,6 +46,9 @@ class ShellState(BaseModel):
     height: int = 300
     visible: bool = True
     click_through: bool = False
+    #: True until the dashboard has opened by itself once. Only a machine without a `shell.json`,
+    #: or one that has not got that far yet, is on its first start.
+    first_start_pending: bool = False
 
 
 def _configured_runtime_dir() -> Path | None:
@@ -120,6 +123,8 @@ def load_shell_state(runtime_dir: Path) -> ShellState:
     try:
         raw = json.loads((runtime_dir / SHELL_STATE_FILE).read_text(encoding="utf-8"))
         return ShellState.model_validate(raw)
+    except FileNotFoundError:
+        return ShellState(first_start_pending=True)
     except (OSError, ValueError, ValidationError):
         return ShellState()
 
