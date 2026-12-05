@@ -37,7 +37,6 @@ from nox.security.access import Allow, Approval
 from nox.security.constants import RESUME_ROLES, USER_KILL_ORIGINS
 from nox.security.gate import PinRequiredError, relaxes_privacy
 from nox.security.model import Decision, Risk
-from nox.voice.engine_status import HearingState, SpeechState
 
 if TYPE_CHECKING:
     from nox.app import NoxCore
@@ -150,9 +149,6 @@ class WorkerRegister(BaseModel):
 
 class WorkerReady(BaseModel):
     service: str
-    #: Voice worker only: which engines loaded (`nox.voice.engine_status`).
-    speech: SpeechState = "ok"
-    hearing: HearingState = "ok"
 
 
 class WorkerHeartbeat(BaseModel):
@@ -496,7 +492,6 @@ class CoreHandlers:
         worker = core.workers.get(p.service)
         if worker is None or worker.client_id != ctx.client_id:
             raise IpcError(ERR_UNAVAILABLE, f"{p.service!r} has not registered on this connection")
-        worker.speech, worker.hearing = p.speech, p.hearing
         worker.registered.set()
         log.info("worker.ready", service=p.service, client=ctx.client_id)
         core.spawn_task(core.health.run_once())

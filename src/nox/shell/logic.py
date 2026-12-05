@@ -12,7 +12,6 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from nox.core.state import PrivacyMode, SystemLevel
-from nox.voice.engine_status import CANNOT_BOTH, CANNOT_HEAR, CANNOT_SPEAK, WORKER_DOWN
 
 # Hotkey combos as written in config ("ctrl+alt+space"). Modifier aliases normalised here.
 _MODIFIER_ALIASES: dict[str, str] = {
@@ -193,6 +192,12 @@ def tray_tooltip(model: ShellModel, language: str = "de") -> str:
         parts.append(short[0] if de else short[1])
     return " | ".join(parts)
 
+
+#: The beginnings of the core's `voice` health reasons the shell reacts to.
+CANNOT_SPEAK = "cannot speak"
+CANNOT_HEAR = "cannot hear"
+CANNOT_BOTH = "cannot speak and cannot hear"
+WORKER_DOWN = "worker not running"
 
 _VOICE_PROBLEM_SHORT = {
     "speak": ("kann nicht sprechen", "cannot speak"),

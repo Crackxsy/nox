@@ -13,9 +13,9 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   `voice-supertonic` extra the default voice needs, like the other installers. The wizard no
   longer points at a dashboard address without a session token (which only shows "no token") and
   gives a start command that works from a source checkout. The shell opens the dashboard by itself
-  on the first start. A voice worker that cannot load a voice or the speech model stays up instead
-  of exiting; the `voice` health line says "cannot speak" / "cannot hear", and the shell shows a
-  notification and keeps it in the tray tooltip.
+  on the first start. When the `voice` health line says the
+  voice worker is not running, or that Nox cannot speak or hear, the shell shows a notification
+  and keeps it in the tray tooltip.
 
 ### Added
 - **Voice: a long answer is one continuous stream.** While a sentence is heard, the sentences

@@ -82,7 +82,7 @@ That is the real thing: the supervisor starts the core and the desktop shell, re
 it dies, and owns the kill switch. The pet appears. On the very first start the dashboard opens in
 your browser by itself; later, right-click the Nox icon next to the clock and choose
 **Open dashboard** (the address carries a session token, so a typed or bookmarked address does not
-work). If Nox cannot speak or hear - no voice or no speech model loaded - that icon says so.
+work). If the voice is not working, a notification and that icon's tooltip say so.
 
 For development, `nox dev` runs the core and shell in one console without the supervisor - easier to
 read, no restart-on-crash.

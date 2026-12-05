@@ -8,9 +8,8 @@ from typing import Any
 import pytest
 
 from nox.shell.app import ShellApp
-from nox.shell.logic import tray_tooltip, voice_problem, voice_problem_text
+from nox.shell.logic import WORKER_DOWN, tray_tooltip, voice_problem, voice_problem_text
 from nox.shell.runtime import load_shell_state
-from nox.voice.engine_status import WORKER_DOWN, engine_health
 from tests.unit.shell.test_app import CONFIG, make_runtime
 
 
@@ -62,13 +61,16 @@ def test_an_existing_installation_is_not_a_first_start(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("speech", "hearing", "problem"),
-    [("none", "ok", "speak"), ("ok", "none", "hear"), ("none", "none", "both")],
+    ("reason", "problem"),
+    [
+        ("cannot speak: no voice loaded", "speak"),
+        ("cannot hear: the speech model is not installed", "hear"),
+        ("cannot speak and cannot hear: no engine loaded", "both"),
+        (WORKER_DOWN, "both"),
+    ],
 )
-def test_the_health_wording_is_understood(speech: str, hearing: str, problem: str) -> None:
-    result = engine_health(speech, hearing)
-    assert result is not None
-    assert voice_problem(result[1]) == problem
+def test_the_health_wording_is_understood(reason: str, problem: str) -> None:
+    assert voice_problem(reason) == problem
     assert voice_problem_text(problem, "de") != voice_problem_text(problem, "en")
 
 
@@ -87,11 +89,9 @@ def test_a_mute_nox_is_announced_once_and_stays_in_the_tooltip(
     app = _app(make_runtime(tmp_path), fake_bridge_factory[0], [])
     shown: list[str] = []
     monkeypatch.setattr(app.tray, "notify", lambda _t, text, **_k: shown.append(text))
-    result = engine_health("none", "ok")
-    assert result is not None
 
-    app.handle_event(_report(result[1]))
-    app.handle_event(_report(result[1]))
+    app.handle_event(_report("cannot speak: no voice loaded"))
+    app.handle_event(_report("cannot speak: no voice loaded"))
 
     assert len(shown) == 1
     app.model.connected = True

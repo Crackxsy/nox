@@ -23,6 +23,7 @@ from nox.shell.dialogs import PermissionDialog
 from nox.shell.hotkeys import GlobalHotkeys, HotkeyTracker
 from nox.shell.ipc_bridge import BridgeFactory, BridgeUnavailableError, IpcBridge, create_bridge
 from nox.shell.logic import (
+    WORKER_DOWN,
     HotkeyAction,
     ShellModel,
     dashboard_url,
@@ -62,7 +63,6 @@ from nox.shell.supervisor_client import (
     send_supervisor_stop,
 )
 from nox.shell.tray import TrayController
-from nox.voice.engine_status import WORKER_DOWN
 
 log = get_logger(__name__)
 
