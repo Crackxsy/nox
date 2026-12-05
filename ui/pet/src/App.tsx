@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { AiVoiceLabel } from './AiVoiceLabel';
 import { CaptureIndicator } from './CaptureIndicator';
+import { getFigure } from './figure/registry';
+import type { FigurePet as FigurePetView } from './FigurePet';
 import {
   type ConnStatus,
   type Envelope,
@@ -131,6 +133,14 @@ export function App({
   // Switched on but still loading: show nothing rather than the older rig for a moment and then a
   // visibly different creature.
   const reliefPending = reliefUsable && !!rig?.definition.relief?.enabled && !relief;
+  // A 3D figure: its renderer (three.js) is its own chunk. Whatever keeps it from showing - no
+  // WebGL2, a model that will not load - leaves the 2D pet.
+  const figure = getFigure(activeVariant);
+  const [figureView, setFigureView] = useState<{ View: typeof FigurePetView } | null>(null);
+  const [figureBroken, setFigureBroken] = useState<string | null>(null);
+  // Choosing another creature gives the figure a fresh chance next time.
+  if (figureBroken !== null && figureBroken !== activeVariant) setFigureBroken(null);
+  const figureUsable = figure !== null && figureBroken !== figure.id;
   const variant = useMemo(() => getVariant(activeVariant), [activeVariant]);
   const theme = useThemeMode();
   const [state, setState] = useState<PetState>(() =>
@@ -327,6 +337,32 @@ export function App({
     };
   }, [reliefFlag, reliefRigId]);
 
+  const figureId = figure?.id ?? null;
+  useEffect(() => {
+    if (figureId === null) return;
+    let cancelled = false;
+    import('./FigurePet')
+      .then((module) => {
+        if (!cancelled) setFigureView({ View: module.FigurePet });
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        console.warn('pet.figure_fallback', { variant: figureId, reason: reasonOf(err) });
+        setFigureBroken(figureId);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [figureId]);
+
+  const onFigureUnavailable = useCallback(
+    (reason: string) => {
+      console.warn('pet.figure_fallback', { variant: figureId, reason });
+      setFigureBroken(figureId);
+    },
+    [figureId],
+  );
+
   const onReliefUnavailable = useCallback((reason: string) => {
     console.warn('pet.relief_unavailable', reason);
     setReliefFailed(true);
@@ -367,7 +403,23 @@ export function App({
 
   return (
     <div className="pet-root">
-      {sprite && reliefPending ? null : sprite && rig && relief ? (
+      {figure && figureUsable ? (
+        figureView && (
+          <figureView.View
+            figure={figure}
+            baseUrl={import.meta.env.BASE_URL}
+            input={input}
+            params={params}
+            interactive={!overlay && !still}
+            onInteract={onInteract}
+            t={t}
+            size={size}
+            still={still}
+            preview={still || animate}
+            onUnavailable={onFigureUnavailable}
+          />
+        )
+      ) : sprite && reliefPending ? null : sprite && rig && relief ? (
         <relief.View
           relief={relief.data}
           rig={rig}

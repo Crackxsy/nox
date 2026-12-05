@@ -2394,6 +2394,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | @csstools/css-parser-algorithms | 4.0.1 | MIT | allow | MIT |
 | @csstools/css-syntax-patches-for-csstree | 1.1.14 | MIT-0 | allow | MIT-0 |
 | @csstools/css-tokenizer | 4.0.2 | MIT | allow | MIT |
+| @dimforge/rapier3d-compat | 0.12.0 | Apache-2.0 | allow | Apache-2.0 |
 | @eslint-community/eslint-utils | 4.10.1 | MIT | allow | MIT |
 | @eslint-community/regexpp | 4.12.2 | MIT | allow | MIT |
 | @eslint/config-array | 0.21.2 | Apache-2.0 | allow | Apache-2.0 |
@@ -2433,6 +2434,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | @rolldown/pluginutils | 1.0.1 | MIT | allow | MIT |
 | @testing-library/dom | 10.4.2 | MIT | allow | MIT |
 | @testing-library/react | 16.3.3 | MIT | allow | MIT |
+| @tweenjs/tween.js | 23.1.3 | MIT | allow | MIT |
 | @types/aria-query | 5.0.4 | MIT | allow | MIT |
 | @types/chai | 5.2.3 | MIT | allow | MIT |
 | @types/deep-eql | 4.0.2 | MIT | allow | MIT |
@@ -2441,6 +2443,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | @types/node | 22.20.4 | MIT | allow | MIT |
 | @types/react | 19.3.0 | MIT | allow | MIT |
 | @types/react-dom | 19.3.0 | MIT | allow | MIT |
+| @types/stats.js | 0.17.4 | MIT | allow | MIT |
+| @types/three | 0.187.0 | MIT | allow | MIT |
+| @types/webxr | 0.5.24 | MIT | allow | MIT |
 | @typescript-eslint/eslint-plugin | 8.71.0 | MIT | allow | MIT |
 | @typescript-eslint/parser | 8.71.0 | MIT | allow | MIT |
 | @typescript-eslint/project-service | 8.71.0 | MIT | allow | MIT |
@@ -2542,6 +2547,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | fast-json-stable-stringify | 2.1.0 | MIT | allow | MIT |
 | fast-levenshtein | 2.0.6 | MIT | allow | MIT |
 | fdir | 6.5.0 | MIT | allow | MIT |
+| fflate | 0.8.3 | MIT | allow | MIT |
 | file-entry-cache | 8.0.0 | MIT | allow | MIT |
 | find-up | 5.0.0 | MIT | allow | MIT |
 | flat-cache | 4.0.1 | MIT | allow | MIT |
@@ -2638,6 +2644,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | magic-string | 1.4.2 | MIT | allow | MIT |
 | math-intrinsics | 1.1.0 | MIT | allow | MIT |
 | mdn-data | 2.27.1 | CC0-1.0 | allow | CC0-1.0 |
+| meshoptimizer | 1.1.1 | MIT | allow | MIT |
 | minimatch | 10.2.6 | BlueOak-1.0.0 | allow | BlueOak-1.0.0 |
 | minimatch | 3.1.5 | ISC | allow | ISC |
 | ms | 2.1.3 | MIT | allow | MIT |
@@ -2698,6 +2705,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | string.prototype.trimstart | 1.0.8 | MIT | allow | MIT |
 | strip-json-comments | 3.1.1 | MIT | allow | MIT |
 | supports-color | 7.2.0 | MIT | allow | MIT |
+| three | 0.187.0 | MIT | allow | MIT |
 | tinybench | 6.1.4 | MIT | allow | MIT |
 | tinyexec | 1.3.0 | MIT | allow | MIT |
 | tinyglobby | 0.2.17 | MIT | allow | MIT |
@@ -3117,8 +3125,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 ## Summary
 
-- Total packages scanned: 848
-- `allow`: 816
+- Total packages scanned: 856
+- `allow`: 824
 - `allow_with_note`: 32
 - `deny`: 0
 - `unknown`: 0
