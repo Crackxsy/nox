@@ -1,0 +1,57 @@
+# Temporary: screenshots of the 3D pet on a software GPU, to review it. Removed before the merge.
+name: Temporary pet render
+on:
+  push:
+    branches: [feat/pet-3d-figure]
+permissions:
+  contents: read
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - name: Build
+        working-directory: ui/pet
+        run: |
+          npm ci
+          npm run build
+          npm run check:bundle
+      - name: Screenshots
+        run: |
+          mkdir -p /tmp/pw /tmp/shots
+          npm i --prefix /tmp/pw playwright@1
+          /tmp/pw/node_modules/.bin/playwright install --with-deps chromium
+          (cd ui/pet && npx vite preview --port 4173 --strictPort > /tmp/preview.log 2>&1 &)
+          cat > /tmp/pw/shot.mjs <<'JS'
+          import { chromium } from 'playwright';
+          const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+          const page = await browser.newPage({ viewport: { width: 320, height: 340 }, colorScheme: 'dark' });
+          page.on('console', (m) => console.log('console', m.type(), m.text()));
+          page.on('pageerror', (e) => console.log('pageerror', e.message));
+          const states = ['normal', 'speaking', 'speaking', 'speaking', 'happy', 'listening', 'thinking', 'working', 'error', 'muted', 'privacy', 'offline', 'sleeping', 'celebrating', 'scared', 'unavailable'];
+          const shots = [];
+          for (const [i, state] of states.entries()) {
+            await page.goto(`http://localhost:4173/pet/?animate=1&variant=funzel&size=300&lang=de&expression=${state}`);
+            await page.addStyleTag({ content: 'body{background:#3a4150 !important}' });
+            const ready = await page.waitForSelector('.pet-figure[data-ready="true"]', { timeout: 30000 }).then(() => true, () => false);
+            await page.waitForTimeout(1500 + (i % 4) * 130);
+            console.log('state', state, 'ready', ready);
+            shots.push({ state, data: (await page.screenshot()).toString('base64') });
+          }
+          const sheet = await browser.newPage({ viewport: { width: 1280, height: 400 } });
+          await sheet.setContent('<body style="margin:0;display:grid;grid-template-columns:repeat(4,320px);background:#000;color:#fff;font:14px sans-serif">' + shots.map((s) => `<div><img src="data:image/png;base64,${s.data}"><div>${s.state}</div></div>`).join('') + '</body>');
+          await sheet.screenshot({ path: '/tmp/shots/sheet.png', fullPage: true });
+          await browser.close();
+          JS
+          sleep 3
+          node /tmp/pw/shot.mjs
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pet-render
+          path: /tmp/shots
+          retention-days: 2
