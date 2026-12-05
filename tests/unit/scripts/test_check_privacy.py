@@ -3,6 +3,7 @@ exception is as narrow as it says, and no finding ever repeats the value."""
 
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 
@@ -640,8 +641,70 @@ def test_every_marker_column_of_a_combined_diff_is_cut_off() -> None:
         ]
     )
     assert list(guard.patch_additions(patch)) == [
+        ("a.txt", 0, "a.txt"),
         ("a.txt", 2, "only against the second parent"),
         ("a.txt", 3, "only against the first parent"),
         ("a.txt", 4, "new in the merge"),
+        ("b.txt", 0, "b.txt"),
         ("b.txt", 7, "three parents"),
     ]
+
+
+#: What git writes for a name with a quote, a backslash or a tab, and the name it stands for.
+QUOTED = '"b/a' + BACKSLASH + '"b' + BACKSLASH * 2 + "c" + BACKSLASH + 'td.txt"'
+UNQUOTED = 'a"b' + BACKSLASH + "c\td.txt"
+
+
+@pytest.mark.parametrize(("header", "marks"), [("diff --git x y", "+"), ("diff --cc x", "++")])
+def test_the_lines_of_a_file_with_a_quoted_name_are_read(header: str, marks: str) -> None:
+    hunk = "@" * (len(marks) + 1)
+    old = "-0,0 " * len(marks)
+    patch = "\n".join([header, f"+++ {QUOTED}", f"{hunk} {old}+1 {hunk}", f"{marks}written"])
+    assert (UNQUOTED, 1, "written") in list(guard.patch_additions(patch))
+
+
+def test_a_name_in_an_unexpected_shape_still_has_its_lines_read() -> None:
+    patch = "\n".join(["diff --git x y", "+++ odd name", "@@ -0,0 +1 @@", "+written"])
+    assert list(guard.patch_additions(patch)) == [("odd name", 1, "written")]
+    assert guard.patch_path("/dev/null") == ""
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no such file names")
+def test_a_value_in_a_file_with_a_quoted_name_is_found(tmp_path: Path) -> None:
+    repo = Repo(tmp_path)
+    repo.write(UNQUOTED, f"write {MAIL}\n")
+    sha = repo.commit("add")
+    found = guard.scan_commits(tmp_path, ["-1", sha])
+    assert [(f.rule, f.path, f.line) for f in found] == [("email", UNQUOTED, 1)]
+
+
+def test_text_in_a_file_with_a_binary_suffix_is_read(tmp_path: Path) -> None:
+    repo = Repo(tmp_path)
+    repo.write("note.bin", f"write {MAIL}\n")
+    (tmp_path / "image.png").write_bytes(b"\x89PNG\x00\x00 " + MAIL.encode() + b"\n")
+    sha = repo.commit("add")
+    found = guard.scan_commits(tmp_path, ["-1", sha])
+    assert [(f.rule, f.path) for f in found] == [("email", "note.bin")]
+
+
+def test_a_merge_is_read_after_a_text_file_whatever_the_suffix_and_by_name(
+    tmp_path: Path,
+) -> None:
+    repo = Repo(tmp_path)
+    merge = _conflicting_merge(
+        repo,
+        {"a.txt": "one\nboth\nthree\n", "z.bin": f"one\nboth\nwrite {MAIL}\nthree\n"},
+    )
+    found = guard.scan_commits(tmp_path, ["-1", merge])
+    assert [(f.rule, f.path, f.line) for f in found] == [("email", "z.bin", 3)]
+    repo.git("checkout", "-q", "develop")
+    repo.git("checkout", "-q", "-b", "other")
+    repo.commit("other")
+    repo.git("checkout", "-q", "develop")
+    repo.commit("develop again")
+    repo.git("merge", "-q", "--no-ff", "--no-commit", "other")
+    repo.write(f"backup-{LAN_ADDRESS}.txt", "x\n")
+    named = repo.commit("merge other")
+    found = guard.scan_commits(tmp_path, ["-1", named])
+    assert [(f.rule, f.line) for f in found] == [("private-ip", 0)]
+    assert all(LAN_ADDRESS not in f.where for f in found)
