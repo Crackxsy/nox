@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import shutil
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Protocol
@@ -24,6 +25,10 @@ DISK_COMPONENT = "system.disk"
 VAULT_COMPONENT = "memory.vault"
 AUDIT_CHAIN_COMPONENT = "security.audit_chain"
 AUDIT_CHAIN_TIMEOUT_S = 30.0
+#: How long one health round waits for the chain walk before it answers with the last verdict.
+AUDIT_CHAIN_WAIT_S = 5.0
+#: A walk that has not ended after this long counts as "the chain cannot be verified".
+AUDIT_CHAIN_STALL_S = 600.0
 CONFIG_COMPONENT = "system.config"
 
 DEFAULT_DISK_WARN_MB = 1024.0
@@ -87,26 +92,54 @@ def make_vault_unreachable_check(vault_dir: Path, *, name: str = VAULT_COMPONENT
     return Check(name=name, probe=probe)
 
 
-def make_audit_chain_check(audit: AuditVerifier, *, name: str = AUDIT_CHAIN_COMPONENT) -> Check:
+def make_audit_chain_check(
+    audit: AuditVerifier,
+    *,
+    name: str = AUDIT_CHAIN_COMPONENT,
+    wait_s: float = AUDIT_CHAIN_WAIT_S,
+    stall_s: float = AUDIT_CHAIN_STALL_S,
+    clock: Callable[[], float] = time.monotonic,
+) -> Check:
     """Failure Model "Audit chain broken": logged, kept, a new chain starts, and normal mode needs
     the PIN to resume - `DegradedModeService` is what actually engages the kill switch on this
-    probe going UNAVAILABLE; this probe only reports honestly."""
+    probe going UNAVAILABLE; this probe only reports honestly.
+
+    Everything but AVAILABLE counts as broken there, so a walk that is merely slow must not end
+    the probe in a timeout. The walk runs as its own task across health rounds; while it is still
+    going the probe repeats the last verdict (boot has verified the chain before the first one).
+    A broken chain, a verifier that raises, and a walk that does not end within `stall_s` are
+    UNAVAILABLE.
+    """
+    walk: asyncio.Task[bool] | None = None
+    started = 0.0
+    verdict: tuple[HealthStatus, str] = (HealthStatus.AVAILABLE, "first full check still running")
 
     async def probe() -> tuple[HealthStatus, str]:
+        nonlocal walk, started, verdict
+        if walk is None:
+            # Off the loop: it re-hashes every row.
+            walk = asyncio.create_task(asyncio.to_thread(audit.verify_chain))
+            # A walk nobody collects (shutdown) must not be reported as an unretrieved error.
+            walk.add_done_callback(lambda task: None if task.cancelled() else task.exception())
+            started = clock()
+        done, _ = await asyncio.wait({walk}, timeout=wait_s)
+        if not done:
+            if clock() - started >= stall_s:
+                return HealthStatus.UNAVAILABLE, "audit chain could not be verified in time"
+            return verdict
+        finished, walk = walk, None
         try:
-            # Walks and re-hashes every row, so it runs off the loop; the audit store has its own
-            # lock, so nothing on the loop waits for it.
-            ok = await asyncio.to_thread(audit.verify_chain)
+            ok = finished.result()
         except Exception as exc:  # noqa: BLE001 - a broken verifier is itself UNAVAILABLE, not a crash
-            return HealthStatus.UNAVAILABLE, f"audit chain verify error: {exc}"
-        return (
-            (HealthStatus.AVAILABLE, "")
-            if ok
-            else (HealthStatus.UNAVAILABLE, "audit hash chain broken")
-        )
+            verdict = (HealthStatus.UNAVAILABLE, f"audit chain verify error: {exc}")
+        else:
+            verdict = (
+                (HealthStatus.AVAILABLE, "")
+                if ok
+                else (HealthStatus.UNAVAILABLE, "audit hash chain broken")
+            )
+        return verdict
 
-    # A whole-chain walk reads every audit row; on a cold spinning drive that takes longer than the
-    # default five seconds, and a timeout here would put Nox into degraded mode for nothing.
     return Check(name=name, probe=probe, timeout_s=AUDIT_CHAIN_TIMEOUT_S)
 
 

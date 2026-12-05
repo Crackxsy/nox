@@ -96,3 +96,76 @@ async def test_audit_chain_walk_runs_off_the_event_loop_with_room_for_a_cold_dri
     assert await check.probe() == (HealthStatus.AVAILABLE, "")
     assert walked_on and walked_on[0] is not threading.main_thread()
     assert check.timeout_s == AUDIT_CHAIN_TIMEOUT_S > 5.0
+
+
+class _Slow:
+    """A chain walk that ends when the test says so."""
+
+    def __init__(self) -> None:
+        import threading
+
+        self.release = threading.Event()
+        self.walks = 0
+        self.ok = True
+
+    def verify_chain(self) -> bool:
+        self.walks += 1
+        self.release.wait(5)
+        return self.ok
+
+
+async def test_a_slow_audit_walk_is_not_a_broken_chain_and_is_not_started_twice() -> None:
+    verifier = _Slow()
+    check = make_audit_chain_check(verifier, wait_s=0.01)
+    for _ in range(3):
+        status, reason = await check.probe()
+        assert status is HealthStatus.AVAILABLE
+        assert "still running" in reason
+    assert verifier.walks == 1
+    verifier.ok = False
+    verifier.release.set()
+    check_result = await check.probe()
+    while check_result[0] is HealthStatus.AVAILABLE:
+        check_result = await check.probe()
+    assert check_result == (HealthStatus.UNAVAILABLE, "audit hash chain broken")
+
+
+async def test_the_last_verdict_is_repeated_during_a_slow_walk() -> None:
+    import threading
+
+    gate = threading.Event()
+
+    class _BrokenThenSlow:
+        walks = 0
+
+        def verify_chain(self) -> bool:
+            self.walks += 1
+            if self.walks > 1:
+                gate.wait(5)
+            return False
+
+    check = make_audit_chain_check(_BrokenThenSlow(), wait_s=0.5)
+    assert (await check.probe())[0] is HealthStatus.UNAVAILABLE
+    assert await check.probe() == (HealthStatus.UNAVAILABLE, "audit hash chain broken")
+    gate.set()
+
+
+async def test_an_audit_walk_that_never_ends_counts_as_unverifiable() -> None:
+    verifier = _Slow()
+    now = [0.0]
+    check = make_audit_chain_check(verifier, wait_s=0.01, stall_s=600.0, clock=lambda: now[0])
+    assert (await check.probe())[0] is HealthStatus.AVAILABLE
+    now[0] = 601.0
+    status, _reason = await check.probe()
+    assert status is HealthStatus.UNAVAILABLE
+    verifier.release.set()
+
+
+async def test_an_audit_verifier_that_raises_is_unavailable() -> None:
+    class _Raises:
+        def verify_chain(self) -> bool:
+            raise OSError("disk gone")
+
+    status, reason = await make_audit_chain_check(_Raises()).probe()
+    assert status is HealthStatus.UNAVAILABLE
+    assert "disk gone" in reason

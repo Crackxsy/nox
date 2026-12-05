@@ -256,3 +256,49 @@ def test_an_audit_write_waits_for_a_transaction_on_the_shared_connection(tmp_pat
     assert db.fetch_one("SELECT count(*) FROM notes")[0] == 2  # type: ignore[index]
     assert audit.verify_chain()
     db.close()
+
+
+def test_a_chain_walk_lets_others_use_the_database_between_chunks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The lock is the database's own: held over the whole walk, a long history stalled the core."""
+    import threading
+
+    monkeypatch.setattr("nox.security.audit.VERIFY_CHUNK_ROWS", 2)
+    audit = SqliteAuditLog(sqlite3.connect(":memory:", check_same_thread=False))
+    _append_three(audit)
+    hashed = SqliteAuditLog.compute_hash
+    appended: list[int] = []
+
+    def append_from_another_thread() -> None:
+        appended.append(
+            audit.append(actor="a", tool="t", action="x", decision="allow", result="ok")
+        )
+
+    def hashing(entry: dict[str, object], prev_hash: str) -> str:
+        # Row 3 is the last chunk: a row appended now is seen by no chunk of this walk.
+        if entry["seq"] == 3 and not appended:
+            other = threading.Thread(target=append_from_another_thread)
+            other.start()
+            other.join(5)
+            assert appended == [4], "the walk held the lock while hashing"
+        return hashed(entry, prev_hash)
+
+    monkeypatch.setattr(audit, "compute_hash", hashing)
+    verification = audit.verify_since_checkpoint()
+    assert verification.ok and verification.checked == 3
+    # The checkpoint covers what was verified, so the next check still reads row 4.
+    assert audit.verify_since_checkpoint().checked == 1
+
+
+def test_a_break_in_a_later_chunk_is_found(
+    monkeypatch: pytest.MonkeyPatch, conn: sqlite3.Connection, audit: SqliteAuditLog
+) -> None:
+    monkeypatch.setattr("nox.security.audit.VERIFY_CHUNK_ROWS", 2)
+    _append_three(audit)
+    conn.execute("DROP TRIGGER audit_log_no_update")
+    conn.execute("UPDATE audit_log SET target = 'elsewhere' WHERE seq = 3")
+    conn.commit()
+    verification = audit.verify_chain_detailed()
+    assert not verification.ok
+    assert verification.first_bad_seq == 3

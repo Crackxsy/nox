@@ -510,6 +510,11 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   `check-image.sh` and the QEMU boot test check all of it, including an SSH on/off round trip.
 
 ### Fixed
+- **A slow audit-chain check no longer stops Nox.** The check every 30 seconds held the
+  database lock for the whole walk, and a walk that took longer than 30 seconds counted as a
+  broken chain, which engages the kill switch. The walk now reads in blocks and runs across
+  health rounds. A broken chain, a failing verifier and a walk that does not end within ten
+  minutes still engage it. The boot checkpoint covers only rows that were actually verified.
 - **A late barge-in report cannot cancel the next turn.** `tts.interrupted` is matched to the turn
   by the sentence it names (the utterance id starts with the turn's request id); an interruption of
   an earlier turn's sentence, of a notice or of nothing is ignored, and a cancellation decided for
