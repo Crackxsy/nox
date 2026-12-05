@@ -41,6 +41,8 @@ from nox.ipc.errors import IpcError
 from nox.ipc.protocol import Envelope
 from nox.voice._logging import get_logger
 from nox.voice.base import Transcript, TtsRequest, VoicePipeline
+from nox.voice.capture_chain import build_capture_chain
+from nox.voice.engine_status import HearingState, SpeechState
 from nox.voice.pipeline import DefaultVoicePipeline, Emit, PipelineConfig
 from nox.voice.prefetch import ResourceGate, SystemLoad
 from nox.voice.stt.wake_gate import WakeGate
@@ -134,6 +136,12 @@ class VoiceWorker:
         #: The audio output the pipeline plays through, once built (`run_worker` sets it); the
         #: live device switch in `voice.devices.set` acts on it.
         self.audio_output: Any = None
+        #: Which engines loaded (`load_engines`), sent along with `worker.ready`.
+        self.engine_report: dict[str, str] = {}
+        #: The input side (speech detector, echo rule) the pipeline factory built; None until then.
+        self.capture_chain: Any = None
+        #: Sets the process priority; a test replaces it.
+        self.priority_setter: Callable[[str], bool] = apply_priority
         self.connect_deadline_s = connect_deadline_s
         self.connect_backoff_s = connect_backoff_s
         self._ran_once = False
@@ -193,6 +201,7 @@ class VoiceWorker:
         self.client.on(E.SECURITY_PANIC, self._on_panic)
         self.client.on(E.PRIVACY_CAPTURE_CHANGED, self._on_capture_changed)
         self.client.on(E.SYSTEM_STOPPING, self._on_system_stopping)
+        self.client.on(E.SYSTEM_MODE_CHANGED, self._on_mode_changed)
 
     def _pipeline_ready(self) -> VoicePipeline:
         """The pipeline is only built in `run`, after `worker.register`/config are settled."""
@@ -284,10 +293,12 @@ class VoiceWorker:
         output = self.audio_output
         if output is None or not hasattr(output, "set_devices"):
             return {"ok": False, "reason": "no audio output in this worker"}
+        private = str(payload.get("private_device", ""))
         output.set_devices(
-            private_device=str(payload.get("private_device", "")),
-            stream_device=str(payload.get("stream_device", "")),
+            private_device=private, stream_device=str(payload.get("stream_device", ""))
         )
+        if self.capture_chain is not None:
+            self.capture_chain.guard.set_device(private)
         return {"ok": True}
 
     async def _on_language_set(self, payload: dict[str, Any], _req: Any = None) -> dict[str, Any]:
@@ -323,6 +334,14 @@ class VoiceWorker:
 
     async def _on_system_stopping(self, _env: Envelope) -> None:
         self._stop.set()
+
+    async def _on_mode_changed(self, env: Envelope) -> None:
+        """A game came to the foreground or left it: step back from it, or return to normal."""
+        perf = self.voice_config.performance
+        game = bool(env.payload.get("game_running", False))
+        level = perf.game_priority if game else perf.priority
+        if self.priority_setter(level):
+            log.info("worker.priority", priority=level, game=game)
 
     # ---- lifecycle -------------------------------------------------------------------------------
 
@@ -371,6 +390,9 @@ class VoiceWorker:
             return {}
         status, reason = pipeline.capture_health()
         report: dict[str, Any] = {"capture": str(status), "capture_reason": reason}
+        chain = self.capture_chain
+        if chain is not None:
+            report["capture_hint"] = chain.notes()
         gap = pipeline.latency_summary()
         # Only the gaps health may judge on: recent ones, and none behind a sentence that was
         # deliberately not prepared ahead (a game keeping the machine busy is not a fault).
@@ -384,7 +406,9 @@ class VoiceWorker:
         # engines -> worker.ready. Health reports us `limited` ("worker starting") in between.
         self._register_handlers()
         await self._connect_with_retry()
-        await self.client.subscribe(["security.*", "privacy.*", "system.stopping"])
+        await self.client.subscribe(
+            ["security.*", "privacy.*", "system.stopping", "system.mode_changed"]
+        )
         await self.register()
         self._ran_once = True
         self._heartbeat_task = asyncio.create_task(self._heartbeat_loop(), name="worker-heartbeat")
@@ -395,7 +419,7 @@ class VoiceWorker:
         self.status.status = "running"
         await self.pipeline.start()
         self._pipeline_started = True
-        await self.client.request("worker.ready", {"service": self.service})
+        await self._report_ready()
         log.info("worker.running", service=self.service, capabilities=list(self.capabilities))
         try:
             await self._stop.wait()
@@ -417,12 +441,17 @@ class VoiceWorker:
             self._reregister(), name="worker-reregister"
         )
 
+    async def _report_ready(self) -> None:
+        await self.client.request("worker.ready", {"service": self.service, **self.engine_report})
+
     async def _reregister(self) -> None:
         try:
-            await self.client.subscribe(["security.*", "privacy.*", "system.stopping"])
+            await self.client.subscribe(
+                ["security.*", "privacy.*", "system.stopping", "system.mode_changed"]
+            )
             await self.register()
             if self.status.status == "running":
-                await self.client.request("worker.ready", {"service": self.service})
+                await self._report_ready()
             log.info("worker.reregistered", service=self.service)
         except Exception as exc:  # noqa: BLE001 - the next reconnect tries again
             log.warning("worker.reregister_failed", error=str(exc))
@@ -476,16 +505,26 @@ class VoiceWorker:
 # ---- process wiring ----------------------------------------------------------------------------
 
 
-def raise_priority() -> None:
-    """Above-normal priority for the audio path (Process Model). Never touches other processes."""
+def apply_priority(level: str) -> bool:
+    """Set this process's Windows priority class (`below_normal`, `normal`, `above_normal`).
+
+    Never touches other processes; elsewhere (and on any error) it does nothing and says False.
+    """
     if sys.platform != "win32":
-        return
+        return False
     try:
         import psutil
 
-        psutil.Process().nice(psutil.ABOVE_NORMAL_PRIORITY_CLASS)
+        classes = {
+            "below_normal": psutil.BELOW_NORMAL_PRIORITY_CLASS,
+            "normal": psutil.NORMAL_PRIORITY_CLASS,
+            "above_normal": psutil.ABOVE_NORMAL_PRIORITY_CLASS,
+        }
+        psutil.Process().nice(classes[level])
     except Exception as exc:  # noqa: BLE001 - priority is best effort
-        log.warning("worker.priority_failed", error=str(exc))
+        log.warning("worker.priority_failed", priority=level, error=str(exc))
+        return False
+    return True
 
 
 def process_load() -> float | None:
@@ -517,6 +556,8 @@ def pipeline_config_from(voice: VoiceConfig) -> PipelineConfig:
         normalize_text=voice.tts.normalize_text,
         barge_in_min_ms=voice.barge_in_min_ms,
         barge_in_min_db=voice.barge_in_min_db,
+        echo_tail_ms=voice.echo.tail_ms,
+        end_silence_ms=voice.vad.end_silence_ms,
     )
 
 
@@ -565,6 +606,7 @@ def build_components(voice: VoiceConfig, *, service: str) -> dict[str, Any]:
             device=voice.stt.device,
             models_dir=str(engine_models_dir("faster-whisper", voice.models_dir)),
             vocabulary=(voice.stt.wake_word, *voice.stt.vocabulary),
+            cpu_threads=voice.performance.cpu_threads,
         )
     if "tts" in caps:
         if voice.tts.engine == "kokoro":
@@ -662,6 +704,38 @@ class _NoEngine:
         raise RuntimeError("tts is not hosted by this worker")
 
 
+async def load_engines(stt: Any, tts: Any, voice: VoiceConfig) -> tuple[Any, Any, dict[str, str]]:
+    """Load both engines, and stay up without the one that will not load.
+
+    A worker that died here took the working half with it - a missing speech model left Nox mute
+    as well - and nothing starts it again. The third value goes to the core in `worker.ready`, so
+    the health line can say what is missing (`nox.voice.engine_status`).
+    """
+    from nox.voice.stt.faster_whisper_engine import WhisperModelMissingError
+    from nox.voice.tts.fallback import FallbackTts
+
+    speech: SpeechState = "ok"
+    hearing: HearingState = "ok"
+    try:
+        await stt.load()
+    except Exception as exc:  # noqa: BLE001 - reported to the user instead of ending the worker
+        hearing = "missing" if isinstance(exc, WhisperModelMissingError) else "none"
+        log.error("worker.cannot_hear", error=f"{type(exc).__name__}: {exc}")
+        stt = _NoEngine()
+    try:
+        tts = await load_tts(tts, voice)
+        if isinstance(tts, FallbackTts):
+            speech = "fallback"
+    except Exception as exc:  # noqa: BLE001 - same
+        speech = "none"
+        log.error("worker.cannot_speak", error=f"{type(exc).__name__}: {exc}")
+        tts = _NoEngine()
+    report: dict[str, str] = {"speech": speech, "hearing": hearing}
+    if hearing != "ok":
+        report["stt_model"] = voice.stt.model
+    return stt, tts, report
+
+
 @dataclass(slots=True)
 class _Devices:
     """The audio devices `load_components` built, handed to the pipeline factory that follows it.
@@ -691,10 +765,9 @@ async def run_worker(service: str, hub_url: str, token: str, voice_cfg: VoiceCon
 
     async def load_components(cfg: VoiceConfig) -> tuple[Any, Any]:
         components = build_components(cfg, service=service)
-        stt = components["stt"] or _NoEngine()
-        tts = components["tts"] or _NoEngine()
-        await stt.load()
-        tts = await load_tts(tts, cfg)
+        stt, tts, worker.engine_report = await load_engines(
+            components["stt"] or _NoEngine(), components["tts"] or _NoEngine(), cfg
+        )
         devices.audio_in = components["audio_in"]
         devices.audio_out = components["audio_out"]
         worker.audio_output = devices.audio_out
@@ -703,18 +776,32 @@ async def run_worker(service: str, hub_url: str, token: str, voice_cfg: VoiceCon
     def factory(emit: Emit, capture_allowed: Callable[[], bool], cfg: VoiceConfig) -> VoicePipeline:
         if devices.audio_in is None or devices.audio_out is None:
             raise RuntimeError("pipeline factory called before the audio devices were built")
-        return DefaultVoicePipeline(
+        pipeline_config = pipeline_config_from(cfg)
+        chain = build_capture_chain(
+            cfg,
+            sample_rate=devices.audio_in.sample_rate,
+            end_silence_ms=pipeline_config.end_silence_ms,
+            max_utterance_ms=pipeline_config.max_utterance_ms,
+            min_utterance_ms=pipeline_config.min_utterance_ms,
+            frame_ms=getattr(devices.audio_in, "frame_ms", 30),
+        )
+        pipeline = DefaultVoicePipeline(
             audio_in=devices.audio_in,
             audio_out=devices.audio_out,
             stt=worker.stt,
             tts=worker.tts,
             emit=emit,
             capture_allowed=capture_allowed,
-            config=pipeline_config_from(cfg),
+            config=pipeline_config,
+            segmenter=chain.segmenter,
+            barge_threshold=chain.guard.barge_threshold,
+            echo_possible=chain.echo_possible,
             wake_gate=build_wake_gate(cfg),
             input_devices=input_device_names,
             prefetch_allowed=ResourceGate(cfg.tts.prefetch_cpu_ceiling, SystemLoad()).free,
         )
+        worker.capture_chain = chain
+        return pipeline
 
     client = IpcClient(
         hub_url,
@@ -785,6 +872,15 @@ async def run_selftest(voice_cfg: VoiceConfig, *, seconds: float = 3.0) -> int:
         events.append((name, payload))
         echo(f"  event {name} {payload if name != E.VOICE_TRANSCRIPT_READY else payload['text']!r}")
 
+    selftest_config = pipeline_config_from(voice_cfg)
+    chain = build_capture_chain(
+        voice_cfg,
+        sample_rate=audio_in.sample_rate,
+        end_silence_ms=selftest_config.end_silence_ms,
+        max_utterance_ms=selftest_config.max_utterance_ms,
+        min_utterance_ms=selftest_config.min_utterance_ms,
+    )
+    echo(f"  speech detection: {chain.vad.health()[1]}")
     pipeline = DefaultVoicePipeline(
         audio_in=audio_in,
         audio_out=audio_out,
@@ -792,7 +888,10 @@ async def run_selftest(voice_cfg: VoiceConfig, *, seconds: float = 3.0) -> int:
         tts=tts,
         emit=emit,
         capture_allowed=lambda: True,
-        config=pipeline_config_from(voice_cfg),
+        config=selftest_config,
+        segmenter=chain.segmenter,
+        barge_threshold=chain.guard.barge_threshold,
+        echo_possible=chain.echo_possible,
         wake_gate=gate,
     )
     echo("== tts ==")
@@ -856,21 +955,30 @@ def voice_download_supertonic(
 def voice_setup(
     yes: bool = typer.Option(False, "--yes", "-y", help="do not ask before the download"),
 ) -> None:
-    """Download the configured TTS engine's model files, with progress (asks first)."""
+    """Download the speech-recognition model and the configured TTS engine's files (asks first)."""
     from nox.entrypoints import build_config
-    from nox.voice.model_setup import configured_models_root, run_voice_setup
+    from nox.voice.model_setup import configured_models_root, run_voice_setup, run_whisper_setup
 
     config = build_config(None, None)
     root = configured_models_root(config.voice.models_dir, config.paths.data_dir)
+    ask = None if yes else (lambda question: typer.confirm(question, default=True))
+    whisper_code = run_whisper_setup(
+        model=str(config.voice.stt.model),
+        directory=root / "faster-whisper",
+        privacy_mode=config.privacy.mode,
+        language=config.identity.ui_language,
+        echo=typer.echo,
+        confirm=ask,
+    )
     code = run_voice_setup(
         configured_engine=config.voice.tts.engine,
         root=root,
         privacy_mode=config.privacy.mode,
         language=config.identity.ui_language,
         echo=typer.echo,
-        confirm=None if yes else (lambda question: typer.confirm(question, default=True)),
+        confirm=ask,
     )
-    raise typer.Exit(code)
+    raise typer.Exit(whisper_code or code)
 
 
 @voice_app.command("selftest")
@@ -947,7 +1055,7 @@ def main(argv: list[str] | None = None) -> int:
         voice_cfg = voice_cfg.model_copy(
             update={"tts": voice_cfg.tts.model_copy(update={"engine": args.tts_engine})}
         )
-    raise_priority()
+    apply_priority(voice_cfg.performance.priority)
     if args.selftest:
         return asyncio.run(run_selftest(voice_cfg))
     token = os.environ.get("NOX_WORKER_TOKEN", "")

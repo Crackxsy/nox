@@ -25,13 +25,19 @@ from nox.ai.providers.claude_code import ClaudeCodeProvider
 from nox.ai.providers.ollama import OllamaProvider
 from nox.ai.providers.rules import RulesProvider
 from nox.ai.router import DefaultRouter
-from nox.core.events import EventBus
+from nox.core.events import E, Event, EventBus
 from nox.core.logging import get_logger
 from nox.security.egress import EgressGuard
 
 log = get_logger(__name__)
 
-__all__ = ["PROVIDERS_PROBE_BUDGET_S", "ProviderCard", "build_providers", "build_router"]
+__all__ = [
+    "PROVIDERS_PROBE_BUDGET_S",
+    "ProviderCard",
+    "build_providers",
+    "build_router",
+    "free_gpu_for_games",
+]
 
 #: Budget for the live provider probe behind `ai.providers`, chosen well below the UI clients'
 #: 10 s request timeout. A slower probe is answered from health instead.
@@ -68,6 +74,22 @@ def build_router(
     cloud_allowed: Callable[[], bool],
 ) -> DefaultRouter:
     return DefaultRouter(providers, bus, ai_config.router, cloud_allowed=cloud_allowed)
+
+
+def free_gpu_for_games(bus: EventBus, providers: list[AiProvider]) -> None:
+    """Tell the local model when a watched game (`sensors.game.process_names`) starts and ends."""
+    local = [p for p in providers if isinstance(p, OllamaProvider)]
+
+    async def started(event: Event) -> None:
+        for provider in local:
+            provider.game_started(str(event.payload.get("process", "")))
+
+    async def ended(event: Event) -> None:
+        for provider in local:
+            provider.game_ended(str(event.payload.get("process", "")))
+
+    bus.subscribe(E.SENSOR_PROCESS_STARTED, started)
+    bus.subscribe(E.SENSOR_PROCESS_ENDED, ended)
 
 
 class ProviderCard:
