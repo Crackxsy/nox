@@ -82,8 +82,8 @@ def make_guard(
         ("Buds Hands-Free AG Audio", OutputKind.HEADPHONES),
         ("Example AirPods", OutputKind.HEADPHONES),
         ("Headset Speaker", OutputKind.HEADPHONES),  # headphone words win
-        ("Virtual Cable Input", OutputKind.SILENT),
-        ("Loopback Device", OutputKind.SILENT),
+        ("Virtual Cable Input", OutputKind.UNKNOWN),
+        ("Loopback Device", OutputKind.UNKNOWN),
         ("HDMI Output", OutputKind.UNKNOWN),
         ("", OutputKind.UNKNOWN),
     ],
@@ -110,7 +110,8 @@ def test_a_device_name_is_classified_by_its_words(name: str, expected: OutputKin
         (1, "Headphones", OutputKind.HEADPHONES),  # jack sensing renamed the endpoint only
         (1, "Kopfhörer", OutputKind.HEADPHONES),
         (3, "Speakers", OutputKind.HEADPHONES),  # a headphone factor is never overruled
-        (1, "Virtual Cable", OutputKind.SILENT),
+        (1, "Virtual Cable", OutputKind.UNKNOWN),
+        (3, "Voicemeeter Input", OutputKind.UNKNOWN),
     ],
 )
 def test_the_windows_form_factor_decides_unless_the_name_says_otherwise(

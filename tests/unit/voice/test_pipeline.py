@@ -318,3 +318,34 @@ async def test_prepared_clip_id_validation(bad: str, tmp_path: Any) -> None:
     with pytest.raises((ValueError, FileNotFoundError)):
         async for _ in engine.synthesize(req):
             pass
+
+
+class Sentences(FakeStt):
+    """One transcript per utterance, in order."""
+
+    def __init__(self, *texts: str) -> None:
+        super().__init__(texts[0])
+        self.queue = list(texts)
+
+    async def transcribe(self, *args: Any, **kwargs: Any) -> Any:
+        self.text = self.queue.pop(0)
+        return await super().transcribe(*args, **kwargs)
+
+
+async def test_the_request_after_a_lone_name_is_addressed_once(
+    audio_in: FakeAudioInput, audio_out: FakeAudioOutput
+) -> None:
+    stt = Sentences("Nox.", "wie spät ist es", "das war ein guter Save")
+    p, rec, _ = make_pipeline(audio_in, audio_out, stt=stt, require_wake_word=True)
+    await p.start()
+
+    for _ in range(3):
+        audio_in.push_all(utterance())
+        await settle(50)
+
+    ready = [pl for n, pl in rec.events if n == E.VOICE_TRANSCRIPT_READY]
+    assert [(pl["text"], pl["addressed_to_nox"]) for pl in ready] == [
+        ("", True),
+        ("wie spät ist es", True),
+    ]
+    await p.stop()

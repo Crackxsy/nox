@@ -247,7 +247,8 @@ TEXTS: dict[str, dict[str, str]] = {
         ),
         "whisper_unpinned": (
             "Für das Modell „{model}“ lädt Nox nichts herunter (keine festgelegte Revision). "
-            "Lege die Dateien selbst nach {dir} ab."
+            "Wähle tiny, base oder small (Dashboard: Einstellungen -> Stimme) oder lege die "
+            "Dateien selbst nach {dir}{sep}whisper-{model} ab."
         ),
         "whisper_present": "Das Whisper-Modell ist schon da ({dir}).",
         "whisper_blocked": (
@@ -287,8 +288,9 @@ TEXTS: dict[str, dict[str, str]] = {
             "(revision {revision}), into {dir}"
         ),
         "whisper_unpinned": (
-            "Nox downloads nothing for the model {model!r} (no pinned revision). "
-            "Place the files in {dir} yourself."
+            "Nox downloads nothing for the model {model!r} (no pinned revision). Choose tiny, "
+            "base or small (dashboard: Settings -> Voice), or place the files in "
+            "{dir}{sep}whisper-{model} yourself."
         ),
         "whisper_present": "The Whisper model is already there ({dir}).",
         "whisper_blocked": (
@@ -416,7 +418,10 @@ def run_whisper_setup(
     """
     t = texts(language)
     if model not in WHISPER_REVISIONS:
-        echo(t["whisper_unpinned"].format(model=model, dir=directory))
+        if whisper_installed(directory, model):
+            echo(t["whisper_present"].format(dir=directory))
+        else:
+            echo(t["whisper_unpinned"].format(model=model, dir=directory, sep=os.sep))
         return 0
     if whisper_installed(directory, model):
         echo(t["whisper_present"].format(dir=directory))
@@ -449,12 +454,15 @@ def run_onboarding_voice_step(
     echo: Callable[[str], None] | None = None,
     ask: Callable[[str, bool], bool] | None = None,
     download: DownloadFn = download_engine,
+    whisper_download: WhisperDownloadFn = download_whisper,
 ) -> int:
-    """The optional step in `nox onboard`: offer the configured voice's model files.
+    """The optional step in `nox onboard`: offer the configured voice's model files, then the
+    speech-recognition model - each only after its own question.
 
-    Reads the configuration the wizard has just written (models root, privacy mode, engine). The
-    question defaults to yes for Supertonic - the default voice, which is not part of the install
-    - and to no for Kokoro. Piper needs nothing from here, so nothing is asked.
+    Reads the configuration the wizard has just written (models root, privacy mode, engine,
+    speech model). The voice question defaults to yes for Supertonic - the default voice, which
+    is not part of the install - and to no for Kokoro; Piper needs nothing from here. The Whisper
+    question defaults to yes when the microphone is switched on.
     """
     import typer  # noqa: PLC0415 - the CLI's own dependency, only for the defaults below
 
@@ -462,17 +470,30 @@ def run_onboarding_voice_step(
 
     config = build_config(None, user_config_path if user_config_path.is_file() else None)
     engine = str(config.voice.tts.engine)
-    if engine not in DOWNLOADABLE_ENGINES:
-        return 0
     say = echo or typer.echo
     question = ask or (lambda text, default: typer.confirm(text, default=default))
+    root = configured_models_root(config.voice.models_dir, config.paths.data_dir)
+    privacy_mode = str(config.privacy.mode)
+    code = 0
+    if engine in DOWNLOADABLE_ENGINES:
+        say("")
+        code = run_voice_setup(
+            configured_engine=engine,
+            root=root,
+            privacy_mode=privacy_mode,
+            language=language,
+            echo=say,
+            confirm=lambda text: question(text, engine == "supertonic"),
+            download=download,
+        )
     say("")
-    return run_voice_setup(
-        configured_engine=engine,
-        root=configured_models_root(config.voice.models_dir, config.paths.data_dir),
-        privacy_mode=str(config.privacy.mode),
+    whisper_code = run_whisper_setup(
+        model=str(config.voice.stt.model),
+        directory=root / "faster-whisper",
+        privacy_mode=privacy_mode,
         language=language,
         echo=say,
-        confirm=lambda text: question(text, engine == "supertonic"),
-        download=download,
+        confirm=lambda text: question(text, bool(config.privacy.capture.microphone)),
+        download=whisper_download,
     )
+    return code or whisper_code

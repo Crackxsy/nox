@@ -42,6 +42,7 @@ from nox.ipc.protocol import Envelope
 from nox.voice._logging import get_logger
 from nox.voice.base import Transcript, TtsRequest, VoicePipeline
 from nox.voice.capture_chain import build_capture_chain
+from nox.voice.engine_status import HearingState, SpeechState
 from nox.voice.pipeline import DefaultVoicePipeline, Emit, PipelineConfig
 from nox.voice.prefetch import ResourceGate, SystemLoad
 from nox.voice.stt.wake_gate import WakeGate
@@ -135,6 +136,8 @@ class VoiceWorker:
         #: The audio output the pipeline plays through, once built (`run_worker` sets it); the
         #: live device switch in `voice.devices.set` acts on it.
         self.audio_output: Any = None
+        #: Which engines loaded (`load_engines`), sent along with `worker.ready`.
+        self.engine_report: dict[str, str] = {}
         #: The input side (speech detector, echo rule) the pipeline factory built; None until then.
         self.capture_chain: Any = None
         #: Sets the process priority; a test replaces it.
@@ -416,7 +419,7 @@ class VoiceWorker:
         self.status.status = "running"
         await self.pipeline.start()
         self._pipeline_started = True
-        await self.client.request("worker.ready", {"service": self.service})
+        await self._report_ready()
         log.info("worker.running", service=self.service, capabilities=list(self.capabilities))
         try:
             await self._stop.wait()
@@ -438,6 +441,9 @@ class VoiceWorker:
             self._reregister(), name="worker-reregister"
         )
 
+    async def _report_ready(self) -> None:
+        await self.client.request("worker.ready", {"service": self.service, **self.engine_report})
+
     async def _reregister(self) -> None:
         try:
             await self.client.subscribe(
@@ -445,7 +451,7 @@ class VoiceWorker:
             )
             await self.register()
             if self.status.status == "running":
-                await self.client.request("worker.ready", {"service": self.service})
+                await self._report_ready()
             log.info("worker.reregistered", service=self.service)
         except Exception as exc:  # noqa: BLE001 - the next reconnect tries again
             log.warning("worker.reregister_failed", error=str(exc))
@@ -698,6 +704,38 @@ class _NoEngine:
         raise RuntimeError("tts is not hosted by this worker")
 
 
+async def load_engines(stt: Any, tts: Any, voice: VoiceConfig) -> tuple[Any, Any, dict[str, str]]:
+    """Load both engines, and stay up without the one that will not load.
+
+    A worker that died here took the working half with it - a missing speech model left Nox mute
+    as well - and nothing starts it again. The third value goes to the core in `worker.ready`, so
+    the health line can say what is missing (`nox.voice.engine_status`).
+    """
+    from nox.voice.stt.faster_whisper_engine import WhisperModelMissingError
+    from nox.voice.tts.fallback import FallbackTts
+
+    speech: SpeechState = "ok"
+    hearing: HearingState = "ok"
+    try:
+        await stt.load()
+    except Exception as exc:  # noqa: BLE001 - reported to the user instead of ending the worker
+        hearing = "missing" if isinstance(exc, WhisperModelMissingError) else "none"
+        log.error("worker.cannot_hear", error=f"{type(exc).__name__}: {exc}")
+        stt = _NoEngine()
+    try:
+        tts = await load_tts(tts, voice)
+        if isinstance(tts, FallbackTts):
+            speech = "fallback"
+    except Exception as exc:  # noqa: BLE001 - same
+        speech = "none"
+        log.error("worker.cannot_speak", error=f"{type(exc).__name__}: {exc}")
+        tts = _NoEngine()
+    report: dict[str, str] = {"speech": speech, "hearing": hearing}
+    if hearing != "ok":
+        report["stt_model"] = voice.stt.model
+    return stt, tts, report
+
+
 @dataclass(slots=True)
 class _Devices:
     """The audio devices `load_components` built, handed to the pipeline factory that follows it.
@@ -727,10 +765,9 @@ async def run_worker(service: str, hub_url: str, token: str, voice_cfg: VoiceCon
 
     async def load_components(cfg: VoiceConfig) -> tuple[Any, Any]:
         components = build_components(cfg, service=service)
-        stt = components["stt"] or _NoEngine()
-        tts = components["tts"] or _NoEngine()
-        await stt.load()
-        tts = await load_tts(tts, cfg)
+        stt, tts, worker.engine_report = await load_engines(
+            components["stt"] or _NoEngine(), components["tts"] or _NoEngine(), cfg
+        )
         devices.audio_in = components["audio_in"]
         devices.audio_out = components["audio_out"]
         worker.audio_output = devices.audio_out

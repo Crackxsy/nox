@@ -148,6 +148,9 @@ cannot be turned off or hidden by configuration — if something is being captur
   license, and downloads with a progress bar; `nox voice setup` does the same in a terminal.
   Nothing is downloaded in the privacy modes *offline* and *private*. The new voice is used from
   Nox's next start; until then Nox speaks with Piper, and the voice health says `limited`.
+  The speech recognition model (Whisper) is separate: `nox onboard` and `nox voice setup` ask
+  before downloading it (`tiny`, `base`, `small`; Nox downloads no other size). Without it Nox can
+  speak but not hear, and the voice health says "cannot hear" and what to run.
 - **AI voice on stream**: the voice model's license (OpenRAIL-M) asks for synthetic speech to be
   disclosed, so on stream Nox posts one short line in the Twitch chat per stream ("Kurzer Hinweis:
   Die Stimme von Nox ist KI-generiert.") and the OBS overlay shows a small "KI-Stimme" label in a

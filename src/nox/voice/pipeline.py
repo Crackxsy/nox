@@ -79,6 +79,8 @@ log = get_logger(__name__)
 
 #: How long `stop` waits for a reopen that holds the device lock before it closes the input anyway.
 DEVICE_LOCK_TIMEOUT_S = 2.0
+#: After the name alone, a sentence starting within this many seconds is addressed to Nox.
+BARE_NAME_FOLLOW_UP_S = 8.0
 
 Emit = Callable[[str, dict[str, Any]], Awaitable[None]]
 CaptureAllowed = Callable[[], bool]
@@ -203,6 +205,8 @@ class DefaultVoicePipeline:
         self._gate = wake_gate or WakeGate()
         self._muted = False
         self._kill_latched = False
+        #: Until when (clock) a sentence that starts counts as addressed: the name was said alone.
+        self._follow_up_until = float("-inf")
         self._stopped = False
         self._started = False
         self._speaking = False
@@ -672,7 +676,12 @@ class DefaultVoicePipeline:
             await self._emit(E.VOICE_KILL_PHRASE, payload)
             log.warning("voice.kill_phrase")
             return
-        addressed = forced or match.addressed or decision is GateDecision.WAKE
+        # "Nox", a breath, then the request: the name alone is nothing to answer, so what starts
+        # right after it is meant for Nox - once, also without an acoustic wake-word model.
+        follow_up = ended_at - duration_ms / 1000.0 <= self._follow_up_until
+        addressed = forced or match.addressed or follow_up or decision is GateDecision.WAKE
+        bare_name = match.addressed and not match.remainder
+        self._follow_up_until = ended_at + BARE_NAME_FOLLOW_UP_S if bare_name else float("-inf")
         if not addressed and self.config.require_wake_word:
             log.debug("voice.unaddressed_dropped", duration_ms=transcript.duration_ms)
             return

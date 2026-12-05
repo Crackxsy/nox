@@ -14,7 +14,14 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   `private`. The engine now only reads from disk and reports a missing model with the command to
   install it; `nox voice setup` downloads it, pinned to one commit of the model repository, only
   after a yes and never in `offline`/`private` (`tiny`, `base`, `small` have pins). Older caches
-  keep working. The dashboard tile and the onboarding step still cover the TTS files only.
+  keep working. `nox onboard` offers the model too (its own question, defaulting to yes when the
+  microphone is on); the dashboard tile still covers the TTS files only.
+- **Voice: a missing speech model no longer ends the voice worker.** It stays up and speaks; the
+  voice health line says "cannot hear", why, and what to run. The same goes for a voice that
+  cannot load ("cannot speak").
+- **Voice: "Nox" - pause - request works in `continuous` mode.** After the name alone, the next
+  sentence starting within 8 s is addressed to Nox, also without a wake-word model.
+- **Voice: virtual output devices count as unknown**, not as silent, so the echo threshold applies.
 - **Voice: the worker steps back from a game.** It runs at normal priority instead of above
   normal, drops to below normal while a game is in the foreground (`voice.performance`), and
   `voice.performance.cpu_threads` caps the speech-recognition threads. Frame-rate effect not

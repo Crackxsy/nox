@@ -93,8 +93,9 @@ _VIRTUAL_WORDS = ("virtual", "cable input", "cable in ", "voicemeeter", "loopbac
 def classify_name(name: str) -> OutputKind:
     """A guess from the words in a device name; headphone words win ("Headset Speaker")."""
     lowered = name.casefold()
+    # A virtual cable or mixer may well end up on loudspeakers: nothing is known about the room.
     if any(word in lowered for word in _VIRTUAL_WORDS):
-        return OutputKind.SILENT
+        return OutputKind.UNKNOWN
     if any(word in lowered for word in _HEADPHONE_WORDS):
         return OutputKind.HEADPHONES
     if any(word in lowered for word in _SPEAKER_WORDS):
@@ -118,9 +119,11 @@ def kind_from_form_factor(form_factor: int, name: str = "") -> OutputKind:
     Some jack-sensing sound cards keep the form factor "Speakers" when headphones are plugged in
     and only rename the endpoint.
     """
+    if any(word in name.casefold() for word in _VIRTUAL_WORDS):
+        return OutputKind.UNKNOWN  # what a virtual endpoint calls itself in Windows says nothing
     kind = _FORM_FACTORS.get(form_factor, OutputKind.UNKNOWN)
     by_name = classify_name(name)
-    if by_name in (OutputKind.HEADPHONES, OutputKind.SILENT):
+    if by_name is OutputKind.HEADPHONES:
         return by_name
     return kind
 
