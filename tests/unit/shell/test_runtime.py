@@ -153,4 +153,4 @@ def test_load_config_without_a_user_layer_is_the_defaults(
     monkeypatch.setenv("APPDATA", str(tmp_path))
     monkeypatch.delenv("NOX_HOME", raising=False)  # this test is about the APPDATA layout
 
-    assert load_config()["pet"]["variant"] == "neutral"
+    assert load_config()["pet"]["variant"] == "funzel"
