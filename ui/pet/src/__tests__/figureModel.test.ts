@@ -88,7 +88,8 @@ describe('the shipped figure', () => {
   it('shuts the eyes without the expression pushing through them, mouth untouched', () => {
     const face = pose({ speed: 0, morphs: { ...noMorphs(), ueberrascht: 1, froh: 1 } });
     model.apply(face, 0, true);
-    expect(model.weight('froh', true)! + model.weight('ueberrascht', true)!).toBeLessThanOrEqual(1.0001);
+    expect(model.weight('froh', true)).toBe(0);
+    expect(model.weight('ueberrascht', true)).toBeLessThanOrEqual(1.0001);
     expect(model.weight('froh', false)).toBe(1);
     model.apply({ ...face, morphs: { ...face.morphs, zu: 1 } }, 0);
     expect(model.weight('ueberrascht', true)).toBe(0);

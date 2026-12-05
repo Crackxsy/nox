@@ -144,7 +144,8 @@ export function directiveFor(input: PetInput): Directive {
       d.glow = 0.55;
       break;
     case 'muted':
-      plain(IDLE_CLIP, { schlaefrig: 0.25 });
+      // open eyes, shut mouth: half-lowered lids read as sulking; the badge says it
+      plain(IDLE_CLIP, {});
       d.badge = 'muted';
       d.dim = 0.45;
       d.glow = 0.4;
@@ -158,7 +159,7 @@ export function directiveFor(input: PetInput): Directive {
       d.glow = 0.15;
       break;
     case 'unavailable':
-      plain('verabschieden', { froh: 0.3, schlaefrig: 0.4 });
+      plain('verabschieden', { froh: 0.3 });
       d.once = true;
       d.badge = 'unavailable';
       d.dim = 0.6;
