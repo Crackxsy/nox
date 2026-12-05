@@ -49,6 +49,9 @@ class WorkerProcess:
     #: What the worker last said about the silence between sentences (voice worker only):
     #: `(95th percentile in ms, how many gaps it is over)`; None until there is a gap.
     speech_gap: tuple[float, int] | None = None
+    #: Which engines the voice worker could load, as of its last `worker.ready`.
+    speech: str = "ok"
+    hearing: str = "ok"
 
 
 class WorkerSpeaker:

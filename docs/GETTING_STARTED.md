@@ -40,7 +40,7 @@ By hand, if you would rather see each step:
 
 ```powershell
 python -m pip install uv
-uv sync --extra dev --extra shell
+uv sync --extra dev --extra shell --extra voice --extra voice-supertonic
 cd ui\pet ; npm ci ; npm run build ; cd ..\..
 cd ui\dashboard ; npm ci ; npm run build ; cd ..\..
 ```
@@ -79,8 +79,10 @@ Credential Manager (an owner-only `secrets.json` on a Linux server without a key
 ```
 
 That is the real thing: the supervisor starts the core and the desktop shell, restarts the core if
-it dies, and owns the kill switch. The pet appears; the dashboard is at the address the console
-prints.
+it dies, and owns the kill switch. The pet appears. On the very first start the dashboard opens in
+your browser by itself; later, right-click the Nox icon next to the clock and choose
+**Open dashboard** (the address carries a session token, so a typed or bookmarked address does not
+work). If Nox cannot speak or hear - no voice or no speech model loaded - that icon says so.
 
 For development, `nox dev` runs the core and shell in one console without the supervisor - easier to
 read, no restart-on-crash.

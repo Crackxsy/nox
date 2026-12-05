@@ -19,6 +19,7 @@ from nox.core.events import HealthStatus
 from nox.core.health import Check
 from nox.data.db import Database
 from nox.ipc.tokens import TokenStore
+from nox.voice.engine_status import WORKER_DOWN, engine_health
 from nox.voice.latency import GAP_MIN_SAMPLES, SENTENCE_GAP_BUDGET_MS
 
 __all__ = ["core_health_checks"]
@@ -62,11 +63,15 @@ def core_health_checks(
             return HealthStatus.UNAVAILABLE, "disabled"
         worker = workers.get("voice")
         if worker is None or (worker.process is not None and worker.process.poll() is not None):
-            return HealthStatus.UNAVAILABLE, "worker not running"
+            return HealthStatus.UNAVAILABLE, WORKER_DOWN
         # Registered but not yet ready means the engines are still loading: `limited`, not
         # `available`, because nothing can be spoken yet.
         if not worker.registered.is_set():
             return HealthStatus.LIMITED, "worker starting"
+        # A missing voice or speech model matters more than anything about the microphone.
+        engines = engine_health(worker.speech, worker.hearing)
+        if engines is not None:
+            return engines
         # A microphone that fails or is gone leaves Nox able to speak but deaf: `limited`, and the
         # reason says what is wrong, so the tile never claims a voice that cannot hear is fine.
         if worker.capture is not None and worker.capture[0] is not HealthStatus.AVAILABLE:
