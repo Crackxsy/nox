@@ -7,7 +7,7 @@ whole interpreter for them. Nothing here evaluates, imports or formats a string 
 * `path` - dotted keys and list indexes into the answer: `structured.delay_min`, `items.0.price`,
   `content`. Empty means the whole answer.
 * `near` - for text: only what follows this literal anchor, up to the end of its line (at most
-  `NEAR_CHARS`). "RB 40" on a timetable page reads that train's row and nothing else.
+  `NEAR_CHARS`). "XY 77" on a timetable page reads that train's row and nothing else.
 * `op` - `lt` / `gt` compare numbers (the first number in a text), `contains` looks for the value
   in a text or a list (case-insensitive), `changed` fires when the value differs from the one last
   reported.
