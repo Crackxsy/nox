@@ -120,11 +120,13 @@ class TrayController:
 
         self.tray.setContextMenu(self.menu)
         self.tray.activated.connect(self._on_activated)
-        self._on_toggle_pet = on_toggle_pet
+        self._on_dashboard = on_dashboard
 
     def _on_activated(self, reason: QSystemTrayIcon.ActivationReason) -> None:
+        # A plain click opens, it never hides: someone looking for Nox must not lose the figure
+        # by clicking its icon. Showing and hiding stays in the menu.
         if reason == QSystemTrayIcon.ActivationReason.Trigger:
-            self._on_toggle_pet()
+            self._on_dashboard()
 
     def show(self) -> None:
         self.tray.show()

@@ -9,6 +9,8 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 ## [Unreleased]
 
 ### Fixed
+- **A left click on the tray icon opens the dashboard.** It used to hide the figure; showing
+  and hiding Nox is in the tray menu.
 - **A first start that speaks, or says why not.** `scripts/setup.ps1` installs the
   `voice-supertonic` extra the default voice needs, like the other installers. The wizard no
   longer points at a dashboard address without a session token (which only shows "no token") and
