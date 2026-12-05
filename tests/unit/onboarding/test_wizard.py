@@ -132,8 +132,9 @@ def test_render_capability_summary_is_honest_about_missing_backends() -> None:
     assert "ollama: available (model present)" in summary
     assert "credentials     : none" in summary
     # The summary has to say what to do next, not just what was written.
-    assert "nox supervisor" in summary
-    assert "http://127.0.0.1:47801/dashboard" in summary
+    assert wizard.start_command() in summary
+    # No address without the session token: it only leads to the "no token" page.
+    assert "/dashboard" not in summary
 
 
 # ---- Defaults layer must never change --------------------------------------------------------
