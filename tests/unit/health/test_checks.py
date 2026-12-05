@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 
 from nox.core.events import HealthStatus
@@ -96,3 +97,108 @@ async def test_audit_chain_walk_runs_off_the_event_loop_with_room_for_a_cold_dri
     assert await check.probe() == (HealthStatus.AVAILABLE, "")
     assert walked_on and walked_on[0] is not threading.main_thread()
     assert check.timeout_s == AUDIT_CHAIN_TIMEOUT_S > 5.0
+
+
+class _Slow:
+    """A chain walk that ends when the test says so."""
+
+    def __init__(self) -> None:
+        import threading
+
+        self.release = threading.Event()
+        self.walks = 0
+        self.ok = True
+
+    def verify_chain(self) -> bool:
+        self.walks += 1
+        self.release.wait(5)
+        return self.ok
+
+
+async def _until(check: object, wanted: HealthStatus) -> tuple[HealthStatus, str]:
+    for _ in range(500):
+        result = await check.probe()  # type: ignore[attr-defined]
+        if result[0] is wanted:
+            return result
+    raise AssertionError(f"never reported {wanted}")
+
+
+async def test_nothing_is_available_before_a_walk_has_completed() -> None:
+    verifier = _Slow()
+    check = make_audit_chain_check(verifier, wait_s=0.01)
+    for _ in range(3):
+        assert await check.probe() == (HealthStatus.LIMITED, "audit chain not verified yet")
+    assert verifier.walks == 1, "a running walk must not be started twice"
+    verifier.release.set()
+    assert await _until(check, HealthStatus.AVAILABLE) == (HealthStatus.AVAILABLE, "")
+
+
+async def test_a_good_result_stops_counting_when_the_next_walk_takes_long() -> None:
+    verifier = _Slow()
+    verifier.release.set()
+    now = [0.0]
+    check = make_audit_chain_check(verifier, wait_s=0.5, fresh_s=30.0, clock=lambda: now[0])
+    assert (await check.probe())[0] is HealthStatus.AVAILABLE
+    verifier.release.clear()
+    assert (await check.probe())[0] is HealthStatus.AVAILABLE
+    now[0] = 31.0
+    assert (await check.probe())[0] is HealthStatus.LIMITED
+    verifier.release.set()
+
+
+async def test_a_running_walk_never_hides_an_earlier_failure() -> None:
+    verifier = _Slow()
+    verifier.ok = False
+    verifier.release.set()
+    now = [0.0]
+    check = make_audit_chain_check(verifier, wait_s=0.5, clock=lambda: now[0])
+    broken = (HealthStatus.UNAVAILABLE, "audit hash chain broken")
+    assert await check.probe() == broken
+    verifier.release.clear()
+    assert await check.probe() == broken
+    now[0] = 100.0
+    assert await check.probe() == broken
+    verifier.release.set()
+
+
+async def test_a_failure_that_ended_between_two_rounds_is_reported_first() -> None:
+    verifier = _Slow()
+    verifier.ok = False
+    check = make_audit_chain_check(verifier, wait_s=0.01)
+    assert (await check.probe())[0] is HealthStatus.LIMITED
+    verifier.release.set()
+    await asyncio.sleep(0.2)
+    verifier.ok = True  # a walk started now would find nothing
+    assert await check.probe() == (HealthStatus.UNAVAILABLE, "audit hash chain broken")
+    assert verifier.walks == 1
+
+
+async def test_two_probes_at_once_share_one_walk() -> None:
+    verifier = _Slow()
+    check = make_audit_chain_check(verifier, wait_s=2.0)
+    both = asyncio.gather(check.probe(), check.probe())
+    await asyncio.sleep(0.05)
+    verifier.release.set()
+    assert await both == [(HealthStatus.AVAILABLE, "")] * 2
+    assert verifier.walks == 1
+
+
+async def test_an_audit_walk_that_never_ends_counts_as_unverifiable() -> None:
+    verifier = _Slow()
+    now = [0.0]
+    check = make_audit_chain_check(verifier, wait_s=0.01, stall_s=300.0, clock=lambda: now[0])
+    assert (await check.probe())[0] is HealthStatus.LIMITED
+    now[0] = 301.0
+    assert (await check.probe())[0] is HealthStatus.UNAVAILABLE
+    assert (await check.probe())[0] is HealthStatus.UNAVAILABLE
+    verifier.release.set()
+
+
+async def test_an_audit_verifier_that_raises_is_unavailable() -> None:
+    class _Raises:
+        def verify_chain(self) -> bool:
+            raise OSError("disk gone")
+
+    status, reason = await make_audit_chain_check(_Raises()).probe()
+    assert status is HealthStatus.UNAVAILABLE
+    assert "disk gone" in reason
