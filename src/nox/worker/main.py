@@ -35,6 +35,7 @@ import typer
 from pydantic import BaseModel, ValidationError
 
 from nox.core.config import VoiceConfig
+from nox.core.config.speech import resolve_stt_language
 from nox.core.events import E
 from nox.ipc.errors import IpcError
 from nox.ipc.protocol import Envelope
@@ -188,6 +189,7 @@ class VoiceWorker:
             self.client.handle("stt.transcribe", self._on_stt_transcribe)
         self.client.handle("voice.ptt", self._on_voice_ptt)
         self.client.handle("voice.mute", self._on_voice_mute)
+        self.client.handle("voice.language.set", self._on_language_set)
         self.client.handle("voice.latency", self._on_voice_latency)
         if "tts" in self.capabilities:
             self.client.handle("voice.devices.list", self._on_devices_list)
@@ -294,6 +296,16 @@ class VoiceWorker:
         )
         if self.capture_chain is not None:
             self.capture_chain.guard.set_device(private)
+        return {"ok": True}
+
+    async def _on_language_set(self, payload: dict[str, Any], _req: Any = None) -> dict[str, Any]:
+        """Listen for another language from the next utterance on (the interface language
+        changed while recognition follows it)."""
+        language = payload.get("language")
+        config = getattr(self.pipeline, "config", None)
+        if language not in ("de", "en") or not isinstance(config, PipelineConfig):
+            return {"ok": False}
+        config.language = language
         return {"ok": True}
 
     # ---- inbound events --------------------------------------------------------------------------
@@ -527,7 +539,7 @@ def process_load() -> float | None:
 def pipeline_config_from(voice: VoiceConfig) -> PipelineConfig:
     return PipelineConfig(
         wake_word=voice.stt.wake_word,
-        language=voice.stt.language,
+        language=resolve_stt_language(voice.stt.language),
         barge_in=voice.barge_in,
         listening_mode=voice.stt.listening_mode,
         prefetch_sentences=voice.tts.prefetch_sentences,
@@ -862,7 +874,8 @@ async def run_selftest(voice_cfg: VoiceConfig, *, seconds: float = 3.0) -> int:
             break
     await audio_in.stop()
     audio = np.concatenate(frames) if frames else np.zeros(0, dtype=np.float32)
-    transcript = await stt.transcribe(audio, audio_in.sample_rate, language=voice_cfg.stt.language)
+    heard_in = resolve_stt_language(voice_cfg.stt.language)
+    transcript = await stt.transcribe(audio, audio_in.sample_rate, language=heard_in)
     echo(
         f"  {transcript.duration_ms} ms audio -> {transcript.latency_ms} ms, "
         f"lang={transcript.language}, "

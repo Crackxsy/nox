@@ -1,6 +1,7 @@
 """faster-whisper SttEngine on CPU int8 (model size decided by).
 
-Language handling: a fixed language (`de`, the default) skips detection, which halves the latency.
+Language handling: a fixed language (the interface language by default) skips detection, which
+halves the latency.
 `auto` restricts detection to the configured languages with the first one preferred: the second is
 taken only when Whisper is confident about it, because on short phrases plain detection flipped
 German to English ("Hallo Nox" -> "Hello Nox") and the answer followed in English. A guess outside
@@ -50,6 +51,16 @@ def initial_prompt_for(vocabulary: tuple[str, ...]) -> str | None:
     return f"Gespräch mit {words[0]} über {', '.join(words[1:])}." if len(words) > 1 else None
 
 
+def initial_prompt_in(language: str, vocabulary: tuple[str, ...]) -> str | None:
+    """`initial_prompt_for`, worded in the language being transcribed: a German sentence pulls
+    Whisper towards German. Any other language gets the English one."""
+    german = initial_prompt_for(vocabulary)
+    if german is None or language == "de":
+        return german
+    words = list(dict.fromkeys(w.strip() for w in vocabulary if w.strip()))
+    return f"A conversation with {words[0]} about {', '.join(words[1:])}."
+
+
 class FasterWhisperStt:
     id = "faster-whisper"
 
@@ -74,7 +85,7 @@ class FasterWhisperStt:
         # 35 % faster than the default and SMT threads (16) brought nothing.
         self.cpu_threads = cpu_threads or max(1, min(8, (os.cpu_count() or 2) // 2))
         self.beam_size = beam_size
-        self.initial_prompt = initial_prompt_for(vocabulary)
+        self.vocabulary = vocabulary
         self._model: Any = None
         self.load_time_ms: float = 0.0
         self._error: str = ""
@@ -131,7 +142,7 @@ class FasterWhisperStt:
             audio,
             language=language,
             beam_size=self.beam_size,
-            initial_prompt=self.initial_prompt,
+            initial_prompt=initial_prompt_in(language or self.languages[0], self.vocabulary),
             vad_filter=False,
             condition_on_previous_text=False,
             without_timestamps=True,

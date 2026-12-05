@@ -1,0 +1,3 @@
+#!/bin/sh
+# Optional privacy hook; nothing installs it (docs/PRIVACY_GUARD.md).
+exec "${NOX_PYTHON:-python}" "$(dirname -- "$0")/privacy_hook.py" pre-push "$@"
