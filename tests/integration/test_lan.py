@@ -293,6 +293,7 @@ async def test_administration_is_refused_to_a_device(core: NoxCore, name: str) -
         "voice.ptt",
         "pet.interact",
         "worker.register",
+        "security.pin.set",  # the shell only (`nox pin`)
     }
 
 
