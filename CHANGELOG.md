@@ -8,6 +8,17 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 
 ## [Unreleased]
 
+### Fixed
+- **A left click on the tray icon opens the dashboard.** It used to hide the figure; showing
+  and hiding Nox is in the tray menu.
+- **A first start that speaks, or says why not.** `scripts/setup.ps1` installs the
+  `voice-supertonic` extra the default voice needs, like the other installers. The wizard no
+  longer points at a dashboard address without a session token (which only shows "no token") and
+  gives a start command that works from a source checkout. The shell opens the dashboard by itself
+  on the first start. When the `voice` health line says the
+  voice worker is not running, or that Nox cannot speak or hear, the shell shows a notification
+  and keeps it in the tray tooltip.
+
 ### Added
 - **Voice and hearing without a terminal.** The first start has a fourth step that offers the
   voice files and the speech-recognition model, each with size, license and its own button; the
@@ -569,11 +580,23 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 
 ### Fixed
 
+- **A slow audit-chain check no longer stops Nox.** The check every 30 seconds held the
+  database lock for the whole walk, and a walk that took longer than 30 seconds counted as a
+  broken chain, which engages the kill switch. The walk now reads in blocks and runs across
+  health rounds. While no result is available, or the running walk is older than 30 seconds, the
+  check says `limited` (not verified) instead of intact. A broken chain, a failing verifier and a
+  walk that does not end within five minutes still engage the kill switch. The boot checkpoint
+  covers only rows that were actually verified.
+- **A boot that fails half way is cleaned up.** `stop()` did nothing until the start had
+  finished, so the database, the hub's port and the session token were left behind.
+- **The local model leaves graphics memory to your games.** Every health check refreshed the
+  Ollama keep-alive, so the model never left VRAM. It is now preloaded once; afterwards only real
+  requests keep it loaded. While a game from `sensors.game.process_names` runs, nothing is
+  preloaded, requests run on the CPU and the loaded chat model is unloaded.
 - **Expired text is now really deleted.** Conversation turns and Twitch chat text past their
   retention window (7 days by default) are removed when Nox starts and every hour; until now
   nothing called the cleanup. With `privacy.retention.raw_transcripts_days: 0` no turn is
   deleted.
-
 - **A late barge-in report cannot cancel the next turn.** `tts.interrupted` is matched to the turn
   by the sentence it names (the utterance id starts with the turn's request id); an interruption of
   an earlier turn's sentence, of a notice or of nothing is ignored, and a cancellation decided for
