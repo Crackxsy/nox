@@ -228,7 +228,7 @@ async def test_overlay_setup_end_to_end_gives_obs_a_working_overlay_url(
     assert [a["action"] for a in asked] == ["overlay.setup"]
     created = dict(obs.requests)["CreateInput"]
     url = created["inputSettings"]["url"]
-    assert f":{core.http.port}/pet/?overlay=1#overlay=" in url
+    assert f":{core.http.port}/pet/?overlay=1&variant=funzel#overlay=" in url
     token = url.split("#overlay=", 1)[1]
     assert core.tokens.authenticate(token, "overlay", "overlay:test").ok
     assert not core.tokens.authenticate(token, "dashboard", "dashboard:test").ok
