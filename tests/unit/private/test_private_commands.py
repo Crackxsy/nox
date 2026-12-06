@@ -91,7 +91,13 @@ def test_naming_it_without_a_command_is_noticed(text: str) -> None:
 
 @pytest.mark.parametrize(
     "text",
-    ["Das ist privat", "Nox", "privat aus Versehen", "Zeig das private model", "Privatmodusbereich"],
+    [
+        "Das ist privat",
+        "Nox",
+        "privat aus Versehen",
+        "Zeig das private model",
+        "Privatmodusbereich",
+    ],
 )
 def test_unrelated_words_are_not_noticed(text: str) -> None:
     assert mentions_private_mode(text) is False
