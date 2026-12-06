@@ -9,6 +9,92 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 ## [Unreleased]
 
 ### Added
+- **Private mode.** A switch for one conversation ("Nox, privat" at this computer's microphone,
+  or the dashboard's privacy menu; off after every start). While it is on, Nox uses local
+  providers only (it runs as the privacy mode PRIVATE: no cloud model, no web request that carries
+  the conversation) and saves nothing: no history, facts, memories, notes, reminders, or free text
+  in the audit log and the log. If no local model answers, Nox says so and never asks the cloud.
+- **Voice: let me finish.** Nox learns the length of your pauses (numbers only) and waits
+  accordingly, within fixed bounds that keep the kill phrase within reach; "lass mich ausreden" / "answer faster" adjust it.
+- **Voice: a sign while waiting.** One movement or soft sound when an answer takes a while.
+- **Voice: quiet confirmation** (off by default): a preset that worked gets a tone and a nod
+  instead of a sentence. Questions, errors and security-relevant cases are always spoken, and so
+  is the confirmation when neither the movement nor the tone can get out.
+- **Voice: Nox's own sounds** for heard, done, a question back and an error, generated in code,
+  quiet, switchable, and kept out of the speech input. Listening goes on while one sounds, so a
+  stop or kill phrase said into a tone is still heard.
+
+### Fixed
+- **`/health` no longer repeats the speech detector's exception texts.** The energy-fallback note
+  says `model_missing`, `hash_unknown`, `load_failed`, `run_failed` or `too_slow`; the text, which
+  can name folders on this machine, goes to the worker's log only. `/health` needs no sign-in.
+- **A left click on the tray icon opens the dashboard.** It used to hide the figure; showing
+  and hiding Nox is in the tray menu.
+- **A first start that speaks, or says why not.** `scripts/setup.ps1` installs the
+  `voice-supertonic` extra the default voice needs, like the other installers. The wizard no
+  longer points at a dashboard address without a session token (which only shows "no token") and
+  gives a start command that works from a source checkout. The shell opens the dashboard by itself
+  on the first start. When the `voice` health line says the
+  voice worker is not running, or that Nox cannot speak or hear, the shell shows a notification
+  and keeps it in the tray tooltip.
+
+### Added
+- **Voice and hearing without a terminal.** The first start has a fourth step that offers the
+  voice files and the speech-recognition model, each with size, license and its own button; the
+  speech model also has a tile under Settings -> Voice (`voice.hearing.*`, same privacy rules as
+  the voice download). Texts no longer claim that Piper speaks until the download: Nox ships no
+  Piper voice files and cannot fetch them.
+- **Pet: Funzel, a 3D figure (`pet.variant: funzel`).** Drawn with three.js in its own lazy chunk
+  (the other creatures do not download it; about 160 KB gzip, budget 175). All functional states and the 21
+  expressions map to six animations and morph targets, the mouth follows `tts.level`, it blinks,
+  privacy, muted, error and offline are labelled, frames drop while idle or resting and stop while
+  the window is hidden, reduced motion holds the poses, and without WebGL or the model the plain 2D
+  pet appears. The renderer knows only clip and morph names, so another model with the same names
+  needs no code. New runtime dependency: `three` (MIT). The model (about 56,000 triangles) adds 3 MB to the pet page, the
+  installer and the release's UI archive. **`funzel` is the new default**: it applies to every
+  installation that never chose a creature, not only to new ones; a saved choice stays.
+- **Voice: the speech model is never downloaded by itself.** `faster-whisper` fetched its model
+  from Hugging Face on first use - unasked, unpinned, also in the privacy modes `offline` and
+  `private`. The engine now only reads from disk and reports a missing model with the command to
+  install it; `nox voice setup` downloads it, pinned to one commit of the model repository, only
+  after a yes and never in `offline`/`private` (`tiny`, `base`, `small` have pins). Older caches
+  keep working. `nox onboard` offers the model too (its own question, defaulting to yes when the
+  microphone is on); the dashboard tile still covers the TTS files only.
+- **Voice: a missing speech model no longer ends the voice worker.** It stays up and speaks; the
+  voice health line says "cannot hear", why, and what to run. The same goes for a voice that
+  cannot load ("cannot speak").
+- **Voice: "Nox" - pause - request works in `continuous` mode.** After the name alone, the next
+  sentence starting within 8 s is addressed to Nox, also without a wake-word model. Only the name or a known
+  spelling opens this window, not a word that merely sounds close; mute, a closed capture gate
+  and a kill end it.
+- **Voice: virtual output devices count as unknown**, not as silent, so the echo threshold applies.
+- **Voice: the worker steps back from a game.** It runs at normal priority instead of above
+  normal, drops to below normal while a game is in the foreground (`voice.performance`), and
+  `voice.performance.cpu_threads` caps the speech-recognition threads. Frame-rate effect not
+  measured.
+- **Voice: the sentence ends after 400 ms of silence** (`voice.vad.end_silence_ms`, was 600 ms),
+  now that the detector does not flicker inside a sentence.
+- **Voice: Nox takes its own voice for yours less often (echo protection, version 1).** Nox finds
+  out what it plays on - Windows: the audio endpoint's form factor from the registry (read only),
+  Linux: `pactl`, macOS: `system_profiler` (untested on real hardware), each backed by a guess from
+  the device name. Over loudspeakers (or an output it cannot identify) it asks the barge-in gate for
+  speech at -30 dBFS for 240 ms before an answer is cut off, and it drops transcripts that are made
+  of its own recent words. The detector stays open, so the kill phrase and a stop phrase are heard
+  also when said quietly. Headphones and stream-only output change nothing. `voice.echo` has `mode`
+  (`auto`, `off`, `threshold`, `half_duplex`), `start_db`, `min_ms` and `tail_ms`. This is not echo
+  cancellation (limits in the README); the voice health line says "headphones recommended" for
+  loudspeakers.
+- **Voice: a neural speech detector instead of a loudness threshold.** The capture loop decided
+  "speech" by loudness alone, so music, a game or a television opened segments like a voice. The
+  default is now Silero VAD (MIT, ONNX Runtime, about 0.1 ms per 32 ms block on one thread, budget
+  40 ms) with hysteresis (start 0.5, end 0.35; `voice.vad` in the configuration). On synthetic
+  test signals the energy detector called 97-100 % of the frames of music and game sound speech,
+  Silero 0 %, and Silero still hears speech at -45 dBFS. The model is the copy inside
+  `faster-whisper` (nothing is downloaded) and is only loaded when its SHA-256 is known; the
+  energy detector stays as the fallback and takes over by itself - with a note on the voice health
+  line - when the model or `onnxruntime` is missing, fails or misses the time budget. The `voice`
+  extra now names `onnxruntime` itself. The worker heartbeat carries an optional note about the
+  input side (`capture_hint`), shown with the voice health line without making it `limited`.
 - **Voice: a long answer is one continuous stream.** While a sentence is heard, the sentences
   already waiting are synthesised ahead (`voice.tts.prefetch_sentences`, default 1, at most 2; a
   bounded buffer per sentence, `voice.tts.prefetch_buffer_s`; only while the system CPU load is
@@ -129,6 +215,17 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   A `nox-reclaim` marker on the boot partition forgets the owner at the next boot (all pairings
   and tokens revoked, the PIN cleared; other data stays). `systemd-firstboot.service` is masked (it failed on headless first boots). The QEMU smoke boots
   twice (provisioned with portal and claim; fresh with the window expiring).
+
+### Fixed
+- **Voice: the request after "Nox" keeps its capital letters and punctuation.** "Nox, merk dir:
+  Treffen mit Anna am 3. Mai um 18:30 Uhr." reached the memory and the language model as "merk dir
+  treffen mit anna am 3 mai um 18 30 uhr", "3,5" as "3 5". The request is now cut from the
+  original transcript (the comment said so, a test fixed the opposite).
+- **Voice: a steady background no longer holds a segment open for ever.** The energy detector
+  (the fallback) only learned its noise floor from non-speech frames, so music or a fan counted as
+  speech without end; after 5 s without a pause the floor now creeps up to it.
+- **Docs: the wake word.** `USER_GUIDE.md` promised the wake word "Nox"; there is no trained model
+  yet, so hands-free listening transcribes everything and looks for "Nox" in the text. Said so.
 
 ### Changed
 - **The device side of the node code is cut along its responsibilities** (`nox.node.device`): the seven
@@ -510,6 +607,40 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   `check-image.sh` and the QEMU boot test check all of it, including an SSH on/off round trip.
 
 ### Fixed
+
+- **A confirmation says what will happen.** It shows the whole command, address and arguments
+  instead of a fingerprint or only a tool name, with invisible characters written out and secrets
+  hidden. In doubt a question hides nothing: in a command or free text only tokens in their issuer's
+  exact shape (header values and URL secrets there are shown), plus structured fields named like a
+  secret; logs mask more strictly. A call with something hidden says so and cannot be remembered.
+  Folded text has to be opened before it can be allowed, and a call too long to show can only be
+  denied (the core refuses an "allow"). The desktop shell no longer answers a later question from
+  its own memory. Stopp pressed while the call is being recorded keeps it from running. Typed text
+  is hidden only for a field that really takes a password, code or card number. A browser action is
+  refused when the page changed while the question waited.
+- **A security PIN can be set on Windows and Linux.** `nox pin set` and `nox pin remove`; until now
+  only claiming a Nox-OS box could set one.
+- A failed audit write is shown in health, and actions of medium risk or higher do not run without
+  a record. The log filter also hides Twitch tokens, short bearer tokens, `?token=` in addresses,
+  user names in paths, IBANs and `x-api-key`/`cookie`/`private_key`/`jwt` values.
+- A new security PIN needs at least 6 characters; shorter PINs set earlier keep working.
+- **A slow audit-chain check no longer stops Nox.** The check every 30 seconds held the
+  database lock for the whole walk, and a walk that took longer than 30 seconds counted as a
+  broken chain, which engages the kill switch. The walk now reads in blocks and runs across
+  health rounds. While no result is available, or the running walk is older than 30 seconds, the
+  check says `limited` (not verified) instead of intact. A broken chain, a failing verifier and a
+  walk that does not end within five minutes still engage the kill switch. The boot checkpoint
+  covers only rows that were actually verified.
+- **A boot that fails half way is cleaned up.** `stop()` did nothing until the start had
+  finished, so the database, the hub's port and the session token were left behind.
+- **The local model leaves graphics memory to your games.** Every health check refreshed the
+  Ollama keep-alive, so the model never left VRAM. It is now preloaded once; afterwards only real
+  requests keep it loaded. While a game from `sensors.game.process_names` runs, nothing is
+  preloaded, requests run on the CPU and the loaded chat model is unloaded.
+- **Expired text is now really deleted.** Conversation turns and Twitch chat text past their
+  retention window (7 days by default) are removed when Nox starts and every hour; until now
+  nothing called the cleanup. With `privacy.retention.raw_transcripts_days: 0` no turn is
+  deleted.
 - **A late barge-in report cannot cancel the next turn.** `tts.interrupted` is matched to the turn
   by the sentence it names (the utterance id starts with the turn's request id); an interruption of
   an earlier turn's sentence, of a notice or of nothing is ignored, and a cancellation decided for
@@ -709,6 +840,33 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 - The default watched-game list (`RocketLeague.exe`) was written out in four places; the sensor,
   the Rocket League detection and the plugin now share one definition, and a test holds the two
   data files to it.
+
+### Changed (Nox for anybody)
+- **Speech recognition follows your language.** `voice.stt.language` now defaults to `ui`: Nox
+  listens in the interface language chosen at setup (and follows it when you change it), instead
+  of always German. Whisper's vocabulary hint is worded in the language being transcribed. The
+  setup's first question defaults to the operating system's language. A value you set yourself
+  stays. **If your interface is English but you speak German to Nox**, set *Recognition language*
+  to German (Settings, Voice).
+- **Only Google's calendar host is allowed out of the box.** A timetable provider that used to be
+  on the `companion` and `stream` egress allow-lists and on `security.read_only_hosts` by default
+  is no longer there. **If a calendar feed of yours lives on any host but Google's**, add that host
+  to the new `security.calendar_feed_hosts` in your `user.yaml` (e.g.
+  `[calendar.example.org]`); those two profiles may then read it, and only read it. No shipped
+  profile has to be edited. `security.read_only_hosts` stays available; only the egress guard
+  enforces it, on Nox's own guarded requests, not the browser tools.
+- **Vault folder defaults have no sorting numbers**: `pm.epics_dir` is `Epics`, `pm.stories_dir`
+  is `Stories`, `creative.vault_folder` is `Creative Projects`, and the research profile's note
+  rule matches any `Research` folder. Existing vaults keep working: when the plain folder does not
+  exist, a single folder of the same name behind a number (`07 - Epics`) is used.
+
+### Added (repository privacy)
+- **A privacy guard for this public repository** (`scripts/check_privacy.py`, CI job "Privacy
+  guard"): home folders, drive paths, private network addresses and mail addresses in files, and
+  for new commits the signature addresses, messages, added lines and the branch name. An optional
+  private-term check with keyed fingerprints (`scripts/privacy_terms.py`) reports itself as not
+  active until it is set up, and an optional local hook reads a block list kept outside the
+  repository. See `docs/PRIVACY_GUARD.md`.
 
 
 ## [0.5.0] - 2026-10-14
@@ -1409,7 +1567,7 @@ yet either._
 - Shell stayed offline for the whole session once the first bridge connect failed, and could
   not follow a supervisor-restarted core (stale session token). It now re-reads the runtime
   files, retries every 3 s, drops a bridge after two failed pings, and reloads the pet page.
-- `pm` extension refused to start because `08 - Epics/Epics Overview.md` (a map note) was
+- `pm` extension refused to start because `Epics/Epics Overview.md` (a map note) was
   parsed as a work item; only files matching the project's own work-item naming pattern are
   parsed as work items now.
 - `nox doctor` warns when the venv runs on Microsoft-Store Python (virtualized `%APPDATA%`,

@@ -241,7 +241,7 @@ def test_a_declined_question_downloads_nothing_and_is_no_error(tmp_path: Path) -
 def test_a_failed_download_is_said_and_returns_1(tmp_path: Path) -> None:
     code, out = _setup(tmp_path, download=FakeDownload(code=1), language="de")
     assert code == 1
-    assert any("fehlgeschlagen" in line and "Piper" in line for line in out)
+    assert any("fehlgeschlagen" in line and "stumm" in line for line in out)
 
 
 def test_piper_has_nothing_to_download(tmp_path: Path) -> None:
@@ -270,7 +270,12 @@ def test_onboarding_suggests_the_supertonic_download(tmp_path: Path) -> None:
 
     out: list[str] = []
     code = run_onboarding_voice_step(
-        "de", _user_layer(tmp_path), echo=out.append, ask=ask, download=download
+        "de",
+        _user_layer(tmp_path),
+        echo=out.append,
+        ask=ask,
+        download=download,
+        whisper_download=lambda _model, _dir: None,
     )
     assert code == 0
     assert asked and asked[0][1] is True  # default yes: Supertonic is configured and missing
@@ -278,12 +283,38 @@ def test_onboarding_suggests_the_supertonic_download(tmp_path: Path) -> None:
     assert any("Lizenz" in line for line in out)
 
 
-def test_onboarding_asks_nothing_for_piper(tmp_path: Path) -> None:
+def test_onboarding_asks_only_for_whisper_with_piper(tmp_path: Path) -> None:
+    asked: list[str] = []
+    fetched: list[str] = []
+
     def ask(question: str, default: bool) -> bool:
-        raise AssertionError("nothing to ask")
+        asked.append(question)
+        return default
 
     path = _user_layer(tmp_path, tts={"engine": "piper"})
-    assert run_onboarding_voice_step("en", path, echo=lambda _l: None, ask=ask) == 0
+    code = run_onboarding_voice_step(
+        "en",
+        path,
+        echo=lambda _l: None,
+        ask=ask,
+        whisper_download=lambda model, _dir: fetched.append(model),
+    )
+
+    assert code == 0
+    assert len(asked) == 1 and "Whisper" in asked[0]
+    assert fetched == ["small"]
+
+
+def test_onboarding_downloads_no_whisper_model_without_a_yes(tmp_path: Path) -> None:
+    def never(_model: str, _dir: Path) -> None:
+        raise AssertionError("downloaded without consent")
+
+    path = _user_layer(tmp_path, tts={"engine": "piper"})
+    code = run_onboarding_voice_step(
+        "en", path, echo=lambda _l: None, ask=lambda _q, _d: False, whisper_download=never
+    )
+
+    assert code == 0
 
 
 def test_onboarding_defaults_to_no_for_kokoro(tmp_path: Path) -> None:
@@ -295,4 +326,4 @@ def test_onboarding_defaults_to_no_for_kokoro(tmp_path: Path) -> None:
 
     path = _user_layer(tmp_path, tts={"engine": "kokoro"})
     run_onboarding_voice_step("en", path, echo=lambda _l: None, ask=ask, download=FakeDownload())
-    assert defaults == [False]
+    assert defaults == [False, True]  # the voice: no by default; Whisper: yes

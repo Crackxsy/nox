@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import shutil
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Protocol
@@ -24,6 +25,13 @@ DISK_COMPONENT = "system.disk"
 VAULT_COMPONENT = "memory.vault"
 AUDIT_CHAIN_COMPONENT = "security.audit_chain"
 AUDIT_CHAIN_TIMEOUT_S = 30.0
+#: How long one health round waits for the chain walk before it answers without it.
+AUDIT_CHAIN_WAIT_S = 5.0
+#: How long the previous result still counts while the next walk is running. After that the
+#: check reports LIMITED: not known to be intact, but not known to be broken either.
+AUDIT_CHAIN_FRESH_S = 30.0
+#: A walk that has not ended after this long counts as "the chain cannot be verified".
+AUDIT_CHAIN_STALL_S = 300.0
 CONFIG_COMPONENT = "system.config"
 
 DEFAULT_DISK_WARN_MB = 1024.0
@@ -87,26 +95,105 @@ def make_vault_unreachable_check(vault_dir: Path, *, name: str = VAULT_COMPONENT
     return Check(name=name, probe=probe)
 
 
-def make_audit_chain_check(audit: AuditVerifier, *, name: str = AUDIT_CHAIN_COMPONENT) -> Check:
-    """Failure Model "Audit chain broken": logged, kept, a new chain starts, and normal mode needs
-    the PIN to resume - `DegradedModeService` is what actually engages the kill switch on this
-    probe going UNAVAILABLE; this probe only reports honestly."""
+def make_audit_write_check(audit: object, *, name: str = "security.audit_write") -> Check:
+    """Whether the audit log can still be written (`QueuedAuditLog`). A failed write used to be a
+    log line only: the chain still verifies when entries are simply missing."""
 
     async def probe() -> tuple[HealthStatus, str]:
-        try:
-            # Walks and re-hashes every row, so it runs off the loop; the audit store has its own
-            # lock, so nothing on the loop waits for it.
-            ok = await asyncio.to_thread(audit.verify_chain)
-        except Exception as exc:  # noqa: BLE001 - a broken verifier is itself UNAVAILABLE, not a crash
-            return HealthStatus.UNAVAILABLE, f"audit chain verify error: {exc}"
-        return (
-            (HealthStatus.AVAILABLE, "")
-            if ok
-            else (HealthStatus.UNAVAILABLE, "audit hash chain broken")
-        )
+        lost = int(getattr(audit, "failed_writes", 0))
+        if getattr(audit, "failing", False):
+            return (
+                HealthStatus.UNAVAILABLE,
+                "the audit log cannot be written; actions that change things are refused",
+            )
+        if lost:
+            return HealthStatus.LIMITED, f"{lost} audit entries could not be written"
+        return HealthStatus.AVAILABLE, ""
 
-    # A whole-chain walk reads every audit row; on a cold spinning drive that takes longer than the
-    # default five seconds, and a timeout here would put Nox into degraded mode for nothing.
+    return Check(name=name, probe=probe)
+
+
+def make_pin_check(pin: object, *, name: str = "security.pin") -> Check:
+    """Hint after a PIN shorter than today's minimum was used: it still works."""
+
+    async def probe() -> tuple[HealthStatus, str]:
+        if getattr(pin, "weak_pin_seen", False):
+            return (
+                HealthStatus.LIMITED,
+                "your PIN is shorter than 6 characters; it still works, set a longer one",
+            )
+        return HealthStatus.AVAILABLE, ""
+
+    return Check(name=name, probe=probe)
+
+
+def make_audit_chain_check(
+    audit: AuditVerifier,
+    *,
+    name: str = AUDIT_CHAIN_COMPONENT,
+    wait_s: float = AUDIT_CHAIN_WAIT_S,
+    fresh_s: float = AUDIT_CHAIN_FRESH_S,
+    stall_s: float = AUDIT_CHAIN_STALL_S,
+    clock: Callable[[], float] = time.monotonic,
+) -> Check:
+    """Failure Model "Audit chain broken": logged, kept, a new chain starts, and normal mode needs
+    the PIN to resume - `DegradedModeService` is what actually engages the kill switch on this
+    probe going UNAVAILABLE; this probe only reports honestly.
+
+    The walk runs as its own task across health rounds, so a slow one does not end the probe in a
+    timeout, which would count as a broken chain. What the probe answers:
+
+    * AVAILABLE only for a walk that completed and found the chain intact - that walk, or the one
+      before it while the next has been running for less than `fresh_s`;
+    * LIMITED while no walk has completed yet, or the running one is older than `fresh_s`;
+    * UNAVAILABLE for a broken chain, a verifier that raises, and a walk that does not end within
+      `stall_s`. A running walk never hides such a result.
+    """
+    walk: asyncio.Task[bool] | None = None
+    started = 0.0
+    last: tuple[HealthStatus, str] | None = None
+
+    def collect(finished: asyncio.Task[bool]) -> tuple[HealthStatus, str]:
+        nonlocal walk, last
+        walk = None
+        try:
+            ok = finished.result()
+        except Exception as exc:  # noqa: BLE001 - a broken verifier is itself UNAVAILABLE, not a crash
+            last = (HealthStatus.UNAVAILABLE, f"audit chain verify error: {exc}")
+        else:
+            last = (
+                (HealthStatus.AVAILABLE, "")
+                if ok
+                else (HealthStatus.UNAVAILABLE, "audit hash chain broken")
+            )
+        return last
+
+    async def probe() -> tuple[HealthStatus, str]:
+        nonlocal walk, started, last
+        if walk is not None and walk.done():
+            # Ended between two rounds. A failure is reported before another walk can start.
+            result = collect(walk)
+            if result[0] is HealthStatus.UNAVAILABLE:
+                return result
+        if walk is None:
+            # Off the loop: it re-hashes every row.
+            walk = asyncio.create_task(asyncio.to_thread(audit.verify_chain))
+            # A walk nobody collects (shutdown) must not be reported as an unretrieved error.
+            walk.add_done_callback(lambda task: None if task.cancelled() else task.exception())
+            started = clock()
+        current = walk
+        await asyncio.wait({current}, timeout=wait_s)
+        if current.done() and walk is current:
+            return collect(current)
+        age = clock() - started
+        if not current.done() and age >= stall_s:
+            last = (HealthStatus.UNAVAILABLE, "audit chain could not be verified in time")
+        if last is None:
+            return HealthStatus.LIMITED, "audit chain not verified yet"
+        if last[0] is HealthStatus.AVAILABLE and not current.done() and age >= fresh_s:
+            return HealthStatus.LIMITED, "audit chain check is taking long"
+        return last
+
     return Check(name=name, probe=probe, timeout_s=AUDIT_CHAIN_TIMEOUT_S)
 
 

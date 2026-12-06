@@ -79,6 +79,16 @@ class DbTurnStore:
             conversation=conversation,
         )
 
+    async def purge_expired(self) -> int:
+        """Delete the turns whose `retain_until` has passed (`nox.core.boot.retention`).
+
+        With no retention window (`None`: the setting says keep) nothing is deleted, not even
+        turns stamped while a window was set - whoever switched it off wants to keep them.
+        """
+        if self._retention_days is None:
+            return 0
+        return await asyncio.to_thread(self._turns.purge_expired)
+
     async def recent(self, session_id: str, limit: int) -> list[tuple[str, str]]:
         rows = await asyncio.to_thread(self._turns.list_for_session, session_id, 1000)
         return [(row.role, row.text) for row in rows[-limit:]]

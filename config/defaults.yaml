@@ -109,7 +109,8 @@ voice:
     engine: faster-whisper
     model: small
     device: cpu
-    language: de                 # de | en | auto (auto stays German unless clearly English)
+    language: ui                 # ui (the interface language chosen at setup) | de | en |
+                                 # auto (auto stays German unless clearly English)
     vocabulary: [Nox, Stream, streamen, Twitch, OBS, Szene, Clip, Chat, Minecraft, Rocket League]
     vad: true
     wake_word: "Nox"
@@ -157,6 +158,40 @@ voice:
     private_device: ""           # default output device when empty
     stream_device: ""            # e.g. VB-Audio Cable input, empty = disabled
     routing: private             # private | stream | both | mute
+  vad:                           # which detector tells speech from other sound
+    engine: silero               # silero | energy. Silero (MIT, ONNX, ~0.1 ms per 32 ms block)
+                                 # ships with the voice extra; energy is the loudness-only
+                                 # fallback, used automatically (health: limited) when the model
+                                 # or onnxruntime is missing or too slow
+    model: ""                    # file in <models_dir>/silero or absolute; empty = the copy that
+                                 # ships with faster-whisper. Only known builds (SHA-256) load.
+    threshold: 0.5               # speech starts at this probability ...
+    threshold_off: 0.35          # ... and ends below this one (hysteresis)
+    budget_ms: 40                # allowed time per block; 25 misses in a row -> energy detector
+    end_silence_ms: 400          # silence that ends your sentence (raise to 600 for energy)
+  echo:                          # Nox hearing its own voice from loudspeakers
+    mode: auto                   # auto | off | threshold | half_duplex. auto: headphones and
+                                 # stream-only output change nothing; loudspeakers (and outputs
+                                 # of unknown type) use the threshold rule below while Nox speaks
+    start_db: -30                # to cut Nox off, speech must be this loud (dBFS) ...
+    min_ms: 240                  # ... for this long in total (at most 300)
+    tail_ms: 400                 # own words are still recognised this long after Nox stops
+  performance:                   # how hard the voice worker presses on the machine
+    priority: normal             # below_normal | normal | above_normal (Windows priority class)
+    game_priority: below_normal  # while a game is in the foreground
+    cpu_threads: 0               # speech recognition threads; 0 = physical cores, at most 8. Read
+                                 # when the model loads (next start of the voice service)
+  patience:                      # how long Nox waits at your pauses before it answers
+    learn: true                  # learns pause lengths only (numbers, never words); false forgets
+                                 # them. Say "lass mich ausreden" to wait longer. At least 350 ms,
+                                 # at most stt.kill_watchdog_max_ms - 1500 (1000 ms by default)
+    adjust_ms: 0                 # added on top, -400 to 1200
+    store: ""                    # filled in by Nox for the voice service
+  feedback:                      # signs that are not sentences
+    sounds: true                 # soft tones: heard, done, question back, error
+    waiting_sign: motion         # off | motion | sound | both, when an answer takes a while
+    waiting_after_s: 1.5
+    silent_receipt: false        # a preset that worked: tone and nod instead of a sentence
   barge_in: true
   barge_in_min_ms: 180           # talking over Nox needs this much loud speech (0-300 ms) ...
   barge_in_min_db: -38           # ... at or above this level (dBFS): a short cough or a quiet
@@ -217,8 +252,9 @@ pet:
   greeting_enabled: true         # speak the startup greeting (the speech policy still decides)
   quiet_in_private_modes: true    # no unsolicited speech (greeting, hints) while privacy mode is
                                    # private or offline; replies to you are never blocked
-  variant: neutral                # which creature the pet window draws. `neutral`, `imp`, `fox`,
-                                   # `owl` and `cat` are drawn in code (ui/pet/src/variants) and
+  variant: funzel                 # which creature the pet window draws. `funzel` is the 3D figure
+                                   # (WebGL; without it the page draws `neutral`).
+                                   # `neutral`, `imp`, `fox`, `owl` and `cat` are drawn in code (ui/pet/src/variants) and
                                    # need no art. The seven photographed creatures are picked as
                                    # `sprite:<id>`, and each one breathes, blinks, flicks an ear
                                    # and has art for sleeping, lying down and eating:
@@ -374,8 +410,8 @@ clips:                          # the clip pipeline. Your recording folder is on
   quarantine_days: 30             # discarded clips are moved here, never hard-deleted
 
 pm:                              # project management, reading and writing notes in your vault
-  epics_dir: "08 - Epics"
-  stories_dir: "09 - Stories"
+  epics_dir: "Epics"             # or the same name behind a sorting number ("07 - Epics")
+  stories_dir: "Stories"
   projects_note: "Projects.md"   # single list note; this vault has no per-project folder yet
   watch_debounce_s: 1.5
   focus_max_items: 5
@@ -483,7 +519,7 @@ creative:                        # detecting creative applications. The patterns
                                  # deliberately narrow: not detecting an app is cheaper than
                                  # announcing a session that is not happening.
   hysteresis_s: 15.0             # how long a match must hold before the mode switches
-  vault_folder: "16 - Creative Projects"
+  vault_folder: "Creative Projects"
   app_patterns:
     blender:
       - { process: "blender.exe" }

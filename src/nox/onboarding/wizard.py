@@ -20,6 +20,8 @@ keyring and never makes a network or subprocess call.
 
 from __future__ import annotations
 
+import shutil
+import sys
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -28,6 +30,7 @@ from typing import Any, Protocol
 import typer
 
 from nox.ai.config import AiConfig, load_ai_config
+from nox.core.config.speech import system_language
 from nox.core.events import HealthStatus
 from nox.paths import DEFAULTS_PATH, nox_home
 
@@ -63,9 +66,20 @@ AI_BACKEND_OLLAMA_ONLY = "ollama"
 LANGUAGES: tuple[str, ...] = ("de", "en")
 DEFAULT_LANGUAGE = "de"
 
-#: Where the dashboard lives once Nox runs, for the "what happens next" part of the summary.
-DASHBOARD_URL = "http://127.0.0.1:47801/dashboard"
-START_COMMAND = "nox supervisor"
+
+def start_command() -> str:
+    """The command that starts *this* installation, as it can be typed.
+
+    From a source checkout `nox` lives in `.venv` and is not on PATH, so a bare `nox supervisor`
+    answers "command not found". Then the full path is given (PowerShell needs the `&`).
+    """
+    scripts = Path(sys.executable).parent
+    found = shutil.which("nox")
+    if found and Path(found).parent == scripts:
+        return "nox supervisor"
+    if sys.platform == "win32":
+        return f'& "{sys.executable}" -m nox.cli supervisor'
+    return f'"{sys.executable}" -m nox.cli supervisor'
 
 
 # ---- wording ------------------------------------------------------------------------------------
@@ -126,8 +140,11 @@ TEXTS: dict[str, dict[str, str]] = {
         "installed": "vorhanden",
         "missing": "fehlt",
         "next_title": "So geht es weiter:",
-        "next_start": f"  1. Nox starten:  {START_COMMAND}",
-        "next_dashboard": f"  2. Dashboard öffnen:  {DASHBOARD_URL}",
+        "next_start": "  1. Nox starten:  {command}",
+        "next_dashboard": (
+            "  2. Beim ersten Start öffnet sich das Dashboard von selbst. Später: Rechtsklick "
+            "auf das Nox-Symbol neben der Uhr, „Dashboard öffnen“."
+        ),
         "next_index": (
             "  3. Beim ersten Start liest Nox deinen Vault einmal komplett ein. Das dauert je "
             "nach Größe etwa eine Minute; danach läuft es im Hintergrund mit."
@@ -183,8 +200,11 @@ TEXTS: dict[str, dict[str, str]] = {
         "installed": "installed",
         "missing": "missing",
         "next_title": "What happens next:",
-        "next_start": f"  1. Start Nox:  {START_COMMAND}",
-        "next_dashboard": f"  2. Open the dashboard:  {DASHBOARD_URL}",
+        "next_start": "  1. Start Nox:  {command}",
+        "next_dashboard": (
+            "  2. On the first start the dashboard opens by itself. Later: right-click the Nox "
+            'icon next to the clock, "Open dashboard".'
+        ),
         "next_index": (
             "  3. On the first start Nox reads your whole vault once. Depending on its size that "
             "takes about a minute; after that it keeps up in the background."
@@ -422,7 +442,7 @@ def render_capability_summary(
     lines += [
         "",
         t["next_title"],
-        t["next_start"],
+        t["next_start"].format(command=start_command()),
         t["next_dashboard"],
         t["next_index"],
         "",
@@ -450,7 +470,7 @@ _PROBE_REQUESTED = "__probe__"
 
 def _ask_language(existing_identity: dict[str, Any]) -> str:
     """The first question. Asked in both languages, because none has been chosen yet."""
-    default = str(existing_identity.get("ui_language", DEFAULT_LANGUAGE))
+    default = str(existing_identity.get("ui_language") or system_language())
     answer = typer.prompt("Sprache / Language (de/en)", default=default).strip().lower()
     return answer if answer in LANGUAGES else DEFAULT_LANGUAGE
 

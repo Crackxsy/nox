@@ -79,6 +79,9 @@ class PetService:
         self._muted = False
         self._safe_mode = False
         self._privacy_zone = False
+        #: An expression shown for a moment instead of the derived one (`flash`).
+        self._flash: tuple[str, float] | None = None
+        self._flash_task: asyncio.Task[None] | None = None
 
     # -- lifecycle ---------------------------------------------------------------------------------
     async def start(self) -> None:
@@ -109,6 +112,10 @@ class PetService:
         if self._task:
             self._task.cancel()
             self._task = None
+        if self._flash_task:
+            self._flash_task.cancel()
+            self._flash_task = None
+        self._flash = None
 
     # -- public -----------------------------------------------------------------------------------
     @property
@@ -121,12 +128,31 @@ class PetService:
 
     def snapshot(self) -> PetStateChanged:
         expression, intensity = expression_for(self._functional, self._mood, self._mode())
+        if self._flash is not None and not self._blocked():
+            expression, intensity = self._flash
         return PetStateChanged(
             functional=self._functional.value,
             mood=self._mood.model_dump(),
             expression=expression,
             intensity=intensity,
         )
+
+    async def flash(self, expression: str, intensity: float, seconds: float) -> bool:
+        """Show `expression` for `seconds`, then what Nox is really doing again. Not while the
+        figure shows that Nox is stopped, muted or in a privacy zone."""
+        if self._blocked() or expression not in EXPRESSIONS:
+            return False
+        if self._flash_task is not None:
+            self._flash_task.cancel()
+        self._flash = (expression, intensity)
+        await self._emit(reason="flash")
+        self._flash_task = asyncio.create_task(self._end_flash(seconds), name="pet-flash")
+        return True
+
+    async def _end_flash(self, seconds: float) -> None:
+        await asyncio.sleep(seconds)
+        self._flash = None
+        await self._emit(reason="flash.end")
 
     async def set_functional(self, functional: PetFunctional, *, reason: str = "") -> None:
         if functional is self._functional:

@@ -17,10 +17,13 @@ Two boundaries are enforced in this module rather than left to the caller:
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+import asyncio
+from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, Field, StrictBool
 
+from nox.core.config.assistant import WhisperModel
+from nox.core.config.speech import voice_section_for_worker
 from nox.core.events import E, Event
 from nox.core.logging import get_logger
 from nox.core.modes import DEFAULT_PROFILE as MODE_DEFAULT_PROFILE
@@ -29,13 +32,14 @@ from nox.core.modes import switch_mode
 from nox.core.state import Mode, PrivacyMode, SystemLevel
 from nox.ipc import pet_view
 from nox.ipc.dispatch import EmptyPayload, RequestContext
-from nox.ipc.errors import ERR_PERMISSION, ERR_UNAVAILABLE, IpcError
+from nox.ipc.errors import ERR_PERMISSION, ERR_UNAVAILABLE, ERR_VALIDATION, IpcError
 from nox.ipc.roles import CONFIRMING_ROLES, DEVICE_ROLE, LOCAL_UI_ROLES, UI_ROLES
 from nox.memory.capture import turn_origin
 from nox.security.access import Allow, Approval
 from nox.security.constants import RESUME_ROLES, USER_KILL_ORIGINS
 from nox.security.gate import PinRequiredError, relaxes_privacy
 from nox.security.model import Decision, Risk
+from nox.voice.engine_status import HearingState, SpeechState
 
 if TYPE_CHECKING:
     from nox.app import NoxCore
@@ -54,6 +58,7 @@ __all__ = [
     "PrivacySet",
     "SecurityKill",
     "SecurityPanic",
+    "SecurityPinSet",
     "SecurityResume",
     "StateGet",
     "VoiceMute",
@@ -105,6 +110,14 @@ class SecurityPanic(BaseModel):
     origin: str = "ui"
 
 
+class SecurityPinSet(BaseModel):
+    """`security.pin.set`: set, change or (with an empty `new_pin`) remove the security PIN."""
+
+    #: The PIN in force now; needed as soon as there is one.
+    current_pin: str = Field(default="", max_length=128)
+    new_pin: str = Field(default="", max_length=128)
+
+
 class SecurityResume(BaseModel):
     pin: str | None = None
 
@@ -148,6 +161,11 @@ class WorkerRegister(BaseModel):
 
 class WorkerReady(BaseModel):
     service: str
+    #: Voice worker only: which engines loaded (`nox.voice.engine_status`), and the configured
+    #: speech model when it did not.
+    speech: SpeechState = "ok"
+    hearing: HearingState = "ok"
+    stt_model: WhisperModel | Literal[""] = ""
 
 
 class WorkerHeartbeat(BaseModel):
@@ -157,6 +175,8 @@ class WorkerHeartbeat(BaseModel):
     #: from every worker that has no microphone and from a voice worker that is not capturing yet.
     capture: str = ""
     capture_reason: str = ""
+    #: A note about the input side that is not a failure, for the voice health line.
+    capture_hint: str = ""
     #: The voice worker's 95th-percentile silence between two sentences of one answer (ms) and how
     #: many gaps that is over; absent until a long enough answer was spoken.
     speech_gap_p95_ms: float | None = None
@@ -195,6 +215,8 @@ class CoreHandlers:
         reg("security.kill", SecurityKill, self.kill, roles=(*ui, "supervisor"))
         reg("security.panic", SecurityPanic, self.panic, roles=(*ui, "supervisor"))
         reg("security.resume", SecurityResume, self.resume, roles=(*LOCAL_UI_ROLES, "supervisor"))
+        # `nox pin` on this computer only: whoever sets the PIN decides what it protects.
+        reg("security.pin.set", SecurityPinSet, self.pin_set, roles=("shell",))
         reg(
             "security.permission.reply",
             PermissionReply,
@@ -284,7 +306,8 @@ class CoreHandlers:
         gate = core.security.gate
         if not gate.is_required():
             return
-        current = core.security.privacy.mode
+        # Against the mode the user chose: private mode lifts when it ends, it is no level to leave.
+        current = core.security.privacy.configured_mode
         relaxing = p.mode is not None and relaxes_privacy(current, p.mode)
         enabling = any(value is True for value in (p.microphone, p.screen, p.camera))
         if not relaxing and not enabling:
@@ -333,6 +356,27 @@ class CoreHandlers:
             await core.bus.publish(Event(name=E.SYSTEM_STARTED, payload={"resumed": True}))
             core.ensure_voice_worker()
         return {"ok": ok}
+
+    async def pin_set(self, ctx: RequestContext, p: SecurityPinSet) -> dict[str, Any]:
+        """The first PIN needs no proof; changing or removing one needs the old one, with the
+        same lockout as everywhere else."""
+        assert self._core.security is not None
+        pin = self._core.security.pin
+        if pin.is_set():
+            status = await pin.verify_pin_async(p.current_pin, by=ctx.role)
+            if not status.ok:
+                reason = "locked" if status.locked else "wrong_pin"
+                raise IpcError(
+                    ERR_PERMISSION, "the current PIN is not right", details={"reason": reason}
+                )
+        if not p.new_pin:
+            await asyncio.to_thread(pin.clear_pin, by=ctx.role)
+            return {"ok": True}
+        try:
+            await asyncio.to_thread(pin.set_pin, p.new_pin, by=ctx.role)
+        except ValueError as exc:
+            raise IpcError(ERR_VALIDATION, str(exc), details={"reason": "too_short"}) from exc
+        return {"ok": True}
 
     async def permission_reply(self, ctx: RequestContext, p: PermissionReply) -> dict[str, Any]:
         """The first answer wins. A paired device answers this one request only: its "always" is
@@ -483,7 +527,7 @@ class CoreHandlers:
         # register and ready the worker is still loading its engines, and health says `limited`.
         log.info("worker.registered", service=p.service, client=ctx.client_id, pid=p.pid)
         core.spawn_task(core.health.run_once())
-        return {"ok": True, "config": core.config.voice.model_dump(mode="json")}
+        return {"ok": True, "config": voice_section_for_worker(core.config)}
 
     async def worker_ready(self, ctx: RequestContext, p: WorkerReady) -> dict[str, Any]:
         core = self._core
@@ -491,6 +535,7 @@ class CoreHandlers:
         worker = core.workers.get(p.service)
         if worker is None or worker.client_id != ctx.client_id:
             raise IpcError(ERR_UNAVAILABLE, f"{p.service!r} has not registered on this connection")
+        worker.speech, worker.hearing, worker.stt_model = p.speech, p.hearing, p.stt_model
         worker.registered.set()
         log.info("worker.ready", service=p.service, client=ctx.client_id)
         core.spawn_task(core.health.run_once())
@@ -501,7 +546,9 @@ class CoreHandlers:
         worker = next((w for w in core.workers.all() if w.client_id == ctx.client_id), None)
         if worker is not None:
             core.workers.note_speech_gap(worker, p.speech_gap_p95_ms, p.speech_gaps)
-        if worker is not None and core.workers.note_capture(worker, p.capture, p.capture_reason):
+        if worker is not None and core.workers.note_capture(
+            worker, p.capture, p.capture_reason, p.capture_hint
+        ):
             # The microphone started or stopped working: the voice health tile says so now, not at
             # the next scheduled probe.
             assert core.health is not None

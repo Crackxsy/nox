@@ -30,13 +30,18 @@ from typing import Any
 
 from nox.voice.models import (
     DOWNLOADABLE_ENGINES,
+    WHISPER_REVISIONS,
+    WHISPER_SIZES_MB,
     CancelFn,
     DownloadProgress,
     ProgressFn,
     download_engine,
+    download_whisper,
     engine_files,
     files_size,
     models_root,
+    whisper_folder,
+    whisper_installed,
 )
 
 __all__ = [
@@ -53,6 +58,7 @@ __all__ = [
     "privacy_cancel",
     "run_onboarding_voice_step",
     "run_voice_setup",
+    "run_whisper_setup",
     "texts",
 ]
 
@@ -145,6 +151,24 @@ def model_status(configured_engine: str, root: Path) -> ModelStatus:
     )
 
 
+def hearing_status(stt_model: str, root: Path) -> ModelStatus:
+    """The speech-recognition model, as `voice.hearing.status` shows it. A size without a pinned
+    revision cannot be downloaded: while it is missing it has no files to offer (`files` 0)."""
+    directory = root / "faster-whisper"
+    present = whisper_installed(directory, stt_model)
+    size = WHISPER_SIZES_MB.get(stt_model, 0) * 1_000_000
+    return ModelStatus(
+        engine=stt_model,
+        configured_engine=stt_model,
+        directory=whisper_folder(directory, stt_model),
+        files=1 if present or stt_model in WHISPER_REVISIONS else 0,
+        missing=() if present else ("model.bin",),
+        size_bytes=size,
+        missing_bytes=0 if present else size,
+        license="MIT",
+    )
+
+
 # ---- the worker side of a dashboard download ----------------------------------------------------
 
 
@@ -191,6 +215,26 @@ class JsonProgress:
         self._emit({"type": "result", "code": code})
 
 
+def download_whisper_with_json_progress(
+    model: str,
+    directory: Path,
+    out: JsonProgress,
+    *,
+    download: WhisperDownloadFn = download_whisper,
+) -> int:
+    """`python -m nox.worker --download-whisper <size> --progress-json`. The downloader library
+    reports no progress of its own, so there are only log and result lines."""
+    out.log(f"downloading whisper {model}")
+    try:
+        download(model, directory)
+    except Exception as exc:  # noqa: BLE001 - the tile shows the reason
+        out.log(f"failed {type(exc).__name__}: {str(exc)[:200]}")
+        out.result(1)
+        return 1
+    out.result(0)
+    return 0
+
+
 def download_with_json_progress(engine: str, target_dir: Path, out: JsonProgress) -> int:
     """`python -m nox.worker --download-<engine> --progress-json`."""
     code = download_engine(engine, target_dir, echo=out.log, progress=out.progress)
@@ -231,11 +275,34 @@ TEXTS: dict[str, dict[str, str]] = {
         "ask": "Jetzt herunterladen (etwa {mb} MB)?",
         "declined": (
             "Nicht heruntergeladen. Später: im Dashboard (Einstellungen -> Stimme) oder mit "
-            "`nox voice setup`. Bis dahin spricht Nox mit Piper."
+            "`nox voice setup`. Ohne sie bleibt Nox stumm."
         ),
         "progress": "  {pct:>3} %  ({done} von {total} MB)",
         "done": "Fertig. Nox spricht mit der neuen Stimme ab dem nächsten Start.",
-        "failed": "Der Download ist fehlgeschlagen (Code {code}). Bis dahin spricht Nox mit Piper.",
+        "failed": (
+            "Der Download ist fehlgeschlagen (Code {code}). Ohne die Dateien bleibt Nox stumm."
+        ),
+        "whisper_intro": (
+            "Spracherkennung (Whisper {model}): etwa {mb} MB von Hugging Face "
+            "(Revision {revision}), nach {dir}"
+        ),
+        "whisper_unpinned": (
+            "Für das Modell „{model}“ lädt Nox nichts herunter (keine festgelegte Revision). "
+            "Wähle tiny, base oder small (Dashboard: Einstellungen -> Stimme) oder lege die "
+            "Dateien selbst nach {dir}{sep}whisper-{model} ab."
+        ),
+        "whisper_present": "Das Whisper-Modell ist schon da ({dir}).",
+        "whisper_blocked": (
+            "Whisper nicht heruntergeladen: Im Privatsphäre-Modus „{mode}“ lädt Nox nichts aus "
+            "dem Netz. Ohne dieses Modell versteht Nox nichts."
+        ),
+        "whisper_ask": "Whisper jetzt herunterladen (etwa {mb} MB)?",
+        "whisper_declined": (
+            "Whisper nicht heruntergeladen. Ohne dieses Modell versteht Nox nichts; "
+            "später mit `nox voice setup`."
+        ),
+        "whisper_done": "Whisper ist da.",
+        "whisper_failed": "Der Whisper-Download ist fehlgeschlagen: {error}",
     },
     "en": {
         "intro": "Voice model {engine}: {files} files, about {mb} MB, into {dir}",
@@ -252,11 +319,32 @@ TEXTS: dict[str, dict[str, str]] = {
         "ask": "Download now (about {mb} MB)?",
         "declined": (
             "Not downloaded. Later: in the dashboard (Settings -> Voice) or with `nox voice "
-            "setup`. Until then Nox speaks with Piper."
+            "setup`. Without them Nox stays silent."
         ),
         "progress": "  {pct:>3} %  ({done} of {total} MB)",
         "done": "Done. Nox speaks with the new voice from its next start.",
-        "failed": "The download failed (code {code}). Until then Nox speaks with Piper.",
+        "failed": "The download failed (code {code}). Without the files Nox stays silent.",
+        "whisper_intro": (
+            "Speech recognition (Whisper {model}): about {mb} MB from Hugging Face "
+            "(revision {revision}), into {dir}"
+        ),
+        "whisper_unpinned": (
+            "Nox downloads nothing for the model {model!r} (no pinned revision). Choose tiny, "
+            "base or small (dashboard: Settings -> Voice), or place the files in "
+            "{dir}{sep}whisper-{model} yourself."
+        ),
+        "whisper_present": "The Whisper model is already there ({dir}).",
+        "whisper_blocked": (
+            "Whisper not downloaded: privacy mode {mode!r} allows no downloads. Without this "
+            "model Nox cannot understand speech."
+        ),
+        "whisper_ask": "Download Whisper now (about {mb} MB)?",
+        "whisper_declined": (
+            "Whisper not downloaded. Without this model Nox cannot understand speech; "
+            "later with `nox voice setup`."
+        ),
+        "whisper_done": "Whisper is in place.",
+        "whisper_failed": "The Whisper download failed: {error}",
     },
 }
 
@@ -349,6 +437,57 @@ def run_voice_setup(
     return 0 if code == 0 else 1
 
 
+WhisperDownloadFn = Callable[[str, Path], None]
+
+
+def run_whisper_setup(
+    *,
+    model: str,
+    directory: Path,
+    privacy_mode: str,
+    language: str | None,
+    echo: Callable[[str], None],
+    confirm: Callable[[str], bool] | None = None,
+    download: WhisperDownloadFn = download_whisper,
+) -> int:
+    """Fetch the speech-recognition model, pinned to a revision, only after a yes.
+
+    `directory` is the faster-whisper models folder. 0 when the model is there afterwards, was
+    already, or the user said no (an honest "no" is not an error); 1 when a privacy mode forbids
+    the download or it failed. The download itself cannot be stopped half way, so the privacy mode
+    is checked before it starts, not during.
+    """
+    t = texts(language)
+    if model not in WHISPER_REVISIONS:
+        if whisper_installed(directory, model):
+            echo(t["whisper_present"].format(dir=directory))
+        else:
+            echo(t["whisper_unpinned"].format(model=model, dir=directory, sep=os.sep))
+        return 0
+    if whisper_installed(directory, model):
+        echo(t["whisper_present"].format(dir=directory))
+        return 0
+    mb = WHISPER_SIZES_MB[model]
+    echo(
+        t["whisper_intro"].format(
+            model=model, mb=mb, revision=WHISPER_REVISIONS[model][:10], dir=directory
+        )
+    )
+    if not download_allowed(privacy_mode):
+        echo(t["whisper_blocked"].format(mode=privacy_mode))
+        return 1
+    if confirm is not None and not confirm(t["whisper_ask"].format(mb=mb)):
+        echo(t["whisper_declined"])
+        return 0
+    try:
+        download(model, directory)
+    except Exception as exc:  # noqa: BLE001 - reported, nothing half-claimed
+        echo(t["whisper_failed"].format(error=f"{type(exc).__name__}: {str(exc)[:200]}"))
+        return 1
+    echo(t["whisper_done"])
+    return 0
+
+
 def run_onboarding_voice_step(
     language: str | None,
     user_config_path: Path,
@@ -356,12 +495,15 @@ def run_onboarding_voice_step(
     echo: Callable[[str], None] | None = None,
     ask: Callable[[str, bool], bool] | None = None,
     download: DownloadFn = download_engine,
+    whisper_download: WhisperDownloadFn = download_whisper,
 ) -> int:
-    """The optional step in `nox onboard`: offer the configured voice's model files.
+    """The optional step in `nox onboard`: offer the configured voice's model files, then the
+    speech-recognition model - each only after its own question.
 
-    Reads the configuration the wizard has just written (models root, privacy mode, engine). The
-    question defaults to yes for Supertonic - the default voice, which is not part of the install
-    - and to no for Kokoro. Piper needs nothing from here, so nothing is asked.
+    Reads the configuration the wizard has just written (models root, privacy mode, engine,
+    speech model). The voice question defaults to yes for Supertonic - the default voice, which
+    is not part of the install - and to no for Kokoro; Piper needs nothing from here. The Whisper
+    question defaults to yes when the microphone is switched on.
     """
     import typer  # noqa: PLC0415 - the CLI's own dependency, only for the defaults below
 
@@ -369,17 +511,30 @@ def run_onboarding_voice_step(
 
     config = build_config(None, user_config_path if user_config_path.is_file() else None)
     engine = str(config.voice.tts.engine)
-    if engine not in DOWNLOADABLE_ENGINES:
-        return 0
     say = echo or typer.echo
     question = ask or (lambda text, default: typer.confirm(text, default=default))
+    root = configured_models_root(config.voice.models_dir, config.paths.data_dir)
+    privacy_mode = str(config.privacy.mode)
+    code = 0
+    if engine in DOWNLOADABLE_ENGINES:
+        say("")
+        code = run_voice_setup(
+            configured_engine=engine,
+            root=root,
+            privacy_mode=privacy_mode,
+            language=language,
+            echo=say,
+            confirm=lambda text: question(text, engine == "supertonic"),
+            download=download,
+        )
     say("")
-    return run_voice_setup(
-        configured_engine=engine,
-        root=configured_models_root(config.voice.models_dir, config.paths.data_dir),
-        privacy_mode=str(config.privacy.mode),
+    whisper_code = run_whisper_setup(
+        model=str(config.voice.stt.model),
+        directory=root / "faster-whisper",
+        privacy_mode=privacy_mode,
         language=language,
         echo=say,
-        confirm=lambda text: question(text, engine == "supertonic"),
-        download=download,
+        confirm=lambda text: question(text, bool(config.privacy.capture.microphone)),
+        download=whisper_download,
     )
+    return code or whisper_code

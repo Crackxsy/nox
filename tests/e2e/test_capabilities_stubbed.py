@@ -37,7 +37,7 @@ ORIGIN = "http://nox.test"
 WS_PORT = 47999
 WS_URL = f"ws://nox.test:{WS_PORT}/ws"
 SECRET_VALUE = "Bearer e2e-very-secret"
-PIN = "2468"
+PIN = "246813"
 
 SIZES: dict[str, ViewportSize] = {
     "phone": {"width": 390, "height": 844},

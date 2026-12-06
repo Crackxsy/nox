@@ -1439,6 +1439,19 @@ details > summary:hover {
   margin-top: 6px;
 }
 
+.ask-detail {
+  margin-top: var(--s-2);
+}
+
+.ask-pre {
+  display: block;
+  max-height: 14rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
 .ask-when {
   margin-top: var(--s-1);
   color: var(--ink-2);

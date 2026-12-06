@@ -47,6 +47,7 @@ Run what CI runs:
 .venv\Scripts\lint-imports.exe
 .venv\Scripts\python.exe scripts/gen_ts_types.py --check
 .venv\Scripts\python.exe scripts/check_planning_ids.py
+.venv\Scripts\python.exe scripts/check_privacy.py --range origin/develop..HEAD
 .venv\Scripts\python.exe -m pytest tests/unit -m "not hardware and not network and not spike" -p no:cacheprovider
 .venv\Scripts\python.exe -m pytest tests/integration -p no:cacheprovider
 cd ui\pet && npm test && cd ..\dashboard && npm test
@@ -105,6 +106,10 @@ text - is public:
   private one.
 - No internal planning IDs (story, decision or open-point numbers) in code comments: say what the
   rule is, not where it was decided.
+- **CI enforces part of this** (`scripts/check_privacy.py`: home folders, drive paths, private
+  network addresses, mail addresses, commit signatures, messages and branch names). It cannot know
+  a name or a town, and it does not read pull-request text: see
+  [`docs/PRIVACY_GUARD.md`](docs/PRIVACY_GUARD.md), also for the optional local hook.
 
 ## Branches, commits, pull requests
 

@@ -1,7 +1,9 @@
 /**
- * The first start: three full-screen steps - the person's name, how private
- * Nox should be (Standard preselected), which voice engine speaks. Every step can be skipped and
- * everything can be changed later in Einstellungen; nothing is written before "Weiter".
+ * The first start: four full-screen steps - the person's name, how private
+ * Nox should be (Standard preselected), which voice engine speaks, and the two downloads
+ * (voice and speech recognition) it needs to talk and listen, each with its size and its own
+ * button. Every step can be skipped and everything can be changed later in Einstellungen;
+ * nothing is written or fetched before a click.
  *
  * Shown once, on the machine Nox runs on, while no name is set; finishing or skipping remembers
  * that in this browser (`nox.firstRun`), so it never comes back uninvited.
@@ -10,9 +12,10 @@
 import { useEffect, useId, useRef, useState } from 'react';
 
 import { errorText } from '../../../shared/errors';
-import { type Key, type T, optionLabel, privacyLabel } from '../i18n';
+import { type Key, type Lang, type T, optionLabel, privacyLabel } from '../i18n';
 import { type IpcClient, api } from '../ipc';
 import { PRIVACY_MODES, parseEditableConfig } from '../model';
+import { VoiceModelTile } from '../pages/settings/VoiceModelTile';
 import { StopButton } from '../shell/stop';
 import { markFirstRunDone } from './firstRunFlag';
 
@@ -25,13 +28,14 @@ const PRIVACY_DESC: Record<string, Key> = {
 
 export interface FirstRunProps {
   t: T;
+  lang: Lang;
   client: IpcClient | null;
   /** The privacy level in force now: preselected, so "Weiter" never changes it unasked. */
   currentPrivacy?: string | null;
   onDone: () => void;
 }
 
-export default function FirstRun({ t, client, currentPrivacy, onDone }: FirstRunProps) {
+export default function FirstRun({ t, lang, client, currentPrivacy, onDone }: FirstRunProps) {
   const base = useId();
   const [step, setStep] = useState(0);
   const [name, setName] = useState('');
@@ -91,11 +95,16 @@ export default function FirstRun({ t, client, currentPrivacy, onDone }: FirstRun
       }
       setBusy(false);
     }
-    if (step >= 2) finish();
+    if (step >= 3) finish();
     else setStep(step + 1);
   };
 
-  const titles: Key[] = ['ux_first_name_title', 'ux_first_privacy_title', 'ux_first_voice_title'];
+  const titles: Key[] = [
+    'ux_first_name_title',
+    'ux_first_privacy_title',
+    'ux_first_voice_title',
+    'ux_first_download_title',
+  ];
 
   return (
     <div className="first" role="dialog" aria-modal="true" aria-labelledby={`${base}-h`}>
@@ -107,11 +116,11 @@ export default function FirstRun({ t, client, currentPrivacy, onDone }: FirstRun
         <span className="brand-word">Nox</span>
         </p>
         <div className="progress" aria-hidden="true">
-          {[0, 1, 2].map((i) => (
+          {[0, 1, 2, 3].map((i) => (
             <span key={i} className={i <= step ? 'on' : undefined} />
           ))}
         </div>
-        <p className="hint">{`${t('ux_first_step')} ${step + 1} / 3`}</p>
+        <p className="hint">{`${t('ux_first_step')} ${step + 1} / 4`}</p>
         <h1 id={`${base}-h`} ref={headingRef} tabIndex={-1}>
           {t(titles[step]!)}
         </h1>
@@ -177,6 +186,13 @@ export default function FirstRun({ t, client, currentPrivacy, onDone }: FirstRun
             ) : (
               <p className="muted">{t('ux_first_voice_unknown')}</p>
             ))}
+          {step === 3 && (
+            <>
+              <p className="hint">{t('ux_first_download_hint')}</p>
+              <VoiceModelTile t={t} lang={lang} client={client} />
+              <VoiceModelTile kind="hearing" t={t} lang={lang} client={client} />
+            </>
+          )}
           <p className="hint">{t('ux_first_later')}</p>
           {error && (
             <p role="alert" className="alert">
@@ -185,7 +201,7 @@ export default function FirstRun({ t, client, currentPrivacy, onDone }: FirstRun
           )}
           <div className="btns first-btns">
             <button type="submit" className="btn btn--primary" disabled={busy || !client}>
-              {step === 2 ? t('ux_first_done') : t('ux_first_next')}
+              {step === 3 ? t('ux_first_done') : t('ux_first_next')}
             </button>
             <button type="button" className="btn btn--plain" disabled={busy} onClick={() => void next(false)}>
               {t('ux_first_skip')}

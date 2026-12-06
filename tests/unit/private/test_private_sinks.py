@@ -196,14 +196,13 @@ async def test_no_log_line_carries_conversation_text(world: World, tmp_path: Pat
     assert "Pflaumenmus" not in written
 
 
-async def test_the_cloud_notice_is_said_once_and_the_mode_is_off_after_a_start(
+async def test_the_confirmation_says_local_only_and_the_mode_is_off_after_a_start(
     world: World, tmp_path: Path
 ) -> None:
     assert world.session.active is False
     first = await world.on()
-    again = await world.on()
 
-    assert "provider" in first and "provider" not in again
+    assert "nothing goes to the cloud" in first
     assert world.state.state.privacy.private_session is True
 
     restarted = SecurityContext.build(

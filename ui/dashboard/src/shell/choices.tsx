@@ -196,7 +196,7 @@ export interface PrivacyChoiceProps {
   device: boolean;
 }
 
-/** The switch for private mode, with the sentence the core answered (it names a cloud provider). */
+/** The switch for private mode, with the sentence the core answered. */
 export function PrivateSwitch({ t, state, client, device }: PrivacyChoiceProps) {
   const [said, setSaid] = useState('');
   const { busy, error, run } = useIpcAction(client, t);

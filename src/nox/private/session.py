@@ -13,20 +13,13 @@ log = get_logger(__name__)
 __all__ = ["PrivateSession", "confirmation"]
 
 _ON = {
-    "de": "Privatmodus an. Ich speichere ab jetzt nichts aus unserem Gespräch.",
-    "en": "Private mode is on. From now on I save nothing of our conversation.",
-}
-#: Said once per activation while cloud models are allowed.
-_CLOUD = {
     "de": (
-        " Cloud-Modelle sind aber erlaubt: Der Anbieter bekommt den Text weiterhin und "
-        "bewahrt ihn nach seinen eigenen Regeln auf. Nur lokal geht es mit der "
-        "Datenschutzstufe 'privat' oder 'offline'."
+        "Privatmodus an. Ich speichere ab jetzt nichts aus unserem Gespräch und nutze nur "
+        "lokale Modelle, nichts geht an die Cloud."
     ),
     "en": (
-        " Cloud models are still allowed, though: the provider receives the text and keeps it "
-        "under its own retention rules. To stay local, set the privacy level to 'private' or "
-        "'offline'."
+        "Private mode is on. From now on I save nothing of our conversation and use local "
+        "models only; nothing goes to the cloud."
     ),
 }
 _OFF = {
@@ -35,11 +28,9 @@ _OFF = {
 }
 
 
-def confirmation(language: str, *, active: bool, cloud: bool) -> str:
+def confirmation(language: str, *, active: bool) -> str:
     key = "de" if language.lower().startswith("de") else "en"
-    if not active:
-        return _OFF[key]
-    return _ON[key] + (_CLOUD[key] if cloud else "")
+    return _ON[key] if active else _OFF[key]
 
 
 class _Conversations(Protocol):
@@ -61,13 +52,17 @@ class PrivateSession:
         return self._privacy.private_session
 
     async def set(self, active: bool, *, by: str, language: str) -> str:
-        """Switch and return the confirmation to say. The cloud notice comes only with the
-        switch that turned the mode on, not with a repeated request."""
+        """Switch and return the confirmation to say.
+
+        While the mode is on the privacy service reports PRIVATE (local only), so the router, the
+        network policy and the tools stop using the cloud by themselves. The state the router
+        reads is updated here too, so a request in flight sees it.
+        """
         if not active and self.active:
             # While the mode is still on: a turn that is cancelled here must not be stored, and
             # what it still audits or logs must not carry its words.
             await self._conversations.end_private_session()
-        changed = self._privacy.set_private_session(active, by=by)
+        await self._privacy.set_private_session(active, by=by)
+        await self._state.update("privacy.mode", self._privacy.mode.value, reason="private_mode")
         await self._state.update("privacy.private_session", active, reason="private_mode")
-        cloud = changed and active and self._privacy.allows_cloud()
-        return confirmation(language, active=active, cloud=cloud)
+        return confirmation(language, active=active)

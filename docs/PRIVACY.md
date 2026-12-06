@@ -122,9 +122,12 @@ private.
 
 ## Private mode
 
-Private mode is a switch of its own, next to the privacy *level* above (the level `private` keeps
-Nox off the cloud; private mode keeps Nox from saving the conversation). It grants Nox nothing and
-removes no check: permissions, confirmations, kill and panic work as always.
+Private mode is a switch you turn on for one conversation. While it is on, Nox uses **local
+providers only** and **saves nothing**. It is one meaning, not a second `private`: while the switch
+is on, Nox runs as in the privacy mode PRIVATE (called "local only" in the tray), and on top of
+that it keeps the conversation out of the history, the audit log and the log. When you switch it
+off, the mode you chose before applies again. In OFFLINE it changes nothing about the network, and
+it grants Nox nothing in any mode: permissions, confirmations, kill and panic work as always.
 
 **Switching.** Only you can, in two ways: say it to this computer's microphone (the whole sentence,
 for example "Nox, privat" / "Nox, privat aus", or "Nox, private mode" / "Nox, private mode off"),
@@ -147,11 +150,14 @@ start.
 
 **Not covered:**
 
-- **A cloud model still receives the text** and keeps it under its own retention rules. Nox says
-  so when you switch the mode on and cloud models are allowed. To stay on this computer, also set
-  the privacy level to `private` or `offline` (this needs a local model).
-- Programs outside the Nox core keep what they keep: a local model server (Ollama), the Claude
-  command line, MCP servers, plugins and their tools.
+- **No cloud, and no silent way back to it.** A cloud model, a web search or fetch and any other
+  request that would carry the conversation off this computer is refused while the mode is on.
+  Local providers (Ollama, local speech models) stay allowed. If none answers, Nox says so and
+  does not ask a cloud model instead; start Ollama or switch the mode off. Speech recognition and
+  speech output run locally in every setting.
+- Programs outside the Nox core keep what they keep: a local model server (Ollama), MCP servers
+  on this computer, plugins and their tools. The Claude command line is not used while the mode
+  is on.
 - The logs of Nox's worker and plugin processes are not filtered.
 - A tool that acts with your words, such as typing into a window, still does; that program may
   save them.

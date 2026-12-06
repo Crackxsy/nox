@@ -288,6 +288,28 @@ class StubCore:
                 "restart_required": [],
                 "errors": {},
             }
+        if name in ("voice.model.status", "voice.hearing.status"):
+            hearing = name == "voice.hearing.status"
+            engine = "small" if hearing else "supertonic"
+            size = 480_000_000 if hearing else 401_000_000
+            return {
+                "engine": engine,
+                "configured_engine": engine,
+                "directory": "models/" + engine,
+                "files": 1,
+                "missing": ["model"],
+                "present": False,
+                "size_bytes": size,
+                "missing_bytes": size,
+                "license": "MIT" if hearing else "OpenRAIL-M",
+                "running": False,
+                "outcome": None,
+                "detail": "",
+                "progress": None,
+                "privacy_mode": "balanced",
+                "download_blocked": False,
+                "restart_required": False,
+            }
         if name == "secrets.status":
             return {"secrets": []}
         if name == "personality.get":
@@ -663,7 +685,7 @@ def test_household_journey(journey: Journey) -> None:  # noqa: PLR0915 - one jou
     page.goto(f"{ORIGIN}/dashboard/?ws={WS_PORT}&lang=de#token=e2e-token")
     expect(page.locator(".app[data-conn=online]")).to_have_count(1, timeout=UI_TIMEOUT_MS)
 
-    # 1. First run: name, privacy (Standard preselected), voice.
+    # 1. First run: name, privacy (Standard preselected), voice, the two downloads.
     first = page.get_by_role("dialog", name="Wie heißt du?")
     expect(first).to_be_visible(timeout=UI_TIMEOUT_MS)
     journey.shot("01-first-run")
@@ -672,6 +694,12 @@ def test_household_journey(journey: Journey) -> None:  # noqa: PLR0915 - one jou
     expect(page.get_by_role("radio", name=re.compile("^Standard"))).to_be_checked()
     page.get_by_role("button", name="Weiter").click()
     page.get_by_role("radio", name=re.compile("Supertonic", re.I)).check()
+    page.get_by_role("button", name="Weiter").click()
+    # Voice and speech recognition are offered, each with its own button; nothing starts alone.
+    expect(page.get_by_role("button", name="Herunterladen")).to_have_count(2, timeout=UI_TIMEOUT_MS)
+    journey.shot("01b-first-run-downloads")
+    journey.axe("first-run-downloads")
+    journey.no_sideways_scroll()
     page.get_by_role("button", name="Fertig").click()
     expect(page.locator(".first")).to_have_count(0, timeout=UI_TIMEOUT_MS)
     expect(page.get_by_role("heading", level=1, name=re.compile(r"Mila\.$"))).to_be_visible(

@@ -130,6 +130,8 @@ export const api = {
   voiceModelStatus: (c: IpcClient) => c.request('voice.model.status', {}),
   /** Starts the download in the core (the click is the consent); the tile then polls `status`. */
   voiceModelDownload: (c: IpcClient) => c.request('voice.model.download', {}),
+  voiceHearingStatus: (c: IpcClient) => c.request('voice.hearing.status', {}),
+  voiceHearingDownload: (c: IpcClient) => c.request('voice.hearing.download', {}),
   profileList: (c: IpcClient) => c.request('memory.profile.list', {}),
   profileAdd: (c: IpcClient, text: string) => c.request('memory.profile.add', { text }),
   profileForget: (c: IpcClient, id: number) => c.request('memory.profile.forget', { id }),

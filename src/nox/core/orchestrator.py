@@ -34,6 +34,7 @@ from nox.ai.limits import ProviderLimit
 from nox.ai.notices import GAVE_UP_ON_TOOLS, failure_notice
 from nox.ai.tooluse import render_result
 from nox.core.events import E, Event, EventBus
+from nox.core.feedback import Failed, Feedback, Receipt
 from nox.core.hooks import NamedHooks
 from nox.core.logging import get_logger
 from nox.core.state import StateManager
@@ -245,12 +246,19 @@ class _TurnSpeech:
     speak: bool
     spoken: bool = False
     filler_task: asyncio.Task[None] | None = None
+    #: The one sign that an answer is taking a while (`nox.core.feedback`).
+    sign_task: asyncio.Task[None] | None = None
 
     def text_arrived(self) -> None:
         """The model's own words are here: a filler that has not started yet is not needed."""
+        self.cancel_sign()
         task = self.filler_task
         if task is not None and not task.done() and not self.spoken:
             task.cancel()
+
+    def cancel_sign(self) -> None:
+        if self.sign_task is not None and not self.sign_task.done():
+            self.sign_task.cancel()
 
     def cancel_filler(self) -> None:
         if self.filler_task is not None and not self.filler_task.done():
@@ -284,6 +292,11 @@ class Orchestrator:
     #: about (`nox.core.mode_intents`). Asked after the presets: a phrase the user registered
     #: themselves wins over the built-in one. Same contract as `PresetGate`.
     mode_gate: PresetGate | None = None
+    #: Set by `nox.settings.install`: spoken settings for waiting and signs
+    #: (`nox.core.feedback_intents`). Asked after the mode gate, same contract.
+    settings_gate: PresetGate | None = None
+    #: Set by `NoxCore`: tones, movements and the silent receipt (`nox.core.feedback`).
+    feedback: Feedback | None = None
     #: Set by `nox.capabilities.install` so that everything reachable from the dashboard is
     #: also reachable by saying it. `None` = the model can only talk.
     tool_loop: ToolLoop | None = None
@@ -657,6 +670,7 @@ class Orchestrator:
         # mode is switched off while the turn is still being prepared.
         self._note_privacy(turn)
 
+        before = self.feedback.mark() if self.feedback is not None else None
         if self.preset_gate is not None:
             if satellite:
                 from_satellite = getattr(self.preset_gate, "handle_from_satellite", None)
@@ -669,6 +683,26 @@ class Orchestrator:
                 spoken = await self.preset_gate.handle(text, language)
             if spoken is not None:
                 turn.fast_path = "preset"
+                say = speak_enabled
+                if self.feedback is not None and say and channel == VOICE_CHANNEL:
+                    if isinstance(spoken, Failed):
+                        await self.feedback.failure()
+                    elif isinstance(spoken, Receipt) and before is not None:
+                        # The words still reach the chat and the history; only the voice is spared.
+                        say = not await self.feedback.receipt(before)
+                return await self._deliver_fast_path(
+                    turn,
+                    spoken,
+                    language,
+                    speak=say,
+                    on_chunk=on_chunk,
+                    started=started,
+                )
+
+        if self.mode_gate is not None and not satellite:
+            spoken = await self.mode_gate.handle(text, language)
+            if spoken is not None:
+                turn.fast_path = "mode"
                 return await self._deliver_fast_path(
                     turn,
                     spoken,
@@ -678,10 +712,10 @@ class Orchestrator:
                     started=started,
                 )
 
-        if self.mode_gate is not None and not satellite:
-            spoken = await self.mode_gate.handle(text, language)
+        if self.settings_gate is not None and not satellite:
+            spoken = await self.settings_gate.handle(text, language)
             if spoken is not None:
-                turn.fast_path = "mode"
+                turn.fast_path = "setting"
                 return await self._deliver_fast_path(
                     turn,
                     spoken,
@@ -730,6 +764,10 @@ class Orchestrator:
             tools.listeners.append(lambda event: self._on_tool_event(event, speech, language, turn))
         failed = False
         try:
+            if self.feedback is not None and speech.speak and channel == VOICE_CHANNEL:
+                speech.sign_task = asyncio.create_task(
+                    self.feedback.wait_then_sign(), name="nox-waiting-sign"
+                )
             try:
                 await self._converse(
                     turn,
@@ -764,6 +802,7 @@ class Orchestrator:
             return turn
         finally:
             unsub()
+            speech.cancel_sign()
             speech.cancel_filler()
             if not turn.recorded:
                 # The turn failed or was cancelled: the question still belongs in the history.
@@ -1075,6 +1114,7 @@ class Orchestrator:
             if speech.spoken:
                 return
             speech.spoken = True
+            speech.cancel_sign()
             text = TOOL_FILLER.get(language[:2], TOOL_FILLER["en"])
             log.info("orchestrator.filler", request_id=turn.request_id)
             await self._speak(text, language, turn.request_id)

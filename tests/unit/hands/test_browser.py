@@ -123,10 +123,13 @@ class FakeWeb:
             def do_GET(self) -> None:  # noqa: N802 - stdlib name
                 web.requests.append(("GET", self.headers.get("Host", ""), self.path, ""))
                 pages = {
-                    "/": "<title>Fahrplan</title><h1>RB 40</h1><p>07:12 heute 12 Min spaeter</p>"
+                    "/": "<title>Fahrplan</title><h1>XY 77</h1><p>07:12 heute 12 Min spaeter</p>"
                     '<a href="/form">Formular</a>',
                     "/form": "<title>Form</title><form method=post action=/send>"
                     "<input id=q name=q><button id=go>Go</button></form>",
+                    "/login": "<title>Login</title><input id=pw type=password>"
+                    '<input id=otp autocomplete="section-a one-time-code">'
+                    "<input id=password-search type=text>",
                     "/img-lan": '<title>Img</title><img src="http://10.0.0.7/pixel.png">',
                     "/script-lan": "<title>Script</title><script>"
                     "fetch('http://lan.test/steal').catch(() => {});</script>",
@@ -204,7 +207,7 @@ async def test_proxy_forwards_a_plain_http_request_to_a_vetted_host(fake_web: Fa
             b"GET http://public.test/ HTTP/1.1\r\nHost: public.test\r\n"
             b"Proxy-Authorization: Basic c2VjcmV0\r\nProxy-Connection: keep-alive\r\n\r\n",
         )
-        assert b"200" in reply.split(b"\r\n", 1)[0] and b"RB 40" in reply
+        assert b"200" in reply.split(b"\r\n", 1)[0] and b"XY 77" in reply
         assert fake_web.requests[-1][:3] == ("GET", "public.test", "/")
     finally:
         await proxy.stop()
@@ -517,6 +520,30 @@ async def test_type_and_submit_act_only_on_the_named_origin(
     sent = await session.act("submit", origin="http://public.test/", selector="#q")
     assert sent["ok"] is True and sent["title"] == "Danke"
     assert ("POST", "public.test", "/send", "q=hallo") in fake_web.requests
+
+
+@pytestmark_browser
+async def test_a_secret_field_is_known_by_the_element_not_by_the_selector(
+    session: BrowserSession,
+) -> None:
+    assert (await session.open("http://public.test/login"))["ok"]
+    assert await session.is_secret_field("#pw") is True
+    assert await session.is_secret_field("#otp") is True
+    for selector in ("#password-search", "#password-missing", ">>> not a selector"):
+        assert await session.is_secret_field(selector) is False, selector
+    refused = await session.act(
+        "type",
+        origin="http://public.test",
+        selector="#password-search",
+        text="x",
+        secret_only=True,
+    )
+    assert refused == {"ok": False, "error": "browser.page_changed"}
+    assert await session._page.input_value("#password-search") == ""  # noqa: SLF001
+    typed = await session.act(
+        "type", origin="http://public.test", selector="#pw", text="x", secret_only=True
+    )
+    assert typed["ok"] is True
 
 
 @pytestmark_browser

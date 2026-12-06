@@ -290,3 +290,58 @@ body {
     transition: none;
   }
 }
+
+/* -- 3D figure --------------------------------------------------------------------------------- */
+
+.pet-figure {
+  position: relative;
+  display: block;
+  line-height: 0;
+}
+
+.pet-figure-canvas {
+  display: block;
+  background: transparent;
+  transition: filter 0.35s ease;
+}
+
+.pet-badge {
+  position: absolute;
+  bottom: 4px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  padding: 2px 8px;
+  font-size: 11px;
+  line-height: 15px;
+  white-space: nowrap;
+}
+
+.pet-badge-icon {
+  font-weight: 700;
+}
+
+.pet-badge[data-badge='error'] {
+  border-color: var(--danger);
+}
+
+.pet-badge[data-badge='error'] .pet-badge-icon,
+.pet-badge[data-badge='muted'] .pet-badge-icon {
+  color: var(--danger);
+}
+
+.pet-badge[data-badge='privacy'] {
+  border-color: var(--ok);
+}
+
+.pet-badge[data-badge='privacy'] .pet-badge-icon {
+  color: var(--ok);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pet-figure-canvas {
+    transition: none;
+  }
+}

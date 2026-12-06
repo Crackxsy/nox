@@ -57,7 +57,7 @@ Nox is **pre-1.0**. Honest state of the `develop` branch (the latest release is 
 | --- | --- |
 | Core, supervisor, kill switch, privacy modes/zones, permission engine, audit chain | Works |
 | Local IPC hub, desktop shell (pet window, tray, hotkeys), dashboard | Works |
-| Voice: push-to-talk, wake word, local STT (faster-whisper) + TTS (Supertonic 3 by default, Piper as the fallback, Kokoro) | Works, needs the `voice` extras and a model download (one click in the dashboard); see [Voice](#voice-microphone-and-speech) |
+| Voice: push-to-talk, hands-free listening with the wake word in the transcript (no trained "Nox" model yet), local STT (faster-whisper) + TTS (Supertonic 3 by default, Piper as the fallback, Kokoro) | Works, needs the `voice` extras and a model download (`nox voice setup`; the voice files also with one click in the dashboard); see [Voice](#voice-microphone-and-speech) |
 | AI routing: Claude Code CLI → Ollama → deterministic rules fallback | Works; each provider reports its real health |
 | Memory: SQLite + `sqlite-vec`, vault indexing | Works; first start indexes the whole vault once |
 | Twitch chat bot, OBS scene control, Funken ledger, dashboard Stream page | Works (stream and rocket_league profiles) |
@@ -236,12 +236,12 @@ involved. Only a sentence that does not match is handed to the model.
 
 Asked "was steht heute an?", Nox answers from **your** calendars and reminders - not from its own
 project backlog, which is a separate list it also keeps. Calendars are read as private iCal feeds;
-nothing is written back, and no Google or school account is ever handed to Nox.
+nothing is written back, and no calendar account is ever handed to Nox.
 
 1. **Google Calendar**: open it in the browser → **Settings** → pick the calendar on the left →
    **Integrate calendar** → copy the **Secret address in iCal format**.
-2. **School timetable**: in WebUntis, **Profile → Sharing** → copy the ICS link (other timetable
-   systems that export an `.ics` URL work the same way).
+2. **A second calendar** (a timetable, a shift plan, ...): copy the `.ics` link the system that
+   keeps it offers for sharing or exporting. Any service that exports an `.ics` URL works.
 3. Paste each address in the dashboard under **Einstellungen → Integrationen → Kalender**, or
    store it with `.venv\Scripts\python.exe -m nox.cli secrets set nox/calendar/google_ics_url`
    (and `nox/calendar/school_ics_url`). The address *is* the credential - anyone who has it can
@@ -251,9 +251,17 @@ nothing is written back, and no Google or school account is ever handed to Nox.
 
 Feeds are fetched every 15 minutes (`day.refresh_minutes`) for the next two weeks
 (`day.lookahead_days`); a question refreshes early when the cache is stale, but never waits more
-than a few seconds for the network. The hosts `calendar.google.com` and `*.webuntis.com` are on
-the `companion` and `stream` profiles' egress allow-lists; another provider's host goes into
-`config/profiles/companion.yaml` → `egress_allowlist` like any other.
+than a few seconds for the network. Only `calendar.google.com` is allowed out of the box. For a
+feed on another host, add the host to your `user.yaml` (no need to edit any shipped file):
+
+```yaml
+security:
+  calendar_feed_hosts: [calendar.example.org]   # or *.example.org; no scheme, port or path
+```
+
+The `companion` and `stream` profiles may then **read** it (HTTPS, port 443) in privacy mode full
+or balanced; nothing is ever sent to it. `security.read_only_hosts` is a separate list: only the
+egress guard enforces it, on Nox's own guarded requests. It does **not** restrict the browser tools.
 
 **Reminders** need no setup. "Erinner mich morgen um 9 an den Zahnarzt" is stored in the database
 (`reminder.set`), survives a restart and is spoken when due - once, as a toast too, respecting
@@ -315,8 +323,8 @@ click under *Settings → Voice* in the dashboard (it shows what is missing, the
 and a progress bar), in the optional step of `nox onboard`, or with `nox voice setup` (asks first;
 `--yes` skips the question). None of them downloads anything in the privacy modes `offline` or
 `private`. The voice worker loads its engine at start, so the new voice is used from Nox's next
-start. Until then - and whenever Supertonic cannot load (files missing, extra not installed,
-unknown voice) - Nox speaks with Piper, and the voice health shows `limited` with the reason.
+start. Until then Nox stays silent. Piper only takes over when its voice files are in
+`<models>/piper/` - Nox neither ships nor downloads them; the voice health says what is wrong.
 `voice.tts.voice` picks one of `F1`–`F5` / `M1`–`M5` (empty = `F3`; the dashboard lists the
 installed ones), `voice.tts.steps` (1-32, default 5) trades speed for a slightly more natural
 sound. The explicit `nox voice download-supertonic` / `python -m nox.worker --download-supertonic`
@@ -355,6 +363,59 @@ immediately and never becomes an event or reaches a language model.
 `voice.stt.listening_mode` chooses between `ptt_only` (the default: the microphone stays closed
 until you hold push-to-talk) and `continuous`, which keeps it open behind the wake-word gate for
 hands-free use. Change it in the dashboard under Einstellungen.
+
+**Telling speech from other sound.** What decides that "someone is talking" used to be loudness
+alone, so music, a game or a television opened a segment just as a voice did. The default is now
+the [Silero VAD](https://github.com/snakers4/silero-vad) network (MIT, ONNX Runtime, about 1.2 MB):
+it says whether a 32 ms block *sounds like speech*, with a start threshold of 0.5 and an end
+threshold of 0.35 so one sentence is not cut in pieces (`voice.vad`). On synthetic test signals the
+energy detector called 97-100 % of the frames of music and game sound "speech" and Silero 0 %,
+while it still hears speech at -45 dBFS; one block costs about 0.1 ms on one CPU thread against a
+budget of 40 ms. The model is not downloaded: Nox uses the copy inside the `faster-whisper`
+package, and only loads a file whose SHA-256 it knows. If the model, `onnxruntime` or the time
+budget fails, Nox switches to the energy detector by itself and the voice health line says so
+("speech detection: energy fallback (...)"). `voice.vad.engine: energy` chooses it deliberately.
+This detector only decides where an utterance starts and ends; whether it is addressed to Nox is
+still the wake-word gate's job.
+
+**Where the words go.** Silero decides *where* you speak; the sentence ends after `voice.vad.end_silence_ms`
+(default 400 ms, was 600). What comes after "Nox" reaches Nox as Whisper wrote it - capital letters,
+commas, "18:30", "3,5" - not lower-cased and stripped (names and numbers used to be mangled before
+the memory or the language model saw them).
+
+**The speech model never downloads itself.** `faster-whisper` used to fetch the model from Hugging
+Face on first use, without asking, without a pin, also in the privacy modes `offline` and
+`private`. Now the engine only reads from disk. `nox voice setup` fetches it - pinned to one
+commit of the model repository, only after a yes, and never in `offline`/`private` - and a missing
+model is reported with that command. Models of an older install (faster-whisper's own cache layout
+under the models folder) keep working. `base`, `small` and `tiny` have pins; for `medium` and
+`large-v3-turbo` place the files in `<models_dir>/faster-whisper/whisper-<size>/` yourself. The
+dashboard tile and the onboarding step still cover the voice (TTS) files only.
+
+**Quiet next to a game.** The voice worker runs at normal priority (it used to run above normal)
+and at `below_normal` while a game is in the foreground (`voice.performance.priority` and
+`game_priority`, Windows priority classes). Speech recognition uses at most 8 CPU threads, fewer
+with `voice.performance.cpu_threads` (read when the model loads). The effect on frame rates is
+not measured.
+
+**Nox hearing itself.** Through loudspeakers the microphone picks up Nox's own voice, and a speech
+detector cannot tell it from yours: Nox would interrupt itself. At start Nox looks at what it plays
+on - Windows reads the endpoint's form factor (what the sound settings use for the device icon, read
+only from the registry), Linux asks PulseAudio/PipeWire (`pactl`), macOS `system_profiler` (this one
+is untested on real hardware), and a words-in-the-name guess backs each of them. Headphones, a
+headset and stream-only or muted output change nothing. For loudspeakers and for an output it cannot
+identify, two rules apply. To cut an answer off by voice, speech has to reach
+`voice.echo.start_db` (default -30 dBFS) for `voice.echo.min_ms` (240 ms in total, at most 300);
+`voice.echo.mode: half_duplex` lets no voice cut it off, `off` switches echo protection off. And a
+transcript that is made of Nox's own recent words (also up to `voice.echo.tail_ms`, 400 ms, after
+it stopped) is dropped. The microphone stays open all along, so the kill phrase and a stop phrase are
+recognised however quietly they are said. Limits: this is not echo cancellation. A very loud output
+still passes the threshold; while the echo keeps a segment open, a quiet stop phrase takes effect
+only once there is a pause that ends the segment; echo that the recognition garbles can get through,
+as can one or two of Nox's words on their own; and repeating three or more of Nox's words while it
+speaks counts as echo (push-to-talk is never filtered). Until real echo cancellation exists the voice
+health line says "headphones recommended" whenever the output is not headphones; the device is looked
+at again about every 30 s and when the output device is changed in the settings.
 
 **When the microphone goes away.** A headset that is unplugged, a driver reset or a sleep/wake cycle
 used to leave Nox deaf without a sign. The capture loop now runs under a supervisor: if the input
@@ -437,8 +498,9 @@ interruption is reported with the sentence it cut off (`tts.interrupted` carries
 whose first part is the turn's request id), and the core cancels the running turn only if that
 sentence belongs to it, so a report that arrives late cannot cancel the next turn. This is a
 loudness rule, not echo cancellation: a short cough or a quiet noise no longer cuts an answer off,
-but a loud echo of Nox's own voice through loudspeakers, or loud background sound, can still pass it.
-Headphones avoid the echo; removing it from the microphone signal is not built yet.
+but a loud echo of Nox's own voice through loudspeakers, or loud background sound, can still pass it
+(see "Nox hearing itself" above). Headphones avoid the echo; removing it from the microphone signal
+is not built yet.
 
 ### Profiles
 
@@ -486,7 +548,7 @@ Details: [`docs/PRIVACY.md`](docs/PRIVACY.md).
 - **All egress goes through a guard** with a per-profile, per-plugin allowlist; plugins run as
   separate, manifest-constrained worker processes.
 - **Tamper-evident audit log** (hash-chained) for every security-relevant event; a kill triggered by
-  the security layer itself needs your PIN to resume.
+  the security layer itself needs your PIN to resume, once you set one (`nox pin set`).
 
 Details: [`docs/SECURITY.md`](docs/SECURITY.md). Reporting a vulnerability: [`SECURITY.md`](SECURITY.md).
 

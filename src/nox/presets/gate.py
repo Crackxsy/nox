@@ -15,6 +15,7 @@ from __future__ import annotations
 from contextvars import ContextVar
 from dataclasses import dataclass
 
+from nox.core.feedback import Failed, Receipt
 from nox.core.logging import get_logger
 from nox.presets.engine import PresetRun, PresetRunner
 from nox.security.taint import CONVERSATION
@@ -60,7 +61,9 @@ def compose_answer(run: PresetRun, spoken: list[str], language: str) -> str:
     """
     failures = run.failures
     if not failures:
-        return " ".join(spoken) if spoken else _pick(_CONFIRMATION, language).format(name=run.name)
+        if spoken:
+            return " ".join(spoken)
+        return Receipt(_pick(_CONFIRMATION, language).format(name=run.name))
 
     reason = failures[0].error
     if len(failures) == 1:
@@ -72,7 +75,7 @@ def compose_answer(run: PresetRun, spoken: list[str], language: str) -> str:
     # Anything the preset said before it ran into trouble still belongs in the answer, but the
     # failure itself is already in `trouble` and must not be repeated.
     remaining = [line for line in spoken if line != reason]
-    return " ".join([*remaining, trouble]) if remaining else trouble
+    return Failed(" ".join([*remaining, trouble]) if remaining else trouble)
 
 
 @dataclass(slots=True)

@@ -7,7 +7,7 @@ import pytest
 from nox.core.events import E, Event
 from nox.core.state import EXPRESSIONS, Mood, PetFunctional
 from nox.pet.service import PetService, expression_for
-from tests.unit.fakes import FakeBus, FakeState
+from tests.unit.fakes import FakeBus, FakeState, wait_until
 
 
 @pytest.fixture
@@ -122,3 +122,20 @@ def test_expression_always_in_catalog(functional):
     expr, intensity = expression_for(functional, Mood(), "companion")
     assert expr in EXPRESSIONS
     assert 0.0 <= intensity <= 1.0
+
+
+async def test_a_flash_shows_briefly_and_gives_way_again(pet):
+    svc, bus, _ = pet
+    before = svc.snapshot().expression
+    assert await svc.flash("happy", 0.9, 0.01) is True
+    assert svc.snapshot().expression == "happy"
+    await wait_until(lambda: svc.snapshot().expression == before, what="the flash stayed")
+    assert bus.published[-1].payload["expression"] == before
+
+
+async def test_no_flash_for_an_unknown_expression_or_while_muted(pet):
+    svc, bus, _ = pet
+    assert await svc.flash("nodding", 0.9, 1) is False
+    await _pub(bus, E.VOICE_MUTED, muted=True)
+    assert await svc.flash("happy", 0.9, 1) is False
+    assert svc.snapshot().expression != "happy"

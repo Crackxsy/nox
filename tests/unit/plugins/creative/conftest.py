@@ -44,7 +44,7 @@ CREATIVE_MANIFEST: dict[str, Any] = {
     "resources": {"memory_mb": 128, "priority": "normal"},
     "config": {
         "hysteresis_s": 15.0,
-        "vault_folder": "16 - Creative Projects",
+        "vault_folder": "Creative Projects",
         "app_patterns": {
             "blender": [{"process": "blender.exe"}],
             "fl_studio": [{"process": "fl64.exe"}, {"process": "fl.exe"}],

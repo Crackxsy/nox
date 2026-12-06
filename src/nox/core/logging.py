@@ -3,9 +3,9 @@ filter.
 
 Implements the engineering brief "never log secrets" and Failure and Recovery Model retention
 ("rotate daily, keep N days"). `pii_filter` runs before every renderer: values under secret-like
-keys (token, secret, password, api_key, authorization, pin) are replaced, and e-mail addresses,
-long hex and long base64-looking strings inside string values are masked. `get_logger(name)` is
-the only entry point other modules use.
+keys (token, secret, password, api_key, authorization, pin, cookie, private_key, jwt) are replaced,
+and secrets and personal data inside string values are masked (`nox.core.redact`).
+`get_logger(name)` is the only entry point other modules use.
 """
 
 from __future__ import annotations
@@ -21,18 +21,13 @@ from typing import Any
 
 import structlog
 
+from nox.core.redact import mask_personal
+
 REDACTED = "[REDACTED]"
 _SECRET_KEY = re.compile(
-    r"(?:^|[_\-.\s])(?:token|secret|password|passwd|pwd|api_?key|authorization|auth|pin|credential)"
-    r"(?:$|[_\-.\s])",
+    r"(?:^|[_\-.\s])(?:token|secret|password|passwd|pwd|api[_\-]?key|authorization|auth|pin"
+    r"|credential|credentials|cookie|private[_\-]?key|jwt)(?:$|[_\-.\s])",
     re.IGNORECASE,
-)
-_EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
-_HEX = re.compile(r"\b[0-9a-fA-F]{32,}\b")
-# base64/url-safe tokens: 32+ chars, must contain a digit and a letter (avoids plain long
-# words/paths).
-_B64 = re.compile(
-    r"(?<![A-Za-z0-9+/_-])(?=[A-Za-z0-9+/_-]*\d)(?=[A-Za-z0-9+/_-]*[A-Za-z])[A-Za-z0-9+/_-]{32,}={0,2}"
 )
 
 _MAX_DEPTH = 8
@@ -43,10 +38,8 @@ def is_secret_key(key: str) -> bool:
 
 
 def mask_string(value: str) -> str:
-    """Mask e-mail addresses, long hex strings and long base64-like strings."""
-    value = _EMAIL.sub("[email]", value)
-    value = _HEX.sub("[hex]", value)
-    return _B64.sub("[b64]", value)
+    """Mask secrets and personal data inside a string (`nox.core.redact`)."""
+    return mask_personal(value)
 
 
 def _scrub(value: Any, depth: int = 0) -> Any:

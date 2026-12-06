@@ -38,16 +38,23 @@ from nox.ai.base import AiProvider
 from nox.ai.config import AiConfig
 from nox.ai.prompting import DECIDED_PERSONALITY_BLOCK, build_system_prompt, format_facts
 from nox.ai.router import DefaultRouter
-from nox.core.boot.ai import ProviderCard, build_providers, build_router
+from nox.core.boot.ai import (
+    ProviderCard,
+    build_providers,
+    build_router,
+    free_gpu_for_games,
+)
 from nox.core.boot.extensions import DEFAULT_EXTENSIONS, install_extensions, stop_extensions
 from nox.core.boot.greeting import GREETING, greeting_text
 from nox.core.boot.health import core_health_checks
 from nox.core.boot.persistence import DbTurnStore, open_database
+from nox.core.boot.retention import keep_purging
 from nox.core.boot.workers import WorkerProcess, WorkerSpeaker, WorkerSupervisor
 from nox.core.bus import AsyncEventBus
 from nox.core.config import NoxConfig
 from nox.core.events import E, Event
 from nox.core.extension import ExtensionRuntime
+from nox.core.feedback import Feedback
 from nox.core.health import Check, HealthService
 from nox.core.jobobject import JobObject
 from nox.core.logging import configure_logging, get_logger, shutdown_logging
@@ -96,6 +103,7 @@ from nox.plugins.manager import (
 from nox.security.access import AccessPolicy
 from nox.security.killswitch import KillReport
 from nox.security.service import SecurityContext
+from nox.settings.devices import voice_worker_request
 from nox.skills.worker_launch import SkillWorkerLauncher, sandbox_factory_for
 from nox.stream.booking import FunkenBooking
 from nox.stream.funken import FunkenService
@@ -206,7 +214,12 @@ class NoxCore:
             hub_url=lambda: self.hub.url if self.hub is not None else "",
             data_dir=Path(config.paths.data_dir),
         )
-        self._started = False
+        #: True from the first line of `start()` until `stop()` takes over, so a boot that failed
+        #: half way is released like a running core.
+        self._needs_stop = False
+        #: A checkpoint is only written once the previous one has been read: a boot that failed
+        #: before that must not overwrite it with an empty state.
+        self._state_restored = False
         # True until `start()` has run to its end; the heartbeat carries it so the supervisor can
         # tell a core that is still installing from one that hangs.
         self._booting = True
@@ -217,6 +230,7 @@ class NoxCore:
 
     async def start(self) -> None:
         """Build every component, in order. See the module docstring for why this order."""
+        self._needs_stop = True
         self._prepare_filesystem_and_logging()
         # First, so a stall anywhere in the boot below is reported with the code that caused it.
         self._loop_watch = LoopWatch(asyncio.get_running_loop())
@@ -235,6 +249,7 @@ class NoxCore:
         await self._build_assistant_services()
         self._register_kill_switch_hooks()
         self._build_stream_services()
+        self._start_text_retention()
         self._start_voice_worker()
         await self._install_extensions()
         await self._announce_started()
@@ -296,6 +311,7 @@ class NoxCore:
     async def _restore_state(self) -> None:
         assert self.state is not None
         restored = await self.state.restore_latest()
+        self._state_restored = True
         log.info("state.restored" if restored else "state.fresh")
 
     async def _build_security(self) -> None:
@@ -430,6 +446,7 @@ class NoxCore:
             # An empty folder of its own: no CLAUDE.md or project settings can reach the session.
             claude_workdir=Path(self.config.paths.runtime_dir) / "claude",
         )
+        free_gpu_for_games(self.bus, self.ai_providers)
         self.router = build_router(
             self.ai_providers,
             ai_config,
@@ -497,6 +514,11 @@ class NoxCore:
         self.orchestrator.failure_may_speak = lambda: policy.may_report_failure(
             self._current_mode()
         )[0]
+        feedback = Feedback(
+            config=config, state=self.state, play=self._play_cue, flash=self.pet.flash
+        )
+        feedback.attach(self.bus)
+        self.orchestrator.feedback = feedback
         self.orchestrator.mode_gate = ModeGate(
             switch=self._switch_mode,
             current_mode=self._current_mode,
@@ -509,6 +531,12 @@ class NoxCore:
             language=lambda: self.config.identity.ui_language,
         )
         self.bus.subscribe(E.VOICE_CAPTURE_NOTICE, notices.on_event)
+
+    async def _play_cue(self, cue: str) -> bool:
+        ask = voice_worker_request(self)
+        if ask is None:
+            return False
+        return bool((await ask("voice.cue", {"cue": cue})).get("ok"))
 
     def _end_permission_session(self, _conversation: str) -> None:
         """A conversation was discarded: "remember for this session" ends with it."""
@@ -598,6 +626,12 @@ class NoxCore:
         if self.voice_enabled:
             self.workers.spawn("voice")
 
+    def _start_text_retention(self) -> None:
+        """Delete expired conversation and chat text: now, then every hour until shutdown."""
+        assert self.db is not None and self.security is not None
+        assert self.orchestrator is not None and isinstance(self.orchestrator.turns, DbTurnStore)
+        self.spawn_task(keep_purging(self.orchestrator.turns, self.db, self.security.audit))
+
     def _reclaim_on_nox_os(self) -> None:
         """Nox-OS only: if root forgot the owner (a reclaim marker on the card), every pairing,
         token and grant goes before any extension can let anyone in (`nox.noxos.claim`)."""
@@ -615,7 +649,6 @@ class NoxCore:
 
     async def _announce_started(self) -> None:
         assert self.bus is not None
-        self._started = True
         await self.bus.publish(
             Event(name=E.SYSTEM_STARTED, payload={"session_id": self.session_id})
         )
@@ -635,16 +668,18 @@ class NoxCore:
 
         The supervisor allows six seconds for this. A component that was never built is skipped; a
         component that fails to stop is named in the log, because "was never there" and "would not
-        go down" are different problems and used to look the same.
+        go down" are different problems and used to look the same. This also runs after a boot
+        that failed half way, so no step may keep the ones after it from running.
         """
-        if not self._started:
+        if not self._needs_stop:
             return
-        self._started = False
+        self._needs_stop = False
         log.info("core.stopping", reason=reason)
-        if self.state is not None:
-            await self.state.update("system.level", SystemLevel.STOPPING.value, reason="stop")
+        if self.state is not None and self._state_restored:
+            level = SystemLevel.STOPPING.value
+            await self._release("state", self.state.update("system.level", level, reason="stop"))
         if self.bus is not None:
-            await self.bus.publish(Event(name=E.SYSTEM_STOPPING))
+            await self._release("bus", self.bus.publish(Event(name=E.SYSTEM_STOPPING)))
         for task in list(self._tasks):
             task.cancel()
         if self.provider_card is not None:
@@ -661,7 +696,7 @@ class NoxCore:
                     component=name,
                     error=f"{type(exc).__name__}: {exc}",
                 )
-        await self.workers.terminate_all()
+        await self._release("workers", self.workers.terminate_all())
         await self._close_session(reason)
         if self.tokens is not None:
             self.tokens.remove_session_token()
@@ -672,6 +707,16 @@ class NoxCore:
             self._loop_watch.stop()
         shutdown_logging()
         self.stopped.set()
+
+    async def _release(self, component: str, step: Awaitable[Any]) -> None:
+        try:
+            await step
+        except Exception as exc:  # noqa: BLE001 - one component must not block the rest
+            log.warning(
+                "core.component_stop_failed",
+                component=component,
+                error=f"{type(exc).__name__}: {exc}",
+            )
 
     def _close_database(self) -> None:
         """Close the connection - unless the audit store, which shares it under its own lock, is
@@ -710,7 +755,7 @@ class NoxCore:
 
     async def _close_session(self, reason: str) -> None:
         """The final checkpoint, the `system.stopped` audit entry, and the session row."""
-        if self.state is not None:
+        if self.state is not None and self._state_restored:
             # The state manager is closed here rather than in `_stoppable`, because it needs its
             # final checkpoint written first and `close()` is what flushes the rest.
             try:
@@ -719,18 +764,21 @@ class NoxCore:
             except Exception as exc:  # noqa: BLE001 - a lost checkpoint must not block shutdown
                 log.warning("core.state_close_failed", error=f"{type(exc).__name__}: {exc}")
         if self.security is not None:
-            # The app session is over: no remembered grant outlives it, even in a grant store
-            # that persists.
-            self.security.engine.end_session(reason="shutdown")
-            self.security.audit_store.append(
-                actor="system",
-                tool="core",
-                action="system.stopped",
-                target="",
-                decision="allow",
-                result="ok",
-                details={"reason": reason},
-            )
+            try:
+                # The app session is over: no remembered grant outlives it, even in a grant store
+                # that persists.
+                self.security.engine.end_session(reason="shutdown")
+                self.security.audit_store.append(
+                    actor="system",
+                    tool="core",
+                    action="system.stopped",
+                    target="",
+                    decision="allow",
+                    result="ok",
+                    details={"reason": reason},
+                )
+            except Exception as exc:  # noqa: BLE001 - the writer still has to be stopped
+                log.warning("core.shutdown_audit_failed", error=f"{type(exc).__name__}: {exc}")
             self._audit_drained = self.security.close()
             if not self._audit_drained:
                 log.error("audit.pending_entries_on_shutdown")

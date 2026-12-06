@@ -43,9 +43,10 @@ __all__ = [
 #: Whisper sizes faster-whisper downloads by name. Bigger is more accurate and slower; `small` on
 #: the CPU answers in about a second for a short sentence.
 WhisperModel = Literal["tiny", "base", "small", "medium", "large-v3-turbo"]
-#: `de` and `en` fix the language; `auto` detects it but stays with German unless the audio is
-#: clearly English. Plain detection turned "Hallo Nox" into "Hello Nox" and answered in English.
-SttLanguage = Literal["de", "en", "auto"]
+#: `ui` (the default) follows the interface language (`nox.core.config.speech`). `de` and `en`
+#: fix the language; `auto` detects it but stays with German unless the audio is clearly English.
+#: Plain detection turned "Hallo Nox" into "Hello Nox" and answered in English.
+SttLanguage = Literal["ui", "de", "en", "auto"]
 #: Words Whisper is told to expect. Without them "Lass uns streamen" came back as "striam".
 DEFAULT_STT_VOCABULARY = [
     "Nox",
@@ -65,7 +66,7 @@ class SttConfig(StrictSection):
     engine: str = "faster-whisper"
     model: WhisperModel = "small"
     device: str = "cpu"
-    language: SttLanguage = "de"
+    language: SttLanguage = "ui"
     vocabulary: list[str] = Field(default_factory=lambda: list(DEFAULT_STT_VOCABULARY))
     vad: bool = True
     wake_word: str = "Nox"
@@ -103,8 +104,8 @@ class SttConfig(StrictSection):
     @classmethod
     def _known_language(cls, value: object) -> object:
         if isinstance(value, str) and value not in get_args(SttLanguage):
-            log.warning("config.stt.unknown_language", value=value, using="de")
-            return "de"
+            log.warning("config.stt.unknown_language", value=value, using="ui")
+            return "ui"
         return value
 
 
@@ -147,10 +148,98 @@ class VoiceChannelsConfig(StrictSection):
     routing: Literal["private", "stream", "both", "mute"] = "private"
 
 
+class VadConfig(StrictSection):
+    """Which detector tells speech from other sound, and how sure it must be."""
+
+    #: `silero` is the neural detector (MIT, bundled with the voice extra); it falls back to
+    #: `energy` - loudness only, which calls any loud sound speech - when its model or runtime is
+    #: missing or too slow, and the voice health line says so.
+    engine: Literal["silero", "energy"] = "silero"
+    #: A Silero model file, relative to `<models_dir>/silero` or absolute. Empty = the copy that
+    #: ships with faster-whisper. Only builds whose SHA-256 Nox knows are loaded.
+    model: str = ""
+    #: Speech starts at this probability and ends below `threshold_off` (hysteresis).
+    threshold: float = Field(default=0.5, gt=0.0, lt=1.0)
+    threshold_off: float = Field(default=0.35, gt=0.0, lt=1.0)
+    #: Time allowed for one 32 ms block (measured: about 0.1 ms). A detector that misses it for
+    #: 25 blocks in a row is replaced by the energy detector.
+    budget_ms: float = Field(default=40.0, gt=0.0, le=500.0)
+    #: Silence that ends an utterance. The neural detector does not flicker inside a sentence, so
+    #: 400 ms is enough (the loudness detector needed 600 ms and still cut sentences at a pause).
+    end_silence_ms: int = Field(default=400, ge=100, le=3000)
+
+    @model_validator(mode="after")
+    def _off_below_on(self) -> VadConfig:
+        return require_ordered(self, "threshold_off", "threshold")
+
+
+class EchoConfig(StrictSection):
+    """What to do about Nox hearing its own voice from loudspeakers (`nox.voice.echo`)."""
+
+    #: `auto`: nothing for headphones, the threshold rule for loudspeakers and unknown outputs.
+    #: `half_duplex`: the voice alone never cuts Nox off (stop phrase, kill phrase and
+    #: push-to-talk still do).
+    mode: Literal["auto", "off", "threshold", "half_duplex"] = "auto"
+    #: While Nox speaks, speech must be this loud (dBFS) ...
+    start_db: float = Field(default=-30.0, ge=-90.0, le=0.0)
+    #: ... for this long in total to cut the answer off.
+    min_ms: int = Field(default=240, ge=0, le=300)
+    #: A segment opening this soon after Nox stops is still compared with Nox's words.
+    tail_ms: int = Field(default=400, ge=0, le=3000)
+
+
+PriorityLevel = Literal["below_normal", "normal", "above_normal"]
+
+
+class VoicePerformanceConfig(StrictSection):
+    """How hard the voice worker presses on the machine (Windows priority classes)."""
+
+    #: The worker's scheduling priority. `normal` by default: speech recognition is bursty CPU work
+    #: that must not outrank a game or an encoder; only the audio callbacks are time-critical, and
+    #: they run on the audio driver's own threads.
+    priority: PriorityLevel = "normal"
+    #: The priority while a game is in the foreground (`system.mode_changed` with `game_running`).
+    game_priority: PriorityLevel = "below_normal"
+    #: CPU threads for speech recognition. 0 = physical cores, at most 8. Fixed when the model is
+    #: loaded, so a change applies at the next start of the voice service; on a machine that also
+    #: runs a game, 2 to 4 keeps frame times steadier at the price of a slower transcript.
+    cpu_threads: int = Field(default=0, ge=0, le=32)
+
+
+class PatienceConfig(StrictSection):
+    """How long Nox waits at a pause before it takes the sentence as finished
+    (`nox.voice.patience`). Only pause lengths are learned, never anything that was said."""
+
+    #: Learn the speaker's pauses. Switching it off forgets what was learned.
+    learn: bool = True
+    #: Added to the learned (or configured) waiting time; "warte länger" raises it.
+    adjust_ms: int = Field(default=0, ge=-400, le=1200)
+    #: The file the learned pause lengths live in. Filled in by the core for the voice worker;
+    #: empty = learned pauses are kept only until the worker stops.
+    store: str = ""
+
+
+class FeedbackConfig(StrictSection):
+    """Signs that are not sentences (`nox.core.feedback`)."""
+
+    #: Short soft tones for heard, done, a question back and an error.
+    sounds: bool = True
+    #: What happens when an answer to something spoken takes a while.
+    waiting_sign: Literal["off", "motion", "sound", "both"] = "motion"
+    waiting_after_s: float = Field(default=1.5, ge=0.8, le=10.0)
+    #: A preset that simply worked is answered with a tone and a nod instead of a sentence.
+    silent_receipt: bool = False
+
+
 class VoiceConfig(StrictSection):
     stt: SttConfig = Field(default_factory=SttConfig)
     tts: TtsConfig = Field(default_factory=TtsConfig)
     channels: VoiceChannelsConfig = Field(default_factory=VoiceChannelsConfig)
+    vad: VadConfig = Field(default_factory=VadConfig)
+    echo: EchoConfig = Field(default_factory=EchoConfig)
+    performance: VoicePerformanceConfig = Field(default_factory=VoicePerformanceConfig)
+    patience: PatienceConfig = Field(default_factory=PatienceConfig)
+    feedback: FeedbackConfig = Field(default_factory=FeedbackConfig)
     barge_in: bool = True
     #: Talking over Nox: how much loud speech (milliseconds, at most 300) cuts the answer off, and
     #: how loud "loud" is (dBFS). A cough or a quiet noise should not end a turn; a loud echo of
@@ -237,11 +326,13 @@ class AiConfig(StrictSection):
 # ---- pet and attention --------------------------------------------------------------------------
 
 
-#: Every creature the pet window can draw. The first five are drawn in code
+#: Every creature the pet window can draw. `funzel` is a 3D figure (a model file under
+#: `ui/pet/public/models/<id>/`, drawn with WebGL). The next five are drawn in code
 #: (`ui/pet/src/variants`) and need no art; the `sprite:` ones are photographed creatures with a
 #: deformation rig and key-pose art under `ui/pet/public/variants/<id>/`. A test holds this list
 #: and those folders to each other, so neither can gain an entry the other does not know about.
 PetVariant = Literal[
+    "funzel",
     "neutral",
     "imp",
     "fox",
@@ -281,7 +372,7 @@ class PetConfig(StrictSection):
     quiet_in_private_modes: bool = True
     #: Which creature the pet window draws. The shell passes it through to the pet page as
     #: `?variant=`; it is never a secret. See `PetVariant` for the choices.
-    variant: PetVariant = "neutral"
+    variant: PetVariant = "funzel"
 
     @field_validator("variant", mode="before")
     @classmethod

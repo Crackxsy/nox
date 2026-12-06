@@ -1,4 +1,4 @@
-"""`read_only_hosts`: a school platform may be read (GET/HEAD) but never written to.
+"""`read_only_hosts`: such a host may be read (GET/HEAD) but never written to.
 
 The negative test is the POST: without the `read_only_hosts` control it would be allowed by the
 ordinary allow-list, so this must deny it before any connection.
@@ -40,26 +40,26 @@ def guard(
         profile=lambda: profiles.get("coding"),
         privacy=privacy,
         audit=audit,
-        global_allowlist=["*.webuntis.com:443"],
-        read_only_hosts=["*.webuntis.com"],
+        global_allowlist=["*.timetable.example:443"],
+        read_only_hosts=["*.timetable.example"],
         transport_factory=lambda: inner,
     )
 
 
 async def test_get_on_read_only_host_passes(guard: EgressGuard, inner: RecordingTransport) -> None:
     async with guard.client() as client:
-        r = await client.get("https://mese.webuntis.com/timetable")
+        r = await client.get("https://school.timetable.example/week")
         assert r.status_code == 200 and len(inner.requests) == 1
 
 
 async def test_post_on_read_only_host_denied(guard: EgressGuard, inner: RecordingTransport) -> None:
     async with guard.client() as client:
         with pytest.raises(EgressDenied) as exc:
-            await client.post("https://mese.webuntis.com/timetable", json={"x": 1})
+            await client.post("https://school.timetable.example/week", json={"x": 1})
         assert exc.value.rule_id == "read_only_host"
         assert not inner.requests  # the write never reached the transport
 
 
 def test_is_read_only_host(guard: EgressGuard) -> None:
-    assert guard.is_read_only_host("mese.webuntis.com")
+    assert guard.is_read_only_host("school.timetable.example")
     assert not guard.is_read_only_host("example.com")

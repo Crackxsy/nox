@@ -52,8 +52,9 @@ _MEANWHILE = {
 _FAILURE = {
     "de": {
         NoProviderCause.PRIVACY: (
-            "Im aktuellen Privatsphäre-Modus darf ich keine Cloud-Modelle nutzen und ein lokales "
-            "Modell antwortet nicht. Starte Ollama oder wechsle den Modus."
+            "Im aktuellen Privatsphäre-Modus (Privatmodus oder 'nur lokal') darf ich keine "
+            "Cloud-Modelle nutzen und ein lokales Modell antwortet nicht. Starte Ollama oder "
+            "wechsle den Modus."
         ),
         NoProviderCause.BUDGET: (
             "Das Tagesbudget für Hintergrundaufgaben ist aufgebraucht. Sie laufen morgen wieder."
@@ -77,8 +78,8 @@ _FAILURE = {
     },
     "en": {
         NoProviderCause.PRIVACY: (
-            "The current privacy mode does not allow cloud models and no local model is "
-            "answering. Start Ollama or change the mode."
+            "The current privacy mode (private mode or 'local only') does not allow cloud models "
+            "and no local model is answering. Start Ollama or change the mode."
         ),
         NoProviderCause.BUDGET: (
             "Today's budget for background tasks is used up. They run again tomorrow."

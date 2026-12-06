@@ -50,7 +50,7 @@ if ($python.Source -like '*WindowsApps*') {
 Step "uv" { python -m pip install --quiet --upgrade uv }
 
 $extras = @('--extra', 'dev', '--extra', 'shell')
-if (-not $NoVoice) { $extras += @('--extra', 'voice') }
+if (-not $NoVoice) { $extras += @('--extra', 'voice', '--extra', 'voice-supertonic') }
 Step "dependencies" { python -m uv sync @extras }
 
 foreach ($ui in @('pet', 'dashboard')) {

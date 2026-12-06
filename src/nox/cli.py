@@ -261,6 +261,42 @@ def rl_calibrate() -> None:
     raise typer.Exit(code=1)
 
 
+pin_app = typer.Typer(help="Set, change or remove the security PIN (Nox must be running).")
+app.add_typer(pin_app, name="pin")
+
+
+def _pin(*, remove: bool) -> None:
+    from nox.core.config import load_config  # noqa: PLC0415
+    from nox.lan.terminal import PairingError, pin_in_terminal  # noqa: PLC0415
+    from nox.paths import resolve_config_paths  # noqa: PLC0415
+
+    config = load_config(*resolve_config_paths())
+    try:
+        pin_in_terminal(
+            Path(config.paths.runtime_dir),
+            remove=remove,
+            # Hidden input, never an option: a command line is visible to other programs.
+            ask_pin=lambda prompt: typer.prompt(prompt, hide_input=True),
+            language=config.identity.ui_language,
+            say=typer.echo,
+        )
+    except PairingError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from exc
+
+
+@pin_app.command("set")
+def pin_set() -> None:
+    """Set the security PIN, or change it (asks for the old one first)."""
+    _pin(remove=False)
+
+
+@pin_app.command("remove")
+def pin_remove() -> None:
+    """Remove the security PIN (asks for it first)."""
+    _pin(remove=True)
+
+
 secrets_app = typer.Typer(help="Manage secrets in the Windows Credential Manager (never in files).")
 app.add_typer(secrets_app, name="secrets")
 
