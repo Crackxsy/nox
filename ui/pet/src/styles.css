@@ -178,6 +178,14 @@ body {
   color: var(--page);
 }
 
+/* Private mode: a filled label, so it reads without colour too. */
+.pet-capture-private {
+  padding: 0 6px;
+  border-radius: 3px;
+  background: var(--blue);
+  color: var(--page);
+}
+
 /* A letter is a glance; the word next to it is the explanation. */
 .pet-capture-word,
 .pet-capture-offline {

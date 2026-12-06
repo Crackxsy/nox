@@ -103,6 +103,7 @@ ADMINISTRATION = (
     "secrets.set",
     "secrets.delete",
     "privacy.set",
+    "privacy.private_session",
     "security.pin.set",  # `nox pin`, on the computer only
     "security.resume",
     "personality.set",
@@ -795,6 +796,7 @@ LOCKED_SNAPSHOT = frozenset(
         "plugin.tool.call",
         "presets.activate",
         "presets.test_action",
+        "privacy.private_session",
         "privacy.set",
         "remote.pair.start",
         "remote.unpair",

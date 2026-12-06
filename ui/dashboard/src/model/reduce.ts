@@ -48,6 +48,7 @@ export function applyStateSnapshot(state: DashboardState, payload: unknown): Das
     next = {
       ...next,
       privacyMode: strOrNull(privacy.mode) ?? next.privacyMode,
+      privateSession: privacy.private_session === true,
       capture: {
         microphone: bool(privacy.microphone),
         camera: bool(privacy.camera),
@@ -274,6 +275,7 @@ export function reduceEvent(
       if (path === 'assistant.mode' && typeof value === 'string') return { ...state, mode: value };
       if (path === 'privacy.mode' && typeof value === 'string')
         return { ...state, privacyMode: value };
+      if (path === 'privacy.private_session') return { ...state, privateSession: value === true };
       if (path === 'system.level' && typeof value === 'string')
         return { ...state, systemLevel: value, stoppedAt: value === 'safe_mode' ? state.stoppedAt : null };
       if (path.startsWith('privacy.') && state.capture) {

@@ -120,6 +120,57 @@ Switching to a *more* private mode (e.g. FULL → PRIVATE) is always immediate, 
 Switching back toward FULL always asks you to confirm first — Nox never silently becomes less
 private.
 
+## Private mode
+
+Private mode is a switch you turn on for one conversation. While it is on, Nox uses **local
+providers only** and **saves nothing**. It is one meaning, not a second `private`: while the switch
+is on, Nox runs as in the privacy mode PRIVATE (called "local only" in the tray), and on top of
+that it keeps the conversation out of the history, the audit log and the log. When you switch it
+off, the mode you chose before applies again. In OFFLINE it changes nothing about the network, and
+it grants Nox nothing in any mode: permissions, confirmations, kill and panic work as always.
+
+**Switching.** Only you can, in two ways: say it to this computer's microphone (the whole sentence,
+for example "Nox, privat" / "Nox, privat aus", or "Nox, private mode" / "Nox, private mode off"),
+or use the privacy menu of the dashboard on this computer. Typed chat, a paired device, the phone
+bridge, stream chat, a room satellite, the model and tools cannot switch it. It is off after every
+start. Choosing the level BALANCED or FULL in the dashboard, or with the hotkey, while it is on
+ends it. A sentence that only mentions it ("what is private mode?") switches nothing; Nox says how
+to switch it and does not ask a model.
+
+**Ending it needs no PIN.** Anyone at this computer's microphone can say "Nox, privat aus", even
+when a PIN protects relaxing the privacy mode. That is deliberate: private mode never gives Nox
+more rights, it only withholds the cloud and saving. The end is audited.
+
+**While it is on, Nox does not save:**
+
+- what you say and what it answers (no conversation history on disk). The running conversation is
+  kept in memory and forgotten when you switch the mode off or Nox stops;
+- facts learned from the conversation, new memories (also ones typed on the dashboard), or notes
+  in the vault inbox;
+- through its own tools that keep words: reminders, project stories, learned skills, plans,
+  watchers, self-extension proposals, clip tags and file writes are refused;
+- free text in the audit log: that an action ran, which one and how it was decided is still
+  recorded; the target and other free text show as `<private>`;
+- free text in the log of the Nox core: event names and numbers stay, other values show as
+  `<private>`.
+
+**Not covered:**
+
+- **No cloud, and no silent way back to it.** A cloud model, a web search or fetch and any other
+  request that would carry the conversation off this computer is refused while the mode is on.
+  Local providers (Ollama, local speech models) stay allowed. If none answers, Nox says so and
+  does not ask a cloud model instead; start Ollama or switch the mode off. Speech recognition and
+  speech output run locally in every setting.
+- Programs outside the Nox core keep what they keep: a local model server (Ollama), MCP servers
+  on this computer, plugins and their tools. The Claude command line is not used while the mode
+  is on.
+- The logs of Nox's worker and plugin processes are not filtered.
+- A tool that acts with your words, such as typing into a window, still does; that program may
+  save them.
+- Stream chat from viewers is stored as usual.
+- Whatever was said or saved before you switched the mode on stays; so do backups of it.
+- The operating system (swap file, crash dumps).
+
 ## Privacy zones
 
 You can mark apps/windows (by process name or title pattern) as zones Nox should never look at —

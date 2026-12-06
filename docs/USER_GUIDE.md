@@ -115,6 +115,17 @@ pet shows a `privacy` state.
 The **capture indicator** in the shell always shows the real microphone/screen/camera state. It
 cannot be turned off or hidden by configuration — if something is being captured, you will see it.
 
+**Private mode** is for a conversation you do not want kept. Say "Nox, privat" (or "Nox, private
+mode") and later "Nox, privat aus" (or "Nox, private mode off"), or use the privacy menu in the
+dashboard. The sentence has to be the whole command; push-to-talk or the wake word applies as for
+anything else. A spoken command is answered aloud like any other; after a switch in the dashboard
+Nox says the confirmation unless it is muted or a game is running. The pet's capture chip and the dashboard header show *Private mode* while it is on.
+Nox then saves nothing of the conversation, refuses to set reminders or take notes, and uses
+local models only: nothing goes to a cloud model or the web (the same as the privacy mode
+*private*, for this conversation). If no local model is running, Nox says so instead of asking
+the cloud. It is off after a restart. `PRIVACY.md` lists exactly
+what is and is not covered.
+
 ## 5. Core features
 
 - **Desktop pet**: a small always-on-top window with a stable personality, mood, and voice

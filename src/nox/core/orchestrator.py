@@ -14,6 +14,7 @@ import contextlib
 import re
 import time
 import uuid
+from collections import deque
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -54,6 +55,9 @@ FIRST_CLAUSE_MIN_CHARS = 40
 
 #: A turn with tools may take its whole budget plus time for dialogs and the final answer.
 TOOL_TURN_MARGIN_S = 30.0
+
+#: The most messages private mode keeps in memory, over all conversations.
+PRIVATE_HISTORY_MAX = 200
 
 #: Said once when a tool loop keeps the user waiting with nothing said yet (`filler_delay_s`).
 TOOL_FILLER = {"de": "Moment, ich schau nach.", "en": "One moment, let me check."}
@@ -166,6 +170,8 @@ class Turn:
     private: bool = False
     #: Memory writes were not allowed at some point during the turn: nothing of it is stored.
     unrecordable: bool = False
+    #: Private mode was on at some point during the turn: kept in memory only, never stored.
+    off_record: bool = False
     recorded: bool = False
     #: The conversation the turn belongs to (`Orchestrator.conversation_for`).
     conversation: str = ""
@@ -312,6 +318,15 @@ class Orchestrator:
     failure_may_speak: Callable[[], bool] = lambda: False
     #: Monotonic seconds, for the idle timeout of conversations; a field so tests can move time.
     clock: Callable[[], float] = time.monotonic
+    #: Set by `nox.private`: whether private mode is on. Its turns are never stored; they are
+    #: kept here, in memory only, so the running conversation still has its history.
+    private_session: Callable[[], bool] = lambda: False
+    #: Set by `nox.private`: the spoken command for private mode. Asked only about words from
+    #: this machine's microphone; returns the confirmation, or None when it was no command.
+    private_command: Callable[[str, str], Awaitable[str | None]] | None = None
+    _private_history: deque[tuple[str, RecordedTurn]] = field(
+        default_factory=lambda: deque(maxlen=PRIVATE_HISTORY_MAX)
+    )
 
     _active: asyncio.Task[Turn] | None = None
     #: The request id of the turn in `_active`: the first part of every utterance id it speaks
@@ -491,10 +506,29 @@ class Orchestrator:
         does its taint go too. The remembered grants end with it (`on_conversation_end`)."""
         if self._conversations.get(conversation.channel) is conversation:
             del self._conversations[conversation.channel]
+        kept = [item for item in self._private_history if item[0] != conversation.id]
+        self._private_history.clear()
+        self._private_history.extend(kept)
         if self.tool_loop is not None:
             self.tool_loop.forget(conversation.id)
         if self.on_conversation_end is not None:
             self.on_conversation_end(conversation.id)
+
+    async def say_notice(self, text: str, language: str) -> None:
+        """Say something Nox itself has to tell the user, unless speaking is held back (mute,
+        a running game) - the same rule as for a failure notice."""
+        await self._say_failure(text, language, uuid.uuid4().hex)
+
+    async def end_private_session(self) -> None:
+        """Private mode ended: drop what was held in memory for it. Every conversation starts
+        over, so neither the history nor a warm model session carries the private part on."""
+        # A turn still running holds that context (and its taint): it ends first. The turn that
+        # carries the spoken command itself is not cancelled.
+        if self._active is not None and self._active is not asyncio.current_task():
+            await self.cancel(reason="private_mode_off")
+        self._private_history.clear()
+        for channel in list(self._conversations):
+            self.new_conversation(channel)
 
     # -- handlers ----------------------------------------------------------------------------------
     async def _on_transcript(self, ev: Event) -> None:
@@ -607,6 +641,22 @@ class Orchestrator:
         # `from_satellites`, as an untrusted turn's), and "neues Gespräch" does not discard the
         # conversation or end its grants: the text goes on like any other untrusted turn.
         satellite = channel.startswith(UNTRUSTED_CONVERSATIONS)
+        # Exactly the local voice channel: typed chat, phone bridge, stream and node satellites
+        # never reach the switch, whatever they say.
+        if channel == VOICE_CHANNEL and self.private_command is not None:
+            spoken = await self.private_command(text, language)
+            if spoken is not None:
+                turn = Turn(request_id=request_id, text=text, fast_path="private_mode")
+                turn.conversation = self.conversation_for(channel)
+                turn.unrecordable = True  # the command itself is not kept either way
+                return await self._deliver_fast_path(
+                    turn,
+                    spoken,
+                    language,
+                    speak=speak_enabled,
+                    on_chunk=on_chunk,
+                    started=started,
+                )
         if is_new_conversation_request(text) and not satellite:
             self.new_conversation(channel)
             turn = Turn(request_id=request_id, text=text, fast_path="new_conversation")
@@ -616,6 +666,9 @@ class Orchestrator:
                 turn, reply, language, speak=speak_enabled, on_chunk=on_chunk, started=started
             )
         turn = Turn(request_id=request_id, text=text, conversation=self.conversation_for(channel))
+        # Before the first await: words said in private mode stay unrecordable even when the
+        # mode is switched off while the turn is still being prepared.
+        self._note_privacy(turn)
 
         before = self.feedback.mark() if self.feedback is not None else None
         if self.preset_gate is not None:
@@ -687,11 +740,8 @@ class Orchestrator:
             else None
         )
         messages = [Message(role="system", content=self.system_prompt())]
-        if self.turns is not None:
-            for past in await self.turns.recent_turns(
-                self.session_id, self.config.history_turns, conversation=turn.conversation
-            ):
-                messages.append(Message(role=past.role, content=past.text, private=past.private))
+        for past in await self._history(turn.conversation):
+            messages.append(Message(role=past.role, content=past.text, private=past.private))
         messages.append(Message(role="user", content=text))
         turn_context = self._turn_context(context, with_caveats=tools is not None, note=note)
         decision = self.escalation.decide(text, relevance=context.relevance)
@@ -747,7 +797,7 @@ class Orchestrator:
             # A failure notice is Nox's, not an answer: the question is kept in the history, the
             # notice is not, so the next turn's model never reads it as something it said.
             await self._record_turn(turn, answer=not failed)
-            if not failed:
+            if not failed and not turn.unrecordable:
                 self._notify_turn_complete(text, turn.response)
             return turn
         finally:
@@ -760,6 +810,15 @@ class Orchestrator:
             if tools is not None and self.tool_loop is not None:
                 turn.tools_used = list(tools.used)
                 await self.tool_loop.end(tools)
+
+    async def _history(self, conversation: str) -> list[RecordedTurn]:
+        """What was said in this conversation: the stored turns, then private mode's."""
+        limit = self.config.history_turns
+        past: list[RecordedTurn] = []
+        if self.turns is not None:
+            past += await self.turns.recent_turns(self.session_id, limit, conversation=conversation)
+        past += [item for key, item in self._private_history if key == conversation]
+        return past[-limit:] if limit > 0 else []
 
     async def _converse(
         self,
@@ -1165,6 +1224,8 @@ class Orchestrator:
         not to be stored at all if memory writes were not (privacy mode private, a zone)."""
         if self.cloud_allowed is not None and not self.cloud_allowed():
             turn.private = True
+        if self.private_session():
+            turn.off_record = turn.unrecordable = True
         if self.memory_policy is not None and not self.memory_policy.allows_memory_write():
             turn.unrecordable = True
 
@@ -1175,6 +1236,13 @@ class Orchestrator:
         turn.recorded = True
         self._note_privacy(turn)
         if turn.unrecordable:
+            # In memory only, and only while the mode is still on: see `end_private_session`.
+            if turn.off_record and self.private_session():
+                said = [("user", turn.text)] + ([("assistant", turn.response)] if answer else [])
+                self._private_history.extend(
+                    (turn.conversation, RecordedTurn(role, text, turn.private))
+                    for role, text in said
+                )
             return
         await self._record("user", turn.text, conversation=turn.conversation, private=turn.private)
         if answer:

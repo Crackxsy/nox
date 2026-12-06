@@ -153,6 +153,7 @@ class PrivacySnapshot(BaseModel):
     zone_active: bool = False
     safe_mode: bool = False
     panic: bool = False
+    private_session: bool = False
     #: Capture kinds ("microphone", "camera", "screen") the user switched off
     #: (`privacy.capture.*`). A tool of that kind is refused below the model.
     capture_disabled: frozenset[str] = frozenset()
@@ -549,6 +550,37 @@ def _privacy_memory_write(ctx: EvaluationContext) -> PermissionResult | None:
     )
 
 
+#: Tools that put words from the conversation somewhere they stay. Refused in private mode. The
+#: matching delete and read tools stay available.
+PRIVATE_SESSION_WRITE_TOOLS: frozenset[str] = frozenset(
+    {
+        "clip.tag",
+        "extend.propose",
+        "file.write",
+        "memory.write",
+        "plans.propose",
+        "plans.start",
+        "pm.story.create",
+        "reminder.set",
+        "skill.learn",
+        "vault.append_inbox",
+        "watch.create",
+    }
+)
+
+
+def _private_session_write(ctx: EvaluationContext) -> PermissionResult | None:
+    if not ctx.snapshot.private_session:
+        return None
+    if not ctx.memory_write and ctx.request.tool not in PRIVATE_SESSION_WRITE_TOOLS:
+        return None
+    return PermissionResult(
+        decision=Decision.DENY,
+        rule_id="privacy.private_session.write",
+        reason="private mode is on: nothing from this conversation is saved",
+    )
+
+
 def _privacy_screen_local(ctx: EvaluationContext) -> PermissionResult | None:
     """Screen capture only in FULL and BALANCED - PRIVATE and OFFLINE never look at the screen.
 
@@ -730,6 +762,7 @@ EVALUATION_GUARDS: tuple[Guard, ...] = (
     _hard_prohibition,
     _safe_mode,
     _privacy_cloud,
+    _private_session_write,  # before the level's rule: it names the mode the user switched on
     _privacy_memory_write,
     _privacy_screen_local,
     _privacy_zone,

@@ -9,6 +9,11 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 ## [Unreleased]
 
 ### Added
+- **Private mode.** A switch for one conversation ("Nox, privat" at this computer's microphone,
+  or the dashboard's privacy menu; off after every start). While it is on, Nox uses local
+  providers only (it runs as the privacy mode PRIVATE: no cloud model, no web request that carries
+  the conversation) and saves nothing: no history, facts, memories, notes, reminders, or free text
+  in the audit log and the log. If no local model answers, Nox says so and never asks the cloud, also not as a fallback when it comes on during a request. A sentence that only names the mode switches nothing and asks no model.
 - **Voice: let me finish.** Nox learns the length of your pauses (numbers only) and waits
   accordingly, within fixed bounds that keep the kill phrase within reach; "lass mich ausreden" / "answer faster" adjust it.
 - **Voice: a sign while waiting.** One movement or soft sound when an answer takes a while.

@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from nox.core.events import CaptureChanged, E, EventBus, PrivacyModeChanged
 from nox.core.globbing import value_matches
+from nox.core.logging import set_private_logging
 from nox.core.state import PrivacyMode, PrivacyState
 from nox.security._events import publish
 from nox.security._logging import get_logger
@@ -182,6 +183,8 @@ class PrivacyService:
         self._zones: tuple[ZoneSpec, ...] = tuple(_build_zone(z) for z in zones)
         self._active_zone: str | None = None
         self._panic = False
+        # Private mode. Held in memory only: it is off after every start.
+        self._private_session = False
 
     @classmethod
     def from_config(cls, privacy_config: PrivacyConfig, **kwargs: Any) -> PrivacyService:
@@ -206,6 +209,17 @@ class PrivacyService:
 
     @property
     def mode(self) -> PrivacyMode:
+        """The privacy mode in force. While private mode is on, FULL and BALANCED act as PRIVATE
+        (local only, nothing stored); OFFLINE stays OFFLINE. Every cloud, network and storage
+        decision reads this, so private mode needs no rule of its own anywhere."""
+        if self._private_session and self._mode in (PrivacyMode.FULL, PrivacyMode.BALANCED):
+            return PrivacyMode.PRIVATE
+        return self._mode
+
+    @property
+    def configured_mode(self) -> PrivacyMode:
+        """The mode the user chose, which comes back when private mode ends. Changing it is
+        relaxing or tightening measured against this, not against what private mode enforces."""
         return self._mode
 
     @property
@@ -221,25 +235,33 @@ class PrivacyService:
         return self._panic
 
     @property
+    def private_session(self) -> bool:
+        """Private mode: the user switched it on. Until it ends Nox uses local providers only
+        (`mode` reads PRIVATE) and persists nothing said."""
+        return self._private_session
+
+    @property
     def capture_flags(self) -> dict[str, bool]:
         return dict(self._capture)
 
     @property
     def state(self) -> PrivacyState:
         return PrivacyState(
-            mode=self._mode,
+            mode=self.mode,
             microphone=self.allows_capture("microphone"),
             camera=self.allows_capture("camera"),
             screen=self.allows_capture("screen"),
             panic=self._panic,
+            private_session=self._private_session,
         )
 
     def snapshot(self) -> PrivacySnapshot:
         return PrivacySnapshot(
-            mode=self._mode,
+            mode=self.mode,
             zone_active=self._active_zone is not None,
             safe_mode=self._safe_mode(),
             panic=self._panic,
+            private_session=self._private_session,
             capture_disabled=frozenset(
                 kind for kind in CAPTURE_KINDS if not self._capture.get(kind, False)
             ),
@@ -247,7 +269,7 @@ class PrivacyService:
 
     def allows_cloud(self) -> bool:
         return (
-            self._mode in (PrivacyMode.FULL, PrivacyMode.BALANCED)
+            self.mode in (PrivacyMode.FULL, PrivacyMode.BALANCED)
             and not self._panic
             and not self._safe_mode()
         )
@@ -262,13 +284,14 @@ class PrivacyService:
 
     def allows_memory_write(self) -> bool:
         return (
-            self._mode is not PrivacyMode.PRIVATE
+            self.mode is not PrivacyMode.PRIVATE
+            and not self._private_session
             and self._active_zone is None
             and not self._safe_mode()
         )
 
     def allows_screenshot_to_cloud(self) -> bool:
-        return self._mode is PrivacyMode.FULL and self.allows_cloud() and self._active_zone is None
+        return self.mode is PrivacyMode.FULL and self.allows_cloud() and self._active_zone is None
 
     def effective_capture(self) -> CaptureChanged:
         return CaptureChanged(
@@ -349,6 +372,7 @@ class PrivacyService:
             )
         if mode is previous:
             return PrivacyModeChange(previous=previous, current=previous, applied=False, by=by)
+        in_force = self.mode
         self._mode = mode
         self._audit.append(
             actor=by,
@@ -361,7 +385,7 @@ class PrivacyService:
         await publish(
             self._bus,
             E.PRIVACY_MODE_CHANGED,
-            PrivacyModeChanged(previous=previous.value, current=mode.value, by=by),
+            PrivacyModeChanged(previous=in_force.value, current=self.mode.value, by=by),
         )
         await publish(self._bus, E.PRIVACY_CAPTURE_CHANGED, self.effective_capture())
         log.info("privacy.mode_changed", previous=previous.value, current=mode.value, by=by)
@@ -390,6 +414,38 @@ class PrivacyService:
         current = self.effective_capture()
         await publish(self._bus, E.PRIVACY_CAPTURE_CHANGED, current)
         return current
+
+    async def set_private_session(self, active: bool, *, by: str) -> bool:
+        """Switch private mode; True when it changed.
+
+        Only `nox.private.PrivateSession` calls this, for a spoken command at this machine or a
+        local UI. No tool, no model output and no remote or stream source leads here.
+
+        The mode in force changes with it (`mode` reads PRIVATE while it is on), so it is
+        announced like any privacy change: a cloud model that is running stops, the router and
+        the network policy follow, and nothing has to know about private mode itself.
+        """
+        active = bool(active)
+        if active == self._private_session:
+            return False
+        in_force = self.mode
+        self._private_session = active
+        set_private_logging(active)
+        self._audit.append(
+            actor=by,
+            action="private_session.set",
+            target="on" if active else "off",
+            decision="allow",
+            result="ok",
+        )
+        log.info("privacy.private_session_changed", active=active)
+        await publish(
+            self._bus,
+            E.PRIVACY_MODE_CHANGED,
+            PrivacyModeChanged(previous=in_force.value, current=self.mode.value, by=by),
+        )
+        await publish(self._bus, E.PRIVACY_CAPTURE_CHANGED, self.effective_capture())
+        return True
 
     async def set_panic(self, active: bool, *, by: str = "user") -> None:
         if active == self._panic:

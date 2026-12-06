@@ -16,9 +16,11 @@ comments those wrappers needed are gone.
 from __future__ import annotations
 
 import queue
+import re
 import threading
 import time
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, replace
 
 from nox.security._logging import get_logger
 from nox.security.model import AuditLog
@@ -33,6 +35,18 @@ DEFAULT_QUEUE_SIZE = 2048
 
 #: Seconds `stop()` waits for the backlog to drain before it gives up and says so.
 DEFAULT_DRAIN_TIMEOUT_S = 5.0
+
+#: What private mode stores in place of anything that could carry words from a conversation.
+PRIVATE_PLACEHOLDER = "<private>"
+
+#: Audit entries about Nox's own safety switches: their targets are fixed words, never free text.
+_OWN_SWITCHES = frozenset({"privacy", "killswitch"})
+
+#: Detail keys whose values Nox sets itself (ids, enum values, numbers).
+_SAFE_DETAILS = frozenset(
+    {"by", "device", "duration_ms", "mode", "previous", "privacy", "request_id", "risk", "rule_id"}
+)
+_PLAIN_RESULT = re.compile(r"[a-z_]{1,32}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,6 +86,8 @@ class QueuedAuditLog:
         self.failing = False
         self._queue: queue.Queue[_Entry | None] = queue.Queue(maxsize=max_queue)
         self._stopped = threading.Event()
+        #: Set by `SecurityContext`: whether private mode is on, asked when an entry is made.
+        self.private_session: Callable[[], bool] = lambda: False
         self._thread = threading.Thread(target=self._run, name="nox-audit-writer", daemon=True)
         self._thread.start()
 
@@ -79,6 +95,13 @@ class QueuedAuditLog:
     def inner(self) -> AuditLog:
         """The underlying log, for a caller that needs the sequence number or a blocking write."""
         return self._inner
+
+    def _filtered(self, entry: _Entry) -> _Entry:
+        """The entry as it may be written: without free text while private mode is on. Every
+        write path goes through here, the queued one and the write-through one alike."""
+        if self.private_session() and entry.tool not in _OWN_SWITCHES:
+            return _without_content(entry)
+        return entry
 
     def append(
         self,
@@ -102,6 +125,7 @@ class QueuedAuditLog:
             task_id=task_id,
             details=details,
         )
+        entry = self._filtered(entry)
         if self._stopped.is_set():
             return self._write(entry)
         try:
@@ -127,8 +151,8 @@ class QueuedAuditLog:
         a record. Blocks on the disk: call it from a worker thread."""
         if not self.flush():
             raise RuntimeError("the audit log is not keeping up")
-        try:
-            sequence = self._inner.append(
+        entry = self._filtered(
+            _Entry(
                 actor=actor,
                 tool=tool,
                 action=action,
@@ -137,6 +161,18 @@ class QueuedAuditLog:
                 result=result,
                 task_id=task_id,
                 details=details,
+            )
+        )
+        try:
+            sequence = self._inner.append(
+                actor=entry.actor,
+                tool=entry.tool,
+                action=entry.action,
+                target=entry.target,
+                decision=entry.decision,
+                result=entry.result,
+                task_id=entry.task_id,
+                details=entry.details,
             )
         except Exception:
             self.failed_writes += 1
@@ -198,6 +234,23 @@ class QueuedAuditLog:
                 "audit.write_failed", action=entry.action, error=f"{type(exc).__name__}: {exc}"
             )
             return 0
+
+
+def _without_content(entry: _Entry) -> _Entry:
+    """The same entry - who ran which tool and action, and how it was decided - without the free
+    text: the target, any detail Nox did not set itself, and a result that is a sentence."""
+    details = entry.details
+    if details is not None:
+        details = {
+            key: value if key in _SAFE_DETAILS else PRIVATE_PLACEHOLDER
+            for key, value in details.items()
+        }
+    return replace(
+        entry,
+        target=PRIVATE_PLACEHOLDER if entry.target else "",
+        result=entry.result if _PLAIN_RESULT.fullmatch(entry.result) else PRIVATE_PLACEHOLDER,
+        details=details,
+    )
 
 
 class SafeAuditLog:
