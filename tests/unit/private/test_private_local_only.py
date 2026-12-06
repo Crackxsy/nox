@@ -180,3 +180,41 @@ async def test_no_request_leaves_the_machine_and_no_cloud_tool_runs(tmp_path: Pa
         assert result.rule_id == "privacy.private.cloud"
     finally:
         world.close()
+
+
+class _SwitchesPrivateModeOn(FakeProvider):
+    """A local provider that fails, and private mode comes on while it is being asked."""
+
+    def __init__(self, privacy: PrivacyService) -> None:
+        super().__init__("ollama", error=RuntimeError("down"))
+        self._privacy = privacy
+
+    async def complete(self, request):  # type: ignore[no-untyped-def]
+        await self._privacy.set_private_session(True, by="dashboard")
+        return await super().complete(request)
+
+    async def stream(self, request):  # type: ignore[no-untyped-def]
+        await self._privacy.set_private_session(True, by="dashboard")
+        async for chunk in super().stream(request):
+            yield chunk
+
+
+@pytest.mark.parametrize("streaming", [False, True])
+async def test_a_switch_during_the_request_keeps_the_fallback_out_of_the_cloud(
+    bus: AiBus, streaming: bool
+) -> None:
+    privacy = PrivacyService(mode=PrivacyMode.BALANCED)
+    first = _SwitchesPrivateModeOn(privacy)
+    cloud = FakeProvider("claude_code", local=False, text="cloud")
+    router = _router(bus, privacy, first, cloud)
+
+    with pytest.raises(NoProviderAvailableError) as raised:
+        if streaming:
+            async for _ in router.stream(make_request(privacy_mode="balanced")):
+                pass
+        else:
+            await router.complete(make_request(privacy_mode="balanced"))
+
+    assert privacy.private_session is True
+    assert raised.value.cause is NoProviderCause.PRIVACY
+    assert cloud.complete_calls == 0 and cloud.stream_calls == 0

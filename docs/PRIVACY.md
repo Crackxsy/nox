@@ -133,7 +133,13 @@ it grants Nox nothing in any mode: permissions, confirmations, kill and panic wo
 for example "Nox, privat" / "Nox, privat aus", or "Nox, private mode" / "Nox, private mode off"),
 or use the privacy menu of the dashboard on this computer. Typed chat, a paired device, the phone
 bridge, stream chat, a room satellite, the model and tools cannot switch it. It is off after every
-start.
+start. Choosing the level BALANCED or FULL in the dashboard, or with the hotkey, while it is on
+ends it. A sentence that only mentions it ("what is private mode?") switches nothing; Nox says how
+to switch it and does not ask a model.
+
+**Ending it needs no PIN.** Anyone at this computer's microphone can say "Nox, privat aus", even
+when a PIN protects relaxing the privacy mode. That is deliberate: private mode never gives Nox
+more rights, it only withholds the cloud and saving. The end is audited.
 
 **While it is on, Nox does not save:**
 

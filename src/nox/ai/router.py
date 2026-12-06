@@ -161,8 +161,13 @@ class DefaultRouter:
         candidates, decision = await self._select(request)
         timeout_s = request.timeout_s
         last_error: Exception | None = None
+        withheld = ""
         for index, provider in enumerate(candidates):
             pid = provider.info.id
+            if reason := self._cloud_withheld(provider, request):
+                decision.notes.append(f"{pid}: skipped ({reason})")
+                withheld = reason
+                continue
             await self._emit_started(request, pid)
             try:
                 response = await asyncio.wait_for(provider.complete(request), timeout=timeout_s)
@@ -182,14 +187,19 @@ class DefaultRouter:
             return response
         decision.notes.append("all candidates failed")
         self._decisions.append(decision)
-        raise self._exhausted(last_error)
+        raise self._exhausted(last_error, withheld)
 
     async def stream(self, request: AiRequest) -> AsyncIterator[AiChunk]:
         candidates, decision = await self._select(request)
         deadline = self._clock() + request.timeout_s
         last_error: Exception | None = None
+        withheld = ""
         for index, provider in enumerate(candidates):
             pid = provider.info.id
+            if reason := self._cloud_withheld(provider, request):
+                decision.notes.append(f"{pid}: skipped ({reason})")
+                withheld = reason
+                continue
             await self._emit_started(request, pid)
             parts: list[str] = []
             started = time.perf_counter()
@@ -237,7 +247,7 @@ class DefaultRouter:
             return
         decision.notes.append("all candidates failed")
         self._decisions.append(decision)
-        raise self._exhausted(last_error)
+        raise self._exhausted(last_error, withheld)
 
     # -- selection ------------------------------------------------------------------------------
 
@@ -308,8 +318,11 @@ class DefaultRouter:
         return NoProviderAvailableError(error)
 
     @staticmethod
-    def _exhausted(last_error: Exception | None) -> NoProviderAvailableError:
-        """The error once every candidate failed; `last_error` tells the user's reason."""
+    def _exhausted(last_error: Exception | None, withheld: str = "") -> NoProviderAvailableError:
+        """The error once every candidate failed or was withheld; `last_error` tells the user's
+        reason, and a cloud provider kept back by the privacy mode names that first."""
+        if withheld:
+            return NoProviderAvailableError(withheld, cause=NoProviderCause.PRIVACY)
         message = str(last_error) if last_error else "chain exhausted"
         if isinstance(last_error, ProviderLimitedError):
             return NoProviderAvailableError(
@@ -318,6 +331,12 @@ class DefaultRouter:
         if isinstance(last_error, ProviderTimeoutError):
             return NoProviderAvailableError(message, cause=NoProviderCause.TIMEOUT)
         return NoProviderAvailableError(message, cause=NoProviderCause.FAILED)
+
+    def _cloud_withheld(self, provider: AiProvider, request: AiRequest) -> str:
+        """Why `provider` may not be asked right now, "" when it may. Asked before every attempt,
+        not only when the candidates are chosen: a privacy switch that comes on while a request
+        is running must not let the fallback reach a cloud provider."""
+        return "" if provider.info.local else self._cloud_block_reason(request)
 
     def _cloud_block_reason(self, request: AiRequest) -> str:
         if request.privacy_mode in CLOUD_BLOCKING_MODES:

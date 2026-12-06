@@ -96,6 +96,13 @@ class QueuedAuditLog:
         """The underlying log, for a caller that needs the sequence number or a blocking write."""
         return self._inner
 
+    def _filtered(self, entry: _Entry) -> _Entry:
+        """The entry as it may be written: without free text while private mode is on. Every
+        write path goes through here, the queued one and the write-through one alike."""
+        if self.private_session() and entry.tool not in _OWN_SWITCHES:
+            return _without_content(entry)
+        return entry
+
     def append(
         self,
         *,
@@ -118,8 +125,7 @@ class QueuedAuditLog:
             task_id=task_id,
             details=details,
         )
-        if self.private_session() and tool not in _OWN_SWITCHES:
-            entry = _without_content(entry)
+        entry = self._filtered(entry)
         if self._stopped.is_set():
             return self._write(entry)
         try:
@@ -145,8 +151,8 @@ class QueuedAuditLog:
         a record. Blocks on the disk: call it from a worker thread."""
         if not self.flush():
             raise RuntimeError("the audit log is not keeping up")
-        try:
-            sequence = self._inner.append(
+        entry = self._filtered(
+            _Entry(
                 actor=actor,
                 tool=tool,
                 action=action,
@@ -155,6 +161,18 @@ class QueuedAuditLog:
                 result=result,
                 task_id=task_id,
                 details=details,
+            )
+        )
+        try:
+            sequence = self._inner.append(
+                actor=entry.actor,
+                tool=entry.tool,
+                action=entry.action,
+                target=entry.target,
+                decision=entry.decision,
+                result=entry.result,
+                task_id=entry.task_id,
+                details=entry.details,
             )
         except Exception:
             self.failed_writes += 1

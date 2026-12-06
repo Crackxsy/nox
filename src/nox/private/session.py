@@ -10,7 +10,7 @@ from nox.security.privacy import PrivacyService
 
 log = get_logger(__name__)
 
-__all__ = ["PrivateSession", "confirmation"]
+__all__ = ["PrivateSession", "confirmation", "how_to_switch"]
 
 _ON = {
     "de": (
@@ -26,6 +26,23 @@ _OFF = {
     "de": "Privatmodus aus. Ich habe das private Gespräch vergessen.",
     "en": "Private mode is off. I have forgotten the private conversation.",
 }
+
+
+_HOW = {
+    "de": (
+        "Das habe ich nicht als Befehl verstanden und nichts umgeschaltet. Sag zum Einschalten "
+        "nur: Nox, privat. Zum Ausschalten: Nox, privat aus."
+    ),
+    "en": (
+        "I did not take that as a command and switched nothing. To turn it on, just say: Nox, "
+        "private mode. To turn it off: Nox, private mode off."
+    ),
+}
+
+
+def how_to_switch(language: str) -> str:
+    """The answer to a sentence that names private mode but is no command."""
+    return _HOW["de" if language.lower().startswith("de") else "en"]
 
 
 def confirmation(language: str, *, active: bool) -> str:

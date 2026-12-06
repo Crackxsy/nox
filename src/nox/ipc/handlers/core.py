@@ -35,6 +35,7 @@ from nox.ipc.dispatch import EmptyPayload, RequestContext
 from nox.ipc.errors import ERR_PERMISSION, ERR_UNAVAILABLE, ERR_VALIDATION, IpcError
 from nox.ipc.roles import CONFIRMING_ROLES, DEVICE_ROLE, LOCAL_UI_ROLES, UI_ROLES
 from nox.memory.capture import turn_origin
+from nox.private.install import PrivateRuntime
 from nox.security.access import Allow, Approval
 from nox.security.constants import RESUME_ROLES, USER_KILL_ORIGINS
 from nox.security.gate import PinRequiredError, relaxes_privacy
@@ -289,6 +290,13 @@ class CoreHandlers:
         assert core.security is not None and core.state is not None
         privacy = core.security.privacy
         await self._authorize_privacy_change(ctx, p)
+        if p.mode in (PrivacyMode.FULL, PrivacyMode.BALANCED) and privacy.private_session:
+            # Choosing a level that allows the cloud while private mode holds Nox at PRIVATE would
+            # change nothing on the surface. It means: end private mode.
+            private = core.extensions.get("private")
+            if isinstance(private, PrivateRuntime):
+                language = core.config.identity.ui_language
+                await private.session.set(False, by=ctx.role, language=language)
         if p.mode is not None:
             await privacy.set_mode(p.mode, by=ctx.role, confirmed=p.confirmed)
         if any(value is not None for value in (p.microphone, p.screen, p.camera)):

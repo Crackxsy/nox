@@ -11,8 +11,8 @@ from pydantic import BaseModel, ConfigDict
 from nox.core.logging import get_logger
 from nox.ipc.dispatch import RequestContext
 from nox.ipc.roles import LOCAL_UI_ROLES
-from nox.private.phrases import match_private_command
-from nox.private.session import PrivateSession
+from nox.private.phrases import match_private_command, mentions_private_mode
+from nox.private.session import PrivateSession, how_to_switch
 
 log = get_logger(__name__)
 
@@ -54,7 +54,8 @@ def install(core: Any) -> PrivateRuntime:
     async def _spoken(text: str, spoken_language: str) -> str | None:
         wanted = match_private_command(text)
         if wanted is None:
-            return None
+            # Names the mode without being a command: say how, switch nothing, ask no model.
+            return how_to_switch(spoken_language) if mentions_private_mode(text) else None
         return await session.set(wanted, by="voice", language=spoken_language)
 
     orchestrator.private_command = _spoken

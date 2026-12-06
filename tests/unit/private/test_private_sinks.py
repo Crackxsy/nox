@@ -26,6 +26,8 @@ from nox.private.session import PrivateSession
 from nox.security.model import Decision, PermissionRequest, Risk
 from nox.security.permissions import PRIVATE_SESSION_WRITE_TOOLS
 from nox.security.service import SecurityContext
+from nox.tools.executor import ToolExecutor
+from nox.tools.registry import ToolRegistry
 from tests.unit.fakes import FakeBus, FakeRouter, FakeSpeaker, FakeState
 
 SECRET = "Pflaumenmus-Rezept aus dem Beispielbuch"
@@ -173,6 +175,27 @@ async def test_the_audit_log_keeps_the_action_and_drops_the_words(world: World) 
     table = world.table("audit_log")
     assert "desktop.type_text" in table and "default.low" in table
     assert "private_session.set" in table, "the switch itself is on record"
+    assert SECRET not in table
+    assert world.security.audit_store.verify_chain()
+
+
+async def test_the_started_entry_of_a_tool_call_drops_its_target_too(world: World) -> None:
+    """The executor writes "started" through `append_now`, before the tool runs, with the raw
+    target (a search word, a URL, a path)."""
+    executor = ToolExecutor(
+        ToolRegistry(),
+        world.security.engine,  # type: ignore[arg-type]
+        world.security.audit,
+        None,
+        world.security.killswitch,
+    )
+    await world.on()
+    await executor._record_start("companion", "web.search", "search", SECRET, None, "")
+    world.security.audit.flush()
+    world.security.audit.stop()
+
+    table = world.table("audit_log")
+    assert "web.search" in table and "started" in table
     assert SECRET not in table
     assert world.security.audit_store.verify_chain()
 
