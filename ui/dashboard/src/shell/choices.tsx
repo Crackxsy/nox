@@ -196,17 +196,13 @@ export interface PrivacyChoiceProps {
   device: boolean;
 }
 
-/** The switch for private mode, with the sentence the core answered. */
+/** The switch for private mode. Nox says the confirmation aloud; the header chip shows the state. */
 export function PrivateSwitch({ t, state, client, device }: PrivacyChoiceProps) {
-  const [said, setSaid] = useState('');
   const { busy, error, run } = useIpcAction(client, t);
   const on = state.privateSession;
 
   const toggle = () => {
-    void run('private', async (c) => {
-      const reply: unknown = await api.setPrivateSession(c, !on);
-      setSaid(isRecord(reply) ? str(reply.message) : '');
-    });
+    void run('private', (c) => api.setPrivateSession(c, !on));
   };
 
   return (
@@ -223,11 +219,6 @@ export function PrivateSwitch({ t, state, client, device }: PrivacyChoiceProps) 
           {t(on ? 'private_turn_off' : 'private_turn_on')}
         </button>
       </div>
-      {said && (
-        <p role="status" className="note">
-          {said}
-        </p>
-      )}
       {error && (
         <p role="alert" className="note note--warn">
           {error}

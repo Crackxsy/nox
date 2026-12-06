@@ -508,7 +508,7 @@ export const en: Record<CoreKey, string> = {
   ux_privacy_short_full: 'Open',
   ux_privacy_short_balanced: 'Standard',
   private_chip: 'Private mode',
-  private_desc: 'Nothing from the conversation is saved and only local models are used: nothing goes to the cloud. Lasts until you switch it off or Nox restarts.',
+  private_desc: 'Nothing is saved, local models only, no cloud. Lasts until you switch it off or Nox restarts.',
   private_turn_on: 'Turn private mode on',
   private_turn_off: 'Turn private mode off',
   ux_privacy_short_private: 'Local',
