@@ -1033,6 +1033,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="download the Supertonic 3 TTS model files (~400 MB) into <models_dir>/supertonic",
     )
     ap.add_argument(
+        "--download-whisper",
+        default=None,
+        metavar="SIZE",
+        help="download the pinned speech-recognition model into <models_dir>/faster-whisper",
+    )
+    ap.add_argument(
         "--progress-json",
         action="store_true",
         help="with --download-*: one JSON object per line (log, progress, result) for the core",
@@ -1063,6 +1069,13 @@ def main(argv: list[str] | None = None) -> int:
     voice_cfg = VoiceConfig()
     if args.models_dir:
         voice_cfg = voice_cfg.model_copy(update={"models_dir": args.models_dir})
+    if args.download_whisper:
+        # Started by the core after the click in the dashboard, like the voice files below.
+        from nox.voice.model_setup import JsonProgress, download_whisper_with_json_progress
+        from nox.voice.models import engine_models_dir
+
+        directory = engine_models_dir("faster-whisper", voice_cfg.models_dir)
+        return download_whisper_with_json_progress(args.download_whisper, directory, JsonProgress())
     if args.download_kokoro or args.download_supertonic:
         # User-initiated download from the worker process: no core, no egress guard involved. The
         # core starts it with `--progress-json` after the user clicked "download" in the dashboard.

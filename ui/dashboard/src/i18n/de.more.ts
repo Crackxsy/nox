@@ -772,9 +772,21 @@ export const deMore = {
   caps_watch_error: 'Letzter Fehler: {0}',
   caps_watch_delete: 'Löschen',
   caps_watch_delete_failed: 'Nicht gelöscht: {0}',
+  voicehearing_title: 'Hören',
+  voicehearing_hint:
+    'Damit Nox dich versteht, braucht es das Sprachmodell Whisper. Es gehört nicht zur Installation; Nox lädt es erst, wenn du hier auf „Herunterladen“ klickst. Es läuft nur auf diesem Rechner.',
+  voicehearing_loading: 'Prüfe die Spracherkennung …',
+  voicehearing_unavailable: 'Der Download der Spracherkennung ist gerade nicht erreichbar.',
+  voicehearing_model: 'Sprachmodell',
+  voicehearing_present: 'vorhanden',
+  voicehearing_missing: 'fehlt',
+  voicehearing_running: 'Lade die Spracherkennung …',
+  voicehearing_out_done: 'Heruntergeladen. Nox hört dich ab dem nächsten Start.',
+  voicehearing_out_failed: 'Der Download ist fehlgeschlagen ({0}). Ohne das Modell versteht Nox dich nicht.',
+  voicehearing_unpinned: 'Diese Größe kann Nox nicht herunterladen. Wähle tiny, base oder small.',
   voicemodel_title: 'Stimme',
   voicemodel_hint:
-    'Nox spricht mit Supertonic 3 – natürlich, auf dem Prozessor, ohne Grafikkarte. Die Modelldateien gehören nicht zur Installation; Nox lädt sie erst, wenn du hier auf „Herunterladen“ klickst. Bis dahin spricht Nox mit Piper.',
+    'Nox spricht mit Supertonic 3 – natürlich, auf dem Prozessor, ohne Grafikkarte. Die Modelldateien gehören nicht zur Installation; Nox lädt sie erst, wenn du hier auf „Herunterladen“ klickst. Ohne diesen Download bleibt Nox stumm.',
   voicemodel_loading: 'Prüfe die Sprachdateien …',
   voicemodel_unavailable: 'Der Download der Stimme ist gerade nicht erreichbar.',
   voicemodel_engine: 'Stimme erzeugt mit',
@@ -788,7 +800,7 @@ export const deMore = {
   voicemodel_license_openrail:
     'Die Modelldateien stehen unter OpenRAIL-M: frei nutzbar, auch kommerziell, aber mit Auflagen. Eine davon: Es muss erkennbar sein, dass die Stimme KI-erzeugt ist. Nox sagt das im Stream von sich aus – einmal pro Stream im Chat und mit einem kleinen Hinweis im Overlay (abschaltbar unter Integrationen).',
   voicemodel_other_engine:
-    'Eingestellt ist {0}. Die Dateien von Supertonic kannst du trotzdem schon laden; Nox nutzt sie, sobald „Stimme erzeugen mit“ auf Supertonic steht.',
+    'Eingestellt ist {0}. Dafür liegen Nox keine Stimmdateien bei, und es kann keine laden. Lade hier Supertonic und stelle „Stimme erzeugen mit“ auf Supertonic.',
   voicemodel_blocked: 'Im Privatsphäre-Modus „{0}“ lädt Nox nichts herunter.',
   voicemodel_download: 'Herunterladen',
   voicemodel_running: 'Lade die Sprachdateien …',
@@ -798,7 +810,7 @@ export const deMore = {
   voicemodel_out_already_present: 'Die Dateien sind schon da; es wurde nichts heruntergeladen.',
   voicemodel_out_privacy_blocked:
     'Nicht heruntergeladen: Im aktuellen Privatsphäre-Modus lädt Nox nichts aus dem Netz.',
-  voicemodel_out_failed: 'Der Download ist fehlgeschlagen ({0}). Nox spricht weiter mit Piper.',
+  voicemodel_out_failed: 'Der Download ist fehlgeschlagen ({0}). Ohne die Dateien bleibt Nox stumm.',
   localai_title: 'Lokale KI',
   localai_hint:
     'Ein Sprachmodell, das auf diesem Rechner läuft. Nox misst Arbeits- und Grafikspeicher, empfiehlt ein passendes Modell, lädt es über Ollama und prüft es, bevor es eingetragen wird.',
@@ -938,6 +950,9 @@ export const deMore = {
   ux_first_privacy_title: 'Wie privat soll Nox sein?',
   ux_first_voice_title: 'Welche Stimme soll Nox haben?',
   ux_first_voice_unknown: 'Die Stimmen sind gerade nicht abrufbar. Du kannst sie später unter Einstellungen › Stimme wählen.',
+  ux_first_download_title: 'Sprechen und hören',
+  ux_first_download_hint:
+    'Beides ist freiwillig und kann auch später unter Einstellungen › Stimme geladen werden. Nach dem Download Nox über das Tray-Symbol beenden und neu starten.',
   ux_first_later: 'Alles lässt sich später unter Einstellungen ändern.',
   ux_first_next: 'Weiter',
   ux_first_done: 'Fertig',

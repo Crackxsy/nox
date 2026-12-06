@@ -68,8 +68,9 @@ flow covers the name, privacy and voice, and the rest is under Settings. The ste
    guess) and shows you which one is really available on your machine right now.
 7. **Nox's voice** (optional) — Nox speaks with Supertonic 3, whose model files (about 400 MB)
    are not part of the install. The wizard offers to download them now, with progress; the
-   suggested answer is yes when they are missing. Declining is fine: Nox speaks with Piper until
-   you fetch them later (see §5, *Voice*).
+   suggested answer is yes when they are missing. Declining is fine: Nox stays silent until
+   you fetch them later (see §5, *Voice*). The dashboard's first start offers the same
+   downloads, voice and speech recognition, without a terminal.
 
 Every step has a safe default and can be skipped; skipped steps simply keep whatever
 `config/defaults.yaml` already specifies. The wizard only ever writes to your personal
@@ -96,7 +97,8 @@ time to change these answers.
     the AI).
   A kill you triggered yourself resumes with a normal click/hotkey. A kill the security layer
   triggered on its own (tamper detection, a broken audit chain, panic mode) requires your PIN to
-  resume — this is deliberate, not a bug.
+  resume — this is deliberate, not a bug. Set that PIN with `nox pin set` while Nox is running;
+  without one, a click is enough.
 
 ## 4. Privacy modes, zones, and the capture indicator
 
@@ -130,7 +132,12 @@ cannot be turned off or hidden by configuration — if something is being captur
   eats, and it cheers up a little more than it does from an ordinary click. It curls up when it
   sleeps and lies down when it is bored, on its own.
 - **Choosing the creature**: Dashboard → Settings → *Nox window* → *How Nox looks* (in German:
-  *Nox-Fenster* → *Aussehen von Nox*). Seven photographed creatures - Meereswolf, Eulenfuchs,
+  *Nox-Fenster* → *Aussehen von Nox*). Without a choice Nox is **Funzel**, a small 3D lantern
+  figure: its mouth follows how loud the voice is (it never receives the words), it blinks, and
+  states you must not miss - privacy, muted, error, offline - are spelled out under it. It slows
+  down while idle, draws nothing while hidden and holds still poses with reduced motion. Without
+  WebGL, or if the model cannot be loaded, the plain drawn shape appears instead. Seven
+  photographed creatures - Meereswolf, Eulenfuchs,
   Katzendrache, Mottenkatze, Kaninchenkatze, Koala-Flughund and Chamster - each breathe, blink,
   flick an ear, and have their own pictures for sleeping, lying down and eating; a preview shows the
   one you picked. The five drawn shapes need no pictures at all. The change applies at once,
@@ -147,9 +154,10 @@ cannot be turned off or hidden by configuration — if something is being captur
   Dashboard → Settings → *Voice* (in German: *Stimme*) shows what is missing, the size and the
   license, and downloads with a progress bar; `nox voice setup` does the same in a terminal.
   Nothing is downloaded in the privacy modes *offline* and *private*. The new voice is used from
-  Nox's next start; until then Nox speaks with Piper, and the voice health says `limited`.
+  Nox's next start; until then Nox stays silent, and the voice health says what is missing.
   The speech recognition model (Whisper) is separate: `nox onboard` and `nox voice setup` ask
-  before downloading it (`tiny`, `base`, `small`; Nox downloads no other size). Without it Nox can
+  before downloading it, and the dashboard has a *Hearing* tile with a button (`tiny`, `base`,
+  `small`; Nox downloads no other size). Without it Nox can
   speak but not hear, and the voice health says "cannot hear" and what to run.
 - **AI voice on stream**: the voice model's license (OpenRAIL-M) asks for synthetic speech to be
   disclosed, so on stream Nox posts one short line in the Twitch chat per stream ("Kurzer Hinweis:

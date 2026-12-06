@@ -98,12 +98,12 @@ def test_secret_values_never_appear_in_logs(
         store.get("nox/openai/api_key")
         store.delete("nox/openai/api_key")
         pin = PinManager(InMemorySecretStore(), audit=audit, prefer_argon2=False)
-        pin.set_pin("9876")
-        pin.verify_pin("9876")
+        pin.set_pin("987654")
+        pin.verify_pin("987654")
         pin.verify_pin("0000")
     assert rec.calls, "logger was used"
-    assert SECRET not in rec.dump() and "9876" not in rec.dump() and "0000" not in rec.dump()
-    assert SECRET not in json.dumps(captured, default=str) and "9876" not in json.dumps(
+    assert SECRET not in rec.dump() and "987654" not in rec.dump() and "0000" not in rec.dump()
+    assert SECRET not in json.dumps(captured, default=str) and "987654" not in json.dumps(
         captured, default=str
     )
     # Exclude the hash-chain fields: GENESIS_HASH ("0" * 64) trivially contains "0000" and is
@@ -114,28 +114,28 @@ def test_secret_values_never_appear_in_logs(
     ]
     audit_dump = json.dumps(entry_dumps, default=str)
     audit_dump += json.dumps([audit.details(e.seq) for e in audit.entries()])
-    assert "9876" not in audit_dump and "0000" not in audit_dump
+    assert "987654" not in audit_dump and "0000" not in audit_dump
 
 
 def test_pin_set_verify_and_lockout(clock: MutableClock, audit: SqliteAuditLog) -> None:
     pin = PinManager(InMemorySecretStore(), audit=audit, clock=clock, prefer_argon2=False)
     assert not pin.is_set()
-    assert pin.verify_pin("1234").reason == "no PIN set"
+    assert pin.verify_pin("123456").reason == "no PIN set"
     with pytest.raises(ValueError):
         pin.set_pin("12")
-    pin.set_pin("1234")
+    pin.set_pin("123456")
     assert pin.is_set() and pin.algorithm == "pbkdf2_sha256"
-    assert pin.verify_pin("1234").ok
+    assert pin.verify_pin("123456").ok
     for i in range(4):
         status = pin.verify_pin("0000")
         assert not status.ok and not status.locked and status.remaining_attempts == 4 - i
     status = pin.verify_pin("0000")
     assert status.locked and status.remaining_attempts == 0 and status.locked_until is not None
-    assert not pin.verify_pin("1234").ok and pin.is_locked()  # right PIN is refused while locked
+    assert not pin.verify_pin("123456").ok and pin.is_locked()  # right PIN is refused while locked
     clock.advance(15 * 60 - 1)
     assert pin.is_locked()
     clock.advance(2)
-    assert not pin.is_locked() and pin.verify_pin("1234").ok
+    assert not pin.is_locked() and pin.verify_pin("123456").ok
     actions = [e.action for e in audit.entries() if e.actor == "user"]
     assert "pin.lockout" in actions and actions.count("pin.verify") >= 6
 
@@ -143,26 +143,26 @@ def test_pin_set_verify_and_lockout(clock: MutableClock, audit: SqliteAuditLog) 
 def test_pin_hash_format_and_argon2_fallback_report() -> None:
     store = InMemorySecretStore()
     pin = PinManager(store, prefer_argon2=False)
-    pin.set_pin("4711")
+    pin.set_pin("471100")
     stored = store.get(PIN_SECRET_NAME)
     assert stored is not None
     # Salt and digest are random hex: a four-digit PIN shows up in them by chance about once in
     # 700 runs, so the PIN is looked for as a field of its own, not as a substring of the text.
     scheme, iterations, salt_hex, digest_hex = stored.split("$")
     assert (scheme, iterations) == ("pbkdf2_sha256", "600000")
-    assert "4711" not in (scheme, iterations, salt_hex, digest_hex)
+    assert "471100" not in (scheme, iterations, salt_hex, digest_hex)
     assert (len(salt_hex), len(digest_hex)) == (32, 64)  # 16 and 32 bytes, far longer than any PIN
     auto = PinManager(store)
-    assert auto.verify_pin("4711").ok  # verifies pbkdf2 regardless of argon2 presence
+    assert auto.verify_pin("471100").ok  # verifies pbkdf2 regardless of argon2 presence
     assert auto.algorithm in ("argon2id", "pbkdf2_sha256")
     if auto.algorithm == "argon2id":
-        auto.set_pin("4711")
+        auto.set_pin("471100")
         assert (store.get(PIN_SECRET_NAME) or "").startswith("argon2id$")
-        assert auto.verify_pin("4711").ok and not auto.verify_pin("4712").ok
+        assert auto.verify_pin("471100").ok and not auto.verify_pin("471200").ok
     store.set(PIN_SECRET_NAME, "argon2id$garbage")
-    assert not PinManager(store, prefer_argon2=False).verify_pin("4711").ok
+    assert not PinManager(store, prefer_argon2=False).verify_pin("471100").ok
     store.set(PIN_SECRET_NAME, "pbkdf2_sha256$broken")
-    assert not PinManager(store, prefer_argon2=False).verify_pin("4711").ok
+    assert not PinManager(store, prefer_argon2=False).verify_pin("471100").ok
     pin.clear_pin()
     assert not pin.is_set()
 
@@ -173,14 +173,14 @@ def test_a_weaker_pin_hash_is_upgraded_when_the_pin_is_entered_correctly(
     """A PIN set on a start without Argon2id keeps working, and is moved to Argon2id the next
     time it is entered correctly - the only moment the PIN itself is at hand."""
     store = InMemorySecretStore()
-    PinManager(store, prefer_argon2=False).set_pin("4711")
+    PinManager(store, prefer_argon2=False).set_pin("471100")
     pin = PinManager(store, audit=audit)
     assert pin.algorithm == "argon2id"
 
     assert not pin.verify_pin("0000").ok
     assert (store.get(PIN_SECRET_NAME) or "").startswith("pbkdf2_sha256$")  # wrong PIN: untouched
 
-    assert pin.verify_pin("4711").ok
+    assert pin.verify_pin("471100").ok
     assert (store.get(PIN_SECRET_NAME) or "").startswith("argon2id$")
-    assert pin.verify_pin("4711").ok and not pin.verify_pin("4712").ok
+    assert pin.verify_pin("471100").ok and not pin.verify_pin("471200").ok
     assert any(entry.action == "pin.rehash" for entry in audit.entries())

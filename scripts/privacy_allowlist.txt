@@ -35,6 +35,10 @@ private-ip :: os/tools/qemu-smoke.sh :: 10.42.0.0 :: fixed address of the Nox OS
 private-ip :: os/tools/qemu-smoke.sh :: 10.42.0.1 :: fixed address of the Nox OS first-boot hotspot, the same on every device
 private-ip :: os/tools/qemu-smoke.sh :: 10.42.0.20 :: fixed address of the Nox OS first-boot hotspot, the same on every device
 drive-path :: src/nox/node/device/safe_fs/core.py :: C:\\x :: made-up folder in a comment or input placeholder
+user-path :: tests/unit/core/test_redact.py :: C:\Users\Jane :: made-up account name that the log-masking test must remove
+user-path :: tests/unit/core/test_redact.py :: C:\\\\Users\\\\jroe :: made-up account name that the log-masking test must remove
+user-path :: tests/unit/core/test_redact.py :: /home/jroe :: made-up account name that the log-masking test must remove
+user-path :: tests/unit/core/test_redact.py :: /Users/jroe :: made-up account name that the log-masking test must remove
 drive-path :: ui/dashboard/src/model/capabilities.ts :: C:\\tools :: made-up folder in a comment or input placeholder
 drive-path :: ui/dashboard/src/pages/capabilities/McpAddForm.tsx :: C:/Daten :: made-up folder in a comment or input placeholder
 

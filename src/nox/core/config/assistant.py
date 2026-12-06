@@ -326,11 +326,13 @@ class AiConfig(StrictSection):
 # ---- pet and attention --------------------------------------------------------------------------
 
 
-#: Every creature the pet window can draw. The first five are drawn in code
+#: Every creature the pet window can draw. `funzel` is a 3D figure (a model file under
+#: `ui/pet/public/models/<id>/`, drawn with WebGL). The next five are drawn in code
 #: (`ui/pet/src/variants`) and need no art; the `sprite:` ones are photographed creatures with a
 #: deformation rig and key-pose art under `ui/pet/public/variants/<id>/`. A test holds this list
 #: and those folders to each other, so neither can gain an entry the other does not know about.
 PetVariant = Literal[
+    "funzel",
     "neutral",
     "imp",
     "fox",
@@ -370,7 +372,7 @@ class PetConfig(StrictSection):
     quiet_in_private_modes: bool = True
     #: Which creature the pet window draws. The shell passes it through to the pet page as
     #: `?variant=`; it is never a secret. See `PetVariant` for the choices.
-    variant: PetVariant = "neutral"
+    variant: PetVariant = "funzel"
 
     @field_validator("variant", mode="before")
     @classmethod

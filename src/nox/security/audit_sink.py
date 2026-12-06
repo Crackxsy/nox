@@ -66,6 +66,10 @@ class QueuedAuditLog:
     ) -> None:
         self._inner = inner
         self._drain_timeout_s = drain_timeout_s
+        #: Entries that could not be written since the start, and whether the latest one
+        #: could not. Read by the health check: a log with holes must not look complete.
+        self.failed_writes = 0
+        self.failing = False
         self._queue: queue.Queue[_Entry | None] = queue.Queue(maxsize=max_queue)
         self._stopped = threading.Event()
         self._thread = threading.Thread(target=self._run, name="nox-audit-writer", daemon=True)
@@ -107,6 +111,40 @@ class QueuedAuditLog:
             return self._write(entry)
         return 0
 
+    def append_now(
+        self,
+        *,
+        actor: str,
+        tool: str,
+        action: str,
+        target: str,
+        decision: str,
+        result: str,
+        task_id: str | None = None,
+        details: dict[str, str] | None = None,
+    ) -> int:
+        """Write before returning, and raise when that fails - for what must not happen without
+        a record. Blocks on the disk: call it from a worker thread."""
+        if not self.flush():
+            raise RuntimeError("the audit log is not keeping up")
+        try:
+            sequence = self._inner.append(
+                actor=actor,
+                tool=tool,
+                action=action,
+                target=target,
+                decision=decision,
+                result=result,
+                task_id=task_id,
+                details=details,
+            )
+        except Exception:
+            self.failed_writes += 1
+            self.failing = True
+            raise
+        self.failing = False
+        return sequence
+
     def verify_chain(self) -> bool:
         return self._inner.verify_chain()
 
@@ -141,7 +179,7 @@ class QueuedAuditLog:
 
     def _write(self, entry: _Entry) -> int:
         try:
-            return self._inner.append(
+            sequence = self._inner.append(
                 actor=entry.actor,
                 tool=entry.tool,
                 action=entry.action,
@@ -151,7 +189,11 @@ class QueuedAuditLog:
                 task_id=entry.task_id,
                 details=entry.details,
             )
+            self.failing = False
+            return sequence
         except Exception as exc:  # noqa: BLE001 - a failed write must not stop the writer thread
+            self.failed_writes += 1
+            self.failing = True
             log.error(
                 "audit.write_failed", action=entry.action, error=f"{type(exc).__name__}: {exc}"
             )

@@ -340,5 +340,5 @@ async def test_install_watches_privacy_changes_on_the_core_bus(tmp_path: Path) -
         bus=bus,
     )
     service = voice_install.install(core)
-    assert len(bus.handlers[E.PRIVACY_MODE_CHANGED]) == 1
+    assert len(bus.handlers[E.PRIVACY_MODE_CHANGED]) == 2  # the voice and the speech model
     await service.stop()

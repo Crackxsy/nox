@@ -20,6 +20,9 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   stop or kill phrase said into a tone is still heard.
 
 ### Fixed
+- **`/health` no longer repeats the speech detector's exception texts.** The energy-fallback note
+  says `model_missing`, `hash_unknown`, `load_failed`, `run_failed` or `too_slow`; the text, which
+  can name folders on this machine, goes to the worker's log only. `/health` needs no sign-in.
 - **A left click on the tray icon opens the dashboard.** It used to hide the figure; showing
   and hiding Nox is in the tray menu.
 - **A first start that speaks, or says why not.** `scripts/setup.ps1` installs the
@@ -31,6 +34,20 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   and keeps it in the tray tooltip.
 
 ### Added
+- **Voice and hearing without a terminal.** The first start has a fourth step that offers the
+  voice files and the speech-recognition model, each with size, license and its own button; the
+  speech model also has a tile under Settings -> Voice (`voice.hearing.*`, same privacy rules as
+  the voice download). Texts no longer claim that Piper speaks until the download: Nox ships no
+  Piper voice files and cannot fetch them.
+- **Pet: Funzel, a 3D figure (`pet.variant: funzel`).** Drawn with three.js in its own lazy chunk
+  (the other creatures do not download it; about 160 KB gzip, budget 175). All functional states and the 21
+  expressions map to six animations and morph targets, the mouth follows `tts.level`, it blinks,
+  privacy, muted, error and offline are labelled, frames drop while idle or resting and stop while
+  the window is hidden, reduced motion holds the poses, and without WebGL or the model the plain 2D
+  pet appears. The renderer knows only clip and morph names, so another model with the same names
+  needs no code. New runtime dependency: `three` (MIT). The model (about 56,000 triangles) adds 3 MB to the pet page, the
+  installer and the release's UI archive. **`funzel` is the new default**: it applies to every
+  installation that never chose a creature, not only to new ones; a saved choice stays.
 - **Voice: the speech model is never downloaded by itself.** `faster-whisper` fetched its model
   from Hugging Face on first use - unasked, unpinned, also in the privacy modes `offline` and
   `private`. The engine now only reads from disk and reports a missing model with the command to
@@ -586,6 +603,22 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 
 ### Fixed
 
+- **A confirmation says what will happen.** It shows the whole command, address and arguments
+  instead of a fingerprint or only a tool name, with invisible characters written out and secrets
+  hidden. In doubt a question hides nothing: in a command or free text only tokens in their issuer's
+  exact shape (header values and URL secrets there are shown), plus structured fields named like a
+  secret; logs mask more strictly. A call with something hidden says so and cannot be remembered.
+  Folded text has to be opened before it can be allowed, and a call too long to show can only be
+  denied (the core refuses an "allow"). The desktop shell no longer answers a later question from
+  its own memory. Stopp pressed while the call is being recorded keeps it from running. Typed text
+  is hidden only for a field that really takes a password, code or card number. A browser action is
+  refused when the page changed while the question waited.
+- **A security PIN can be set on Windows and Linux.** `nox pin set` and `nox pin remove`; until now
+  only claiming a Nox-OS box could set one.
+- A failed audit write is shown in health, and actions of medium risk or higher do not run without
+  a record. The log filter also hides Twitch tokens, short bearer tokens, `?token=` in addresses,
+  user names in paths, IBANs and `x-api-key`/`cookie`/`private_key`/`jwt` values.
+- A new security PIN needs at least 6 characters; shorter PINs set earlier keep working.
 - **A slow audit-chain check no longer stops Nox.** The check every 30 seconds held the
   database lock for the whole walk, and a walk that took longer than 30 seconds counted as a
   broken chain, which engages the kill switch. The walk now reads in blocks and runs across

@@ -95,6 +95,38 @@ def make_vault_unreachable_check(vault_dir: Path, *, name: str = VAULT_COMPONENT
     return Check(name=name, probe=probe)
 
 
+def make_audit_write_check(audit: object, *, name: str = "security.audit_write") -> Check:
+    """Whether the audit log can still be written (`QueuedAuditLog`). A failed write used to be a
+    log line only: the chain still verifies when entries are simply missing."""
+
+    async def probe() -> tuple[HealthStatus, str]:
+        lost = int(getattr(audit, "failed_writes", 0))
+        if getattr(audit, "failing", False):
+            return (
+                HealthStatus.UNAVAILABLE,
+                "the audit log cannot be written; actions that change things are refused",
+            )
+        if lost:
+            return HealthStatus.LIMITED, f"{lost} audit entries could not be written"
+        return HealthStatus.AVAILABLE, ""
+
+    return Check(name=name, probe=probe)
+
+
+def make_pin_check(pin: object, *, name: str = "security.pin") -> Check:
+    """Hint after a PIN shorter than today's minimum was used: it still works."""
+
+    async def probe() -> tuple[HealthStatus, str]:
+        if getattr(pin, "weak_pin_seen", False):
+            return (
+                HealthStatus.LIMITED,
+                "your PIN is shorter than 6 characters; it still works, set a longer one",
+            )
+        return HealthStatus.AVAILABLE, ""
+
+    return Check(name=name, probe=probe)
+
+
 def make_audit_chain_check(
     audit: AuditVerifier,
     *,

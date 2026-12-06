@@ -33,6 +33,7 @@ from nox.core.state import PrivacyMode
 from nox.security._events import publish, publish_nowait
 from nox.security._logging import get_logger
 from nox.security.audit_sink import SafeAuditLog
+from nox.security.display import visible
 from nox.security.model import (
     AuditLog,
     Decision,
@@ -1103,7 +1104,10 @@ class DefaultPermissionEngine:
             action=request.action,
             mode=request.mode,
             risk=request.risk.value,
-            target=request.target,
+            target=visible(request.target, keep_newlines=False),
+            detail=request.detail,
+            detail_truncated=request.detail_truncated,
+            detail_masked=request.detail_masked,
             expires_at=expires.isoformat(),
             # 0 when "remember" would create no grant, so no prompt offers it.
             remember_ttl_s=(
@@ -1148,9 +1152,14 @@ class DefaultPermissionEngine:
     def reply(
         self, grant_id: str, decision: Decision, *, remember: bool = False, by: str = "user"
     ) -> bool:
-        """Resolve a pending confirmation; False when unknown, already decided or timed out."""
+        """Resolve a pending confirmation; False when unknown, already decided or timed out - or
+        for an "allow" of a call too long to show in full, which stays open to be denied."""
         pending = self._pending.get(grant_id)
         if pending is None or pending.future.done():
+            return False
+        if decision is Decision.ALLOW and pending.request.detail_truncated:
+            # Nobody could read what would run, whatever the answering client offered.
+            log.warning("security.truncated_allow_refused", tool=pending.request.tool, by=by)
             return False
         pending.future.set_result((decision, remember, by))
         return True
@@ -1250,6 +1259,8 @@ class DefaultPermissionEngine:
         only. A complex command, a command line, `git`, an interpreter or a declared network is
         never remembered; a permanent grant exists only through the visible dashboard list.
         """
+        if request.detail_truncated or request.detail_masked:
+            return False  # nobody can allow for later what they could not read in full
         scope = self._remember_scope(request)
         if scope is None:
             return False

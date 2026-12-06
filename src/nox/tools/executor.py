@@ -23,7 +23,15 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 from nox.core.events import E, EventBus
 from nox.core.logging import get_logger
-from nox.security.model import AuditLog, Decision, KillSwitch, PermissionRequest, PermissionResult
+from nox.security.display import confirmation_detail
+from nox.security.model import (
+    AuditLog,
+    Decision,
+    KillSwitch,
+    PermissionRequest,
+    PermissionResult,
+    Risk,
+)
 from nox.security.taint import current_conversation
 from nox.tools.registry import ToolRegistry, ToolSpec
 
@@ -34,6 +42,9 @@ DEFAULT_TIMEOUT_S = 30.0
 # Tool-error codes returned to the model/orchestrator (never a raised exception).
 ERR_UNKNOWN_TOOL = "tool.unknown"
 ERR_INVALID_INPUT = "tool.invalid_input"
+ERR_AUDIT_UNAVAILABLE = "audit.unavailable"
+#: Risks whose calls are recorded before they run, and refused when that is not possible.
+_RECORDED_FIRST = frozenset({Risk.MEDIUM, Risk.HIGH, Risk.CRITICAL})
 ERR_PERMISSION_DENIED = "permission.denied"
 ERR_TIMEOUT = "tool.timeout"
 ERR_CANCELLED = "tool.cancelled"
@@ -217,6 +228,18 @@ class ToolExecutor:
             decided_by = "device"
         elif decision is Decision.CONFIRM:
             decided_by = "user"
+            # Made from the very payload the handler gets below: shown is what runs.
+            shown = spec.preview(payload) if spec.preview is not None else payload
+            detail = confirmation_detail(shown)
+            # A preview that shows another value than the one that runs hides it as well.
+            replaced = any(value != payload.get(key) for key, value in shown.items())
+            request = request.model_copy(
+                update={
+                    "detail": detail.text,
+                    "detail_truncated": detail.truncated,
+                    "detail_masked": detail.masked or replaced,
+                }
+            )
             grant_id = self._permission_engine.request_confirmation(request)
             confirmed = await self._permission_engine.await_confirmation(grant_id)
             decision = confirmed.decision
@@ -236,7 +259,7 @@ class ToolExecutor:
                 error=ERR_PERMISSION_DENIED,
             )
 
-        if self._killswitch.is_engaged():
+        def stopped() -> ToolResult:
             log.warning("tools.call_blocked_kill_switch", tool=name)
             return self._finish(
                 agent=agent,
@@ -251,6 +274,34 @@ class ToolExecutor:
                 ok=False,
                 error=ERR_PERMISSION_DENIED,
             )
+
+        if self._killswitch.is_engaged():
+            return stopped()
+
+        if risk in _RECORDED_FIRST:
+            # Fail closed: nothing that changes things runs unless it can be written down first.
+            # (Stopp, privacy and the kill switch never wait for the audit log.)
+            try:
+                await self._record_start(agent, tool, action, target, task_id, device)
+            except Exception as exc:  # noqa: BLE001 - whatever stopped the write, do not run
+                log.error("tools.call_blocked_audit", tool=name, error=type(exc).__name__)
+                return self._finish(
+                    agent=agent,
+                    tool=tool,
+                    action=action,
+                    target=target,
+                    device=device,
+                    task_id=task_id,
+                    decision=Decision.DENY,
+                    started=started,
+                    result="refused",
+                    ok=False,
+                    error=ERR_AUDIT_UNAVAILABLE,
+                )
+            # Writing it down takes a moment, and Stopp may have been pressed during it. Nothing
+            # between this check and the handler's own cancellation watch yields.
+            if self._killswitch.is_engaged():
+                return stopped()
 
         try:
             tainted = False
@@ -354,6 +405,31 @@ class ToolExecutor:
         if kill_task is not None:
             kill_task.cancel()
         raise ToolTimeoutError(f"tool timed out after {timeout_s:g}s")
+
+    async def _record_start(
+        self,
+        agent: str,
+        tool: str,
+        action: str,
+        target: str,
+        task_id: str | None,
+        device: str,
+    ) -> None:
+        write_through = getattr(self._audit, "append_now", None)
+        entry: dict[str, Any] = {
+            "actor": agent,
+            "tool": tool,
+            "action": action,
+            "target": target,
+            "decision": Decision.ALLOW.value,
+            "result": "started",
+            "task_id": task_id,
+            "details": {"device": device} if device else None,
+        }
+        if write_through is None:
+            self._audit.append(**entry)  # a log without a queue writes before it returns
+        else:
+            await asyncio.to_thread(write_through, **entry)
 
     # ---- audit -------------------------------------------------------------------------------
 

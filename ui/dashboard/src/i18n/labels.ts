@@ -392,6 +392,7 @@ const OPTION_KEYS: Record<string, Record<string, Key>> = {
   },
   'security.profile': PROFILE_KEYS,
   'pet.variant': {
+    funzel: 'option_pet_funzel',
     neutral: 'option_pet_neutral',
     imp: 'option_pet_imp',
     fox: 'option_pet_fox',
