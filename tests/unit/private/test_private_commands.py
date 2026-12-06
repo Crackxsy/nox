@@ -46,6 +46,9 @@ def test_off(text: str) -> None:
         "Nox, turn on private mode",
         "Turn private mode on",
         "Switch to private mode",
+        "Privat-Modus einschalten",
+        "Schalte den privaten Modus ein",
+        "Nox, privater Modus an",
     ],
 )
 def test_on_in_a_sentence(text: str) -> None:
@@ -62,6 +65,8 @@ def test_on_in_a_sentence(text: str) -> None:
         "Nox, turn off private mode",
         "Turn private mode off",
         "Leave private mode",
+        "Privat-Modus ausschalten",
+        "Beende den privaten Modus",
     ],
 )
 def test_off_in_a_sentence(text: str) -> None:
@@ -75,6 +80,8 @@ def test_off_in_a_sentence(text: str) -> None:
         "Schalte bitte nicht in den private mode",
         "Wie funktioniert der Privatmodus",
         "Kannst du den Privatmodus für mich einschalten",
+        "Ist der Privat-Modus gerade an",
+        "Was bringt mir der private Modus",
     ],
 )
 def test_naming_it_without_a_command_is_noticed(text: str) -> None:
@@ -82,7 +89,10 @@ def test_naming_it_without_a_command_is_noticed(text: str) -> None:
     assert mentions_private_mode(text) is True
 
 
-@pytest.mark.parametrize("text", ["Das ist privat", "Nox", "privat aus Versehen"])
+@pytest.mark.parametrize(
+    "text",
+    ["Das ist privat", "Nox", "privat aus Versehen", "Zeig das private model", "Privatmodusbereich"],
+)
 def test_unrelated_words_are_not_noticed(text: str) -> None:
     assert mentions_private_mode(text) is False
 

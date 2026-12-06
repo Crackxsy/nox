@@ -61,9 +61,14 @@ _OFF = frozenset(
 )
 
 
+#: Speech recognition writes the word many ways: "Privat-Modus", "privater Modus", "im privaten
+#: Modus". All of them mean the same thing and are folded into "privatmodus" before matching.
+_SPELLINGS = re.compile(r"\bprivat(?:e[nmrs]?)? modus\b")
+
+
 def _said(text: str) -> str:
     said = _WHITESPACE.sub(" ", _PUNCTUATION.sub(" ", text.lower())).strip()
-    return _ADDRESS.sub("", said)
+    return _ADDRESS.sub("", _SPELLINGS.sub("privatmodus", said))
 
 
 def match_private_command(text: str) -> bool | None:
@@ -81,5 +86,4 @@ def match_private_command(text: str) -> bool | None:
 def mentions_private_mode(text: str) -> bool:
     """Whether the sentence names private mode without being a command: a question, a request
     in other words, a remark. It switches nothing and is not sent to a model."""
-    said = _said(text)
-    return "privatmodus" in said or "private mode" in said
+    return re.search(r"\b(?:privatmodus|private mode)\b", _said(text)) is not None
