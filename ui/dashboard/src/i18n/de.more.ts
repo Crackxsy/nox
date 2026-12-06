@@ -920,6 +920,7 @@ export const deMore = {
   ux_set_voice_sound: 'Wie Nox klingt',
   ux_set_voice_where: 'Wo Nox zu hören ist',
   ux_set_voice_when: 'Wann Nox zuhört',
+  ux_set_voice_signs: 'Warten und Zeichen',
   ux_set_voice_live: 'Was die Stimme gerade meldet',
   ux_set_voice_wake: 'hört auf „{0}“',
   ux_set_stream: 'Stream',

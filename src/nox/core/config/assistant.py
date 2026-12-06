@@ -206,6 +206,31 @@ class VoicePerformanceConfig(StrictSection):
     cpu_threads: int = Field(default=0, ge=0, le=32)
 
 
+class PatienceConfig(StrictSection):
+    """How long Nox waits at a pause before it takes the sentence as finished
+    (`nox.voice.patience`). Only pause lengths are learned, never anything that was said."""
+
+    #: Learn the speaker's pauses. Switching it off forgets what was learned.
+    learn: bool = True
+    #: Added to the learned (or configured) waiting time; "warte länger" raises it.
+    adjust_ms: int = Field(default=0, ge=-400, le=1200)
+    #: The file the learned pause lengths live in. Filled in by the core for the voice worker;
+    #: empty = learned pauses are kept only until the worker stops.
+    store: str = ""
+
+
+class FeedbackConfig(StrictSection):
+    """Signs that are not sentences (`nox.core.feedback`)."""
+
+    #: Short soft tones for heard, done, a question back and an error.
+    sounds: bool = True
+    #: What happens when an answer to something spoken takes a while.
+    waiting_sign: Literal["off", "motion", "sound", "both"] = "motion"
+    waiting_after_s: float = Field(default=1.5, ge=0.8, le=10.0)
+    #: A preset that simply worked is answered with a tone and a nod instead of a sentence.
+    silent_receipt: bool = False
+
+
 class VoiceConfig(StrictSection):
     stt: SttConfig = Field(default_factory=SttConfig)
     tts: TtsConfig = Field(default_factory=TtsConfig)
@@ -213,6 +238,8 @@ class VoiceConfig(StrictSection):
     vad: VadConfig = Field(default_factory=VadConfig)
     echo: EchoConfig = Field(default_factory=EchoConfig)
     performance: VoicePerformanceConfig = Field(default_factory=VoicePerformanceConfig)
+    patience: PatienceConfig = Field(default_factory=PatienceConfig)
+    feedback: FeedbackConfig = Field(default_factory=FeedbackConfig)
     barge_in: bool = True
     #: Talking over Nox: how much loud speech (milliseconds, at most 300) cuts the answer off, and
     #: how loud "loud" is (dBFS). A cough or a quiet noise should not end a turn; a loud echo of

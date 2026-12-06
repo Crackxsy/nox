@@ -8,6 +8,17 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 
 ## [Unreleased]
 
+### Added
+- **Voice: let me finish.** Nox learns the length of your pauses (numbers only) and waits
+  accordingly, within fixed bounds that keep the kill phrase within reach; "lass mich ausreden" / "answer faster" adjust it.
+- **Voice: a sign while waiting.** One movement or soft sound when an answer takes a while.
+- **Voice: quiet confirmation** (off by default): a preset that worked gets a tone and a nod
+  instead of a sentence. Questions, errors and security-relevant cases are always spoken, and so
+  is the confirmation when neither the movement nor the tone can get out.
+- **Voice: Nox's own sounds** for heard, done, a question back and an error, generated in code,
+  quiet, switchable, and kept out of the speech input. Listening goes on while one sounds, so a
+  stop or kill phrase said into a tone is still heard.
+
 ### Fixed
 - **`/health` no longer repeats the speech detector's exception texts.** The energy-fallback note
   says `model_missing`, `hash_unknown`, `load_failed`, `run_failed` or `too_slow`; the text, which

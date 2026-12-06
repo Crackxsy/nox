@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 import sys
 from collections.abc import Callable, Mapping
+from pathlib import Path
 from typing import Any, Literal
 
 __all__ = [
@@ -24,6 +25,9 @@ __all__ = [
 STT_FOLLOWS_INTERFACE = "ui"
 
 InterfaceLanguage = Literal["de", "en"]
+
+#: Learned pause lengths in the data directory: a list of numbers and nothing else.
+PATIENCE_FILENAME = "voice_patience.json"
 
 #: The primary language id Windows uses for German, in every country.
 _WINDOWS_GERMAN = 0x07
@@ -75,4 +79,5 @@ def voice_section_for_worker(config: Any) -> dict[str, Any]:
     section["stt"]["language"] = resolve_stt_language(
         config.voice.stt.language, config.identity.ui_language
     )
+    section["patience"]["store"] = str(Path(config.paths.data_dir) / PATIENCE_FILENAME)
     return section
