@@ -548,7 +548,7 @@ Details: [`docs/PRIVACY.md`](docs/PRIVACY.md).
 - **All egress goes through a guard** with a per-profile, per-plugin allowlist; plugins run as
   separate, manifest-constrained worker processes.
 - **Tamper-evident audit log** (hash-chained) for every security-relevant event; a kill triggered by
-  the security layer itself needs your PIN to resume.
+  the security layer itself needs your PIN to resume, once you set one (`nox pin set`).
 
 Details: [`docs/SECURITY.md`](docs/SECURITY.md). Reporting a vulnerability: [`SECURITY.md`](SECURITY.md).
 

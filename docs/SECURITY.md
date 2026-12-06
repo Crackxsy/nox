@@ -52,8 +52,8 @@ core, never by the plugin (`nox.stream.obs_requests`, wired through `nox.plugins
   transitions, the local replay buffer) and reads that may return secrets (profile parameters,
   persistent data) are confirmed; "remember for this session" covers that one request type only.
   Each type has an allow-list of request fields; anything else in the request makes it high.
-- **High** - asked every time, never remembered (`NEVER_REMEMBERED`, enforced by the engine, the
-  shell's cache and the dialog): deleting or renaming, going live (any route), recording, the
+- **High** - asked every time, never remembered (`NEVER_REMEMBERED`, enforced by the engine and
+  the dialog): deleting or renaming, going live (any route), recording, the
   virtual camera, showing/hiding sources, turning filters off, unmuting, volume, audio tracks and
   monitoring, studio-mode transitions, switches outside the plugin's `scene_set`, sources or
   settings beyond the harmless allow-list (text, colour, size), replaced settings
@@ -109,6 +109,9 @@ a hand-written `cmd:git push`, or the older `cmd:<path>#<hash> <subcommand>` tha
 remaining arguments - matches nothing. Complex commands, command lines, `git`, interpreters and any
 command with declared network egress are asked every time; a permanent grant exists only through
 the visible list in the dashboard.
+
+Such a grant exists in the core only: the desktop shell keeps no answers of its own, and every
+question the core still asks is shown.
 
 When the session ends, every session grant (`session:` and `cmd:`) is revoked
 (`DefaultPermissionEngine.end_session`, audited as `grant.session_end` with its reason): when a
@@ -269,6 +272,28 @@ conversation sat idle for an hour (`conversation_idle_s`) - in both cases the ne
 history and a new model session. Nox has no context compaction; the warm session keeps everything
 until then.
 
+## What a confirmation shows
+
+A question shows the whole call, not only its target: the command line, the address, every argument.
+It is built from the very arguments the tool receives afterwards, so changing them while the
+question waits changes nothing. Control, direction-override and zero-width characters are written
+out as `[U+....]`. In doubt nothing is hidden. In a command line or any other free text, `[hidden]`
+stands only for a token in the exact shape its issuer gives it: a header value, a URL parameter or
+password, and whatever follows `password=` or `--key` are shown, because no rule can tell them from
+a program or destination in every shell. A structured field is hidden by its name: a single-word
+argument or `headers` entry called like a secret (`Authorization`, `Cookie`, `x-api-key`,
+`password`). A single word without a dot, slash or colon cannot be told from a password, so such a
+field hides it even if it is meant as a name. Logs mask more strictly, with rules of their own. A
+call with something hidden, or one too long to show in full, says so and cannot be remembered.
+Folded text has to be opened before the call can be allowed; a call with its middle left out can
+only be denied (the core refuses an "allow" for it, whichever client sends one). A click or typing
+in the browser names the page, and is refused if the page changed in the meantime. Typed text is
+hidden only when the element on the page is a password, one-time-code or card field (its type or
+`autocomplete`, not the selector the model gave), and is not typed if the element stops being one.
+The full text goes only to clients that may answer (desktop dialog, dashboard, paired devices) -
+plugins and workers get the question without it - and it is never written to a log or the audit.
+There is no way to confirm by voice.
+
 ## Audit logging
 
 Append-only, hash-chained (`prev_hash`/`hash`, SHA-256 over the canonical JSON of each entry plus
@@ -277,12 +302,21 @@ is detectable, not just discouraged. Logged: every security decision, mode/priva
 kill/panic event, config change, tool execution with side effects, memory deletion, and plugin
 lifecycle event. The audit log itself is designed to never contain secrets or raw private content.
 
+A write that fails is not silent: the health entry `security.audit_write` reports it. A tool call of
+medium risk or higher is recorded *before* it runs and is refused when that record cannot be
+written (fail closed). Reading, Stopp, privacy changes and the kill switch never wait for the log:
+making Nox do less must always work.
+
 ## PIN
 
 Protects: hard-prohibition-adjacent settings, profile rule edits, an audit-log reset, and resuming
 after a *security-path* kill (see "Kill switch" above — a user-initiated kill needs no PIN).
 Stored as an Argon2id hash in the keyring (`nox/security/pin`); 5 failed attempts trigger a 15
-minute lockout, itself audited.
+minute lockout, itself audited, and a correct PIN starts the count again. A new PIN has at least
+6 characters. It is set, changed and removed on the computer Nox runs on with `nox pin set` and
+`nox pin remove` while Nox is running (both ask with hidden input; changing and removing need the
+old PIN, and wrong ones count towards the lockout). A shorter one set earlier keeps working; after it is used, the health entry
+`security.pin` suggests a longer one.
 
 ## Command sandbox on Linux
 

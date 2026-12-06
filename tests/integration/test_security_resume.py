@@ -21,7 +21,7 @@ from nox.ipc.protocol import Envelope, Kind, Source
 from nox.security.secrets import InMemorySecretStore, PinManager
 from tests.integration.test_walking_skeleton import _config
 
-PIN = "2707"
+PIN = "270711"
 
 
 @pytest.fixture

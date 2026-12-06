@@ -30,7 +30,6 @@ from nox.shell.logic import (
     hotkey_map,
     kill_path,
     pet_url,
-    rememberable,
     toggle_privacy,
     voice_problem,
     voice_problem_text,
@@ -146,7 +145,6 @@ class ShellApp:
         self._supervisor_kill = supervisor_kill or self._default_supervisor_kill
         self._supervisor_stop = supervisor_stop or self._default_supervisor_stop
         self._open_url = open_url
-        self._session_permissions: dict[tuple[str, str, str], bool] = {}
         self.calls: list[tuple[str, dict[str, Any]]] = []  # last requests (debug/tests)
 
         self._signals = _Signals()
@@ -477,22 +475,11 @@ class ShellApp:
             self.pet.setVisible(self.model.pet_visible and not self._quiet_hidden)
 
     def _handle_permission(self, payload: dict[str, Any]) -> None:
-        key = (str(payload.get("agent")), str(payload.get("tool")), str(payload.get("action")))
-        remembered = self._session_permissions.get(key) if rememberable(payload) else None
-        if remembered is not None:
-            reply = {
-                "grant_id": payload.get("request_id"),
-                "decision": "allow" if remembered else "deny",
-                "remember": True,
-            }
-        else:
-            answer = self._permission_handler(payload)
-            if answer is None:
-                return
-            reply = answer
-            if reply.get("remember") and rememberable(payload):
-                self._session_permissions[key] = reply["decision"] == "allow"
-        self._request("security.permission.reply", reply)
+        """Every question the core asks is put to the person. "Allow for later" is a grant of the
+        core, bound to what it was given for; the shell never answers from a memory of its own."""
+        reply = self._permission_handler(payload)
+        if reply is not None:
+            self._request("security.permission.reply", reply)
 
     def _native_permission_dialog(self, payload: dict[str, Any]) -> dict[str, Any] | None:
         try:

@@ -97,7 +97,8 @@ time to change these answers.
     the AI).
   A kill you triggered yourself resumes with a normal click/hotkey. A kill the security layer
   triggered on its own (tamper detection, a broken audit chain, panic mode) requires your PIN to
-  resume — this is deliberate, not a bug.
+  resume — this is deliberate, not a bug. Set that PIN with `nox pin set` while Nox is running;
+  without one, a click is enough.
 
 ## 4. Privacy modes, zones, and the capture indicator
 

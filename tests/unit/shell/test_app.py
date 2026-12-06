@@ -114,7 +114,7 @@ def test_events_update_tray_tint(qapp: Any, tmp_path: Path, fake_bridge_factory:
     app.quit()
 
 
-def test_permission_dialog_reply_and_session_memory(
+def test_every_permission_question_is_asked_even_after_allow_for_later(
     qapp: Any, tmp_path: Path, fake_bridge_factory: Any
 ) -> None:
     factory, created = fake_bridge_factory
@@ -122,28 +122,38 @@ def test_permission_dialog_reply_and_session_memory(
 
     def handler(payload: dict[str, Any]) -> dict[str, Any]:
         asked.append(payload)
-        return {"grant_id": payload["request_id"], "decision": "allow", "remember": True}
+        first = len(asked) == 1
+        decision = "allow" if first else "deny"
+        return {"grant_id": payload["request_id"], "decision": decision, "remember": first}
 
     app = make_app(make_runtime(tmp_path), factory, permission_handler=handler)
     app.start()
     qapp.processEvents()
     req = {
         "request_id": "r1",
-        "agent": "coder",
-        "tool": "fs",
-        "action": "write",
-        "mode": "coding",
+        "agent": "nox.chat",
+        "tool": "browser",
+        "action": "click",
+        "mode": "companion",
         "risk": "medium",
+        "target": "origin:https://shop.example",
     }
-    created[0].emit("security.permission_requested", req)
-    created[0].emit("security.permission_requested", {**req, "request_id": "r2"})
-    qapp.processEvents()
-    assert len(asked) == 1  # second one answered from session memory
-    replies = [p for n, p in created[0].calls if n == "security.permission.reply"]
-    assert replies == [
-        {"grant_id": "r1", "decision": "allow", "remember": True},
-        {"grant_id": "r2", "decision": "allow", "remember": True},
+    # Whether the core still has to ask is its decision: another site, another device, a call
+    # that is cut or has something hidden - the same tool and action never mean "allow" here.
+    later: list[dict[str, Any]] = [
+        {"request_id": "r2", "target": "origin:https://other.example"},
+        {"request_id": "r3", "device_id": "node-1", "device_name": "Laptop"},
+        {"request_id": "r4", "detail_truncated": True, "remember_ttl_s": 0},
+        {"request_id": "r5", "detail_masked": True, "remember_ttl_s": 0},
     ]
+    created[0].emit("security.permission_requested", req)
+    for changed in later:
+        created[0].emit("security.permission_requested", {**req, **changed})
+    qapp.processEvents()
+    assert [p["request_id"] for p in asked] == ["r1", "r2", "r3", "r4", "r5"]
+    replies = [p for n, p in created[0].calls if n == "security.permission.reply"]
+    assert [p["decision"] for p in replies] == ["allow", "deny", "deny", "deny", "deny"]
+    assert replies[0]["remember"] is True
     app.quit()
 
 

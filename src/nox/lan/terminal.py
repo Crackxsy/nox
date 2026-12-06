@@ -37,6 +37,7 @@ __all__ = [
     "pair_node_in_terminal",
     "release_in_terminal",
     "render_node",
+    "pin_in_terminal",
     "render",
     "unpair_in_terminal",
 ]
@@ -76,6 +77,17 @@ MESSAGES: dict[str, dict[str, str]] = {
         "release_no_pin": "Ohne Sicherheits-PIN lässt sich die Sperre nicht lösen. Den Knoten "
         "entfernen beendet sie immer: nox unpair --node <Name>",
         "release_role": "Die Sperre lässt sich nur an dem Rechner lösen, auf dem Nox läuft.",
+        "pin_not_running": "Nox läuft gerade nicht. Erst Nox starten, dann noch einmal.",
+        "pin_current": "Bisherige PIN",
+        "pin_new": "Neue PIN (mindestens 6 Zeichen)",
+        "pin_again": "Neue PIN wiederholen",
+        "pin_differ": "Die beiden Eingaben sind verschieden. Nichts geändert.",
+        "pin_short": "Die PIN braucht mindestens 6 Zeichen. Nichts geändert.",
+        "pin_locked": "Zu viele falsche Versuche. In ein paar Minuten noch einmal.",
+        "pin_saved": "Die PIN ist gesetzt.",
+        "pin_removed": "Die PIN ist entfernt.",
+        "pin_missing": "Es ist keine PIN gesetzt.",
+        "pin_failed": "Die PIN lässt sich gerade nicht ändern: {error}",
     },
     "en": {
         "not_running": "Nox is not running. Start it: sudo systemctl start nox",
@@ -111,6 +123,17 @@ MESSAGES: dict[str, dict[str, str]] = {
         "release_no_pin": "Without a security PIN the lock cannot be lifted. Removing the node "
         "always ends it: nox unpair --node <name>",
         "release_role": "The lock can only be lifted on the computer Nox runs on.",
+        "pin_not_running": "Nox is not running. Start Nox, then try again.",
+        "pin_current": "Current PIN",
+        "pin_new": "New PIN (at least 6 characters)",
+        "pin_again": "Repeat the new PIN",
+        "pin_differ": "The two entries differ. Nothing changed.",
+        "pin_short": "The PIN needs at least 6 characters. Nothing changed.",
+        "pin_locked": "Too many wrong attempts. Try again in a few minutes.",
+        "pin_saved": "The PIN is set.",
+        "pin_removed": "The PIN is removed.",
+        "pin_missing": "No PIN is set.",
+        "pin_failed": "The PIN cannot be changed right now: {error}",
     },
 }
 
@@ -307,6 +330,42 @@ def release_in_terminal(
         raise PairingError(_explain(exc, text)) from exc
     count = int(result.get("released") or 0)
     say(text["released"].format(count=count) if count else text["release_none"])
+
+
+def pin_in_terminal(
+    runtime_dir: Path,
+    *,
+    remove: bool,
+    ask_pin: Callable[[str], str],
+    language: str = "de",
+    say: Callable[[str], None] = print,
+) -> None:
+    """`nox pin set` and `nox pin remove`: through the running core (`security.pin.set`), which
+    checks the old PIN, counts wrong attempts and writes the audit entry."""
+    text = dict(_text(language))
+    text["not_running"] = text["pin_not_running"]
+    try:
+        status = asyncio.run(_call(runtime_dir, "security.pin.status", {}, text))
+        configured = status.get("configured") is True
+        if remove and not configured:
+            say(text["pin_missing"])
+            return
+        payload: dict[str, Any] = {}
+        if configured:
+            payload["current_pin"] = ask_pin(text["pin_current"])
+        if not remove:
+            new = ask_pin(text["pin_new"])
+            if not new or new != ask_pin(text["pin_again"]):
+                raise PairingError(text["pin_differ"])
+            payload["new_pin"] = new
+        asyncio.run(_call(runtime_dir, "security.pin.set", payload, text))
+    except IpcError as exc:
+        key = {"wrong_pin": "bad_pin", "locked": "pin_locked", "too_short": "pin_short"}.get(
+            str(exc.details.get("reason", ""))
+        )
+        message = text[key] if key else text["pin_failed"].format(error=exc.message)
+        raise PairingError(message) from exc
+    say(text["pin_removed" if remove else "pin_saved"])
 
 
 def _when(value: object, text: dict[str, str]) -> str:

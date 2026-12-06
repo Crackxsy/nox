@@ -592,6 +592,22 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 
 ### Fixed
 
+- **A confirmation says what will happen.** It shows the whole command, address and arguments
+  instead of a fingerprint or only a tool name, with invisible characters written out and secrets
+  hidden. In doubt a question hides nothing: in a command or free text only tokens in their issuer's
+  exact shape (header values and URL secrets there are shown), plus structured fields named like a
+  secret; logs mask more strictly. A call with something hidden says so and cannot be remembered.
+  Folded text has to be opened before it can be allowed, and a call too long to show can only be
+  denied (the core refuses an "allow"). The desktop shell no longer answers a later question from
+  its own memory. Stopp pressed while the call is being recorded keeps it from running. Typed text
+  is hidden only for a field that really takes a password, code or card number. A browser action is
+  refused when the page changed while the question waited.
+- **A security PIN can be set on Windows and Linux.** `nox pin set` and `nox pin remove`; until now
+  only claiming a Nox-OS box could set one.
+- A failed audit write is shown in health, and actions of medium risk or higher do not run without
+  a record. The log filter also hides Twitch tokens, short bearer tokens, `?token=` in addresses,
+  user names in paths, IBANs and `x-api-key`/`cookie`/`private_key`/`jwt` values.
+- A new security PIN needs at least 6 characters; shorter PINs set earlier keep working.
 - **A slow audit-chain check no longer stops Nox.** The check every 30 seconds held the
   database lock for the whole walk, and a walk that took longer than 30 seconds counted as a
   broken chain, which engages the kill switch. The walk now reads in blocks and runs across

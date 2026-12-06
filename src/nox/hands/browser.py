@@ -98,10 +98,25 @@ _PASSIVE_SCHEMES = frozenset({"data", "blob", "about"})
 #: act: either the page is still on the confirmed origin and the action happens there, or it
 #: throws and nothing happens. (A Playwright `click()`/`fill()` after a separate origin check
 #: could land on a page a script had navigated to in between.)
-_ACT_JS = """
-(el, [action, origin, text]) => {
+#: Whether an element takes a secret, judged by what it is. The selector that found it is the
+#: model's wording and proves nothing.
+_ELEMENT_IS_MASKED_JS = """
+(el) => el instanceof HTMLInputElement && (el.type === 'password' ||
+  (el.getAttribute('autocomplete') || '').toLowerCase().split(' ').some((token) =>
+    ['current-password', 'new-password', 'one-time-code', 'cc-number', 'cc-csc'].includes(token)))
+"""
+
+_ACT_JS = (
+    """
+(el, [action, origin, text, secretOnly]) => {
   if (window.location.origin !== origin) {
     throw new Error('nox-origin-mismatch:' + window.location.origin);
+  }
+  const isMaskedInput = """
+    + _ELEMENT_IS_MASKED_JS.strip()
+    + """;
+  if (secretOnly && !isMaskedInput(el)) {
+    throw new Error('nox-field-changed');
   }
   if (action === 'click') {
     el.click();
@@ -127,6 +142,7 @@ _ACT_JS = """
   }
 }
 """
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -409,8 +425,22 @@ class BrowserSession:
             await asyncio.to_thread(_prune, folder, "browser-*.png", cfg.keep_screenshots)
             return {"ok": True, "path": str(path), "url": self._page.url, "stays_local": True}
 
+    async def is_secret_field(self, selector: str) -> bool:
+        """Whether the element `selector` finds now takes a secret. False when in doubt, so the
+        confirmation shows the text."""
+        if self._page is None:
+            return False
+        try:
+            found = self._page.locator(selector)
+            if not await found.count():
+                return False
+            judged = found.first.evaluate(_ELEMENT_IS_MASKED_JS)
+            return await asyncio.wait_for(judged, timeout=2.0) is True
+        except Exception:  # noqa: BLE001 - a bad selector or a page on its way out
+            return False
+
     async def act(
-        self, action: str, *, origin: str, selector: str, text: str = ""
+        self, action: str, *, origin: str, selector: str, text: str = "", secret_only: bool = False
     ) -> dict[str, Any]:
         """click / type / submit on the current page, only while it is on `origin`."""
         async with self._lock:
@@ -437,10 +467,13 @@ class BrowserSession:
                         await stack.enter_async_context(
                             page.expect_navigation(wait_until="domcontentloaded", timeout=wait_ms)
                         )
-                    await target.evaluate(_ACT_JS, [action, expected, text])
+                    await target.evaluate(_ACT_JS, [action, expected, text, secret_only])
                     acted = True
             except Exception as exc:  # noqa: BLE001 - Playwright raises its own Error types
                 if not acted:
+                    if "nox-field-changed" in str(exc):
+                        # The text was hidden because the field took a secret; it no longer does.
+                        return {"ok": False, "error": "browser.page_changed"}
                     if "nox-origin-mismatch:" in str(exc):
                         moved = str(exc).split("nox-origin-mismatch:", 1)[1].split()[0]
                         return {
@@ -536,6 +569,18 @@ def _origin_target(payload: dict[str, Any]) -> str:
     return f"origin:{origin or 'invalid'}"
 
 
+def _without_fragment(url: str) -> str:
+    return url.split("#", 1)[0]
+
+
+def _action_preview(payload: dict[str, Any]) -> dict[str, Any]:
+    """The action as the confirmation shows it. Text for a secret field stays hidden."""
+    shown = dict(payload)
+    if shown.pop("secret_field", False) and shown.get("text"):
+        shown["text"] = f"[hidden, {len(str(shown['text']))} characters]"
+    return shown
+
+
 def register_browser_tools(registry: ToolRegistry, session: BrowserSession) -> None:
     """Register the six `browser.*` tools onto `registry`, all served by `session`."""
 
@@ -563,13 +608,29 @@ def register_browser_tools(registry: ToolRegistry, session: BrowserSession) -> N
     def actor(action: str) -> Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]:
         async def handler(payload: dict[str, Any]) -> dict[str, Any]:
             model = TypeInput.model_validate({"text": "", **payload})
+            asked_on = str(payload.get("page_url") or "")
+            if asked_on and _without_fragment(session.current_url) != _without_fragment(asked_on):
+                # The person agreed to this action on that page, not on whatever is open now.
+                return {"ok": False, "error": "browser.page_changed"}
             return await guarded(
                 lambda: session.act(
-                    action, origin=model.origin, selector=model.selector, text=model.text
+                    action,
+                    origin=model.origin,
+                    selector=model.selector,
+                    text=model.text,
+                    secret_only=payload.get("secret_field") is True,
                 )
             )
 
         return handler
+
+    async def note_page(payload: dict[str, Any]) -> None:
+        # Part of the payload, so the confirmation names the page and the handler checks it.
+        if session.current_url:
+            payload["page_url"] = session.current_url
+        payload.pop("secret_field", None)  # only the element itself may say so
+        if payload.get("text") and await session.is_secret_field(str(payload.get("selector", ""))):
+            payload["secret_field"] = True
 
     reads: list[tuple[str, str, type[BaseModel], Any, Callable[[dict[str, Any]], str]]] = [
         (
@@ -628,5 +689,7 @@ def register_browser_tools(registry: ToolRegistry, session: BrowserSession) -> N
                 local=False,
                 rememberable=True,
                 targets=_origin_target,
+                prepare=note_page,
+                preview=_action_preview,
             )
         )
