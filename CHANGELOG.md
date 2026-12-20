@@ -309,6 +309,8 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   mean no expiry).
 - **The database is backed up.** A verified copy before every schema migration and once a day,
   rotated (`backup:` - 7 copies, none older than 14 days), with deleted rows removed from each copy.
+  Copies and the files of a damaged database are kept owner-only, and no copy passes through the
+  system's temporary folder. An update applies all its database changes or none.
   New: `nox backup`, `nox backup list|status|restore|acknowledge|purge` and `nox restore`.
 - **A damaged database no longer disappears behind an empty one.** It is set aside (never deleted),
   the newest good backup takes its place and you are told; without one Nox starts in safe mode. An
@@ -658,8 +660,8 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   preloaded, requests run on the CPU and the loaded chat model is unloaded.
 - **Expired text is now really deleted.** Conversation turns and Twitch chat text past their
   retention window (7 days by default) are removed when Nox starts and every hour; until now
-  nothing called the cleanup. With `privacy.retention.raw_transcripts_days: 0` no turn is
-  deleted.
+  nothing called the cleanup. `privacy.retention.raw_transcripts_days: 0` keeps no turn
+  (see "Data safety").
 - **A late barge-in report cannot cancel the next turn.** `tts.interrupted` is matched to the turn
   by the sentence it names (the utterance id starts with the turn's request id); an interruption of
   an earlier turn's sentence, of a notice or of nothing is ignored, and a cancellation decided for

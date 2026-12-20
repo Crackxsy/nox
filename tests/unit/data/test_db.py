@@ -90,6 +90,29 @@ def test_failed_migration_rolls_back(tmp_path: Path, db: Database) -> None:
     assert db.applied_migrations() == []
 
 
+def test_a_failed_later_migration_takes_the_earlier_ones_of_the_run_back(
+    tmp_path: Path, db: Database
+) -> None:
+    """All pending migrations or none: an update never leaves the database between versions."""
+    mig = tmp_path / "migs"
+    mig.mkdir()
+    (mig / "0001_first.sql").write_text("CREATE TABLE t1 (x INTEGER);", encoding="utf-8")
+    assert db.migrate(mig) == ["0001_first"]
+    (mig / "0002_second.sql").write_text(
+        "CREATE TABLE t2 (x INTEGER);\nINSERT INTO t1 VALUES (7);\n", encoding="utf-8"
+    )
+    (mig / "0003_broken.sql").write_text("CREATE TABLE broken (;\n", encoding="utf-8")
+    with pytest.raises(MigrationError, match="0003_broken"):
+        db.migrate(mig)
+    assert "t2" not in db.table_names()
+    assert db.fetch_all("SELECT x FROM t1") == []
+    assert db.applied_migrations() == [1]
+    # Fixed, the next start applies both.
+    (mig / "0003_broken.sql").write_text("CREATE TABLE fixed (x INTEGER);", encoding="utf-8")
+    assert db.migrate(mig) == ["0002_second", "0003_broken"]
+    assert db.applied_migrations() == [1, 2, 3]
+
+
 def test_bad_migration_filenames(tmp_path: Path, db: Database) -> None:
     mig = tmp_path / "migs"
     mig.mkdir()

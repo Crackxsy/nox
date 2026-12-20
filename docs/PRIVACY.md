@@ -62,7 +62,10 @@ cannot be hidden or disabled by configuration.
 Nox copies its database into the `backups` folder of the data folder (`paths.backups_dir`): once a
 day and before an update changes the database format. A backup holds what the database holds -
 conversations, learned facts, reminders, the audit log, pairings, integration data - and is just as
-unencrypted. It does not hold the vault, your settings, clips or secrets.
+unencrypted. It does not hold the vault, your settings, clips or secrets. Each copy is readable by
+your account only (on Linux and macOS: file mode 0600, and a backup folder Nox creates is 0700), and
+while it is made nothing of the database is written outside that folder - not even to the system's
+temporary folder.
 
 - **What you delete does not live on in backups.** A backup made after a deletion does not contain
   the deleted rows (its search indexes are rebuilt and the file is compacted). Backups made before

@@ -138,6 +138,20 @@ def test_the_write_ahead_log_moves_with_the_damaged_database(install: Install) -
     assert kept_wal.read_bytes() == b"the last words"
 
 
+@pytest.mark.skipif(os.name != "posix", reason="no POSIX file modes")
+def test_what_is_set_aside_is_for_the_owner_only(install: Install) -> None:
+    install.create("a").close()
+    os.chmod(install.db_path, 0o644)  # SQLite creates a database readable by others
+    install.corrupt()
+    install.db_path.with_name("nox.db-wal").write_bytes(b"the last words")
+    install.prepare()
+    files = damaged_files(install)
+    assert files
+    for file in files:
+        assert file.stat().st_mode & 0o077 == 0
+        assert file.parent.stat().st_mode & 0o077 == 0
+
+
 def test_without_a_backup_the_fresh_start_is_restricted_and_said(install: Install) -> None:
     install.create("a").close()
     raw = install.corrupt()

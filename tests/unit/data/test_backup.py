@@ -158,6 +158,33 @@ def test_a_backup_is_readable_by_its_owner_only(tmp_path: Path) -> None:
     make_database(path).close()
     info = create_backup(path, tmp_path / "backups", "auto", now=NOW)
     assert info.path.stat().st_mode & 0o077 == 0
+    # A folder Nox creates for its copies is the owner's alone as well.
+    assert (tmp_path / "backups").stat().st_mode & 0o077 == 0
+
+
+def test_a_backup_builds_no_copy_in_the_temporary_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """SQLite puts its temporary files in the system's temporary folder: a plain VACUUM would
+    build a whole copy of the database there. Sorting stays in memory, the compacted copy is
+    written straight into the backup folder, and only the finished backup is left in it."""
+    path = tmp_path / "nox.db"
+    db = make_database(path, *(f"memory number {n} " * 40 for n in range(300)))
+    db.close()
+    statements: list[str] = []
+    real_connect = sqlite3.connect
+
+    def tracing_connect(*args: object, **kwargs: object) -> sqlite3.Connection:
+        conn = real_connect(*args, **kwargs)  # type: ignore[arg-type]
+        conn.set_trace_callback(statements.append)
+        return conn
+
+    monkeypatch.setattr("nox.data.backup.sqlite3.connect", tracing_connect)
+    info = create_backup(path, tmp_path / "backups", "auto", now=NOW)
+    assert [p.name for p in (tmp_path / "backups").iterdir()] == [info.name]
+    assert "PRAGMA temp_store = MEMORY" in statements
+    assert not any(statement.strip().upper() == "VACUUM" for statement in statements)
+    assert len(memory_texts(info.path)) == 300
 
 
 def test_a_failed_backup_leaves_nothing_behind(
@@ -167,7 +194,7 @@ def test_a_failed_backup_leaves_nothing_behind(
     make_database(path, "x").close()
     original = path.read_bytes()
 
-    def fail(_path: Path) -> None:
+    def fail(_raw: Path, _destination: Path) -> None:
         raise sqlite3.OperationalError("disk is full")
 
     monkeypatch.setattr("nox.data.backup._drop_deleted_content", fail)
@@ -183,7 +210,7 @@ def test_a_copy_that_fails_its_check_gets_no_backup_name(
     path = tmp_path / "nox.db"
     make_database(path, "x").close()
 
-    def damage(copy: Path) -> None:
+    def damage(_raw: Path, copy: Path) -> None:
         copy.write_bytes(os.urandom(4096))
 
     monkeypatch.setattr("nox.data.backup._drop_deleted_content", damage)

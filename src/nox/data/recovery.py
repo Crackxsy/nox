@@ -45,6 +45,7 @@ from nox.data.backup import (
     is_damage,
     is_valid_backup,
     list_backups,
+    private_dir,
 )
 
 __all__ = [
@@ -270,14 +271,19 @@ def _move_aside(db_path: Path, folder: Path) -> bool:
     """Move the database and its side files into `folder`. False when there was nothing.
 
     Names are kept, so the set can be opened where it lands. The database goes first: a start that
-    finds it gone finishes the job before it creates anything next to a leftover log.
+    finds it gone finishes the job before it creates anything next to a leftover log. The folder and
+    what lands in it are the owner's alone, where the system has file modes.
     """
     moved = False
     for suffix in ("", *SIDE_FILES):
         source = db_path.with_name(db_path.name + suffix)
         if source.exists():
-            folder.mkdir(parents=True, exist_ok=True)
-            os.replace(source, folder / source.name)
+            private_dir(folder)
+            target = folder / source.name
+            os.replace(source, target)
+            if os.name == "posix":
+                with contextlib.suppress(OSError):
+                    os.chmod(target, 0o600)
             moved = True
     return moved
 

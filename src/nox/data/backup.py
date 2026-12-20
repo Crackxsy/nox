@@ -5,8 +5,13 @@ never takes the lock of the core's shared connection. A backup is made with SQLi
 API: it is a consistent snapshot even while Nox writes.
 
 A plain page copy is not enough for privacy. A deleted row can stay behind in free pages and in the
-full-text index, so every copy has its search indexes rebuilt and is compacted (`VACUUM`) before
-it counts. What you deleted before a backup was made is not in that backup.
+full-text index, so every copy has its search indexes rebuilt and is compacted (`VACUUM INTO`)
+before it counts. What you deleted before a backup was made is not in that backup. Nothing of it
+is written outside the backup folder on the way: SQLite's temporary files would land in the
+system's temporary folder, so sorting happens in memory and the compacted copy is written
+straight into its place.
+
+The backup folder and every copy in it are for the owner only, where the system has file modes.
 
 Only files named by `BACKUP_NAME` are ever listed or deleted - nothing else in the folder is
 touched.
@@ -32,12 +37,14 @@ __all__ = [
     "BackupInfo",
     "BackupKind",
     "DbCheck",
+    "PRIVATE_DIR_MODE",
     "check_database_file",
     "copy_database",
     "create_backup",
     "database_in_use",
     "is_valid_backup",
     "list_backups",
+    "private_dir",
     "prune_backups",
     "purge_backups",
 ]
@@ -48,6 +55,10 @@ DbStatus = Literal["ok", "missing", "empty", "corrupt", "unreadable"]
 _STAMP = "%Y%m%dT%H%M%S%fZ"
 BACKUP_NAME = re.compile(r"^nox-(\d{8}T\d{12}Z)-(auto|manual|pre-migration|pre-restore)\.db$")
 _PARTIAL_SUFFIX = ".partial"
+#: The page copy that is cleaned before it becomes the partial copy.
+_RAW_SUFFIX = ".raw"
+#: Folders that hold copies of the database: the owner only.
+PRIVATE_DIR_MODE = 0o700
 #: The files SQLite keeps next to a database. They belong to it and move with it.
 SIDE_FILES: tuple[str, ...] = ("-wal", "-shm", "-journal")
 
@@ -175,10 +186,26 @@ def copy_database(source: Path, destination: Path) -> None:
         dst.execute("PRAGMA journal_mode = DELETE")
 
 
-def _drop_deleted_content(path: Path) -> None:
-    """Rebuild every full-text index from its table and compact the file, so rows deleted before
-    this copy was made leave no readable trace in it."""
-    with closing(sqlite3.connect(str(path), isolation_level=None)) as conn:
+def private_dir(folder: Path) -> None:
+    """Create `folder` (and its parents) for the owner alone, where the system has file modes.
+
+    A folder that exists already is left as it is - it may be one the user chose and shares with
+    other things; every copy in it is owner-only anyway.
+    """
+    folder.mkdir(parents=True, exist_ok=True, mode=PRIVATE_DIR_MODE)
+
+
+def _drop_deleted_content(raw: Path, destination: Path) -> None:
+    """Rebuild every full-text index of the page copy `raw` from its table, then write it compacted
+    to `destination` (which must not exist), so rows deleted before this copy was made leave no
+    readable trace in it.
+
+    `temp_store = MEMORY` and `VACUUM INTO` keep every intermediate copy away from the system's
+    temporary folder: a plain `VACUUM` builds the whole database there first.
+    """
+    os.close(os.open(destination, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+    with closing(sqlite3.connect(str(raw), isolation_level=None)) as conn:
+        conn.execute("PRAGMA temp_store = MEMORY")
         names = [
             str(row[0])
             for row in conn.execute(
@@ -189,7 +216,7 @@ def _drop_deleted_content(path: Path) -> None:
         for name in names:
             quoted = '"' + name.replace('"', '""') + '"'
             conn.execute(f"INSERT INTO {quoted}({quoted}) VALUES ('rebuild')")  # noqa: S608
-        conn.execute("VACUUM")
+        conn.execute("VACUUM INTO ?", (str(destination),))
 
 
 def _unlink_with_side_files(path: Path) -> None:
@@ -223,13 +250,15 @@ def create_backup(
     created = (now or datetime.now(UTC)).astimezone(UTC)
     final = backups_dir / f"nox-{created.strftime(_STAMP)}-{kind}.db"
     partial = final.with_name(final.name + _PARTIAL_SUFFIX)
+    raw = partial.with_name(partial.name + _RAW_SUFFIX)
     try:
-        backups_dir.mkdir(parents=True, exist_ok=True)
+        private_dir(backups_dir)
         if final.exists():
             raise BackupError(f"{final.name} exists already")
         _unlink_with_side_files(partial)
-        copy_database(db_path, partial)
-        _drop_deleted_content(partial)
+        _unlink_with_side_files(raw)
+        copy_database(db_path, raw)
+        _drop_deleted_content(raw, partial)
         check = check_database_file(partial)
         if check.status != "ok":
             raise BackupError(f"the copy failed its integrity check: {check.status} {check.detail}")
@@ -238,6 +267,8 @@ def create_backup(
     except (sqlite3.Error, OSError) as exc:
         raise BackupError(f"backup failed: {type(exc).__name__}: {exc}") from exc
     finally:
+        with contextlib.suppress(OSError):
+            _unlink_with_side_files(raw)
         with contextlib.suppress(OSError):
             _unlink_with_side_files(partial)
     return BackupInfo(final, created, kind, size)
