@@ -27,6 +27,7 @@ BOOT_STEPS = (
     "_build_bus_and_state",
     "_restore_state",
     "_build_security",
+    "_apply_database_recovery",
     "_build_ipc",
     "_reclaim_on_nox_os",
     "_build_tools_and_plugins",
@@ -40,6 +41,7 @@ BOOT_STEPS = (
     "_install_extensions",
     "_announce_started",
     "_start_plugins",
+    "_start_backups",
 )
 
 
