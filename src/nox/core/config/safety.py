@@ -23,6 +23,7 @@ import copy
 from collections.abc import Callable, Mapping
 from typing import Any
 
+from nox.core.config.security import feed_host
 from nox.core.netloc import NetlocError, split_netloc
 from nox.security.hardlist import HARD_PROHIBITIONS
 
@@ -138,6 +139,8 @@ SAFETY_RULES: Mapping[str, Rule] = {
     "security.egress_allowlist": _allow_list(_netloc),
     "security.loopback_allowlist": _allow_list(_netloc),
     "security.read_only_hosts": _deny_list(_netloc),
+    # read access to calendar hosts in privacy mode full or balanced
+    "security.calendar_feed_hosts": _allow_list(lambda item: feed_host(item) is not None),
     "security.audit.enabled": _ON,
     "ipc.host": _fixed("127.0.0.1"),
     "ipc.lan.enabled": _OFF,

@@ -261,6 +261,30 @@ def test_a_profile_cannot_undo_a_strict_value(tmp_path: Path) -> None:
     assert config.privacy.mode == "offline"
 
 
+def test_a_broken_calendar_host_list_reads_no_further_hosts(tmp_path: Path) -> None:
+    """Calendar hosts may be read in privacy mode full or balanced: a list with one broken entry
+    keeps the valid ones, and a profile cannot add hosts the user's list did not name."""
+    defaults = tmp_path / "cfg" / "defaults.yaml"
+    defaults.parent.mkdir()
+    defaults.write_text(DEFAULTS.read_text(encoding="utf-8"), encoding="utf-8")
+    profile = tmp_path / "cfg" / "profiles" / "wide.yaml"
+    profile.parent.mkdir()
+    profile.write_text(
+        "security: {calendar_feed_hosts: ['calendar.example.org', '*.example.net']}\n",
+        encoding="utf-8",
+    )
+    user = tmp_path / "user.yaml"
+    user.write_text(
+        "security: {calendar_feed_hosts: ['calendar.example.org', 'https://example.com/feed']}\n",
+        encoding="utf-8",
+    )
+    config = load_config(defaults, user, "wide")
+    assert config.security.calendar_feed_hosts == ["calendar.example.org"]
+    assert "security.calendar_feed_hosts" in keys(config, "strict_value")
+    user.write_text("security: [unclosed\n", encoding="utf-8")
+    assert load_config(defaults, user, "wide").security.calendar_feed_hosts == []
+
+
 def test_a_runtime_override_is_the_users_choice_and_still_applies(tmp_path: Path) -> None:
     user = tmp_path / "user.yaml"
     user.write_text("privacy: {mode: ofline}\n", encoding="utf-8")
