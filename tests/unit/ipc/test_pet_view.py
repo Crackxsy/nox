@@ -245,3 +245,16 @@ def test_only_the_pet_and_the_overlay_receive_levels() -> None:
     for role in ("dashboard", "shell", "remote", "plugin", "worker"):
         assert not role_may_see(role, "tts.level"), role
     assert role_may_see("dashboard", "tts.started")
+
+
+def test_why_the_figure_rests_is_for_the_desktop_pet_not_the_overlay() -> None:
+    state = {
+        "functional": "idle",
+        "expression": "normal",
+        "intensity": 0.5,
+        "rest": "quiet_hours",
+        "quiet": True,
+    }
+    assert view("pet", "pet.state_changed", state) == state
+    shown = view("overlay", "pet.state_changed", state)
+    assert shown == {"functional": "idle", "expression": "normal", "intensity": 0.5}

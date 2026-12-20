@@ -78,6 +78,16 @@ describe('the 3D figure in the app', () => {
     expect(document.querySelector('[data-badge="privacy"]')?.textContent).toContain('Privatsphäre');
   });
 
+  it('says in words why the figure sleeps', async () => {
+    const { unmount } = render(app({ stillExpression: 'microphone_off' }));
+    await waitFor(() => expect(screen.getByRole('img', { name: /Mikrofon aus/ })).toBeDefined());
+    expect(document.querySelector('[data-badge="mic_off"]')?.textContent).toContain('Mikrofon aus');
+    unmount();
+    render(app({ stillExpression: 'quiet_hours' }));
+    await waitFor(() => expect(screen.getByRole('img', { name: /Ruhezeit/ })).toBeDefined());
+    expect(document.querySelector('[data-badge="quiet_hours"]')?.textContent).toContain('Ruhezeit');
+  });
+
   it('falls back to the 2D pet without WebGL', async () => {
     gpu.webgl = false;
     render(app());
