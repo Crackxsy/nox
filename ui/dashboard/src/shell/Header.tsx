@@ -22,6 +22,7 @@ import { Sheet } from './Sheet';
 /** The menus' forms load when a menu opens (the start bundle stays small). */
 const ModeChoice = lazy(() => withCopy(() => import('./choices')).then((m) => ({ default: m.ModeChoice })));
 const MuteSwitch = lazy(() => withCopy(() => import('./choices')).then((m) => ({ default: m.MuteSwitch })));
+const PrivateSwitch = lazy(() => withCopy(() => import('./choices')).then((m) => ({ default: m.PrivateSwitch })));
 const PrivacyChoice = lazy(() => withCopy(() => import('./choices')).then((m) => ({ default: m.PrivacyChoice })));
 
 const PRESENCE_KEY = {
@@ -106,6 +107,17 @@ export function Header({
       </button>
 
       <div className="top-r">
+        {state.privateSession && (
+          <button
+            type="button"
+            className="chip chip--private"
+            aria-haspopup="dialog"
+            onClick={() => setMenu('privacy')}
+          >
+            {t('private_chip')}
+          </button>
+        )}
+
         {waiting > 0 && (
           <button
             type="button"
@@ -213,6 +225,7 @@ export function Header({
           </button>
         </div>
         <ChunkBoundary t={t}><Suspense fallback={<div className="skeleton skeleton-row" />}>
+          <PrivateSwitch t={t} state={state} client={client} device={device} />
           <PrivacyChoice t={t} state={state} client={client} device={device} />
         </Suspense></ChunkBoundary>
         <div className="dlg-foot">

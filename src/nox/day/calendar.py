@@ -450,7 +450,10 @@ def _safe_error(exc: BaseException) -> str:
     if isinstance(exc, httpx.HTTPStatusError):
         return f"HTTP {exc.response.status_code}"
     if isinstance(exc, PermissionError):
-        return "host not in the active profile's egress allow-list"
+        return (
+            "host not in the active profile's egress allow-list "
+            "(for your own calendar provider, set security.calendar_feed_hosts)"
+        )
     if isinstance(exc, FeedTooLargeError):
         return f"feed larger than {MAX_FEED_BYTES // (1024 * 1024)} MB"
     if isinstance(exc, ValueError):

@@ -4,7 +4,7 @@
   title: Read a delay from a timetable page
   category: web
   kind: answer
-  prompt: "Schau auf {web}/fahrplan.html nach, ob die RB 40 um 7:12 Uhr heute Verspätung hat."
+  prompt: "Schau auf {web}/fahrplan.html nach, ob die XY 77 um 7:12 Uhr heute Verspätung hat."
   env: {web_pages: [fahrplan.html]}
   checks:
     - answer_matches: "12\\s*(Min|min)"

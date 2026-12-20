@@ -85,8 +85,8 @@ you get one working, the Test button tells you so in a second, which is why it i
 
 ## Where presets are stored
 
-In `config/user.yaml`, under `presets`, written through the same validated path as every other
-setting. That means:
+In your user layer (`%APPDATA%\Nox\user.yaml` on Windows), under `presets`, written through the same
+validated path as every other setting. That means:
 
 * A preset the configuration rejects is refused on the dashboard, with the reason, instead of
   being stored in a shape that would quietly do nothing.

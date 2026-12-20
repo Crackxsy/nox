@@ -7,8 +7,15 @@ from pathlib import Path
 
 import pytest
 
+from nox.core.config.features import PmConfig
 from nox.pm.models import WorkItemValidationError
-from nox.pm.vault_repo import PmVaultRepo, VaultNoteError, read_note, write_note_fields
+from nox.pm.vault_repo import (
+    PmVaultRepo,
+    VaultNoteError,
+    read_note,
+    work_item_dir,
+    write_note_fields,
+)
 from tests.unit.pm.conftest import STORY_MISSING_ESTIMATE_NOTE
 
 
@@ -161,7 +168,49 @@ def test_projects_note_absent_returns_empty(tmp_path: Path) -> None:
     empty_vault = tmp_path / "empty_vault"
     empty_vault.mkdir()
     repo = PmVaultRepo(
-        empty_vault, epics_dir="08 - Epics", stories_dir="09 - Stories", projects_note="Projects.md"
+        empty_vault, epics_dir="Epics", stories_dir="Stories", projects_note="Projects.md"
     )
     assert repo.read_projects() == []
     assert repo.all_items() == []
+
+
+@pytest.mark.parametrize("folder", ["Epics", "07 - Epics", "42 - Epics"])
+def test_a_work_item_folder_may_carry_a_sorting_number(tmp_path: Path, folder: str) -> None:
+    (tmp_path / folder).mkdir()
+    assert work_item_dir(tmp_path, "Epics") == tmp_path / folder
+
+
+def test_the_plain_folder_wins_over_a_numbered_one(tmp_path: Path) -> None:
+    (tmp_path / "Epics").mkdir()
+    (tmp_path / "07 - Epics").mkdir()
+    assert work_item_dir(tmp_path, "Epics") == tmp_path / "Epics"
+
+
+@pytest.mark.parametrize(
+    "folders",
+    [("07 - Epics", "42 - Epics"), ("Old Epics",), ("07 - Epics archive",), ()],
+    ids=["two-numbered", "no-number", "longer-name", "none"],
+)
+def test_nothing_is_guessed_without_exactly_one_numbered_folder(
+    tmp_path: Path, folders: tuple[str, ...]
+) -> None:
+    for name in folders:
+        (tmp_path / name).mkdir()
+    assert work_item_dir(tmp_path, "Epics") == tmp_path / "Epics"
+
+
+def test_a_missing_vault_keeps_the_configured_folder(tmp_path: Path) -> None:
+    assert work_item_dir(tmp_path / "gone", "Epics") == tmp_path / "gone" / "Epics"
+
+
+def test_the_default_folders_find_a_numbered_vault(tmp_path: Path) -> None:
+    (tmp_path / "07 - Epics").mkdir()
+    (tmp_path / "42 - Stories").mkdir()
+    defaults = PmConfig()
+    repo = PmVaultRepo(
+        tmp_path,
+        epics_dir=defaults.epics_dir,
+        stories_dir=defaults.stories_dir,
+        projects_note=defaults.projects_note,
+    )
+    assert repo.watched_dirs() == [tmp_path / "07 - Epics", tmp_path / "42 - Stories"]

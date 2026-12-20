@@ -583,3 +583,22 @@ def test_settings_reject_non_loopback() -> None:
         == 47800
     )
     assert HubSettings(host="::1").host == "::1"
+
+
+async def test_only_clients_that_may_answer_get_the_whole_call(
+    raw: RawFactory, tokens: TokenStore, bus: SimpleBus
+) -> None:
+    clients = {
+        role: await authed(raw, tokens, role, f"{role}:1") for role in ("dashboard", "shell")
+    }
+    clients["worker"] = await raw("worker", "worker:stt")
+    reply = await clients["worker"].auth(tokens.issue_worker_token("worker:stt"))
+    assert reply.kind is Kind.RESPONSE, reply.payload
+    for client in clients.values():
+        await client.request(NAME_SUBSCRIBE, {"patterns": ["security.*"]})
+    question = {"request_id": "q1", "tool": "shell", "detail": "command: marker-7"}
+    await _publish(bus, "security.permission_requested", question)
+    got = {role: (await client.recv()).payload for role, client in clients.items()}
+    assert got["dashboard"]["detail"] == "command: marker-7"
+    assert got["shell"]["detail"] == "command: marker-7"
+    assert got["worker"] == {"request_id": "q1", "tool": "shell"}

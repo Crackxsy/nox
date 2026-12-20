@@ -219,6 +219,8 @@ class TwitchIrcClient:
         self._nick = nick
         reader, writer = await self._connector(self.host, self.port, self.tls)
         self._reader, self._writer = reader, writer
+        if self._stop.is_set():
+            return  # `stop()` came while this was opening and had nothing to close yet
         pass_token = token if token.startswith("oauth:") else f"oauth:{token}"
         await self._send_raw(f"PASS {pass_token}")
         await self._send_raw(f"NICK {nick}")

@@ -17,7 +17,8 @@ from datetime import UTC, datetime
 from typing import Any
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import QLabel, QLineEdit, QMessageBox, QWidget
+from PySide6.QtGui import QTextOption
+from PySide6.QtWidgets import QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QWidget
 
 from nox.shell.logic import (
     permission_device,
@@ -133,6 +134,9 @@ _TEXT = {
         "pin_hint": (
             "Nox steuert gerade Maus und Tastatur auf einem PC: Erlauben braucht jetzt die PIN."
         ),
+        "detail": "Genau das passiert",
+        "detail_cut": "Zu lang, um alles zu zeigen: ein Teil fehlt. Nur Ablehnen ist möglich.",
+        "detail_masked": "Geheime Werte sind verdeckt ([hidden]). Ausgeführt wird mit ihnen.",
         "agent": "Wer fragt",
         "tool": "Werkzeug",
         "action": "Aktion",
@@ -157,6 +161,9 @@ _TEXT = {
         "deny": "Deny",
         "pin": "Security PIN",
         "pin_hint": "Nox is controlling mouse and keyboard on a PC: allowing now needs the PIN.",
+        "detail": "Exactly this happens",
+        "detail_cut": "Too long to show in full: part is missing. It can only be denied.",
+        "detail_masked": "Secret values are hidden ([hidden]). What runs contains them.",
         "agent": "Asked by",
         "tool": "Tool",
         "action": "Action",
@@ -185,6 +192,8 @@ def sentence(request: dict[str, Any], language: str = "de", *, rich: bool = Fals
     action_id = str(request.get("action", ""))
     action = _ACTIONS[lang].get(action_id, action_id or "?")
     device, target = permission_device(request)
+    if request.get("detail") and target.startswith("complex:"):
+        target = ""  # only the fingerprint of the command line, which is shown below
 
     def esc(text: str) -> str:
         return html.escape(text) if rich else text
@@ -282,23 +291,31 @@ class PermissionDialog:
         # While Nox controls mouse and keyboard on a paired PC, "allow" needs the security PIN
         # (`nox.node.hub.session_access.NodeSessionCondition`); otherwise there is no field at all.
         self.node_control = node_control
+        self.detail: QPlainTextEdit | None = None
+        shown = request.get("detail")
+        if isinstance(shown, str) and shown:
+            heading = t["detail"]
+            if request.get("detail_truncated"):
+                heading = f"{heading}\n{t['detail_cut']}"
+            if request.get("detail_masked"):
+                heading = f"{heading}\n{t['detail_masked']}"
+            self._add_rows(QLabel(heading), self._detail_box(shown, heading))
         self.pin_label = QLabel(t["pin"])
         self.pin = QLineEdit()
         self.pin.setEchoMode(QLineEdit.EchoMode.Password)
         self.pin.setToolTip(t["pin_hint"])
         self.pin_label.setBuddy(self.pin)
         if node_control:
-            layout: Any = self.box.layout()
-            if layout is not None:
-                row = layout.rowCount()
-                layout.addWidget(self.pin_label, row, 0, 1, layout.columnCount())
-                layout.addWidget(self.pin, row + 1, 0, 1, layout.columnCount())
+            self._add_rows(self.pin_label, self.pin)
         else:
             self.pin_label.setVisible(False)
             self.pin.setVisible(False)
         self.allow_button = self.box.addButton(t["allow"], QMessageBox.ButtonRole.AcceptRole)
         self.deny_button = self.box.addButton(t["deny"], QMessageBox.ButtonRole.RejectRole)
-        label = remember_label(request, language)
+        # A call with its middle left out is never allowed: nobody can read what would run.
+        cut = bool(request.get("detail_truncated"))
+        self.allow_button.setEnabled(not cut)
+        label = None if cut else remember_label(request, language)
         # As long as the core keeps the grant - never "always", never at high risk.
         self.remember_button = (
             self.box.addButton(label, QMessageBox.ButtonRole.YesRole) if label else None
@@ -308,6 +325,26 @@ class PermissionDialog:
         self.timer = QTimer(self.box)
         self.timer.setInterval(1000)
         self.timer.timeout.connect(self._tick)
+
+    def _detail_box(self, text: str, name: str) -> QPlainTextEdit:
+        """The whole call: plain text (never markup), wrapped anywhere, scrollable to the end."""
+        self.detail = QPlainTextEdit()
+        self.detail.setReadOnly(True)
+        self.detail.setPlainText(text)
+        self.detail.setAccessibleName(name)
+        self.detail.setTabChangesFocus(True)
+        self.detail.setWordWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
+        self.detail.setMinimumSize(480, 120)
+        self.detail.setMaximumHeight(260)
+        return self.detail
+
+    def _add_rows(self, *widgets: QWidget) -> None:
+        # The grid inside QMessageBox: full-width rows below its own text.
+        layout: Any = self.box.layout()
+        if layout is None:
+            return
+        for widget in widgets:
+            layout.addWidget(widget, layout.rowCount(), 0, 1, layout.columnCount())
 
     def update_left(self, now: datetime | None = None) -> int | None:
         """Refresh the risk and countdown line; returns the seconds left (None: not known)."""

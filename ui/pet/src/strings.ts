@@ -1,9 +1,9 @@
 /**
- * The pet window's eight strings.
+ * The pet window's few strings.
  *
  * They used to be inline and bilingual ("Kein Sitzungs-Token – … / no session token …"), which
  * showed both languages to everyone and matched neither the dashboard's dictionary nor its tone.
- * The language decision itself is shared (`ui/shared/lang.ts`); the words are local, because eight
+ * The language decision itself is shared (`ui/shared/lang.ts`); the words are local, because a handful of
  * strings do not need a dictionary module.
  */
 
@@ -23,8 +23,12 @@ const DE = {
   capture_camera: 'Kamera',
   capture_cloud: 'Cloud-Anfrage',
   privacy: 'Privatsphäre',
+  private_mode: 'Privatmodus',
   muted: 'stumm',
   offline: 'offline',
+  badge_offline_mode: 'Offline-Modus',
+  badge_unavailable: 'nicht verfügbar',
+  badge_error: 'Fehler',
 } as const;
 
 export type PetKey = keyof typeof DE;
@@ -40,8 +44,12 @@ const EN: Record<PetKey, string> = {
   capture_camera: 'Camera',
   capture_cloud: 'Cloud request',
   privacy: 'Privacy',
+  private_mode: 'Private mode',
   muted: 'muted',
   offline: 'offline',
+  badge_offline_mode: 'offline mode',
+  badge_unavailable: 'unavailable',
+  badge_error: 'error',
 };
 
 export type PetT = (key: PetKey) => string;

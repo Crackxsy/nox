@@ -8,6 +8,7 @@ import datetime as dt
 import hashlib
 import io
 import json
+import shutil
 import stat
 import urllib.error
 import urllib.request
@@ -168,6 +169,53 @@ def test_a_version_that_failed_here_waits_a_week_or_a_deliberate_retry(tmp_path:
         updater(tmp_path / "later", signed_release(key, "0.5.2"), [key], now=later).check().status
         == "available"
     )
+
+
+# ---- the three stages (docs/RELEASES.md) ------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("running", "offered", "status"),
+    [
+        # The release of a development build is an upgrade - but never installed by itself.
+        ("0.5.1.dev0", "0.5.1", "needs_confirmation"),
+        ("0.5.1.dev9", "0.5.1-rc1", "needs_confirmation"),
+        ("0.5.1rc1", "0.5.1", "available"),
+        ("0.5.1rc1", "0.5.1-rc1", "up_to_date"),
+        ("0.5.1rc2", "0.5.1-rc10", "needs_confirmation"),  # a pre-release
+        # Older than what runs: refused (rollback protection), whatever the spelling.
+        ("0.5.1rc10", "0.5.1-rc2", "refused"),
+        ("0.5.1", "0.5.1-rc2", "refused"),
+        ("0.5.1.dev0", "0.5.0", "refused"),
+    ],
+)
+def test_what_an_offered_release_means_for_each_stage(
+    tmp_path: Path, running: str, offered: str, status: str
+) -> None:
+    key = Key()
+    check = updater(tmp_path, signed_release(key, offered), [key], running=running).check()
+    assert check.status == status, check.message
+
+
+def test_a_development_build_says_why_it_waits(tmp_path: Path) -> None:
+    key = Key()
+    check = updater(tmp_path, signed_release(key, "0.5.1"), [key], running="0.5.1.dev0").check()
+    assert "development version" in check.message
+
+
+@pytest.mark.parametrize(("reported", "installed"), [("0.5.1rc1", True), ("0.5.1", False)])
+def test_the_trial_start_reads_the_package_spelling(
+    tmp_path: Path, reported: str, installed: bool
+) -> None:
+    key = Key()
+    up = updater(
+        tmp_path,
+        signed_release(key, "0.5.1-rc1"),
+        [key],
+        smoke=lambda _app, _python: reported,
+    )
+    result = up.apply(up.check(), confirmed=True)
+    assert (result.status == "installed") is installed, result.message
 
 
 # ---- 5. policy -----------------------------------------------------------------------------------
@@ -532,12 +580,30 @@ def test_the_real_bundle_builds_deterministically_and_installs(tmp_path: Path) -
     assert spec is not None and spec.loader is not None
     builder = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(builder)
-    version = builder.version_of(REPO)
-    first = builder.build(REPO, f"v{version}", tmp_path / "one").read_bytes()
-    second = builder.build(REPO, f"v{version}", tmp_path / "two").read_bytes()
+    # A copy of what the bundle is made of, cut as a release candidate: a development
+    # version is never bundled, and a candidate is spelled differently by the package
+    # (`0.7.0rc1`) and by its release (`0.7.0-rc1`) - the whole way has to agree.
+    checkout = tmp_path / "checkout"
+    ignore = shutil.ignore_patterns("__pycache__", "*.pyc")
+    shutil.copytree(REPO / "src" / "nox", checkout / "src" / "nox", ignore=ignore)
+    shutil.copytree(REPO / "config", checkout / "config", ignore=ignore)
+    shutil.copy2(REPO / "uv.lock", checkout / "uv.lock")
+    stated = checkout / "src" / "nox" / "__init__.py"
+    source = stated.read_text("utf-8").replace(
+        f'__version__ = "{builder.version_of(REPO)}"', '__version__ = "0.7.0.dev2"'
+    )
+    stated.write_text(source, "utf-8")
+    with pytest.raises(SystemExit, match="nothing to bundle"):
+        builder.build(checkout, "v0.7.0.dev2", tmp_path / "dev")
+    stated.write_text(source.replace('"0.7.0.dev2"', '"0.7.0rc1"'), "utf-8")
+    version = "0.7.0-rc1"
+    first = builder.build(checkout, f"v{version}", tmp_path / "one", commit=COMMIT).read_bytes()
+    second = builder.build(checkout, f"v{version}", tmp_path / "two", commit=COMMIT).read_bytes()
     assert first == second
     with pytest.raises(SystemExit):
-        builder.build(REPO, "v99.0.0", tmp_path / "three")
+        builder.build(checkout, "v99.0.0", tmp_path / "three")
+    with pytest.raises(SystemExit, match="--commit"):
+        builder.build(checkout, f"v{version}", tmp_path / "four", commit="abc")
 
     key = Key()
     up = NodeUpdater(
@@ -546,13 +612,19 @@ def test_the_real_bundle_builds_deterministically_and_installs(tmp_path: Path) -
         trusted_keys=lambda: [key.trusted],
         running="0.0.1",
         core_range=lambda: (1, 1),
-        lock_sha256=lambda: builder.lock_sha256(REPO),
+        lock_sha256=lambda: builder.lock_sha256(checkout),
     )
     check = up.check()
     assert check.status == "needs_confirmation"
     result = up.apply(check, confirmed=True)
     assert result.status == "installed", result.message
-    verify_folder(tmp_path / "app" / "releases" / version, [key.trusted])
+    folder = tmp_path / "app" / "releases" / version
+    verify_folder(folder, [key.trusted])
+    # The installed copy says which commit it is, and is recognised after its restart.
+    assert (folder / "nox" / "_commit.txt").read_text("ascii") == f"{COMMIT}\n"
+    assert up.on_trial("0.7.0rc1") and not up.restart_needed(running="0.7.0rc1")
+    assert up.confirm_running("0.7.0rc1")
+    assert up.state().floor == version
 
 
 def test_a_release_folder_under_another_name_does_not_pass(

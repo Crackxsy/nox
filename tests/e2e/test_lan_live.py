@@ -50,7 +50,7 @@ pytestmark = pytest.mark.e2e
 T = TypeVar("T")
 START_TIMEOUT_S = 60
 UI_TIMEOUT_MS = 15000
-PIN = "4711"
+PIN = "471100"
 
 #: axe-core, pinned in the dashboard's devDependencies (`npm ci` in ui/dashboard provides it).
 AXE_JS = DASHBOARD_DIST.parent / "node_modules" / "axe-core" / "axe.min.js"

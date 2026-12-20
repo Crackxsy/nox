@@ -66,6 +66,7 @@ from nox.ipc.protocol import (
     Kind,
     Source,
 )
+from nox.ipc.roles import CONFIRMING_ROLES
 from nox.ipc.tokens import TokenStore, constant_time_equals, generate_token
 from nox.security.access import ClientContext
 
@@ -959,6 +960,7 @@ class IpcHub:
         if not self._clients:
             return
         serialized: str | None = None
+        without_detail: str | None = None
         for client in list(self._clients.values()):
             if client.closing or not role_may_see(client.role, event.name):
                 continue
@@ -984,6 +986,22 @@ class IpcHub:
                             payload=shown,
                         ).model_dump_json(),
                     )
+                continue
+            if (
+                event.name == E.SECURITY_PERMISSION_REQUESTED
+                and client.role not in CONFIRMING_ROLES
+            ):
+                # The whole call is for whoever may answer; plugins and workers listen to
+                # `security.*` too and get the question without it.
+                if without_detail is None:
+                    without_detail = Envelope(
+                        kind=Kind.EVENT,
+                        name=event.name,
+                        corr=event.corr,
+                        src=CORE_SOURCE,
+                        payload={k: v for k, v in event.payload.items() if k != "detail"},
+                    ).model_dump_json()
+                self._enqueue_text(client, without_detail)
                 continue
             if serialized is None:
                 serialized = Envelope(

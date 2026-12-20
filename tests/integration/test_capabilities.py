@@ -32,7 +32,7 @@ from nox.security.model import Decision, PermissionRequest
 from tests._ports import free_port_base
 
 
-def _config(tmp_path: Path) -> Any:
+def _config(tmp_path: Path, **extra: Any) -> Any:
     base = free_port_base()
     (tmp_path / "vault").mkdir()
     overrides = {
@@ -55,6 +55,7 @@ def _config(tmp_path: Path) -> Any:
         # has to describe as "installed, switched off" rather than as absent.
         "plugins": {"enabled": []},
     }
+    overrides.update(extra)
     return load_config(DEFAULTS_PATH, None, None, overrides)
 
 

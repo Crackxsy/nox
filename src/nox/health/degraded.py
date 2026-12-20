@@ -91,6 +91,7 @@ class DegradedModeService:
         self._repair = repair
         self._escalate = escalate or {}
         self._bad: set[str] = set()
+        self._escalated: set[str] = set()
         self._unsub: Callable[[], None] | None = None
 
     def start(self) -> None:
@@ -120,10 +121,18 @@ class DegradedModeService:
         is_bad = status != HealthStatus.AVAILABLE.value
         if is_bad:
             self._bad.add(component)
-            if not was_bad:
-                await self._respond(component)
         else:
             self._bad.discard(component)
+            self._escalated.discard(component)
+        if component in self._escalate:
+            # Escalation answers a failure. LIMITED ("not verified yet") degrades without it, and
+            # must not use it up: UNAVAILABLE afterwards still escalates.
+            failed = is_bad and status != HealthStatus.LIMITED.value
+            if failed and component not in self._escalated:
+                self._escalated.add(component)
+                await self._respond(component)
+        elif is_bad and not was_bad:
+            await self._respond(component)
         await self._apply_level()
 
     async def _respond(self, component: str) -> None:

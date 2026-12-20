@@ -63,6 +63,13 @@ class PermissionRequest(BaseModel):
     #: its registry): a node's label, or this core's name while nodes are paired. Shown only:
     #: never matched, never serialised with the request.
     device_name: str = Field(default="", max_length=96, exclude=True, repr=False)
+    #: The whole call, readable (`nox.security.display`), for the confirmation prompt only:
+    #: never matched, logged or serialised with the request.
+    detail: str = Field(default="", exclude=True, repr=False)
+    #: Part of `detail` was left out for length. Such a call cannot be remembered.
+    detail_truncated: bool = Field(default=False, exclude=True)
+    #: A value in `detail` is hidden. Such a call cannot be remembered either.
+    detail_masked: bool = Field(default=False, exclude=True)
 
 
 class PermissionResult(BaseModel):
@@ -99,6 +106,8 @@ class Profile(BaseModel):
     # Restrictions a profile may impose beyond tool permissions (router, egress, memory, capture):
     cloud_allowed: bool = True
     egress_allowlist: list[str] = Field(default_factory=list)  # empty = inherit global allowlist
+    #: The profile may read the user's own calendar feeds (`security.calendar_feed_hosts`).
+    calendar_feeds: bool = False
     # Additive to security.loopback_allowlist: extra loopback services this profile may reach while
     # privacy mode is private or offline - the recording software's control port, say.
     loopback_allowlist: list[str] = Field(default_factory=list)

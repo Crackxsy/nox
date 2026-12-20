@@ -6,6 +6,8 @@
  * `voice.model.status` once a second while it runs. Every outcome is said as it is: downloaded
  * (used from Nox's next start, because the voice worker loads its engine once), already there,
  * refused by the privacy mode, or failed with the reason the download gave.
+ *
+ * `kind="hearing"` is the same tile for the speech-recognition model (`voice.hearing.*`).
  */
 
 import { useCallback, useEffect, useState } from 'react';
@@ -27,13 +29,52 @@ import { Tile } from '../../ui';
 export const VOICE_MODEL_POLL_MS = 1000;
 
 const OUTCOME_KEYS: Record<string, Key> = {
-  done: 'voicemodel_out_done',
   already_present: 'voicemodel_out_already_present',
   privacy_blocked: 'voicemodel_out_privacy_blocked',
-  failed: 'voicemodel_out_failed',
 };
 
 const OK_OUTCOMES = new Set(['done', 'already_present']);
+
+type Kind = 'voice' | 'hearing';
+
+interface Copy {
+  id: string;
+  title: Key;
+  hint: Key;
+  loading: Key;
+  unavailable: Key;
+  running: Key;
+  done: Key;
+  failed: Key;
+}
+
+const COPY: Record<Kind, Copy> = {
+  voice: {
+    id: 'voicemodel',
+    title: 'voicemodel_title',
+    hint: 'voicemodel_hint',
+    loading: 'voicemodel_loading',
+    unavailable: 'voicemodel_unavailable',
+    running: 'voicemodel_running',
+    done: 'voicemodel_out_done',
+    failed: 'voicemodel_out_failed',
+  },
+  hearing: {
+    id: 'voicehearing',
+    title: 'voicehearing_title',
+    hint: 'voicehearing_hint',
+    loading: 'voicehearing_loading',
+    unavailable: 'voicehearing_unavailable',
+    running: 'voicehearing_running',
+    done: 'voicehearing_out_done',
+    failed: 'voicehearing_out_failed',
+  },
+};
+
+const REQUESTS = {
+  voice: { status: 'voiceModelStatus', download: 'voiceModelDownload' },
+  hearing: { status: 'voiceHearingStatus', download: 'voiceHearingDownload' },
+} as const;
 
 function mb(bytes: number, lang: string): string {
   return Math.round(bytes / 1e6).toLocaleString(lang);
@@ -43,9 +84,12 @@ export interface VoiceModelTileProps {
   t: T;
   lang: string;
   client: IpcClient | null;
+  kind?: Kind;
 }
 
-export function VoiceModelTile({ t, lang, client }: VoiceModelTileProps) {
+export function VoiceModelTile({ t, lang, client, kind = 'voice' }: VoiceModelTileProps) {
+  const copy = COPY[kind];
+  const requests = REQUESTS[kind];
   const [status, setStatus] = useState<VoiceModelStatus | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -53,16 +97,16 @@ export function VoiceModelTile({ t, lang, client }: VoiceModelTileProps) {
   const load = useCallback(
     async (c: IpcClient, cancelled: () => boolean = () => false) => {
       try {
-        const parsed = parseVoiceModelStatus(await api.voiceModelStatus(c));
+        const parsed = parseVoiceModelStatus(await api[requests.status](c));
         if (cancelled()) return;
         setStatus(parsed);
         setError('');
       } catch (e) {
         if (cancelled()) return;
-        setError(errorText(t('voicemodel_unavailable'), e));
+        setError(errorText(t(copy.unavailable), e));
       }
     },
-    [t],
+    [t, copy, requests],
   );
   useRefreshOnConnect(client, load);
 
@@ -71,27 +115,26 @@ export function VoiceModelTile({ t, lang, client }: VoiceModelTileProps) {
     if (!client || !running) return;
     let cancelled = false;
     const timer = window.setInterval(() => {
-      void api
-        .voiceModelStatus(client)
+      void api[requests.status](client)
         .then((reply) => {
           if (!cancelled) setStatus(parseVoiceModelStatus(reply));
         })
         .catch((e: unknown) => {
-          if (!cancelled) setError(errorText(t('voicemodel_unavailable'), e));
+          if (!cancelled) setError(errorText(t(copy.unavailable), e));
         });
     }, VOICE_MODEL_POLL_MS);
     return () => {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [client, running, t]);
+  }, [client, running, t, copy, requests]);
 
   const download = async () => {
     if (!client || busy) return;
     setBusy(true);
     setError('');
     try {
-      setStatus(parseVoiceModelStatus(await api.voiceModelDownload(client)));
+      setStatus(parseVoiceModelStatus(await api[requests.download](client)));
     } catch (e) {
       setError(errorText(t('error_prefix'), e));
     } finally {
@@ -101,24 +144,40 @@ export function VoiceModelTile({ t, lang, client }: VoiceModelTileProps) {
 
   const current = status ?? IDLE_VOICE_MODEL;
   const fraction = voiceModelFraction(current.progress);
-  const outcomeKey = current.outcome ? OUTCOME_KEYS[current.outcome] : undefined;
+  const outcomeKey =
+    current.outcome === 'done'
+      ? copy.done
+      : current.outcome === 'failed'
+        ? copy.failed
+        : current.outcome
+          ? OUTCOME_KEYS[current.outcome]
+          : undefined;
   const ok = OK_OUTCOMES.has(current.outcome ?? '');
   const otherEngine =
     current.configuredEngine !== '' && current.configuredEngine !== current.engine;
 
   return (
-    <Tile id="voicemodel" title={t('voicemodel_title')} lede={t('voicemodel_hint')}>
-      {status === null && !error && <p className="muted">{t('voicemodel_loading')}</p>}
+    <Tile id={copy.id} title={t(copy.title)} lede={t(copy.hint)}>
+      {status === null && !error && <p className="muted">{t(copy.loading)}</p>}
+      {kind === 'hearing' && status && status.files === 0 && !status.present && (
+        <p className="hint">{t('voicehearing_unpinned')}</p>
+      )}
 
       {status && current.files > 0 && (
         <dl className="facts">
-          <dt>{t('voicemodel_engine')}</dt>
-          <dd>{optionLabel(t, 'voice.tts.engine', current.configuredEngine)}</dd>
+          <dt>{t(kind === 'hearing' ? 'voicehearing_model' : 'voicemodel_engine')}</dt>
+          <dd>
+            {kind === 'hearing'
+              ? current.engine
+              : optionLabel(t, 'voice.tts.engine', current.configuredEngine)}
+          </dd>
           <dt>{t('voicemodel_files')}</dt>
           <dd>
-            {current.present
-              ? fill(t('voicemodel_files_present'), current.files)
-              : fill(t('voicemodel_files_missing'), current.missing.length, current.files)}
+            {kind === 'hearing'
+              ? t(current.present ? 'voicehearing_present' : 'voicehearing_missing')
+              : current.present
+                ? fill(t('voicemodel_files_present'), current.files)
+                : fill(t('voicemodel_files_missing'), current.missing.length, current.files)}
           </dd>
           {!current.present && (
             <>
@@ -158,7 +217,7 @@ export function VoiceModelTile({ t, lang, client }: VoiceModelTileProps) {
 
       {running && (
         <div role="status" aria-live="polite">
-          <p>{t('voicemodel_running')}</p>
+          <p>{t(copy.running)}</p>
           <progress
             className="localai-progress"
             aria-label={t('voicemodel_progress_label')}

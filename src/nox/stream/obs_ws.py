@@ -196,6 +196,8 @@ class ObsWebSocketClient:
             self._authorize()
         async with self._connector(self.url) as ws:
             self._ws = ws
+            if self._stop.is_set():
+                return  # `stop()` came while this was opening and had nothing to close yet
             hello = json.loads(await ws.recv())
             if hello.get("op") != OP_HELLO:
                 raise ObsProtocolError(f"expected Hello, got op={hello.get('op')!r}")

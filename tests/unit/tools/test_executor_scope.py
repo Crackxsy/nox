@@ -37,8 +37,19 @@ def sent() -> list[str]:
 
 
 @pytest.fixture
+def confirm_timeout_s() -> float:
+    """Long: most tests here answer the question, and a pause of the whole process must not expire
+    it first. The tests where nobody answers override it with a short one."""
+    return 30.0
+
+
+@pytest.fixture
 def stream_engine(
-    privacy: FakePrivacy, audit: SqliteAuditLog, bus: FakeBus, clock: MutableClock
+    privacy: FakePrivacy,
+    audit: SqliteAuditLog,
+    bus: FakeBus,
+    clock: MutableClock,
+    confirm_timeout_s: float,
 ) -> DefaultPermissionEngine:
     return DefaultPermissionEngine(
         profiles=YamlProfileProvider(PROFILES_DIR),
@@ -48,7 +59,7 @@ def stream_engine(
         bus=bus,
         clock=clock,
         initial_profile="stream",
-        confirm_timeout_s=0.2,
+        confirm_timeout_s=confirm_timeout_s,
     )
 
 
@@ -100,7 +111,7 @@ async def call_answering(
     """Run one call and answer the confirmation it raises; returns the result and the request."""
 
     async def answer() -> dict[str, Any]:
-        event = await bus.wait_for(E.SECURITY_PERMISSION_REQUESTED, timeout=2.0)
+        event = await bus.wait_for(E.SECURITY_PERMISSION_REQUESTED, timeout=10.0)
         decision = Decision.ALLOW if allow else Decision.DENY
         engine.reply(event.payload["request_id"], decision, remember=remember)
         return dict(event.payload)
@@ -118,6 +129,7 @@ async def test_read_runs_without_asking(
     assert not [e for e in bus.published if e.name == E.SECURITY_PERMISSION_REQUESTED]
 
 
+@pytest.mark.parametrize("confirm_timeout_s", [0.2])
 async def test_change_without_confirmation_never_runs(
     executor: ToolExecutor, sent: list[str]
 ) -> None:
@@ -149,8 +161,17 @@ async def test_remember_covers_only_that_request_type(
     await call_answering(executor, stream_engine, bus, "CreateScene", remember=True, sceneName="A")
     again = await call(executor, "CreateScene", sceneName="B")
     assert again.ok is True  # remembered: no question this time
-    other = await call(executor, "SetInputMute", inputName="Mic", inputMuted=True)
-    assert other.ok is False and other.error == ERR_PERMISSION_DENIED  # asked, nobody answered
+    # Another type is asked about (answering waits for the question), and "no" holds.
+    other, _ = await call_answering(
+        executor,
+        stream_engine,
+        bus,
+        "SetInputMute",
+        allow=False,
+        inputName="Mic",
+        inputMuted=True,
+    )
+    assert other.ok is False and other.error == ERR_PERMISSION_DENIED
     assert sent == ["CreateScene", "CreateScene"]
 
 
@@ -164,7 +185,9 @@ async def test_remove_is_asked_every_time_even_when_remembered(
         executor, stream_engine, bus, "RemoveScene", remember=True, sceneName="Old"
     )
     assert result.ok is True and asked["risk"] == "high" and asked["action"] == "scene.delete"
-    second = await call(executor, "RemoveScene", sceneName="Older")
+    second, _ = await call_answering(
+        executor, stream_engine, bus, "RemoveScene", allow=False, sceneName="Older"
+    )  # asked again, although the first answer said "remember"
     assert second.ok is False and second.error == ERR_PERMISSION_DENIED
     assert sent == ["RemoveScene"]
 
@@ -181,11 +204,14 @@ async def test_going_live_is_never_remembered_by_any_route(
         executor, stream_engine, bus, request_type, remember=True, outputName="adv_stream"
     )
     assert asked["risk"] == "high"
-    second = await call(executor, request_type, outputName="adv_stream")
+    second, _ = await call_answering(
+        executor, stream_engine, bus, request_type, allow=False, outputName="adv_stream"
+    )
     assert second.ok is False
     assert sent == [request_type]
 
 
+@pytest.mark.parametrize("confirm_timeout_s", [0.2])
 async def test_reads_that_may_return_secrets_are_asked(
     executor: ToolExecutor, sent: list[str]
 ) -> None:

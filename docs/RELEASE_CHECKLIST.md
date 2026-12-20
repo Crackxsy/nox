@@ -157,10 +157,12 @@ Status words: **done** (checked), **partly** (some of the evidence exists, the r
 - [ ] **16. `CHANGELOG.md` present, versioning process documented** - **partly.** `CHANGELOG.md`
       follows Keep a Changelog and Semantic Versioning, and tags `v0.3.0`, `v0.4.0` and `v0.5.0`
       exist with a release each. The entries for `v0.0.0`, `v0.1.0` and `v0.2.0` link to tags that
-      were never created in this repository, so those three links do not resolve. Releases are cut
-      by hand; how a release is assembled and signed is written down in
-      [`RELEASES.md`](RELEASES.md), but there is no step-by-step "cut a release" document yet.
-      **Owner action:** create or drop those tags, and say which procedure cuts a release.
+      were never created in this repository, so those three links do not resolve. How a release
+      is cut - the three stages, the two-week schedule and the checklists for a candidate and a
+      release - is written down in [`RELEASES.md`](RELEASES.md#release-train), and how it is
+      assembled and signed in the rest of that document. No release has been cut that way yet.
+      **Owner action:** create or drop those tags, and decide how `main` follows `develop` (the
+      open point in the release train).
       _Evidence so far: `CHANGELOG.md`, `git tag`, `RELEASES.md`._
 - [x] **17. Support policy published** - see "Support policy" below and the README's "Support".
       _Evidence: this document, README._

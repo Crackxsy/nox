@@ -36,7 +36,8 @@
 ; Output: installer\out\Nox-Setup-{#MyAppVersion}.exe (installer\out\ is git-ignored).
 
 #define MyAppName "Nox"
-#define MyAppVersion "0.5.0"
+; MyAppVersion: written by build.py from src/nox/__init__.py, the only place the version is kept.
+#include "..\build\version\version.iss"
 #define MyAppPublisher "Nox Project"
 #define MyAppExeName "pythonw.exe"
 #define BuildAppDir "..\build\app"

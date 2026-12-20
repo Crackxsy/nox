@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+import pytest
 from pydantic import BaseModel
 
 from nox.core.events import E
@@ -156,6 +157,7 @@ async def test_hard_prohibition_denied_regardless_of_profile(
     assert result.decision == Decision.DENY.value
 
 
+@pytest.mark.parametrize("confirm_timeout_s", [30.0])
 async def test_confirm_then_allow(
     registry: ToolRegistry,
     engine: DefaultPermissionEngine,

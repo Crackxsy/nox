@@ -23,14 +23,16 @@ from nox.shell.dialogs import PermissionDialog
 from nox.shell.hotkeys import GlobalHotkeys, HotkeyTracker
 from nox.shell.ipc_bridge import BridgeFactory, BridgeUnavailableError, IpcBridge, create_bridge
 from nox.shell.logic import (
+    WORKER_DOWN,
     HotkeyAction,
     ShellModel,
     dashboard_url,
     hotkey_map,
     kill_path,
     pet_url,
-    rememberable,
     toggle_privacy,
+    voice_problem,
+    voice_problem_text,
     ws_url,
 )
 from nox.shell.logutil import get_logger
@@ -69,6 +71,8 @@ SUBSCRIPTIONS = [
     "system.*",
     "voice.*",
     "state.changed",
+    #: Every health round: the shell says out loud when Nox can neither speak nor hear.
+    "health.report",
     #: Nox controls mouse and keyboard on a paired PC: "allow" then needs the PIN (the dialog
     #: shows the field only then).
     "desktop.computer_use",
@@ -141,7 +145,6 @@ class ShellApp:
         self._supervisor_kill = supervisor_kill or self._default_supervisor_kill
         self._supervisor_stop = supervisor_stop or self._default_supervisor_stop
         self._open_url = open_url
-        self._session_permissions: dict[tuple[str, str, str], bool] = {}
         self.calls: list[tuple[str, dict[str, Any]]] = []  # last requests (debug/tests)
 
         self._signals = _Signals()
@@ -193,6 +196,7 @@ class ShellApp:
         self._reconnect_timer.setInterval(RECONNECT_INTERVAL_MS)
         self._reconnect_timer.timeout.connect(self._retry_bridge)
         self._ping_failures = 0
+        self._worker_down_reports = 0
         self._pet_page_stale = True
         self._pet_page_token: str | None = None
         self._quiet_timer = QTimer()
@@ -351,6 +355,7 @@ class ShellApp:
             log.info("shell.connection_changed", connected=connected)
             if connected:
                 self._subscribe()
+                self._open_dashboard_on_first_start()
             self.tray.refresh(self.model)
 
     # -- events ----------------------------------------------------------------------------------
@@ -374,6 +379,8 @@ class ShellApp:
             return
         if name == "settings.changed":
             self._apply_settings_changed(payload)
+        if name == "health.report":
+            self._watch_voice(payload)
         changed = self.model.apply_event(name, payload)
         if changed:
             self.tray.refresh(self.model)
@@ -468,22 +475,11 @@ class ShellApp:
             self.pet.setVisible(self.model.pet_visible and not self._quiet_hidden)
 
     def _handle_permission(self, payload: dict[str, Any]) -> None:
-        key = (str(payload.get("agent")), str(payload.get("tool")), str(payload.get("action")))
-        remembered = self._session_permissions.get(key) if rememberable(payload) else None
-        if remembered is not None:
-            reply = {
-                "grant_id": payload.get("request_id"),
-                "decision": "allow" if remembered else "deny",
-                "remember": True,
-            }
-        else:
-            answer = self._permission_handler(payload)
-            if answer is None:
-                return
-            reply = answer
-            if reply.get("remember") and rememberable(payload):
-                self._session_permissions[key] = reply["decision"] == "allow"
-        self._request("security.permission.reply", reply)
+        """Every question the core asks is put to the person. "Allow for later" is a grant of the
+        core, bound to what it was given for; the shell never answers from a memory of its own."""
+        reply = self._permission_handler(payload)
+        if reply is not None:
+            self._request("security.permission.reply", reply)
 
     def _native_permission_dialog(self, payload: dict[str, Any]) -> dict[str, Any] | None:
         try:
@@ -545,6 +541,35 @@ class ShellApp:
             self.tray.notify("Nox", "Dashboard unavailable: core offline")
             return
         self._open_url(dashboard_url(self.endpoints.http_port, self.token, self.endpoints.host))
+
+    def _open_dashboard_on_first_start(self) -> None:
+        """Once per installation: a first start that shows nothing but a tray icon leaves the
+        user without the guided steps, and without a way to find them."""
+        if not self.state.first_start_pending or self.token is None or self.endpoints is None:
+            return
+        self.state.first_start_pending = False
+        self._persist_state()  # before opening: a crash must not reopen it on every start
+        self.open_dashboard()
+
+    def _watch_voice(self, payload: dict[str, Any]) -> None:
+        """Notify once when Nox cannot speak or hear; the tray tooltip keeps saying it."""
+        components = payload.get("components")
+        voice = components.get("voice") if isinstance(components, dict) else None
+        if not isinstance(voice, dict):
+            return
+        reason = str(voice.get("reason", ""))
+        # A worker that is not running can be a moment during startup: only the second report in
+        # a row counts.
+        self._worker_down_reports = self._worker_down_reports + 1 if reason == WORKER_DOWN else 0
+        if reason == WORKER_DOWN and self._worker_down_reports < 2:
+            return
+        problem = voice_problem(reason)
+        if problem == self.model.voice_problem:
+            return
+        self.model.voice_problem = problem
+        if problem:
+            self.tray.notify("Nox", voice_problem_text(problem, self.language))
+        self.tray.refresh(self.model)
 
     def kill_switch(self, origin: str) -> str:
         """Kill via core when connected, else via supervisor. Returns the path used."""

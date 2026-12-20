@@ -97,6 +97,35 @@ async def test_escalation_used_instead_of_repair(
     svc.stop()
 
 
+async def test_not_verified_yet_degrades_without_escalating_and_a_failure_still_escalates(
+    bus: AsyncEventBus, state: NoxStateManager
+) -> None:
+    escalated: list[str] = []
+
+    async def escalate(component: str) -> None:
+        escalated.append(component)
+
+    svc = DegradedModeService(
+        bus,
+        state,
+        critical_components=frozenset({"security.audit_chain"}),
+        escalate={"security.audit_chain": escalate},
+    )
+    svc.start()
+    await _health_changed(bus, "security.audit_chain", HealthStatus.LIMITED)
+    assert escalated == []
+    assert svc.degraded_components == {"security.audit_chain"}
+    await _health_changed(bus, "security.audit_chain", HealthStatus.UNAVAILABLE)
+    assert escalated == ["security.audit_chain"]
+    await _health_changed(bus, "security.audit_chain", HealthStatus.LIMITED)
+    await _health_changed(bus, "security.audit_chain", HealthStatus.UNAVAILABLE)
+    assert escalated == ["security.audit_chain"], "one failure episode escalates once"
+    await _health_changed(bus, "security.audit_chain", HealthStatus.AVAILABLE)
+    await _health_changed(bus, "security.audit_chain", HealthStatus.UNAVAILABLE)
+    assert len(escalated) == 2
+    svc.stop()
+
+
 async def test_safe_mode_outranks_degraded_matrix(
     bus: AsyncEventBus, state: NoxStateManager
 ) -> None:

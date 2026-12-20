@@ -7,9 +7,9 @@ computers can join as nodes - the README's [Requirements](../README.md#requireme
 where. This guide covers install, first start, day-to-day use and troubleshooting of the Windows
 desktop companion.
 
-> Nox is pre-v1.0. Some features planned for it are not built yet (project manager and coding
-> assistant, research/creative assistant). This guide only documents what exists in the current
-> release — see `CHANGELOG.md` for what shipped when.
+> Nox is pre-v1.0. Some features planned for it are only partly built (project manager, coding and
+> creative assistant) or not built yet (research assistant). This guide describes the `develop`
+> branch, which is ahead of the latest release — see `CHANGELOG.md` for what shipped when.
 
 > **Language:** the documentation is English; the app itself speaks German or English, as you
 > choose. Only some guides also exist in German - see [Languages](../README.md#languages).
@@ -68,8 +68,9 @@ flow covers the name, privacy and voice, and the rest is under Settings. The ste
    guess) and shows you which one is really available on your machine right now.
 7. **Nox's voice** (optional) — Nox speaks with Supertonic 3, whose model files (about 400 MB)
    are not part of the install. The wizard offers to download them now, with progress; the
-   suggested answer is yes when they are missing. Declining is fine: Nox speaks with Piper until
-   you fetch them later (see §5, *Voice*).
+   suggested answer is yes when they are missing. Declining is fine: Nox stays silent until
+   you fetch them later (see §5, *Voice*). The dashboard's first start offers the same
+   downloads, voice and speech recognition, without a terminal.
 
 Every step has a safe default and can be skipped; skipped steps simply keep whatever
 `config/defaults.yaml` already specifies. The wizard only ever writes to your personal
@@ -96,7 +97,8 @@ time to change these answers.
     the AI).
   A kill you triggered yourself resumes with a normal click/hotkey. A kill the security layer
   triggered on its own (tamper detection, a broken audit chain, panic mode) requires your PIN to
-  resume — this is deliberate, not a bug.
+  resume — this is deliberate, not a bug. Set that PIN with `nox pin set` while Nox is running;
+  without one, a click is enough.
 
 ## 4. Privacy modes, zones, and the capture indicator
 
@@ -113,10 +115,25 @@ pet shows a `privacy` state.
 The **capture indicator** in the shell always shows the real microphone/screen/camera state. It
 cannot be turned off or hidden by configuration — if something is being captured, you will see it.
 
+**Private mode** is for a conversation you do not want kept. Say "Nox, privat" (or "Nox, private
+mode") and later "Nox, privat aus" (or "Nox, private mode off"), or use the privacy menu in the
+dashboard. The sentence has to be the whole command; push-to-talk or the wake word applies as for
+anything else. A spoken command is answered aloud like any other; after a switch in the dashboard
+Nox says the confirmation unless it is muted or a game is running. The pet's capture chip and the dashboard header show *Private mode* while it is on.
+Nox then saves nothing of the conversation, refuses to set reminders or take notes, and uses
+local models only: nothing goes to a cloud model or the web (the same as the privacy mode
+*private*, for this conversation). If no local model is running, Nox says so instead of asking
+the cloud. It is off after a restart. `PRIVACY.md` lists exactly
+what is and is not covered.
+
 ## 5. Core features
 
 - **Desktop pet**: a small always-on-top window with a stable personality, mood, and voice
-  (local TTS/STT by default; barge-in supported). It stays out of the way of games: while a game
+  (local TTS/STT by default; barge-in supported: talking over an answer stops it once you have
+  said about a fifth of a second at normal volume, "Stopp" on its own or a key press stops it too;
+  through loudspeakers Nox can sometimes hear itself, headphones avoid that; long answers play
+  without pauses between sentences while the computer has room to prepare them). It stays out of
+  the way of games: while a game
   runs it draws at `pet.fps_in_game` (default 20) instead of `pet.fps_target` (default 60), and
   over any full-screen program (a game, a film, a presentation) it hides itself
   (`pet.hide_in_fullscreen`, on by default) and comes back when that ends - one you hid yourself stays hidden. It opens on
@@ -126,18 +143,33 @@ cannot be turned off or hidden by configuration — if something is being captur
   eats, and it cheers up a little more than it does from an ordinary click. It curls up when it
   sleeps and lies down when it is bored, on its own.
 - **Choosing the creature**: Dashboard → Settings → *Nox window* → *How Nox looks* (in German:
-  *Nox-Fenster* → *Aussehen von Nox*). Seven photographed creatures - Meereswolf, Eulenfuchs,
+  *Nox-Fenster* → *Aussehen von Nox*). Without a choice Nox is **Funzel**, a small 3D lantern
+  figure: its mouth follows how loud the voice is (it never receives the words), it blinks, and
+  states you must not miss - privacy, muted, error, offline - are spelled out under it. It slows
+  down while idle, draws nothing while hidden and holds still poses with reduced motion. Without
+  WebGL, or if the model cannot be loaded, the plain drawn shape appears instead. Seven
+  photographed creatures - Meereswolf, Eulenfuchs,
   Katzendrache, Mottenkatze, Kaninchenkatze, Koala-Flughund and Chamster - each breathe, blink,
   flick an ear, and have their own pictures for sleeping, lying down and eating; a preview shows the
   one you picked. The five drawn shapes need no pictures at all. The change applies at once,
   without a restart.
-- **Voice**: push-to-talk (`ctrl+alt+space` by default) or the wake word "Nox"; local
+- **Voice**: push-to-talk (`ctrl+alt+space` by default; the microphone is closed until you hold
+  it). Hands-free listening (`voice.stt.listening_mode: continuous`) is an opt-in with a
+  limitation: there is no trained acoustic model for the word "Nox" yet, so every stretch of
+  speech the microphone hears is transcribed on this machine and only then checked for "Nox" in
+  the text - nothing is sent anywhere, but "nothing is transcribed unless you ask" holds for
+  push-to-talk only. A trained wake-word model is planned; until one exists, push-to-talk is the
+  default for a reason. Local
   speech-to-text (faster-whisper) and text-to-speech with Supertonic 3 (natural German and
   English, on the processor). Its model files (about 400 MB) are downloaded only when you say so:
   Dashboard → Settings → *Voice* (in German: *Stimme*) shows what is missing, the size and the
   license, and downloads with a progress bar; `nox voice setup` does the same in a terminal.
   Nothing is downloaded in the privacy modes *offline* and *private*. The new voice is used from
-  Nox's next start; until then Nox speaks with Piper, and the voice health says `limited`.
+  Nox's next start; until then Nox stays silent, and the voice health says what is missing.
+  The speech recognition model (Whisper) is separate: `nox onboard` and `nox voice setup` ask
+  before downloading it, and the dashboard has a *Hearing* tile with a button (`tiny`, `base`,
+  `small`; Nox downloads no other size). Without it Nox can
+  speak but not hear, and the voice health says "cannot hear" and what to run.
 - **AI voice on stream**: the voice model's license (OpenRAIL-M) asks for synthetic speech to be
   disclosed, so on stream Nox posts one short line in the Twitch chat per stream ("Kurzer Hinweis:
   Die Stimme von Nox ist KI-generiert.") and the OBS overlay shows a small "KI-Stimme" label in a
@@ -150,8 +182,9 @@ cannot be turned off or hidden by configuration — if something is being captur
   writes, and what the model writes down is checked before it enters a prompt: one plain line,
   never an instruction. "Merk dir ..." still works and outranks what Nox inferred.
 - **Your day**: *Dein Tag* on the Zuhause page shows today's appointments from your calendars
-  (Google Calendar and a school timetable as private iCal addresses, stored as secrets - see the
-  README's calendar section) and your reminders. "Erinner mich morgen um 9 an den Zahnarzt" is
+  (Google Calendar and a second one, such as a timetable, as private iCal addresses, stored as
+  secrets - see the README's calendar section, also for calendars hosted elsewhere) and your
+  reminders. "Erinner mich morgen um 9 an den Zahnarzt" is
   stored, survives a restart and is spoken when due, once; it respects mute and quiet zones. "Was
   steht heute an?" answers from this, not from Nox's own project backlog.
 - **Stream companion** (Twitch/OBS, opt-in at onboarding): chat responses, a "Funken" viewer
@@ -174,8 +207,18 @@ cannot be turned off or hidden by configuration — if something is being captur
     model. Whatever Nox writes passes a fixed filter first: no links or web addresses, no line
     that starts like a chat command (`/`, `.`, `!`), no `@everyone`-style mass mentions and at
     most two `@` mentions per line, no invisible characters; a line that breaks one of these is not
-    sent (the log says which rule, never the text). That includes the `!streamplan` text: leave
-    links out of it.
+    sent (the log says which rule, never the text). The rules are checked on the line as it would
+    go out, and a swapped-in look-alike letter does not get past the moderation check either. That
+    includes the `!streamplan` text: leave links out of it. Each viewer gets at most one answer
+    attempt per 30 seconds, counted even when the answer was refused.
+  - **Give Nox an account of his own.** With a separate bot account, Nox ignores everything from
+    it, so he can never answer or pay himself. **If you give him your own streaming account
+    instead** (the login is your channel's name), Nox cannot tell you and himself apart by the
+    account: your messages and commands are then handled like anyone's, and only a line with
+    exactly the words he sent in the last minute (at most his last 40 lines) is taken for his own -
+    so if you type the same words right after him, that one message is ignored. A viewer who
+    replies to one of *your* messages also counts as talking to Nox then, and what he writes
+    appears under your name.
   - **Rocket League:** the chat keeps working while the game is in the foreground. It is the one
     network connection the `rocket_league` profile allows (`irc.chat.twitch.tv:6697`, plus the local
     OBS websocket); nothing else leaves the machine.
@@ -231,8 +274,30 @@ cannot be turned off or hidden by configuration — if something is being captur
   It never merges, never pushes and never restarts itself - reading the diff and deciding is yours.
   It needs the coding profile, because the plugin that writes the change only runs there - see
   [`docs/EXTEND.md`](EXTEND.md).
-- **Project manager / coding assistant**, **research/creative assistant**: planned, not part of
-  this release.
+- **Project manager, coding and creative assistant** (early): the `pm.*` tools work on Nox's own
+  development backlog, kept as notes in the vault (list, create a story, change its status, today's
+  focus); the coding plugin runs Claude Code sessions in your configured workspaces (`coding`
+  profile); the creative plugin detects creative applications and inspects artifact files. A
+  dedicated research assistant is not built.
+
+### Waiting and signs
+
+All of this is under Settings → *Voice* (in German: *Stimme*), and most of it can be said aloud.
+
+- **Let me finish.** Nox learns how long you pause and waits accordingly, between 0.35 seconds and
+  1 second with the default settings - longer would delay the kill phrase. Only pause lengths are
+  stored (`voice_patience.json` in the data directory), never words. Say "lass mich ausreden" /
+  "let me finish" to wait longer, "antworte schneller" / "answer faster" to wait less, "stop
+  learning my pauses" to switch it off and forget.
+- **Sign while waiting.** When an answer to something you said takes more than 1.5 seconds, the
+  figure moves once (or a soft sound plays, if you choose that). Say "Zwischenzeichen aus".
+- **Quiet confirmation** (off by default). A preset that worked is answered with a tone and a short
+  happy look; the words still appear in the chat. Questions, errors, anything that asked for your
+  permission and a switch into stream mode are always spoken - and so is the confirmation when
+  neither the movement nor the tone can get out, as during a game. Say "stille Quittung an".
+- **Sounds.** Soft tones for heard, done, a question back and an error, computed by Nox itself.
+  They play only on your private device, never while muted, after the emergency stop or during a
+  game. Nox keeps listening while one sounds. Say "Töne aus".
 
 ## 6. Troubleshooting
 
@@ -280,7 +345,8 @@ cannot be turned off or hidden by configuration — if something is being captur
   with the *Microsoft Store* Python. Store apps see a virtualized `%APPDATA%` (their files really
   live under `%LOCALAPPDATA%\Packages\PythonSoftwareFoundation...\LocalCache`), so tools outside
   the package cannot find them. `nox doctor` warns about this. Fix: install Python from
-  python.org, delete `.venv`, run `uv sync` again.
+  python.org, delete `.venv`, and run the install step of
+  [`docs/GETTING_STARTED.md`](GETTING_STARTED.md) again (a bare `uv sync` leaves the extras out).
 - **Shell shows "Website nicht erreichbar" / stays offline**: the core was not up yet (or was
   restarted by the supervisor). The shell retries every 3 s and reloads the pet page with the new
   session token on its own; if it never connects, check the core log for a boot error.

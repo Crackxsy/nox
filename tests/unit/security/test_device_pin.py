@@ -12,7 +12,7 @@ from nox.security.device_pin import DEFAULT_PIN_FAILURES, DevicePinGuard
 from nox.security.gate import SecurityChangeGate
 from nox.security.secrets import InMemorySecretStore, PinManager
 
-PIN = "4711"
+PIN = "471100"
 
 
 def ctx(role: str, client_id: str) -> ClientContext:

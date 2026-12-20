@@ -196,6 +196,38 @@ export interface PrivacyChoiceProps {
   device: boolean;
 }
 
+/** The switch for private mode. Nox says the confirmation aloud; the header chip shows the state. */
+export function PrivateSwitch({ t, state, client, device }: PrivacyChoiceProps) {
+  const { busy, error, run } = useIpcAction(client, t);
+  const on = state.privateSession;
+
+  const toggle = () => {
+    void run('private', (c) => api.setPrivateSession(c, !on));
+  };
+
+  return (
+    <div className="field">
+      <p className="hint">{t('private_desc')}</p>
+      <div className="btns">
+        <button
+          type="button"
+          className="btn"
+          aria-pressed={on}
+          disabled={client === null || device || busy === 'private'}
+          onClick={toggle}
+        >
+          {t(on ? 'private_turn_off' : 'private_turn_on')}
+        </button>
+      </div>
+      {error && (
+        <p role="alert" className="note note--warn">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
 export function PrivacyChoice({ t, state, client, device }: PrivacyChoiceProps) {
   const name = useId();
   const current = state.privacyMode ?? '';

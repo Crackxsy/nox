@@ -13,6 +13,8 @@ from pathlib import Path
 import httpx
 import pytest
 
+import nox
+from nox import buildinfo
 from nox.app import DEFAULTS_PATH, PROFILES_DIR, NoxCore
 from nox.core.config import load_config
 from tests._ports import free_port_base
@@ -56,3 +58,6 @@ async def test_health_publishes_the_hub_port(core: NoxCore) -> None:
     assert response.status_code == 200
     body = response.json()
     assert body["ws_port"] == core.hub.port
+    # Which build answers: the version, and the commit (or an honest "unknown").
+    assert body["version"] == nox.__version__
+    assert body["commit"] == buildinfo.short_commit()

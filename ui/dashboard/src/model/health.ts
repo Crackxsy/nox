@@ -17,9 +17,17 @@ export interface HealthComponent {
   reason: string;
 }
 
+/** Which copy of Nox answers: its version and the short commit ("unknown" when it cannot say). */
+export interface BuildInfo {
+  version: string;
+  commit: string;
+}
+
 export interface HealthState {
   components: HealthComponent[];
   generatedAt: string | null;
+  /** Only `health.get` names it; the `health.report` events do not, and keep what is known. */
+  build?: BuildInfo;
 }
 
 export interface HealthHistoryEntry {
@@ -50,9 +58,11 @@ export function parseHealthReport(payload: unknown): HealthState | null {
     reason: isRecord(value) ? str(value.reason) : '',
   }));
   components.sort((a, b) => a.component.localeCompare(b.component));
+  const version = str(payload.version);
   return {
     components,
     generatedAt: typeof payload.generated_at === 'string' ? payload.generated_at : null,
+    ...(version ? { build: { version, commit: str(payload.commit, 'unknown') } } : {}),
   };
 }
 
@@ -90,5 +100,5 @@ export function applyHealthChanged(
   const components = (current?.components ?? []).filter((c) => c.component !== component);
   components.push(entry);
   components.sort((a, b) => a.component.localeCompare(b.component));
-  return { components, generatedAt: current?.generatedAt ?? null };
+  return { ...current, components, generatedAt: current?.generatedAt ?? null };
 }

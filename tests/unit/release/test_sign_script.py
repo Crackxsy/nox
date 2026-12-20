@@ -336,6 +336,16 @@ def test_without_a_key_it_fails_unless_unsigned_is_allowed(
     assert {asset["name"] for asset in manifest["assets"]} == {p.name for p in assets}
 
 
+def test_a_dry_run_does_not_claim_the_key_is_missing(assets: list[Path], tmp_path: Path) -> None:
+    # Without --key-stdin no key was asked for (the release workflow's dry run): an unsigned
+    # manifest is what was wanted, and nothing is said about whether a key exists.
+    result = _run(tmp_path, assets, "--allow-unsigned", env={"GITHUB_ACTIONS": "true"})
+    assert result.returncode == 0, result.stderr
+    assert "::notice title=Unsigned on purpose::" in result.stdout
+    assert "not configured" not in result.stdout and "::warning" not in result.stdout
+    assert not (tmp_path / "signed" / SIGNATURE_NAME).exists()
+
+
 def test_a_stale_signature_from_an_earlier_run_never_survives(
     assets: list[Path], tmp_path: Path
 ) -> None:

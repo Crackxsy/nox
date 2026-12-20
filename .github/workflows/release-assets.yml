@@ -17,17 +17,74 @@
 # Without the secret NOX_RELEASE_SIGNING_KEY the manifest job writes an UNSIGNED manifest and a
 # warning; the upload job then attaches the checksummed files as before, refuses to publish that
 # manifest, and fails the run, so an unsigned release never looks like a signed one.
+#
+# DRY RUN (the "rehearse" job): by hand (workflow_dispatch) and on pull requests that touch the
+# release machinery, everything above is built and checked and nothing leaves the run: no
+# signature, no release, no tag. It has no environment, reads no secret and its token only
+# reads; the two jobs that sign and upload run for a published release only. It pretends to cut
+# the candidate `X.Y.Zrc0` of a development version, in its own throw-away checkout, and keeps
+# its files for three days as a workflow artifact that is named as what it is. The steps it
+# shares with the signing and upload jobs are the same text (a test compares them).
+# workflow_dispatch is offered by GitHub only for workflows on the default branch (develop).
 name: Release assets
 
 on:
   release:
     types: [published]
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/release-assets.yml"
+      - "scripts/release_train.py"
+      - "scripts/sign_release.py"
+      - "scripts/build_app_bundle.py"
+      - "scripts/signing-requirements.txt"
+      - "scripts/install-linux.sh"
+      - "src/nox/__init__.py"
+      - "src/nox/release/**"
 
 permissions: {}
 
 jobs:
+  # For a release: refuse a tag that must not be released - before anything is built and before
+  # the owner is asked to approve a signature. For a dry run: the version it pretends to cut.
+  plan:
+    name: Which version (a release tag is checked first)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.plan.outputs.tag }}
+      version: ${{ steps.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.release.tag_name || github.sha }}
+          persist-credentials: false
+
+      - name: The version
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          PRERELEASE: ${{ github.event.release.prerelease }}
+        run: |
+          if [ "$EVENT" = release ]; then
+            python3 -I scripts/release_train.py check-tag "$RELEASE_TAG" --prerelease "$PRERELEASE"
+            tag="$RELEASE_TAG"
+            version="${tag#v}"
+          else
+            version="$(python3 -I scripts/release_train.py rehearsal-version)"
+            tag="$(python3 -I scripts/release_train.py tag-of "$version")"
+            echo "Dry run: pretending to cut $version ($tag). Nothing is signed or published."
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
   build:
     name: Build UI bundle
+    needs: plan
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -35,7 +92,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.release.tag_name }}
+          ref: ${{ github.event.release.tag_name || github.sha }}
           persist-credentials: false
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -50,7 +107,7 @@ jobs:
 
       - name: Pack
         env:
-          TAG: ${{ github.event.release.tag_name }}
+          TAG: ${{ needs.plan.outputs.tag }}
         run: |
           tar --owner=0 --group=0 --numeric-owner -czf "nox-ui-$TAG.tar.gz" ui/dashboard/dist ui/pet/dist
           sha256sum "nox-ui-$TAG.tar.gz" > "nox-ui-$TAG.tar.gz.sha256"
@@ -60,10 +117,13 @@ jobs:
           name: ui-bundle
           path: nox-ui-*.tar.gz*
           if-no-files-found: error
+          # A release may wait for the owner's approval; a dry run's files go after three days.
+          retention-days: ${{ github.event_name == 'release' && 90 || 3 }}
 
   manifest:
     name: Release manifest (signed when the release key is configured)
     needs: build
+    if: github.event_name == 'release'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     # The release key lives in this environment only. The owner gives the environment a required
@@ -113,7 +173,7 @@ jobs:
           range="$(sed -n 's/^NODE_PROTOCOL_RANGE: tuple\[int, int\] = (\([0-9]*\), \([0-9]*\))$/\1-\2/p' source/src/nox/node/wire/protocol.py)"
           speaks="$(sed -n 's/^NODE_PROTOCOL = \([0-9]*\)$/\1/p' source/src/nox/node/wire/protocol.py)"
           test -n "$range" && test -n "$speaks"
-          previous="$(git -C source describe --tags --abbrev=0 --match 'v[0-9]*' HEAD^ 2>/dev/null || true)"
+          previous="$(git -C source describe --tags --abbrev=0 --match 'v[0-9]*' --exclude '*-*' HEAD^ 2>/dev/null || true)"
           if [ -n "$previous" ] && git -C source diff --quiet "$previous" HEAD -- uv.lock; then
             deps=no
           else
@@ -135,7 +195,10 @@ jobs:
       - name: The node bundle
         env:
           TAG: ${{ github.event.release.tag_name }}
-        run: python -I source/scripts/build_app_bundle.py --repo source --tag "$TAG" --out files
+          COMMIT: ${{ steps.source.outputs.commit }}
+        run: >-
+          python -I source/scripts/build_app_bundle.py --repo source --tag "$TAG"
+          --commit "$COMMIT" --out files
 
       # The process that holds the key may import exactly cryptography and what it needs: pinned
       # by version and SHA-256 (copied from uv.lock), wheels only, into a folder of their own.
@@ -181,6 +244,7 @@ jobs:
   upload:
     name: Attach to the release
     needs: [build, manifest]
+    if: github.event_name == 'release'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -287,3 +351,215 @@ jobs:
         run: |
           echo "::error title=Release not signed::The release key (secret NOX_RELEASE_SIGNING_KEY in the environment release-signing) is not configured, so this release has no signed manifest and installations that trust a release key will refuse it. See docs/RELEASES.md."
           exit 1
+
+  # The dry run (see the top of this file). No `environment:`, no secret, a read-only token.
+  rehearse:
+    name: Dry run (build and check everything, sign and publish nothing)
+    needs: [plan, build]
+    if: github.event_name != 'release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          path: source
+          fetch-depth: 0 # the previous tag, to tell whether uv.lock changed since
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ui-bundle
+          path: bundle
+
+      - name: The files the release publishes
+        env:
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: |
+          expected="$(printf '%s\n' "nox-ui-$TAG.tar.gz" "nox-ui-$TAG.tar.gz.sha256")"
+          actual="$(find bundle -mindepth 1 -printf '%P\n' | sort)"
+          if [ "$actual" != "$expected" ]; then
+            echo "unexpected artifact contents:"; echo "$actual"; exit 1
+          fi
+          (cd bundle && sha256sum --quiet -c "nox-ui-$TAG.tar.gz.sha256")
+          mkdir files
+          cp "bundle/nox-ui-$TAG.tar.gz" files/
+          cp source/scripts/install-linux.sh files/install-linux.sh
+
+      - name: The commit the tag points to, its node protocols, changed libraries
+        id: source
+        env:
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: |
+          echo "commit=$(git -C source rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          range="$(sed -n 's/^NODE_PROTOCOL_RANGE: tuple\[int, int\] = (\([0-9]*\), \([0-9]*\))$/\1-\2/p' source/src/nox/node/wire/protocol.py)"
+          speaks="$(sed -n 's/^NODE_PROTOCOL = \([0-9]*\)$/\1/p' source/src/nox/node/wire/protocol.py)"
+          test -n "$range" && test -n "$speaks"
+          previous="$(git -C source describe --tags --abbrev=0 --match 'v[0-9]*' --exclude '*-*' HEAD^ 2>/dev/null || true)"
+          if [ -n "$previous" ] && git -C source diff --quiet "$previous" HEAD -- uv.lock; then
+            deps=no
+          else
+            deps=yes  # changed, or no earlier release to compare with
+          fi
+          echo "previous release: ${previous:-none}; libraries changed: $deps"
+          {
+            echo "node_protocol=$range"
+            echo "node_speaks=$speaks"
+            echo "deps_changed=$deps"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      # In this job's own checkout only. A new version number must not touch uv.lock: a node
+      # takes a code-only update only while the lock is the one it already runs.
+      - name: The version this rehearsal pretends to cut leaves uv.lock alone
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          python -I source/scripts/release_train.py --repo source set "$VERSION"
+          python -m pip install --quiet uv==0.12.18
+          python -m uv lock --check --project source
+
+      - name: The node bundle
+        env:
+          TAG: ${{ needs.plan.outputs.tag }}
+          COMMIT: ${{ steps.source.outputs.commit }}
+        run: >-
+          python -I source/scripts/build_app_bundle.py --repo source --tag "$TAG"
+          --commit "$COMMIT" --out files
+
+      - name: The node bundle builds byte for byte again
+        env:
+          TAG: ${{ needs.plan.outputs.tag }}
+          COMMIT: ${{ steps.source.outputs.commit }}
+        run: |
+          python -I source/scripts/build_app_bundle.py --repo source --tag "$TAG" \
+            --commit "$COMMIT" --out again
+          cmp "files/nox-app-$TAG.zip" "again/nox-app-$TAG.zip"
+
+      - name: Signer dependencies (hash-pinned, nothing else)
+        run: >-
+          python -m pip install --require-hashes --no-deps --only-binary :all:
+          --target "$RUNNER_TEMP/signer-lib" -r source/scripts/signing-requirements.txt
+
+      # The signer as the release runs it, but with no key and nothing on stdin: it can only
+      # write the manifest, never a signature.
+      - name: Write the manifest, unsigned (a rehearsal never signs)
+        env:
+          TAG: ${{ needs.plan.outputs.tag }}
+          COMMIT: ${{ steps.source.outputs.commit }}
+          NODE_PROTOCOL: ${{ steps.source.outputs.node_protocol }}
+          NODE_SPEAKS: ${{ steps.source.outputs.node_speaks }}
+          DEPS_CHANGED: ${{ steps.source.outputs.deps_changed }}
+        run: |
+          python -I -S source/scripts/sign_release.py --allow-unsigned \
+            --lib "$RUNNER_TEMP/signer-lib" --tag "$TAG" --commit "$COMMIT" --out manifest \
+            --node-protocol "$NODE_PROTOCOL" --node-speaks "$NODE_SPEAKS" \
+            --deps-changed "$DEPS_CHANGED" \
+            "files/nox-ui-$TAG.tar.gz" files/install-linux.sh "files/nox-app-$TAG.zip" < /dev/null
+
+      - name: Lay the files out as the upload job has them
+        env:
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: |
+          mkdir installer node
+          cp source/scripts/install-linux.sh installer/install-linux.sh
+          (cd installer && sha256sum install-linux.sh > install-linux.sh.sha256)
+          cp "files/nox-app-$TAG.zip" node/
+
+      - name: The manifest lists exactly the files that are uploaded
+        env:
+          TAG: ${{ needs.plan.outputs.tag }}
+          SIGNED: "false"
+        run: |
+          actual="$(find node -mindepth 1 -printf '%P\n')"
+          if [ "$actual" != "nox-app-$TAG.zip" ]; then
+            echo "unexpected node bundle artifact contents:"; echo "$actual"; exit 1
+          fi
+          find node -mindepth 1 ! -type f -print -quit | grep -q . && { echo "non-regular file in artifact"; exit 1; }
+          (cd node && sha256sum "nox-app-$TAG.zip" > "nox-app-$TAG.zip.sha256")
+          expected="release-manifest.json"
+          if [ "$SIGNED" = "true" ]; then
+            expected="$(printf '%s\n' release-manifest.json release-manifest.json.sig)"
+          fi
+          actual="$(find manifest -mindepth 1 -printf '%P\n' | sort)"
+          if [ "$actual" != "$expected" ]; then
+            echo "unexpected manifest artifact contents:"; echo "$actual"; exit 1
+          fi
+          find manifest -mindepth 1 ! -type f -print -quit | grep -q . && { echo "non-regular file in artifact"; exit 1; }
+          python3 -I - manifest/release-manifest.json "bundle/nox-ui-$TAG.tar.gz" installer/install-linux.sh "node/nox-app-$TAG.zip" <<'PY'
+          import hashlib, json, os, sys
+          with open(sys.argv[1], encoding="utf-8") as handle:
+              manifest = json.load(handle)
+          listed = {a["name"]: (a["size"], a["sha256"]) for a in manifest["assets"]}
+          actual = {}
+          for path in sys.argv[2:]:
+              with open(path, "rb") as handle:
+                  data = handle.read()
+              actual[os.path.basename(path)] = (len(data), hashlib.sha256(data).hexdigest())
+          if listed != actual:
+              sys.exit(f"the manifest does not describe the uploaded files: {listed} != {actual}")
+          PY
+
+      # What an installation would check, plus sizes: the checksum files, the installer's own
+      # dashboard package check, Nox's own manifest parser, and the node's size limit.
+      - name: Checksums, sizes and the checks an installation makes
+        env:
+          TAG: ${{ needs.plan.outputs.tag }}
+          COMMIT: ${{ steps.source.outputs.commit }}
+        run: |
+          for sum in bundle/*.sha256 installer/*.sha256 node/*.sha256; do
+            (cd "$(dirname "$sum")" && sha256sum -c "$(basename "$sum")")
+          done
+          sudo env NOX_ACTION=verify-bundle NOX_BUNDLE="$PWD/bundle/nox-ui-$TAG.tar.gz" \
+            bash source/scripts/install-linux.sh
+          python -I -S - "$RUNNER_TEMP/signer-lib" source/src manifest/release-manifest.json \
+            "$TAG" "$COMMIT" "bundle/nox-ui-$TAG.tar.gz" installer/install-linux.sh \
+            "node/nox-app-$TAG.zip" <<'PY'
+          import os, sys
+          lib, source, manifest_path, tag, commit, *files = sys.argv[1:]
+          sys.path[:0] = [lib, source]
+          from pathlib import Path
+          from nox.release.manifest import parse_manifest
+          manifest = parse_manifest(Path(manifest_path).read_bytes())
+          assert (manifest.tag, manifest.source_commit) == (tag, commit), "wrong tag or commit"
+          assert manifest.channel == ("prerelease" if "-" in tag else "stable"), manifest.channel
+          # The largest download a node accepts (nox.node.device.update MAX_BUNDLE_BYTES).
+          limit = 64 * 1024 * 1024
+          rows = []
+          for path in files:
+              name, size = os.path.basename(path), os.path.getsize(path)
+              asset = manifest.asset(name)
+              assert asset is not None and asset.size == size > 0, f"{name}: wrong size"
+              assert size <= limit, f"{name} is {size} bytes, more than {limit}"
+              rows.append(f"| {name} | {size} | {asset.sha256} |")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              summary.write(f"### Dry run of {tag} (unsigned, nothing published)\n\n")
+              summary.write(f"Commit {commit}, nodes speak protocol {manifest.node_speaks}, ")
+              summary.write(f"libraries changed: {manifest.deps_changed}\n\n")
+              summary.write("| File | Bytes | SHA-256 |\n| --- | --- | --- |\n")
+              summary.write("\n".join(rows) + "\n")
+          print("\n".join(rows))
+          PY
+
+      - name: The changelog can be cut for this release
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          python -I source/scripts/release_train.py --repo source cut-changelog \
+            --version "${VERSION%%rc*}" --if-due
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dry-run-unsigned-not-a-release
+          path: |
+            bundle/
+            installer/
+            node/
+            manifest/
+          if-no-files-found: error
+          retention-days: 3

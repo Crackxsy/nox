@@ -51,6 +51,16 @@ MAX_MANIFEST_BYTES = 256 * 1024
 _VERSION = re.compile(
     r"^(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})(?:-([0-9A-Za-z]+(?:\.[0-9A-Za-z]+)*))?$"
 )
+#: How a copy of Nox spells a release candidate or a development version in `nox.__version__`
+#: (PEP 440): `X.Y.ZrcN`, `X.Y.Z.devN`. A plain `X.Y.Z` is spelled the same everywhere.
+_PACKAGE_VERSION = re.compile(
+    r"^((?:0|[1-9]\d{0,5})(?:\.(?:0|[1-9]\d{0,5})){2})"
+    r"(?:(rc(?:0|[1-9]\d{0,5}))|\.dev(0|[1-9]\d{0,5}))$"
+)
+#: A pre-release identifier that marks a development version (`dev`, `dev3`).
+_DEV_IDENTIFIER = re.compile(r"^dev\d*$", re.IGNORECASE)
+#: Letters directly followed by a number (`rc10`): compared as two identifiers.
+_LETTERS_NUMBER = re.compile(r"^([A-Za-z]+)(\d+)$")
 _COMMIT = re.compile(r"^[0-9a-f]{40}$")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 #: A plain file name: no folders, no `..`, nothing a shell or a URL would treat specially.
@@ -72,7 +82,12 @@ class ManifestError(ValueError):
 @dataclass(frozen=True, slots=True, order=False)
 class Version:
     """A release version `X.Y.Z` or `X.Y.Z-pre.release`, ordered by Semantic Versioning: a
-    pre-release sorts below its release (`0.7.0-rc1 < 0.7.0`), numeric identifiers numerically."""
+    pre-release sorts below its release (`0.7.0-rc1 < 0.7.0`), numeric identifiers numerically.
+
+    Two rules go further (docs/RELEASES.md, "Release train"): a development version
+    (`X.Y.Z-dev.N`) sorts below **every** pre-release and the release of `X.Y.Z`, so it never
+    counts as that release or as newer than it; and a number written onto letters counts as a
+    number, so `rc2 < rc10` (`rc2` ranks like `rc.2`)."""
 
     major: int
     minor: int
@@ -87,6 +102,17 @@ class Version:
         major, minor, patch, pre = match.groups()
         return cls(int(major), int(minor), int(patch), tuple(pre.split(".")) if pre else ())
 
+    @classmethod
+    def parse_installed(cls, text: str) -> Version:
+        """The version a copy of Nox states about itself (`nox.__version__`: `X.Y.Z`,
+        `X.Y.ZrcN` or `X.Y.Z.devN`), or already the release spelling. `str()` of the result is
+        the release spelling, the name its release has: `0.7.0rc1` -> `0.7.0-rc1`."""
+        match = _PACKAGE_VERSION.match(text)
+        if match is None:
+            return cls.parse(text)
+        core, candidate, dev = match.groups()
+        return cls.parse(f"{core}-{candidate}" if candidate else f"{core}-dev.{dev}")
+
     def __str__(self) -> str:
         core = f"{self.major}.{self.minor}.{self.patch}"
         return f"{core}-{'.'.join(self.pre)}" if self.pre else core
@@ -95,13 +121,28 @@ class Version:
     def is_prerelease(self) -> bool:
         return bool(self.pre)
 
+    @property
+    def is_development(self) -> bool:
+        """A build between releases. It is never released: no manifest names such a version."""
+        return any(_DEV_IDENTIFIER.match(part) for part in self.pre)
+
     def _key(self) -> tuple[Any, ...]:
-        # No pre-release outranks any pre-release of the same X.Y.Z. Within a pre-release,
-        # numeric identifiers sort below alphanumeric ones and numerically among themselves.
-        pre: tuple[tuple[int, int | str], ...] = tuple(
-            (0, int(part)) if part.isdigit() else (1, part) for part in self.pre
-        )
-        return (self.major, self.minor, self.patch, 0 if self.pre else 1, pre)
+        # The stage first: development < any other pre-release < the release of the same X.Y.Z.
+        # Within a pre-release, numeric identifiers sort below alphanumeric ones and numerically
+        # among themselves.
+        parts: list[tuple[int, int | str]] = []
+        for part in self.pre:
+            if part.isdigit():
+                parts.append((0, int(part)))
+            elif split := _LETTERS_NUMBER.match(part):
+                parts += [(1, split[1]), (0, int(split[2]))]
+            else:
+                parts.append((1, part))
+        if not self.pre:
+            stage = 2
+        else:
+            stage = 0 if _DEV_IDENTIFIER.match(self.pre[0]) else 1
+        return (self.major, self.minor, self.patch, stage, tuple(parts))
 
     def __lt__(self, other: Version) -> bool:
         return self._key() < other._key()
@@ -243,6 +284,8 @@ def parse_manifest(data: bytes) -> ReleaseManifest:
 
     project = _require(document, "project", str)
     version = Version.parse(_require(document, "version", str))
+    if version.is_development:
+        raise ManifestError(f"{version} is a development version; it is never released")
     tag = _require(document, "tag", str)
     if tag != f"v{version}":
         raise ManifestError(f"tag {tag[:40]!r} does not match version {version}")

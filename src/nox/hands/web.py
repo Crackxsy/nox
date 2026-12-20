@@ -5,7 +5,7 @@ re-checked, caps the body at 2 MiB and hands back extracted text. The one hard r
 the model by `NetGuard`: the URL's host is resolved and every address it points at is judged, so a
 name that resolves to loopback, a `169.254` metadata address or the home LAN is refused - and
 because the check is on the resolved address and repeated on each redirect, a DNS-rebind or a
-redirect to `http://169.254.169.254/` is caught too. A host on `read_only_hosts` (school platforms)
+redirect to `http://169.254.169.254/` is caught too. A host on `read_only_hosts`
 may only be read, which GET already is; the guard refuses anything else.
 
 `web.search` queries a SearXNG instance (its base URL configured, e.g. on the Pi) and returns the
@@ -59,7 +59,7 @@ _BLANKS = re.compile(r"\n\s*\n+")
 class WebSettings:
     enabled: bool = True
     searxng_base_url: str = ""
-    read_only_hosts: tuple[str, ...] = ("*.webuntis.com",)
+    read_only_hosts: tuple[str, ...] = ()
 
 
 class PinnedTransport(httpx.AsyncHTTPTransport):

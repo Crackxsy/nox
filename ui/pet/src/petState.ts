@@ -308,6 +308,17 @@ export function deriveAnim(input: PetInput, palette: BasePalette = NEUTRAL_PALET
   return p;
 }
 
+const PRIVATE_SESSION_PATH = 'privacy.private_session';
+
+/** Private mode out of a `state.get` reply; null when the reply does not say. */
+export function privateSessionFromSnapshot(reply: unknown): boolean | null {
+  if (typeof reply !== 'object' || reply === null) return null;
+  const privacy = (reply as Record<string, unknown>).privacy;
+  if (typeof privacy !== 'object' || privacy === null) return null;
+  const on = (privacy as Record<string, unknown>).private_session;
+  return typeof on === 'boolean' ? on : null;
+}
+
 // ---- event reducer -------------------------------------------------------------------------------
 
 /** Where the core keeps the overlay's AI-voice label (`src/nox/stream/disclosure.py`). */
@@ -336,6 +347,8 @@ export interface PetState {
   speakingLevel: number;
   capture: CaptureFlags;
   privacyMode: string;
+  /** Private mode: nothing said is saved (`privacy.private_session`). */
+  privateSession: boolean;
   muted: boolean;
   /** Counter, not a timestamp: a reducer that reads the clock cannot be tested for what it does. */
   feeds: number;
@@ -356,6 +369,7 @@ export const INITIAL_STATE: PetState = {
   speakingLevel: 0,
   capture: { microphone: false, camera: false, screen: false, cloud: false },
   privacyMode: 'balanced',
+  privateSession: false,
   voiceLevel: 0,
   voiceSeq: 0,
   muted: false,
@@ -442,6 +456,7 @@ export function reduceEvent(state: PetState, name: string, payload: Record<strin
         return { ...state, sleep: payload.new as SleepTier };
       }
       if (path === 'assistant.muted') return { ...state, muted: payload.new === true };
+      if (path === PRIVATE_SESSION_PATH) return { ...state, privateSession: payload.new === true };
       if (path === AI_VOICE_LABEL_PATH) {
         return { ...state, aiVoiceLabel: typeof payload.new === 'string' ? payload.new : '' };
       }

@@ -95,7 +95,67 @@ function bucket(left: number | null): number | null {
   return found;
 }
 
-const FOCUSABLE = 'button:not(:disabled), input:not(:disabled), summary, a[href]';
+const FOCUSABLE = 'button:not(:disabled), input:not(:disabled), summary, a[href], [tabindex="0"]';
+
+/** What fits without "Alles anzeigen". */
+const SHORT_LINES = 8;
+const SHORT_CHARS = 600;
+
+export function shortDetail(detail: string): string {
+  return detail.split('\n').slice(0, SHORT_LINES).join('\n').slice(0, SHORT_CHARS);
+}
+
+/** The whole call as text - never markup - with its beginning first and the rest one click away. */
+function CallDetail({
+  t,
+  detail,
+  truncated,
+  masked,
+  onShownAll,
+}: {
+  t: T;
+  detail: string;
+  truncated: boolean;
+  masked: boolean;
+  onShownAll: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const short = shortDetail(detail);
+  const long = short.length < detail.length;
+  return (
+    <div className="ask-detail">
+      <p className="label">{t('perm_detail_label')}</p>
+      {/* A box that scrolls has to be reachable with the keyboard. */}
+      {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex */}
+      <pre className="code ask-pre" tabIndex={0} aria-label={t('perm_detail_label')} data-testid="perm-detail">
+        {open || !long ? detail : short}
+      </pre>
+      {truncated && (
+        <p role="note" className="alert">
+          {t('perm_detail_truncated')}
+        </p>
+      )}
+      {masked && (
+        <p role="note" className="alert">
+          {t('perm_detail_masked')}
+        </p>
+      )}
+      {long && (
+        <p className="ask-more">
+          {!open && <span className="hint">{fill(t('perm_detail_cut'), detail.length - short.length)} </span>}
+          <button type="button" className="btn btn--plain" aria-expanded={open}
+            onClick={() => {
+              setOpen(!open);
+              onShownAll();
+            }}
+          >
+            {t(open ? 'perm_detail_less' : 'perm_detail_more')}
+          </button>
+        </p>
+      )}
+    </div>
+  );
+}
 
 /* ------------------------------------------------------------------ body - */
 
@@ -152,7 +212,12 @@ function PromptBody({
   const pinNeeded = !controlledHere && ((device && highRisk) || nodeControl);
   /** A paired device with no PIN set cannot allow this at all, nor the browser on the PC Nox
    * controls: it is not offered. */
-  const canAllow = !controlledHere && !(pinNeeded && pinSet === false);
+  /** A call with its middle left out is never allowed: nobody can read what would run. */
+  const cut = prompt.detailTruncated === true;
+  const canAllow = !controlledHere && !(pinNeeded && pinSet === false) && !cut;
+  /** Folded text has to be opened once before "Erlauben" works. */
+  const [shownAll, setShownAll] = useState(false);
+  const unread = !shownAll && shortDetail(prompt.detail ?? '').length < (prompt.detail ?? '').length;
   const remember = device ? null : rememberLabel(t, prompt.rememberTtlS);
   const offline = client === null;
 
@@ -191,7 +256,7 @@ function PromptBody({
         setError(t('perm_offline'));
         return;
       }
-      if (decision === 'allow' && !armed) return;
+      if (decision === 'allow' && (!armed || unread || cut)) return;
       const sendPin = decision === 'allow' && pinNeeded;
       if (sendPin && !pin.trim()) {
         setError(t('perm_pin_missing'));
@@ -232,7 +297,7 @@ function PromptBody({
       busyRef.current = false;
       setBusy(false);
     },
-    [armed, client, device, holdFocus, onAnswered, pin, pinNeeded, prompt.id, t],
+    [armed, client, cut, device, holdFocus, onAnswered, pin, pinNeeded, prompt.id, t, unread],
   );
 
   useEffect(() => {
@@ -240,15 +305,17 @@ function PromptBody({
   });
 
   const action = auditActionLabel(t, prompt.action);
+  // A free command line's target is only its fingerprint; the command itself is shown below.
+  const target = prompt.detail && prompt.target.startsWith('complex:') ? '' : prompt.target;
   // On a paired PC the device is named on its own and in bold: "Nox möchte auf **Laptop** löschen".
   const sentence = prompt.device ? (
     <Filled
-      pattern={t(prompt.target ? 'perm_sentence_device' : 'perm_sentence_device_no_target')}
-      args={[prompt.device, action, prompt.target]}
+      pattern={t(target ? 'perm_sentence_device' : 'perm_sentence_device_no_target')}
+      args={[prompt.device, action, target]}
       strong={[0]}
     />
-  ) : prompt.target ? (
-    fill(t('perm_sentence'), action, prompt.target)
+  ) : target ? (
+    fill(t('perm_sentence'), action, target)
   ) : (
     fill(t('perm_sentence_no_target'), action)
   );
@@ -268,6 +335,16 @@ function PromptBody({
       <p id={`${idBase}-sentence`} className="ask-what">
         {sentence}
       </p>
+      {prompt.detail && (
+        <CallDetail
+          key={prompt.id}
+          t={t}
+          detail={prompt.detail}
+          truncated={prompt.detailTruncated === true}
+          masked={prompt.detailMasked === true}
+          onShownAll={() => setShownAll(true)}
+        />
+      )}
       <p id={`${idBase}-risk`} className="ask-when">
         {prompt.risk && (
           <span className={`badge badge--risk badge--risk-${prompt.risk}`}>
@@ -316,7 +393,8 @@ function PromptBody({
           </p>
         </div>
       )}
-      {pinNeeded && !canAllow && <p className="hint perm-only-here">{t('perm_only_at_computer')}</p>}
+      {pinNeeded && !canAllow && !cut && <p className="hint perm-only-here">{t('perm_only_at_computer')}</p>}
+      {canAllow && unread && <p className="hint">{t('perm_detail_open_first')}</p>}
       {device && nodeControl && canAllow && <p className="hint">{t('perm_node_control_device')}</p>}
       {controlledHere && <p className="hint perm-only-here">{t('perm_node_control_here')}</p>}
 
@@ -336,7 +414,7 @@ function PromptBody({
           <button
             type="button"
             className={highRisk ? 'btn btn--risky' : 'btn btn--primary'}
-            disabled={disabled || !armed}
+            disabled={disabled || !armed || unread}
             onClick={() => void answer('allow', false)}
           >
             {t('perm_allow')}
@@ -351,11 +429,11 @@ function PromptBody({
         >
           {t('perm_deny')}
         </button>
-        {remember && (
+        {remember && !cut && (
           <button
             type="button"
             className="btn btn--plain"
-            disabled={disabled || !armed}
+            disabled={disabled || !armed || unread}
             onClick={() => void answer('allow', true)}
           >
             {remember}

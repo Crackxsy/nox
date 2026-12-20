@@ -347,6 +347,12 @@ const OPTION_KEYS: Record<string, Record<string, Key>> = {
     both: 'option_routing_both',
     mute: 'option_routing_mute',
   },
+  'voice.feedback.waiting_sign': {
+    off: 'option_waiting_off',
+    motion: 'option_waiting_motion',
+    sound: 'option_waiting_sound',
+    both: 'option_waiting_both',
+  },
   'identity.ui_language': { de: 'option_lang_de', en: 'option_lang_en' },
   'identity.speech_language': {
     de: 'option_lang_de',
@@ -354,6 +360,7 @@ const OPTION_KEYS: Record<string, Record<string, Key>> = {
     auto: 'option_lang_auto',
   },
   'voice.stt.language': {
+    ui: 'option_stt_ui',
     de: 'option_lang_de',
     en: 'option_lang_en',
     auto: 'option_stt_auto',
@@ -385,6 +392,7 @@ const OPTION_KEYS: Record<string, Record<string, Key>> = {
   },
   'security.profile': PROFILE_KEYS,
   'pet.variant': {
+    funzel: 'option_pet_funzel',
     neutral: 'option_pet_neutral',
     imp: 'option_pet_imp',
     fox: 'option_pet_fox',

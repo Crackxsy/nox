@@ -11,6 +11,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+import pytest
 import yaml
 
 WORKFLOW = Path(__file__).resolve().parents[3] / ".github" / "workflows" / "release-assets.yml"
@@ -65,6 +66,154 @@ def test_the_signer_runs_isolated_with_the_key_on_stdin_only() -> None:
     assert "--require-hashes" in install["run"] and "--no-deps" in install["run"]
     assert "--only-binary :all:" in install["run"]
     assert "signing-requirements.txt" in install["run"]
+
+
+# ---- the dry run ------------------------------------------------------------------------------
+
+RELEASE_ONLY = "github.event_name == 'release'"
+#: What only a job that signs or publishes may contain.
+REACHES_OUT = (
+    "secrets",
+    "nox_release_signing_key",
+    "--key-stdin",
+    "release-signing",
+    "github.token",
+    "gh_token",
+    "gh release",
+    "gh api",
+    "git push",
+    "git tag",
+)
+
+
+def _text(job: dict[str, Any]) -> str:
+    """Everything a job runs or is given: its YAML without the comments."""
+    return yaml.safe_dump(job, width=10_000).lower()
+
+
+def _run_of(job: str, name: str) -> str:
+    return str(next(s for s in _steps(job) if s.get("name") == name)["run"])
+
+
+def _triggers(data: dict[Any, Any]) -> dict[str, Any]:
+    triggers: dict[str, Any] = data[True]  # YAML 1.1 reads the key `on` as a boolean
+    return triggers
+
+
+def _can_sign_or_publish(job: dict[str, Any]) -> bool:
+    return (
+        "environment" in job
+        or "secrets" in _text(job)
+        or "secrets" in job
+        or "write" in str(job.get("permissions", "write"))
+    )
+
+
+def test_the_triggers_are_a_release_a_hand_run_and_pull_requests_to_the_machinery() -> None:
+    triggers = _triggers(_workflow())
+    assert set(triggers) == {"release", "workflow_dispatch", "pull_request"}
+    assert triggers["release"] == {"types": ["published"]}
+    paths = triggers["pull_request"]["paths"]
+    for needed in (
+        ".github/workflows/release-assets.yml",
+        "scripts/release_train.py",
+        "scripts/sign_release.py",
+        "scripts/build_app_bundle.py",
+        "scripts/signing-requirements.txt",
+        "src/nox/__init__.py",
+        "src/nox/release/**",
+    ):
+        assert needed in paths
+    repo = WORKFLOW.parents[2]
+    for path in paths:
+        assert (repo / path.removesuffix("/**")).exists(), path
+
+
+@pytest.mark.parametrize("name", ["release-assets.yml", "os-image.yml"])
+def test_what_can_sign_or_publish_runs_for_a_published_release_only(name: str) -> None:
+    data = yaml.safe_load((WORKFLOW.parent / name).read_text("utf-8"))
+    assert data["permissions"] == {}, "every job asks for its rights itself"
+    powerful = {job for job, spec in data["jobs"].items() if _can_sign_or_publish(spec)}
+    for job in powerful:
+        assert data["jobs"][job].get("if") == RELEASE_ONLY, job
+    expected = {"manifest", "upload"} if name == "release-assets.yml" else {"sign", "publish"}
+    assert powerful == expected
+
+
+@pytest.mark.parametrize("name", ["plan", "build", "rehearse"])
+def test_the_jobs_of_a_dry_run_cannot_reach_the_key_or_a_release(name: str) -> None:
+    job = _workflow()["jobs"][name]
+    assert "environment" not in job
+    assert job["permissions"] == {"contents": "read"}
+    text = _text(job)
+    for forbidden in REACHES_OUT:
+        assert forbidden not in text, f"{name}: {forbidden}"
+    for step in job["steps"]:
+        if str(step.get("uses", "")).startswith("actions/checkout@"):
+            assert step["with"]["persist-credentials"] is False
+        if str(step.get("uses", "")).startswith("actions/upload-artifact@"):
+            days = str(step["with"]["retention-days"])
+            assert days in {"3", "${{ github.event_name == 'release' && 90 || 3 }}"}
+
+
+def test_the_dry_run_job_never_runs_for_a_release_and_signs_nothing() -> None:
+    job = _workflow()["jobs"]["rehearse"]
+    assert job["if"] == "github.event_name != 'release'"
+    signing = [s for s in job["steps"] if "sign_release.py" in str(s.get("run", ""))]
+    assert len(signing) == 1
+    run = signing[0]["run"].strip()
+    assert "--allow-unsigned" in run and "--key" not in run
+    assert run.endswith("< /dev/null"), "nothing reaches the signer on stdin"
+    assert "env" in signing[0] and "KEY" not in " ".join(signing[0]["env"])
+
+
+@pytest.mark.parametrize(
+    ("release_job", "step"),
+    [
+        ("manifest", "The files the release publishes"),
+        ("manifest", "The commit the tag points to, its node protocols, changed libraries"),
+        ("manifest", "The node bundle"),
+        ("manifest", "Signer dependencies (hash-pinned, nothing else)"),
+        ("upload", "The manifest lists exactly the files that are uploaded"),
+    ],
+)
+def test_the_dry_run_runs_the_very_steps_of_a_release(release_job: str, step: str) -> None:
+    assert _run_of("rehearse", step) == _run_of(release_job, step)
+
+
+def test_the_dry_run_calls_the_signer_with_the_releases_arguments() -> None:
+    def arguments(run: str) -> list[str]:
+        words = run.replace("\\\n", " ").split()
+        return words[words.index("source/scripts/sign_release.py") + 1 :]
+
+    release = arguments(_run_of("manifest", "Write the manifest and sign it"))
+    rehearsal = arguments(
+        _run_of("rehearse", "Write the manifest, unsigned (a rehearsal never signs)")
+    )
+    release.remove("--key-stdin")
+    release[release.index("signed")] = "manifest"  # the folder the upload job reads
+    assert rehearsal == [*release, "<", "/dev/null"]
+
+
+def test_a_release_tag_is_checked_before_anything_is_built() -> None:
+    jobs = _workflow()["jobs"]
+    assert 'check-tag "$RELEASE_TAG" --prerelease "$PRERELEASE"' in _run_of("plan", "The version")
+    assert jobs["build"]["needs"] == "plan"
+    assert jobs["manifest"]["needs"] == "build"
+    assert jobs["upload"]["needs"] == ["build", "manifest"]
+
+
+def test_a_candidate_never_counts_as_the_previous_release() -> None:
+    run = _run_of("manifest", "The commit the tag points to, its node protocols, changed libraries")
+    assert "--match 'v[0-9]*' --exclude '*-*'" in run
+
+
+def test_the_dry_run_applies_the_size_limit_of_a_node() -> None:
+    from nox.node.device.update.updater import MAX_BUNDLE_BYTES
+
+    run = _run_of("rehearse", "Checksums, sizes and the checks an installation makes")
+    assert "limit = 64 * 1024 * 1024" in run
+    assert MAX_BUNDLE_BYTES == 64 * 1024 * 1024
 
 
 def test_an_unsigned_manifest_is_never_published_and_the_run_fails() -> None:

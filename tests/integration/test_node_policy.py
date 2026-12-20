@@ -36,7 +36,7 @@ from tests.integration.test_lan import _pair as lan_pair
 from tests.integration.test_nodes import _config, _local, _nodes, _pair
 from tests.unit.node.support import greet
 
-PIN = "4711"
+PIN = "471147"
 TOOLS = {
     "system.info": ("system", "read"),
     "notify.show": ("notify", "low"),

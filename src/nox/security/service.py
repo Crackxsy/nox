@@ -122,6 +122,7 @@ class SecurityContext:
         # telling it about the switch afterwards keeps that dependency explicit; it used to be a
         # one-element list closed over as a mutable cell.
         privacy = PrivacyService.from_config(config.privacy, bus=bus, audit=audit, clock=clock)
+        audit.private_session = lambda: privacy.private_session
         killswitch = KillSwitchService(bus=bus, audit=audit, privacy=privacy, clock=clock)
         privacy.set_safe_mode_source(killswitch.is_engaged)
         panic = PanicModeService(killswitch)
@@ -149,6 +150,7 @@ class SecurityContext:
             global_allowlist=allowlist,
             loopback_allowlist=tuple(security.loopback_allowlist),
             read_only_hosts=tuple(security.read_only_hosts),
+            calendar_feed_hosts=tuple(security.calendar_feed_hosts),
         )
         secrets = (
             secret_store if secret_store is not None else open_secret_store(security.secret_store)

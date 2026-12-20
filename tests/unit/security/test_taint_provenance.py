@@ -317,11 +317,14 @@ def test_a_typical_session_confirmations(engine: DefaultPermissionEngine) -> Non
     """
     questions = [
         ("Wie wird das Wetter morgen in Springfield?", "Wetter morgen Springfield"),
-        ("Wann fährt die nächste S-Bahn nach Dortmund?", "S-Bahn Springfield Dortmund Abfahrt"),
+        (
+            "Wann fährt die nächste S-Bahn nach Shelbyville?",
+            "S-Bahn Springfield Shelbyville Abfahrt",
+        ),
         ("Wer hat 1954 die Fußball-WM gewonnen?", "Fußball WM 1954 Sieger"),
         ("Was kostet ein Raspberry Pi 5 gerade?", "Raspberry Pi 5 Preis"),
         ("Wie heißt die Hauptstadt von Kanada?", "Hauptstadt Kanada"),
-        ("Was macht ein Fachinformatiker für Anwendungsentwicklung?", "Fachinformatiker FiAE"),
+        ("Wie funktioniert eine Photovoltaikanlage auf dem Balkon?", "Photovoltaikanlage PVGIS"),
         ("Wann ist die nächste Mondfinsternis?", "nächste Mondfinsternis"),
         ("Wie lange kocht man ein weiches Ei?", "weiches Ei Kochzeit"),
         ("Wer spielt heute in der Bundesliga?", "Bundesliga heute"),
@@ -350,6 +353,6 @@ def test_a_typical_session_confirmations(engine: DefaultPermissionEngine) -> Non
         engine.note_user_message(CONVERSATION, question)
         ask(_shell(*argv))
     print("CONFIRMATIONS", confirmations)
-    # Asks: added words (Abfahrt, Sieger, Preis, FiAE, Kochzeit) and the reordered Bundesliga
+    # Asks: added words (Abfahrt, Sieger, Preis, PVGIS, Kochzeit) and the reordered Bundesliga
     # query; the user's own words in their order and the three commands do not.
     assert confirmations == 6

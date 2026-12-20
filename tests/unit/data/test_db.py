@@ -141,15 +141,15 @@ def test_fts5_stays_in_sync(db: Database) -> None:
     )
     hit = db.fetch_one("SELECT rowid FROM memory_items_fts WHERE memory_items_fts MATCH 'rocket'")
     assert hit is not None and hit[0] == 1
-    db.execute("UPDATE memory_items SET text = 'User mag Delphi' WHERE id = 1")
+    db.execute("UPDATE memory_items SET text = 'User mag Origami' WHERE id = 1")
     assert (
         db.fetch_one("SELECT rowid FROM memory_items_fts WHERE memory_items_fts MATCH 'rocket'")
         is None
     )
-    assert db.fetch_one("SELECT rowid FROM memory_items_fts WHERE memory_items_fts MATCH 'delphi'")
+    assert db.fetch_one("SELECT rowid FROM memory_items_fts WHERE memory_items_fts MATCH 'origami'")
     db.execute("DELETE FROM memory_items WHERE id = 1")
     assert (
-        db.fetch_one("SELECT rowid FROM memory_items_fts WHERE memory_items_fts MATCH 'delphi'")
+        db.fetch_one("SELECT rowid FROM memory_items_fts WHERE memory_items_fts MATCH 'origami'")
         is None
     )
 

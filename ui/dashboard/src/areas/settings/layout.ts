@@ -56,6 +56,16 @@ export const SETTINGS_LAYOUT: readonly SettingsPageLayout[] = [
         title: 'ux_set_voice_when',
         paths: ['voice.stt.listening_mode', 'voice.stt.wake_word', 'voice.stt.push_to_talk_hotkey'],
       },
+      {
+        title: 'ux_set_voice_signs',
+        paths: [
+          'voice.patience.learn',
+          'voice.patience.adjust_ms',
+          'voice.feedback.sounds',
+          'voice.feedback.waiting_sign',
+          'voice.feedback.silent_receipt',
+        ],
+      },
     ],
     more: [
       'voice.stt.model',
@@ -63,6 +73,7 @@ export const SETTINGS_LAYOUT: readonly SettingsPageLayout[] = [
       'voice.stt.vocabulary',
       'voice.stt.language',
       'voice.tts.steps',
+      'voice.feedback.waiting_after_s',
     ],
   },
   {

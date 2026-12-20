@@ -23,7 +23,7 @@ from nox.security.gate import SecurityChangeGate
 from nox.security.secrets import InMemorySecretStore, PinManager
 from tests.unit.noxos.conftest import ECDSA, ED25519, ED25519_B, RSA
 
-PIN = "4711"
+PIN = "471100"
 PASS = "correct horse battery staple"  # fictitious
 NOW = datetime(2026, 10, 22, 12, 0, tzinfo=UTC)
 FP = parse_key(ED25519).fingerprint

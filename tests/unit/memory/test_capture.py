@@ -121,9 +121,9 @@ async def test_nothing_is_stored_while_privacy_forbids_memory_writes(db: Databas
 
 
 async def test_capture_runs_in_the_background_after_the_conversation_settles(db: Database) -> None:
-    capture, seen = _capture(db, '[{"text": "Alex lernt Delphi.", "type": "user"}]')
+    capture, seen = _capture(db, '[{"text": "Alex lernt Gitarre.", "type": "user"}]')
     capture.settle_s = 0.05
-    capture.observe("Ich lerne gerade Delphi.", "Gute Wahl.")
+    capture.observe("Ich lerne gerade Gitarre.", "Gute Wahl.")
     assert seen == []  # observe() returns before any model is asked
     await asyncio.sleep(0.3)
     assert capture.captured == 1 and len(seen) == 1

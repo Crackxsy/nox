@@ -7,6 +7,7 @@ The profile ids are not written out here: they come from `nox.security.constants
 
 from __future__ import annotations
 
+import re
 from typing import Literal
 
 from pydantic import Field, field_validator
@@ -36,6 +37,11 @@ class AuditConfig(StrictSection):
     enabled: bool = True
     retention_days_security: int = Field(default=730, ge=1)
     retention_days_normal: int = Field(default=14, ge=1)
+
+
+#: A calendar provider: a host name with a domain, or every name below one (`*.example.org`).
+#: Never `*` or `*.org`, which would open the whole internet or a whole top-level domain.
+_FEED_HOST = re.compile(r"(?:\*\.(?:[a-z0-9-]+\.)+|(?:[a-z0-9-]+\.)+)[a-z0-9-]+")
 
 
 def _validated_allowlist(entries: list[str]) -> list[str]:
@@ -68,9 +74,14 @@ class SecurityConfig(StrictSection):
     #: Loopback services that stay reachable in privacy mode private or offline. A profile adds
     #: entries to this list rather than replacing it.
     loopback_allowlist: list[str] = Field(default_factory=lambda: list(DEFAULT_LOOPBACK_ALLOWLIST))
-    #: Hosts that may only ever be read (GET/HEAD), never written to - school platforms above all.
-    #: A request to one of these with any other method is denied before it is sent.
-    read_only_hosts: list[str] = Field(default_factory=lambda: ["*.webuntis.com"])
+    #: Hosts that may only ever be read (GET/HEAD), never written to. A request to one of these
+    #: with any other method is denied before it is sent.
+    read_only_hosts: list[str] = Field(default_factory=list)
+    #: Hosts of the user's own calendar feeds (`calendar.example.org`, `*.example.org`; no port,
+    #: HTTPS port 443 only). A profile with `calendar_feeds: true` (companion, stream) may
+    #: **read** them (GET/HEAD) in privacy mode full or balanced - nothing else, and nothing is
+    #: ever sent to them. Needed for a calendar that is not Google's.
+    calendar_feed_hosts: list[str] = Field(default_factory=list)
     audit: AuditConfig = Field(default_factory=AuditConfig)
     #: Where stored credentials live. `auto`: the OS keyring (Windows Credential Manager, macOS
     #: Keychain, Secret Service), or - where none works, as on a headless Raspberry Pi - an
@@ -92,6 +103,18 @@ class SecurityConfig(StrictSection):
     @classmethod
     def _entries_parse(cls, value: list[str]) -> list[str]:
         return _validated_allowlist(value)
+
+    @field_validator("calendar_feed_hosts")
+    @classmethod
+    def _feed_hosts_name_one_provider(cls, value: list[str]) -> list[str]:
+        hosts = [entry.strip().lower().rstrip(".") for entry in value]
+        for host in hosts:
+            if not _FEED_HOST.fullmatch(host):
+                raise ValueError(
+                    f"calendar_feed_hosts: {host!r} is not a host name such as "
+                    "`calendar.example.org` or `*.example.org` (no scheme, port or path)"
+                )
+        return hosts
 
 
 class CaptureConfig(StrictSection):

@@ -8,6 +8,7 @@ permissions:
   id: companion
   description: Local-first everyday companion. Cloud per privacy mode, confirm for medium/high risk.
   cloud_allowed: true
+  calendar_feeds: true
   # api.telegram.org: the mobile companion bot. Only reachable while `remote.enabled` is
   # true and a device is paired; the plugin's own manifest allow-list is the same single host.
   # id.twitch.tv: the user-initiated Twitch OAuth device-code login (nox.settings.twitch_auth).
@@ -15,12 +16,13 @@ permissions:
   # network, for the `home` plugin. It is not loopback, so privacy mode private/offline blocks it
   # like any other host. A Home Assistant at a fixed IP goes here instead, next to the matching
   # entry in plugins/home/manifest.yaml.
-  # calendar.google.com / *.webuntis.com: the user's own calendar feeds (private iCal URLs,
-  # stored as secrets) for the `day` extension - read-only GETs, nothing is sent.
+  # calendar.google.com: the user's own calendar feeds (private iCal URLs, stored as secrets)
+  # for the `day` extension - read-only GETs, nothing is sent. Another provider's host is not
+  # listed here: the user adds it to `security.calendar_feed_hosts` (`calendar_feeds` below).
   # api.twitch.tv: asking whether the user's own channel went live, so the stream session can
   # start by itself (nox.stream.autostart; once a minute, only with a Twitch login).
   egress_allowlist: ["api.telegram.org:443", "id.twitch.tv:443", "api.twitch.tv:443",
-                     "homeassistant.local:8123", "calendar.google.com:443", "*.webuntis.com:443"]
+                     "homeassistant.local:8123", "calendar.google.com:443"]
   # 127.0.0.1:8123: a Home Assistant running on this machine (a container, usually). The entry is
   # what authorizes the `home` plugin's declared loopback egress at spawn time; it does NOT make
   # smart-home control survive privacy mode private/offline. The plugin refuses to connect in

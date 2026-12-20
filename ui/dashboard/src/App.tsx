@@ -799,6 +799,7 @@ export function App({ auth, lang, theme: initialTheme, onDeviceGone, notice }: A
           <Suspense fallback={null}>
             <FirstRun
               t={t}
+              lang={lang}
               client={liveClient}
               currentPrivacy={state.privacyMode}
               onDone={() => setFirstRunClosed(true)}

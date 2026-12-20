@@ -196,3 +196,23 @@ script would have had to paint. The rig moves the muzzle through the mesh instea
 a few per cent of vertical scale on `speak_idle`), which is a snout that works while the creature
 talks rather than a mouth that opens. A real speaking mouth needs new source art with the mouth
 visible; nothing in the code has to change to use it.
+
+## 3D figures (`public/models/<id>/`)
+
+A figure is a glTF file (`<id>.gltf` plus `<id>.bin`; keep the JSON readable so
+`scripts/check_privacy.py` can check it) and one line in `src/figure/registry.ts`. The renderer
+looks up names only (`src/figure/contract.ts`):
+
+- animations `ruhe` (required), `zuhoeren`, `nachdenken`, `arbeiten`, `fehler`, `verabschieden`;
+- morph targets `froh`, `nachdenklich`, `ueberrascht`, `schlaefrig`, `zu` (eyes shut, also the
+  blink) and `reden` (mouth);
+- materials with an emissive colour are the figure's own light;
+- the model faces +Z; size and origin are free.
+
+No embedded images (the pet page's content security policy stays as it is). Export from Blender as
+"glTF separate", and check the JSON for paths and names before committing. `funzel` was made for
+Nox (procedural Blender scripts, no third-party art) and is under the repository's licence.
+Its mesh has about 56,000 triangles: the Blender export (139,000) was reduced with glTF-Transform's
+`simplifyPrimitive` (ratio 0.15, error 0.006) on the primitives **without** morph targets only.
+Simplifying lids and eyeballs lets the eyeball poke through a shut lid.
+

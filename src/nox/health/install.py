@@ -18,8 +18,10 @@ from typing import Any, Protocol
 from nox.core.logging import get_logger
 from nox.health.checks import (
     make_audit_chain_check,
+    make_audit_write_check,
     make_config_check,
     make_disk_full_check,
+    make_pin_check,
     make_vault_unreachable_check,
 )
 from nox.health.degraded import DegradedModeService, SelfRepair, SelfRepairPolicy
@@ -57,6 +59,8 @@ def install(core: _Core) -> HealthRuntime:
     core.health.add_check(make_disk_full_check(cfg.paths.database_dir))
     core.health.add_check(make_vault_unreachable_check(cfg.paths.vault_dir))
     core.health.add_check(make_audit_chain_check(core.security.audit))
+    core.health.add_check(make_audit_write_check(core.security.audit))
+    core.health.add_check(make_pin_check(core.security.pin))
     core.health.add_check(make_config_check(lambda: cfg.warnings))
 
     async def _repair_disk_full() -> bool:

@@ -165,6 +165,7 @@ async def test_risk_is_medium_unless_the_user_marked_the_tool_read_only(
         await mgr.stop()
 
 
+@pytest.mark.parametrize("confirm_timeout_s", [30.0])
 async def test_a_call_goes_through_the_permission_engine_and_asks_first(
     tmp_path: Path,
     registry: ToolRegistry,
@@ -191,8 +192,13 @@ async def test_a_call_goes_through_the_permission_engine_and_asks_first(
         # Remembered for this one tool only: the other tool of the same server still asks.
         again = await executor.call("companion", "mcp.fake.get_weather", {"city": "B"}, mode="m")
         assert again.ok
-        other = await executor.call("companion", "mcp.fake.echo", {"text": "x"}, mode="m")
-        assert not other.ok and other.decision == Decision.DENY.value  # timed out unanswered
+        asking = asyncio.create_task(
+            executor.call("companion", "mcp.fake.echo", {"text": "x"}, mode="m")
+        )
+        await wait_until(lambda: bool(engine.pending()), what="the question about the other tool")
+        engine.reply(engine.pending()[0], Decision.DENY)
+        other = await asking
+        assert not other.ok and other.decision == Decision.DENY.value
     finally:
         await mgr.stop()
 
@@ -243,6 +249,7 @@ async def test_network_servers_are_not_used_when_privacy_forbids_the_cloud(
         await mgr.stop()
 
 
+@pytest.mark.parametrize("confirm_timeout_s", [30.0])
 async def test_a_read_only_tool_of_a_network_server_asks_again_in_a_tainted_conversation(
     tmp_path: Path,
     registry: ToolRegistry,

@@ -275,6 +275,10 @@ def check_installed() -> int:
     )
     print(doctor.stdout, doctor.stderr, sep="\n", flush=True)  # noqa: T201
     check(doctor.returncode == 0 and "[ ok ]" in doctor.stdout, "nox doctor from the install")
+    built_from = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=REPO_ROOT, capture_output=True, text=True, check=True
+    ).stdout.strip()
+    check(f"(commit {built_from[:12]})" in doctor.stdout, "the install says which commit it is")
     assert status is not None
     sequence = status["Sequence"]
     return sequence if isinstance(sequence, int) else 0

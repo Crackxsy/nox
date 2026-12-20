@@ -207,7 +207,8 @@ async def test_say_streams_in_order_and_finishes(
     audio_in: FakeAudioInput, audio_out: FakeAudioOutput
 ) -> None:
     tts = FakeTts(chunks=4)
-    p, rec, _ = make_pipeline(audio_in, audio_out, tts=tts)
+    # The fake engine's bytes are labels, not audio: the sentence edges are not faded here.
+    p, rec, _ = make_pipeline(audio_in, audio_out, tts=tts, edge_fade_ms=0, trim_silence=False)
     await p.say(TtsRequest(utterance_id="u1", text="Hallo. Ich bin Nox.", channel=Channel.BOTH))
     assert rec.names() == [E.TTS_STARTED, E.TTS_FINISHED]
     started = rec.last(E.TTS_STARTED)
@@ -317,3 +318,82 @@ async def test_prepared_clip_id_validation(bad: str, tmp_path: Any) -> None:
     with pytest.raises((ValueError, FileNotFoundError)):
         async for _ in engine.synthesize(req):
             pass
+
+
+class Sentences(FakeStt):
+    """One transcript per utterance, in order."""
+
+    def __init__(self, *texts: str) -> None:
+        super().__init__(texts[0])
+        self.queue = list(texts)
+
+    async def transcribe(self, *args: Any, **kwargs: Any) -> Any:
+        self.text = self.queue.pop(0)
+        return await super().transcribe(*args, **kwargs)
+
+
+async def test_the_request_after_a_lone_name_is_addressed_once(
+    audio_in: FakeAudioInput, audio_out: FakeAudioOutput
+) -> None:
+    stt = Sentences("Nox.", "wie spät ist es", "das war ein guter Save")
+    p, rec, _ = make_pipeline(audio_in, audio_out, stt=stt, require_wake_word=True)
+    await p.start()
+
+    for _ in range(3):
+        audio_in.push_all(utterance())
+        await settle(50)
+
+    ready = [pl for n, pl in rec.events if n == E.VOICE_TRANSCRIPT_READY]
+    assert [(pl["text"], pl["addressed_to_nox"]) for pl in ready] == [
+        ("", True),
+        ("wie spät ist es", True),
+    ]
+    await p.stop()
+
+
+async def _say(audio_in: FakeAudioInput) -> None:
+    audio_in.push_all(utterance())
+    await settle(50)
+
+
+def _texts(rec: Recorder) -> list[str]:
+    return [pl["text"] for n, pl in rec.events if n == E.VOICE_TRANSCRIPT_READY]
+
+
+@pytest.mark.parametrize("sound_alike", ["No.", "Ox."])
+async def test_a_word_that_only_sounds_like_the_name_opens_no_window(
+    audio_in: FakeAudioInput, audio_out: FakeAudioOutput, sound_alike: str
+) -> None:
+    stt = Sentences(sound_alike, "mach das Licht aus")
+    p, rec, _ = make_pipeline(audio_in, audio_out, stt=stt, require_wake_word=True)
+    await p.start()
+    await _say(audio_in)
+    await _say(audio_in)
+    assert "mach das Licht aus" not in _texts(rec)
+    await p.stop()
+
+
+@pytest.mark.parametrize("interruption", ["mute", "capture gate", "kill reset"])
+async def test_an_interruption_ends_the_window_after_a_lone_name(
+    audio_in: FakeAudioInput, audio_out: FakeAudioOutput, interruption: str
+) -> None:
+    stt = Sentences("Knox.", "mach das Licht aus")
+    p, rec, gate = make_pipeline(audio_in, audio_out, stt=stt, require_wake_word=True)
+    await p.start()
+    await _say(audio_in)
+    assert _texts(rec) == [""]
+
+    if interruption == "mute":
+        await p.set_muted(True)
+        await p.set_muted(False)
+    elif interruption == "capture gate":
+        gate["allowed"] = False
+        await p.refresh_gate()
+        gate["allowed"] = True
+        await p.refresh_gate()
+    else:
+        await p.reset_kill()
+
+    await _say(audio_in)
+    assert _texts(rec) == [""]
+    await p.stop()

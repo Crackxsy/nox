@@ -9,11 +9,20 @@ impression:
     utterance ended -> transcribed -> transcript published -> first sentence handed to speech
     -> first audio chunk handed to the output device
 
+"First audio chunk" means the first sound: the output chain cuts the silence an engine puts in
+front of a sentence before the chunk is counted (`nox.voice.edges.trim_silence`), so the number is
+when the listener hears something, within the few milliseconds of lead that are kept.
+
 The model's own first-token time is not visible from the worker; it is part of `reply_ms` (the
 orchestrator's `TurnTimings` break it down). Only voice turns are measured: a turn exists from the
 moment an addressed transcript is published, and ends at the first sound that follows. Everything is
 local: the numbers go to the structured log (no content, only milliseconds) and to
 `summary()`, which the `voice.latency` request returns. Time is injected, so tests use a fake clock.
+
+A second number belongs to the same request: the *sentence gap*, the silence between the end of one
+sentence and the start of the next one when the next one was already waiting. It is what the user
+hears as a stutter in a long answer, and it has a budget (`SENTENCE_GAP_BUDGET_MS`) that the tests
+hold the pipeline to.
 """
 
 from __future__ import annotations
@@ -30,6 +39,16 @@ from pydantic import BaseModel
 LATENCY_WINDOW = 50
 #: A published transcript whose answer starts later than this is not counted as one turn.
 REPLY_TIMEOUT_S = 60.0
+#: How many sentence gaps the percentiles are computed over: a long answer has dozens of them.
+GAP_WINDOW = 100
+#: The 95th-percentile silence between two sentences of one answer that is still heard as one
+#: breath. The sentence-gap budget (see `LatencySummary.sentence_gap_ok`).
+SENTENCE_GAP_BUDGET_MS = 120.0
+#: Fewer gaps than this say nothing about the machine, so health does not judge on them.
+GAP_MIN_SAMPLES = 8
+#: A gap older than this no longer counts towards the verdict: a stutter from an hour ago says
+#: nothing about the machine now, and a quiet voice must not stay `limited` for ever.
+GAP_MAX_AGE_S = 600.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,6 +88,22 @@ class LatencySummary(BaseModel):
     synth_ms: Spread | None
     endpoint_ms: float
     last: dict[str, float] | None
+    #: Silence between the end of a sentence and the start of the next one of the same answer,
+    #: for sentences that were already waiting; None until there is one.
+    sentence_gap_ms: Spread | None = None
+    #: How many gaps the percentiles are over (up to `GAP_WINDOW`).
+    sentence_gaps: int = 0
+    #: How many of them follow a sentence that was deliberately not synthesised ahead (look-ahead
+    #: switched off, or the machine busy).
+    sentence_gaps_withheld: int = 0
+    #: The gaps the budget is judged on: recent (`GAP_MAX_AGE_S`) and not withheld on purpose.
+    judged_gap_ms: Spread | None = None
+    judged_gaps: int = 0
+    #: The budget the judged 95th percentile is held to.
+    sentence_gap_budget_ms: float = SENTENCE_GAP_BUDGET_MS
+    #: Whether the judged 95th percentile is under the budget; None while there is nothing to
+    #: judge.
+    sentence_gap_ok: bool | None = None
 
 
 def percentile(values: Sequence[float], pct: float) -> float:
@@ -84,6 +119,15 @@ def _spread(values: list[float]) -> Spread | None:
     if not values:
         return None
     return Spread(p50=round(percentile(values, 50), 1), p95=round(percentile(values, 95), 1))
+
+
+@dataclass(frozen=True, slots=True)
+class _Gap:
+    #: When it was measured, on the tracker's clock.
+    at: float
+    ms: float
+    #: The sentence behind it was deliberately not synthesised ahead.
+    withheld: bool
 
 
 @dataclass(slots=True)
@@ -110,6 +154,7 @@ class LatencyTracker:
         self._clock = clock
         self._reply_timeout_s = reply_timeout_s
         self._turns: deque[TurnLatency] = deque(maxlen=window)
+        self._gaps: deque[_Gap] = deque(maxlen=GAP_WINDOW)
         self._open: TurnTicket | None = None
         self.abandoned = 0
 
@@ -157,6 +202,14 @@ class LatencyTracker:
         self._turns.append(result)
         return result
 
+    def record_gap(self, started_at: float, ended_at: float, *, withheld: bool = False) -> float:
+        """One sentence gap: the previous sentence's audio ended at `started_at`, the next one's
+        first chunk reached the output at `ended_at`. `withheld`: the next sentence was
+        deliberately not synthesised ahead. Returns the gap in milliseconds."""
+        gap = _ms(started_at, ended_at)
+        self._gaps.append(_Gap(at=self._clock(), ms=gap, withheld=withheld))
+        return gap
+
     def abandon(self) -> None:
         """The open turn will not produce sound (interrupted, replaced, stopped)."""
         if self._open is not None:
@@ -166,7 +219,20 @@ class LatencyTracker:
     def summary(self) -> LatencySummary:
         turns = list(self._turns)
         last = turns[-1] if turns else None
+        gaps = list(self._gaps)
+        oldest = self._clock() - GAP_MAX_AGE_S
+        judged = [g.ms for g in gaps if not g.withheld and g.at >= oldest]
+        judged_spread = _spread(judged)
         return LatencySummary(
+            sentence_gap_ms=_spread([g.ms for g in gaps]),
+            sentence_gaps=len(gaps),
+            sentence_gaps_withheld=sum(g.withheld for g in gaps),
+            judged_gap_ms=judged_spread,
+            judged_gaps=len(judged),
+            sentence_gap_budget_ms=SENTENCE_GAP_BUDGET_MS,
+            sentence_gap_ok=None
+            if judged_spread is None
+            else judged_spread.p95 < SENTENCE_GAP_BUDGET_MS,
             turns=len(turns),
             window=self.window,
             abandoned=self.abandoned,

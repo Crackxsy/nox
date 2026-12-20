@@ -317,7 +317,7 @@ class PinManager:
         clock: Clock | None = None,
         max_attempts: int = 5,
         lockout_s: float = 15 * 60,
-        min_length: int = 4,
+        min_length: int = 6,
         prefer_argon2: bool = True,
         attempts: PinAttemptStore | None = None,
     ) -> None:
@@ -327,6 +327,9 @@ class PinManager:
         self._max_attempts = max_attempts
         self._lockout = timedelta(seconds=lockout_s)
         self._min_length = min_length
+        #: A correct PIN shorter than the minimum was entered (set before the minimum rose).
+        #: It stays valid; the health check suggests a longer one.
+        self.weak_pin_seen = False
         self._argon2, self._argon2_reason = (
             _load_argon2() if prefer_argon2 else (None, "disabled by the caller")
         )
@@ -366,6 +369,7 @@ class PinManager:
             raise ValueError(f"PIN must have at least {self._min_length} characters")
         self._store.set(PIN_SECRET_NAME, self._hash(pin))
         self._attempts.clear()
+        self.weak_pin_seen = False
         self._audit.append(
             actor=by, action="pin.set", target="pin", details={"algorithm": self.algorithm}
         )
@@ -418,6 +422,9 @@ class PinManager:
             self._attempts.clear()
             self._audit.append(actor=by, action="pin.verify", target="pin")
             self._upgrade_hash(stored, pin)
+            if len(pin) < self._min_length:
+                self.weak_pin_seen = True
+                log.warning("security.pin_short", minimum=self._min_length)
             return PinStatus(ok=True, remaining_attempts=self._max_attempts)
         failed = state.failed + 1
         details = {"failed_attempts": str(failed)}

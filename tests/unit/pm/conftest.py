@@ -123,11 +123,11 @@ Fixture projects list note.
 @pytest.fixture
 def vault_dir(tmp_path: Path) -> Path:
     root = tmp_path / "vault"
-    (root / "08 - Epics").mkdir(parents=True)
-    (root / "09 - Stories").mkdir(parents=True)
-    (root / "08 - Epics" / "EPIC-13 Test Epic.md").write_text(EPIC_NOTE, encoding="utf-8")
-    (root / "09 - Stories" / "ST-13-01 Todo Story.md").write_text(STORY_TODO_NOTE, encoding="utf-8")
-    (root / "09 - Stories" / "ST-13-02 In Progress Story.md").write_text(
+    (root / "Epics").mkdir(parents=True)
+    (root / "Stories").mkdir(parents=True)
+    (root / "Epics" / "EPIC-13 Test Epic.md").write_text(EPIC_NOTE, encoding="utf-8")
+    (root / "Stories" / "ST-13-01 Todo Story.md").write_text(STORY_TODO_NOTE, encoding="utf-8")
+    (root / "Stories" / "ST-13-02 In Progress Story.md").write_text(
         STORY_IN_PROGRESS_NOTE, encoding="utf-8"
     )
     (root / "Projects.md").write_text(PROJECTS_NOTE, encoding="utf-8")
@@ -137,7 +137,7 @@ def vault_dir(tmp_path: Path) -> Path:
 @pytest.fixture
 def repo(vault_dir: Path) -> PmVaultRepo:
     return PmVaultRepo(
-        vault_dir, epics_dir="08 - Epics", stories_dir="09 - Stories", projects_note="Projects.md"
+        vault_dir, epics_dir="Epics", stories_dir="Stories", projects_note="Projects.md"
     )
 
 

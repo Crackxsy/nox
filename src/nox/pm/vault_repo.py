@@ -146,6 +146,18 @@ def _to_work_item(note: VaultNote, *, kind: Kind, vault_dir: Path) -> WorkItem:
     )
 
 
+def work_item_dir(vault_dir: Path, name: str) -> Path:
+    """`<vault>/<name>`, or - when that does not exist - the folder of that name behind a sorting
+    number (`07 - Epics`), as many vaults order their folders. With two such folders nothing is
+    guessed and the configured name stands."""
+    configured = vault_dir / name
+    if configured.is_dir() or not vault_dir.is_dir():
+        return configured
+    numbered = re.compile(rf"\d+ - {re.escape(name)}")
+    found = [p for p in vault_dir.iterdir() if numbered.fullmatch(p.name) and p.is_dir()]
+    return found[0] if len(found) == 1 else configured
+
+
 class PmVaultRepo:
     """Reads/writes Project/Epic/Story notes under the configured vault folders. `pm.project.list`
     reads a single "projects list note" (this vault has no per-project folder yet, unlike Epics/
@@ -155,8 +167,8 @@ class PmVaultRepo:
         self, vault_dir: Path | str, *, epics_dir: str, stories_dir: str, projects_note: str
     ) -> None:
         self.vault_dir = Path(vault_dir)
-        self.epics_dir = self.vault_dir / epics_dir
-        self.stories_dir = self.vault_dir / stories_dir
+        self.epics_dir = work_item_dir(self.vault_dir, epics_dir)
+        self.stories_dir = work_item_dir(self.vault_dir, stories_dir)
         self.projects_note_path = self.vault_dir / projects_note
 
     # ---- read ----------------------------------------------------------------------------------

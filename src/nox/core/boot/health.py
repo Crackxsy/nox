@@ -19,6 +19,8 @@ from nox.core.events import HealthStatus
 from nox.core.health import Check
 from nox.data.db import Database
 from nox.ipc.tokens import TokenStore
+from nox.voice.engine_status import WORKER_DOWN, engine_health
+from nox.voice.latency import GAP_MIN_SAMPLES, SENTENCE_GAP_BUDGET_MS
 
 __all__ = ["core_health_checks"]
 
@@ -61,15 +63,32 @@ def core_health_checks(
             return HealthStatus.UNAVAILABLE, "disabled"
         worker = workers.get("voice")
         if worker is None or (worker.process is not None and worker.process.poll() is not None):
-            return HealthStatus.UNAVAILABLE, "worker not running"
+            return HealthStatus.UNAVAILABLE, WORKER_DOWN
         # Registered but not yet ready means the engines are still loading: `limited`, not
         # `available`, because nothing can be spoken yet.
         if not worker.registered.is_set():
             return HealthStatus.LIMITED, "worker starting"
+        # A missing voice or speech model matters more than anything about the microphone.
+        engines = engine_health(worker.speech, worker.hearing, worker.stt_model)
+        if engines is not None:
+            return engines
         # A microphone that fails or is gone leaves Nox able to speak but deaf: `limited`, and the
         # reason says what is wrong, so the tile never claims a voice that cannot hear is fine.
         if worker.capture is not None and worker.capture[0] is not HealthStatus.AVAILABLE:
             return HealthStatus.LIMITED, f"microphone: {worker.capture[1]}"
+        # Speech with pauses in it is not broken, but it is not what was promised either: the
+        # tile says so once there are enough sentence boundaries to judge by.
+        if worker.speech_gap is not None:
+            p95_ms, gaps = worker.speech_gap
+            if gaps >= GAP_MIN_SAMPLES and p95_ms >= SENTENCE_GAP_BUDGET_MS:
+                return (
+                    HealthStatus.LIMITED,
+                    f"speech pauses between sentences: p95 {p95_ms:g} ms "
+                    f"(budget {SENTENCE_GAP_BUDGET_MS:g} ms)",
+                )
+        # Working, with something worth knowing: it rides in the reason, the status stays available.
+        if worker.capture_hint:
+            return HealthStatus.AVAILABLE, f"worker registered; {worker.capture_hint}"
         return HealthStatus.AVAILABLE, "worker registered"
 
     async def tokens_check() -> tuple[HealthStatus, str]:

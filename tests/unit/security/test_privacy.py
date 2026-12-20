@@ -86,7 +86,7 @@ def test_builtin_zone_matching(
 
 
 def test_path_zone_matching(privacy: PrivacyService) -> None:
-    assert privacy.path_zone(r"E:\Dokumente\Privat\vertrag.pdf") == "personal_documents"
+    assert privacy.path_zone(r"D:\Dokumente\Privat\vertrag.pdf") == "personal_documents"
     assert privacy.path_zone("D:/Projects/app/README.md") is None
     assert privacy.path_zone("") is None
 
@@ -99,7 +99,7 @@ def test_custom_zone_and_builtin_extension() -> None:
             ZoneSpec(id="x", paths=["*/secret/*"]),
         ]
     )
-    assert svc.match_zone("ACME Jira", "") == "work_vpn"
+    assert svc.match_zone("ACME Tickets", "") == "work_vpn"
     assert svc.match_zone("", "Vesktop.exe") == "discord"
     assert svc.match_zone("#general - Discord", "") == "discord"  # builtin patterns kept
     assert svc.path_zone("C:/x/secret/y") == "x"

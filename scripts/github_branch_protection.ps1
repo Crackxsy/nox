@@ -56,6 +56,7 @@ param(
         'UI (dashboard)',
         'Guard - no input-synthesis / process-memory APIs (Security Model §10)',
         'Release hygiene (third-party license audit, secrets scan)',
+        'Privacy guard (no personal data)',
         'E2E (Playwright live-core smoke)',
         'Docs (relative links)'
     ),

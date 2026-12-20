@@ -105,6 +105,30 @@ def test_a_release_not_newer_than_the_base_is_dropped(
     assert (state(root).pending, state(root).current) == (None, None)
 
 
+@pytest.mark.parametrize(
+    ("base_version", "version", "runs"),
+    [
+        # A development base never shadows the release it leads to, or its candidates.
+        ("0.5.1.dev0", "0.5.1", True),
+        ("0.5.1.dev0", "0.5.1-rc1", True),
+        ("0.5.1rc1", "0.5.1", True),
+        ("0.5.1rc2", "0.5.1-rc10", True),
+        # ... and nothing older than the base runs.
+        ("0.5.1", "0.5.1-rc1", False),
+        ("0.5.1rc10", "0.5.1-rc2", False),
+        ("0.5.1rc1", "0.5.1-rc1", False),
+        ("0.5.2.dev0", "0.5.1", False),
+    ],
+)
+def test_the_stages_decide_whether_an_update_runs_over_the_base(
+    tmp_path: Path, root: Path, signed: set[str], base_version: str, version: str, runs: bool
+) -> None:
+    base = copy_of(tmp_path / "staged-base", base_version)
+    folder = release(root, version, signed)
+    UpdateState(current=version).save(root / "state.json")
+    assert launcher.choose(base, root) == ((folder if runs else base), None)
+
+
 @pytest.mark.parametrize("name", ["..", ".", "../..", "0.5.1/../..", ""])
 def test_a_forged_pending_name_touches_nothing(
     tmp_path: Path, base: Path, root: Path, name: str

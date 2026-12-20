@@ -652,10 +652,10 @@ describe("self-taught skills", () => {
 
 const WATCHER = {
   id: "w1",
-  title: "RB 40 verspätet",
+  title: "XY 77 verspätet",
   tool: "web.fetch",
   args: { url: "https://example.org" },
-  condition: { path: "", near: "RB 40", op: "contains", value: "Min" },
+  condition: { path: "", near: "XY 77", op: "contains", value: "Min" },
   interval_min: 15,
   cooldown_min: 60,
   created_at: "2026-10-19T07:00",
@@ -672,7 +672,7 @@ describe("watchers", () => {
     renderPage({ "watch.list": { watchers: [WATCHER] } });
     expect(
       await screen.findByText(
-        "prüft web.fetch alle 15 min: enthält „Min“ nach „RB 40“",
+        "prüft web.fetch alle 15 min: enthält „Min“ nach „XY 77“",
       ),
     ).toBeTruthy();
     expect(screen.getByText("+5 Min")).toBeTruthy();

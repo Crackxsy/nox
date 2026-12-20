@@ -100,9 +100,9 @@ class OllamaConfig(BaseModel):
     #: about 3.7 s of time-to-first-token, answering from a loaded one about 60 ms, so an assistant
     #: that is spoken to a few times an hour should not have to pay that load again each time.
     keep_alive: str = "30m"
-    #: Load the chat model as soon as the health probe finds it, and refresh its keep-alive on
-    #: every later probe, so the first thing the user says is answered by an already-warm model.
-    #: Turn it off to keep the memory free for something else; the first request then loads it.
+    #: Load the chat model once, when the health probe first finds it, so the first thing the user
+    #: says is answered by a warm model; later only real requests extend `keep_alive`. Never while
+    #: a watched game runs. Turn it off to load on the first request only.
     preload: bool = True
 
 

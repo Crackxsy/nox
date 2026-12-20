@@ -8,9 +8,10 @@ mode is not in ``gpu_allowed_modes`` (never during Rocket League).
 
 Warm models: an Ollama server that has unloaded the model answers the first request about 3.7 s
 later than a warm one (measured on ``llama3.2:3b``: 3793 ms to the first token cold, 59 ms warm).
-``health()`` therefore doubles as the keep-warm tick - when ``preload`` is on it fires a
-zero-message ``/api/chat`` request, which loads the model if needed and pushes its keep-alive out.
-That request costs about 130 ms against a loaded model and never blocks the health answer.
+With ``preload`` on, the first successful ``health()`` loads the model with a zero-message
+``/api/chat`` request. After that only real requests push its keep-alive out, so a model nobody
+talks to leaves memory again. While a watched game runs nothing is preloaded, requests run on the
+CPU and the loaded model is unloaded (``game_started``).
 """
 
 from __future__ import annotations
@@ -99,6 +100,9 @@ class OllamaProvider:
         self._last: dict[str, AiResponse] = {}
         self._tool_support: dict[str, bool] = {}
         self._warm_task: asyncio.Task[bool] | None = None
+        self._preloaded = False
+        self._games: set[str] = set()
+        self._release_task: asyncio.Task[None] | None = None
 
     @property
     def info(self) -> ProviderInfo:
@@ -143,8 +147,8 @@ class OllamaProvider:
     # -- keeping the model warm -------------------------------------------------------------------
 
     def _schedule_warmup(self) -> None:
-        """Start a keep-warm request unless one is still running (module docstring)."""
-        if not self._cfg.preload:
+        """Load the model once, unless a game runs or a load is under way (module docstring)."""
+        if not self._cfg.preload or self._preloaded or self._games:
             return
         if self._warm_task is not None and not self._warm_task.done():
             return
@@ -174,6 +178,7 @@ class OllamaProvider:
                 error=f"{type(exc).__name__}: {exc}",
             )
             return False
+        self._preloaded = True
         return True
 
     @staticmethod
@@ -182,9 +187,48 @@ class OllamaProvider:
         if not task.cancelled():
             task.exception()
 
+    # -- giving the graphics memory to games -----------------------------------------------------
+
+    def game_started(self, process: str) -> None:
+        """A watched game runs: free the graphics memory without holding up the caller."""
+        self._games.add(process.lower())
+        if self._release_task is None or self._release_task.done():
+            self._release_task = asyncio.get_running_loop().create_task(
+                self.release_gpu(), name="nox-ollama-release"
+            )
+
+    def game_ended(self, process: str) -> None:
+        self._games.discard(process.lower())
+
+    async def release_gpu(self) -> None:
+        """Unload the chat model if the server holds it in graphics memory."""
+        if self._warm_task is not None:
+            # A load still under way would put the model back after the unload.
+            await asyncio.wait({self._warm_task})
+        wanted = self._cfg.model if ":" in self._cfg.model else f"{self._cfg.model}:latest"
+        try:
+            async with self._client_factory() as client:
+                response = await client.get(self._url("/api/ps"), timeout=5.0)
+                response.raise_for_status()
+                loaded = response.json().get("models", [])
+                if not any(m.get("name") == wanted and m.get("size_vram", 1) for m in loaded):
+                    return
+                response = await client.post(
+                    self._url("/api/chat"),
+                    json={"model": self._cfg.model, "messages": [], "keep_alive": 0},
+                    timeout=10.0,
+                )
+                self._raise_for_status(response)
+        except Exception as exc:  # noqa: BLE001 - egress refusal or a dead server: report only
+            log.warning("ai.ollama.release_failed", error=f"{type(exc).__name__}: {exc}")
+            return
+        log.info("ai.ollama.released_for_game", model=self._cfg.model)
+
     # -- request building -----------------------------------------------------------------------
 
     def gpu_allowed(self, request: AiRequest) -> bool:
+        if self._games:
+            return False
         if request.metadata.get("gpu_allowed", "").lower() == "false":
             return False
         return request.mode in self._cfg.gpu_allowed_modes

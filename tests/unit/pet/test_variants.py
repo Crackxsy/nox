@@ -9,13 +9,16 @@ is caught here.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
 
 from nox.core.config.assistant import PET_VARIANTS, PetConfig
 
-VARIANTS_DIR = Path(__file__).resolve().parents[3] / "ui" / "pet" / "public" / "variants"
+PUBLIC_DIR = Path(__file__).resolve().parents[3] / "ui" / "pet" / "public"
+VARIANTS_DIR = PUBLIC_DIR / "variants"
+MODELS_DIR = PUBLIC_DIR / "models"
 #: Art that exists for development and must not be offered to a user.
 NOT_FOR_USERS = {"placeholder"}
 
@@ -46,6 +49,16 @@ def test_every_offered_creature_has_its_art() -> None:
 
 def test_the_default_is_offered() -> None:
     assert PetConfig().variant in PET_VARIANTS
+
+
+def test_a_new_install_gets_the_3d_figure_and_its_model_ships() -> None:
+    assert PetConfig().variant == "funzel"
+    folder = MODELS_DIR / "funzel"
+    gltf = json.loads((folder / "funzel.gltf").read_text(encoding="utf-8"))
+    (buffer,) = gltf["buffers"]
+    assert (folder / buffer["uri"]).stat().st_size == buffer["byteLength"]
+    # no embedded pictures: nothing in the model that a text check cannot read
+    assert "images" not in gltf
 
 
 @pytest.mark.parametrize("value", ["sprite:does-not-exist", "Fox", ""])

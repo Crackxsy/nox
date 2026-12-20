@@ -7,6 +7,7 @@ import {
   STREAM_CHAT_LIMIT,
   applyClipListResult,
   applyFunkenTop,
+  applyHealthChanged,
   applyStateSnapshot,
   applyStreamSessionStatus,
   finalAnswer,
@@ -33,6 +34,18 @@ describe('parseHealthReport', () => {
     expect(health?.components.map((c) => c.component)).toEqual(['ai', 'voice']);
     expect(health?.components[1]).toEqual({ component: 'voice', status: 'limited', reason: 'no mic' });
     expect(health?.generatedAt).toBe('2026-09-11T10:00:00Z');
+  });
+  it('keeps which build answers, and says unknown rather than guessing a commit', () => {
+    const named = parseHealthReport({ components: {}, version: '0.7.0.dev0', commit: '1a2b3c4d5e6f' });
+    expect(named?.build).toEqual({ version: '0.7.0.dev0', commit: '1a2b3c4d5e6f' });
+    expect(parseHealthReport({ components: {}, version: '0.7.0' })?.build?.commit).toBe('unknown');
+    expect(parseHealthReport({ components: {} })?.build).toBeUndefined();
+    // A change event keeps the build.
+    const changed = applyHealthChanged(named, { component: 'db', status: 'limited' });
+    expect(changed?.build).toEqual(named?.build);
+    // So does a later `health.report`, which names no version.
+    const state = reduceEvent({ ...INITIAL_STATE, health: named }, 'health.report', { components: {} });
+    expect(state.health?.build).toEqual(named?.build);
   });
   it('rejects junk instead of inventing a report', () => {
     expect(parseHealthReport(null)).toBeNull();

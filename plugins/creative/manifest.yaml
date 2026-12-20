@@ -35,7 +35,7 @@ config:
   # mirrors config/defaults.yaml `creative:` - keep in sync by hand until a shared-defaults loader
   # exists (see CreativeConfig docstring in src/nox/core/config.py).
   hysteresis_s: 15.0
-  vault_folder: "16 - Creative Projects"
+  vault_folder: "Creative Projects"
   app_patterns:
     blender:
       - { process: "blender.exe" }

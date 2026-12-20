@@ -474,7 +474,7 @@ Each release carries:
 | `nox-os-<tag>-arm64.licenses.json` | What the image contains and under which licences (below) |
 | `nox-os-manifest.json` + `.sig` | The signed list of the files above (`"kind": "os-image"`, [Signed releases](../docs/RELEASES.md)) |
 
-A release whose manifest cannot be signed - the release key is not set up yet - gets **none** of
+A release whose manifest cannot be signed - the signing secret is not available to the run - gets **none** of
 these files: the workflow stops at the signing job ("Release not signed") before it uploads
 anything.
 

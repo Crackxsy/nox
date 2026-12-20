@@ -372,3 +372,59 @@ describe('how a question ended elsewhere', () => {
     expect(region.textContent).toBe(t('perm_decided_elsewhere'));
   });
 });
+
+describe('the whole call', () => {
+  const command = `command: echo <b>hi</b> | tee ${'a'.repeat(900)} end-marker`;
+  const full = { ...PROMPT, action: 'run', target: 'complex:0123456789abcdef', detail: command };
+
+  it('shows the beginning, offers the rest, and never reads it as markup', () => {
+    show({ queue: [full] });
+    const detail = screen.getByTestId('perm-detail');
+    expect(detail.textContent).toBe(command.slice(0, 600));
+    expect(detail.querySelector('b')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: t('perm_detail_more') }));
+    expect(detail.textContent).toBe(command);
+  });
+
+  it('keeps the fingerprint of a command line out of the sentence', () => {
+    show({ queue: [full] });
+    expect(document.querySelector('.ask-what')?.textContent).not.toContain('complex:');
+  });
+
+  it('warns when a part had to be left out', () => {
+    show({ queue: [{ ...full, detail: 'short', detailTruncated: true }] });
+    expect(screen.getByRole('note').textContent).toBe(t('perm_detail_truncated'));
+  });
+
+  it('allows a folded call only after it was opened', () => {
+    show({ queue: [full] });
+    const allow = screen.getByRole('button', { name: t('perm_allow') }) as HTMLButtonElement;
+    expect(allow.disabled).toBe(true);
+    expect(screen.getByText(t('perm_detail_open_first'))).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: t('perm_detail_more') }));
+    expect(allow.disabled).toBe(false);
+  });
+
+  it('does not offer to allow a call with its middle left out', () => {
+    show({ queue: [{ ...full, detailTruncated: true, rememberTtlS: 600 }] });
+    expect(screen.queryByRole('button', { name: t('perm_allow') })).toBeNull();
+    expect(screen.getByRole('button', { name: t('perm_deny') })).toBeTruthy();
+  });
+
+  it('warns when a value is hidden', () => {
+    show({ queue: [{ ...full, detail: 'token: [hidden]', detailMasked: true }] });
+    expect(screen.getByRole('note').textContent).toBe(t('perm_detail_masked'));
+  });
+
+  it('takes the text and the cut flag from the core', () => {
+    const parsed = parsePermissionRequested({
+      request_id: 'r',
+      tool: 'shell',
+      action: 'run',
+      detail: 'command: ls',
+      detail_truncated: true,
+      detail_masked: true,
+    });
+    expect([parsed?.detail, parsed?.detailTruncated, parsed?.detailMasked]).toEqual(['command: ls', true, true]);
+  });
+});

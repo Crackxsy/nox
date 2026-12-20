@@ -158,6 +158,12 @@ class PermissionRequested(BaseModel):
     mode: str
     risk: str
     target: str = ""
+    #: The whole call, readable: arguments, command line, address. Invisible characters are
+    #: written out and secret values hidden. Delivered only to clients that may answer.
+    detail: str = ""
+    detail_truncated: bool = False
+    #: A value in `detail` is hidden; the prompt says so.
+    detail_masked: bool = False
     #: When an unanswered question becomes "no" (ISO 8601), so every dashboard can count down.
     expires_at: str = ""
     #: How long a remembered "allow" lasts, so the button can say so instead of "always".

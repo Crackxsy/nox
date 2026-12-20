@@ -127,7 +127,7 @@ describe('Heute', () => {
 });
 
 describe('the first run', () => {
-  it('walks three skippable steps and writes only what was answered', async () => {
+  it('walks four skippable steps and writes only what was answered', async () => {
     window.localStorage.removeItem(FIRST_RUN_KEY);
     const { client, calls } = fake({
       'config.get': {
@@ -137,7 +137,7 @@ describe('the first run', () => {
     });
     const done = vi.fn();
     await act(async () => {
-      render(<FirstRun t={t} client={client} onDone={done} />);
+      render(<FirstRun t={t} lang="de" client={client} onDone={done} />);
     });
     expect(screen.getByRole('dialog', { name: t('ux_first_name_title') })).toBeTruthy();
     fireEvent.change(screen.getByLabelText(t('ux_first_name_label')), { target: { value: 'Mila' } });
@@ -149,8 +149,13 @@ describe('the first run', () => {
     expect(calls.some((c) => c.name === 'privacy.set')).toBe(false);
     await waitFor(() => expect(screen.getByRole('radio', { name: /Supertonic/i })).toBeTruthy());
     fireEvent.click(screen.getByRole('radio', { name: /Supertonic/i }));
-    await act(async () => screen.getByRole('button', { name: t('ux_first_done') }).click());
+    await act(async () => screen.getByRole('button', { name: t('ux_first_next') }).click());
     expect(calls.filter((c) => c.name === 'config.set')[1]?.payload).toEqual({ values: { 'voice.tts.engine': 'supertonic' } });
+    // The last step offers both downloads and starts neither by itself.
+    await waitFor(() => expect(calls.some((c) => c.name === 'voice.hearing.status')).toBe(true));
+    expect(calls.some((c) => c.name === 'voice.model.status')).toBe(true);
+    expect(calls.some((c) => c.name.endsWith('.download'))).toBe(false);
+    await act(async () => screen.getByRole('button', { name: t('ux_first_done') }).click());
     expect(done).toHaveBeenCalled();
     expect(firstRunDone()).toBe(true);
   });
@@ -159,7 +164,7 @@ describe('the first run', () => {
     window.localStorage.removeItem(FIRST_RUN_KEY);
     const { client, calls } = fake();
     await act(async () => {
-      render(<FirstRun t={t} client={client} currentPrivacy="private" onDone={vi.fn()} />);
+      render(<FirstRun t={t} lang="de" client={client} currentPrivacy="private" onDone={vi.fn()} />);
     });
     await act(async () => screen.getByRole('button', { name: t('ux_first_next') }).click());
     expect((screen.getByRole('radio', { name: /^Nur lokal/ }) as HTMLInputElement).checked).toBe(true);

@@ -77,8 +77,8 @@ def test_no_vocabulary_means_no_prompt() -> None:
     assert initial_prompt_for(("Nox",)) is None
 
 
-def test_german_is_the_default_and_unknown_values_fall_back() -> None:
-    assert SttConfig().language == "de"
+def test_following_the_interface_is_the_default_and_unknown_values_fall_back() -> None:
+    assert SttConfig().language == "ui"
     assert "streamen" in SttConfig().vocabulary
-    assert SttConfig.model_validate({"language": "fr", "model": "huge"}).language == "de"
+    assert SttConfig.model_validate({"language": "fr", "model": "huge"}).language == "ui"
     assert SttConfig.model_validate({"model": "huge"}).model == "small"

@@ -71,7 +71,7 @@ def test_pii_filter_redacts_nested_structures() -> None:
         "token": SECRET,
         "nested": {
             "api_key": SECRET,
-            "items": [{"password": SECRET}, "mail me@x.de"],
+            "items": [{"password": SECRET}, "mail me@example.org"],
             "ok": "fine",
         },
         "count": 3,

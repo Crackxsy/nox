@@ -76,15 +76,18 @@ def listener(
     *,
     fail_on: int = -1,
     sleep: Any = None,
+    timeout_s: float = 5.0,
 ) -> LanListener:
+    # The default is generous on purpose: a loaded CI runner can need more than a fraction of a
+    # second to schedule the certificate thread. Only the hanging-resolver tests need it short.
     def build(m: TlsMaterial) -> FakeServer:
         server = FakeServer(m.server_serial, fail=m.server_serial == fail_on)
         built.append(server)
         return server
 
     if sleep is None:
-        return LanListener(runtime, make_tls=certs, build=build, timeout_s=0.2)
-    return LanListener(runtime, make_tls=certs, build=build, timeout_s=0.2, sleep=sleep)
+        return LanListener(runtime, make_tls=certs, build=build, timeout_s=timeout_s)
+    return LanListener(runtime, make_tls=certs, build=build, timeout_s=timeout_s, sleep=sleep)
 
 
 async def test_starts_and_reports_the_port(runtime: LanRuntime) -> None:
@@ -119,7 +122,7 @@ async def test_a_hanging_resolver_cannot_hold_the_start(runtime: LanRuntime) -> 
 
     built: list[FakeServer] = []
     started = time.monotonic()
-    assert not await listener(runtime, Certificates(slow), built).start()
+    assert not await listener(runtime, Certificates(slow), built, timeout_s=0.2).start()
     assert time.monotonic() - started < 0.9
     assert "TimeoutError" in runtime.error and built == []
 
@@ -212,7 +215,7 @@ async def test_a_hanging_resolver_during_a_recheck_keeps_the_listener(runtime: L
         return material(1)
 
     built: list[FakeServer] = []
-    lan = listener(runtime, Certificates(material(1), slow), built)
+    lan = listener(runtime, Certificates(material(1), slow), built, timeout_s=0.2)
     await lan.start()
     await lan.recheck()
     assert runtime.running and runtime.server is built[0] and not built[0].stopped

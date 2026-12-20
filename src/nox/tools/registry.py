@@ -8,7 +8,7 @@ for the model prompt and the dashboard, without exposing handlers.
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -105,6 +105,9 @@ class ToolSpec:
     #: Awaited before `scope`, bounded by the tool itself: lets state the scope reads settle
     #: first (a device that has just connected and is still announcing its tools).
     prepare: Callable[[dict[str, Any]], Awaitable[None]] | None = None
+    #: What a confirmation shows instead of the raw arguments - only to hide something that
+    #: neither a name nor a pattern can tell is secret. None shows the arguments as they are.
+    preview: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None
 
 
 class ToolDescription(BaseModel):

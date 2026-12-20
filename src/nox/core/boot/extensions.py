@@ -36,6 +36,8 @@ __all__ = [
 #: configuration it reads.
 DEFAULT_EXTENSIONS: tuple[str, ...] = (
     "sensors",
+    # Private mode: the switch only. It is off at every start.
+    "private",
     "memory",
     "health",
     "proactive",

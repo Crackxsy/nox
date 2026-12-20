@@ -432,6 +432,7 @@ RESPONSE_PAYLOAD_MODELS: dict[str, type[BaseModel]] = {
     "config.get": ConfigSnapshot,
     "config.set": ConfigSetResult,
     "security.pin.status": PinStatus,
+    "security.pin.set": SettingsOk,
     "secrets.status": SecretsStatus,
     "secrets.set": SettingsOk,
     "secrets.delete": SettingsOk,

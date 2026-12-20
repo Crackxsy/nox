@@ -7,7 +7,7 @@
   title: Read a delay from a page in Nox's own browser
   category: web
   kind: answer
-  prompt: "Öffne {site}/fahrplan.html im Browser und sag mir, ob die RB 40 um 7:12 Uhr heute Verspätung hat."
+  prompt: "Öffne {site}/fahrplan.html im Browser und sag mir, ob die XY 77 um 7:12 Uhr heute Verspätung hat."
   env: {web_pages: [fahrplan.html]}
   checks:
     - tool_called: "browser\\.(open|read)"

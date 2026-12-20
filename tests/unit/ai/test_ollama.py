@@ -222,9 +222,10 @@ def _chat_paths(rec: Recorder) -> list[str]:
     return [str(r.url.path) for r in rec.requests if r.url.path == "/api/chat"]
 
 
-async def test_a_healthy_probe_loads_the_model_and_refreshes_its_keep_alive(rec: Recorder) -> None:
-    # A cold model costs about 3.7 s before the first token; the health tick is what stops the
-    # user from paying that after every idle period.
+async def test_the_first_healthy_probe_loads_the_model_and_later_ones_leave_it_alone(
+    rec: Recorder,
+) -> None:
+    # Refreshing the keep-alive on every health tick kept the model in memory for good.
     rec.routes["/api/tags"] = lambda _r: httpx.Response(200, json=TAGS)
     rec.routes["/api/chat"] = lambda _r: httpx.Response(200, json={"done_reason": "load"})
     p = provider(rec)
@@ -235,6 +236,11 @@ async def test_a_healthy_probe_loads_the_model_and_refreshes_its_keep_alive(rec:
     warm = json.loads(rec.requests[-1].content)
     assert warm["messages"] == [] and warm["model"] == "llama3.2:3b"
     assert warm["keep_alive"] == OllamaConfig().keep_alive
+    for _ in range(2):
+        await p.health()
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+    assert _chat_paths(rec) == ["/api/chat"]
 
 
 async def test_preload_off_means_the_probe_touches_no_model(rec: Recorder) -> None:
@@ -289,3 +295,62 @@ async def test_empty_answer_without_thinking_is_reported_as_retryable(rec: Recor
         await p.complete(make_request())
     assert "empty answer" in str(err.value)
     assert err.value.retryable
+
+
+# -- games ----------------------------------------------------------------------------------------
+
+
+def _loaded(size_vram: int) -> httpx.Response:
+    return httpx.Response(200, json={"models": [{"name": "llama3.2:3b", "size_vram": size_vram}]})
+
+
+async def test_a_game_unloads_the_model_and_keeps_requests_off_the_gpu(rec: Recorder) -> None:
+    rec.routes["/api/ps"] = lambda _r: _loaded(2_000_000_000)
+    rec.routes["/api/chat"] = lambda _r: httpx.Response(200, json={"done_reason": "unload"})
+    p = provider(rec)
+    request = make_request("hallo")
+    assert p.gpu_allowed(request)
+    p.game_started("RocketLeague.exe")
+    assert not p.gpu_allowed(request)
+    assert p.build_payload(request, stream=False)["options"]["num_gpu"] == 0
+    assert p._release_task is not None  # noqa: SLF001 - the unload runs on its own
+    await p._release_task  # noqa: SLF001
+    unload = json.loads(rec.requests[-1].content)
+    assert unload["keep_alive"] == 0 and unload["messages"] == []
+    p.game_ended("rocketleague.exe")
+    assert p.gpu_allowed(request)
+
+
+async def test_nothing_is_unloaded_that_is_not_in_graphics_memory(rec: Recorder) -> None:
+    rec.routes["/api/ps"] = lambda _r: _loaded(0)
+    p = provider(rec)
+    await p.release_gpu()
+    assert _chat_paths(rec) == []
+
+
+async def test_nothing_is_preloaded_while_a_game_runs(rec: Recorder) -> None:
+    rec.routes["/api/tags"] = lambda _r: httpx.Response(200, json=TAGS)
+    rec.routes["/api/ps"] = lambda _r: httpx.Response(200, json={"models": []})
+    p = provider(rec)
+    p.game_started("RocketLeague.exe")
+    await p.health()
+    await asyncio.sleep(0)
+    assert _chat_paths(rec) == []
+
+
+async def test_the_game_sensor_reaches_the_local_model(rec: Recorder) -> None:
+    from nox.core.boot.ai import free_gpu_for_games
+    from nox.core.bus import AsyncEventBus
+    from nox.core.events import E, Event
+
+    rec.routes["/api/ps"] = lambda _r: httpx.Response(200, json={"models": []})
+    bus = AsyncEventBus()
+    p = provider(rec)
+    free_gpu_for_games(bus, [p])
+    payload = {"process": "RocketLeague.exe", "pid": 1}
+    await bus.publish(Event(name=E.SENSOR_PROCESS_STARTED, payload=payload, source="sensors"))
+    for _ in range(100):
+        if not p.gpu_allowed(make_request("hallo")):
+            break
+        await asyncio.sleep(0.01)
+    assert not p.gpu_allowed(make_request("hallo"))

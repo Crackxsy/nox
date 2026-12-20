@@ -24,7 +24,9 @@ Steps (in order, each idempotent - re-running `build.py` from a clean `build/` i
    copied in step 5, not pip-installed, so the payload has no build backend / editable-install
    machinery).
 5. Copy `src/nox`, `config/`, `plugins/`, `ui/pet/dist`, `ui/dashboard/dist` and the launcher
-   `installer/start_nox.pyw` into `build/app/`.
+   `installer/start_nox.pyw` into `build/app/`, and stamp the commit into the copied package
+   (`nox/_commit.txt`, `nox.buildinfo`). The version for `nox.iss` goes to
+   `build/version/version.iss`, read from `src/nox/__init__.py`.
 6. Write the sandbox-rules helper and its Inno include into `build/sandbox-rules/`
    (`nox.sandbox.wfp_helper`: the installer's one elevated step, pinned by SHA-256).
 7. Collect the license files into `build/legal/`: LICENSE, NOTICE, COPYING (GPL-3.0 - the
@@ -44,6 +46,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -89,6 +92,8 @@ LAUNCHER = INSTALLER_DIR / "start_nox.pyw"
 NODE_LAUNCHER = INSTALLER_DIR / "start_node.pyw"
 #: The sandbox-rules helper and its Inno include (`nox.sandbox.wfp_helper`).
 SANDBOX_RULES_DIR = BUILD_DIR / "sandbox-rules"
+#: `version.iss`, the include `nox.iss` takes its version from.
+VERSION_DIR = BUILD_DIR / "version"
 #: License texts and the written source offer, installed into `{app}` (GPL-3.0 section 6).
 LEGAL_DIR = BUILD_DIR / "legal"
 #: Repository files copied into `LEGAL_DIR` unchanged.
@@ -296,6 +301,7 @@ def step_assemble_app() -> None:
         shutil.copytree(src, dst, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
 
     copy_tree(REPO_ROOT / "src" / "nox", APP_DIR / "nox")
+    stamp_commit(APP_DIR, build_commit())
     copy_tree(REPO_ROOT / "config", APP_DIR / "config")
     copy_tree(REPO_ROOT / "plugins", APP_DIR / "plugins")
     copy_tree(REPO_ROOT / "ui" / "pet" / "dist", APP_DIR / "ui" / "pet")
@@ -457,12 +463,36 @@ def step_record_sizes(python_version: str) -> None:
 
 
 def app_version() -> str:
-    """Nox's version, as `nox.iss` names the installer."""
-    # UTF-8 with a byte order mark (Inno Setup reads it as Unicode; real umlauts in German).
-    for line in (INSTALLER_DIR / "nox.iss").read_text(encoding="utf-8-sig").splitlines():
-        if line.startswith("#define MyAppVersion "):
-            return line.split('"')[1]
-    raise RuntimeError("nox.iss has no MyAppVersion")
+    """Nox's version, from the only place it is written (src/nox/__init__.py)."""
+    text = (REPO_ROOT / "src" / "nox" / "__init__.py").read_text(encoding="utf-8")
+    found = re.search(r'^__version__\s*=\s*"([0-9A-Za-z.+-]+)"', text, re.MULTILINE)
+    if found is None:
+        raise RuntimeError("src/nox/__init__.py has no __version__")
+    return found[1]
+
+
+def step_version_include(version: str) -> None:
+    """`build/version/version.iss`: the version `nox.iss` names the installer and the app with."""
+    VERSION_DIR.mkdir(parents=True, exist_ok=True)
+    (VERSION_DIR / "version.iss").write_text(
+        f'#define MyAppVersion "{version}"\n', encoding="ascii", newline="\r\n"
+    )
+
+
+def build_commit() -> str:
+    """The commit this payload is made from, or "" when it cannot be said honestly: no git, or
+    the shipped sources have uncommitted changes."""
+    if _git("status", "--porcelain", "--", "src", "config", "plugins"):
+        return ""
+    commit = _git("rev-parse", "HEAD")
+    return commit if re.fullmatch(r"[0-9a-f]{40}", commit) else ""
+
+
+def stamp_commit(app: Path, commit: str) -> None:
+    """Which commit the payload is (nox.buildinfo). Without one the placeholder stays, and the
+    installed copy says "unknown"."""
+    if commit:
+        (app / "nox" / "_commit.txt").write_text(commit + "\n", encoding="ascii", newline="\n")
 
 
 def main() -> None:
@@ -485,6 +515,7 @@ def main() -> None:
     step_install_dependencies(runtime_dir, lock_path)
     step_assemble_app()
     step_sandbox_rules(runtime_dir)
+    step_version_include(app_version())
     step_legal(app_version())
     step_record_sizes(args.python_version)
     log("done: build/app/ is ready for installer/nox.iss")
