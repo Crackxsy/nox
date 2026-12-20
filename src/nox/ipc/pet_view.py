@@ -9,6 +9,10 @@ speech meant only for the headphones, and nothing but the privacy mode itself - 
 voice" label, a fixed text from the configuration that says nothing about the user - while the
 privacy mode is PRIVATE or OFFLINE.
 
+The one place words reach a page is the caption (`subtitle.shown`, only when the user asked for
+captions): the desktop pet gets it, the stream overlay never does, and neither does the pet while
+the privacy mode is PRIVATE (private mode).
+
 Speech has a place: a `tts.*` event with a `device` is a paired node's own speech, played on
 that node's speaker. Only an overlay that authenticated with that node's own credential
 (`node:<id>`, its overlay relay) receives it - with the `device`, so its `?device=` pet follows
@@ -84,6 +88,29 @@ def public_snapshot(
     return public
 
 
+_CAPTION_EVENTS: frozenset[str] = frozenset({"subtitle.shown", "subtitle.cleared"})
+#: What a caption event may carry to the desktop pet, and how much of it.
+_CAPTION_MAX_CHARS = 400
+#: Privacy modes in which the pet is shown no words at all.
+_NO_CAPTION_MODES: frozenset[str] = frozenset({"private"})
+
+
+def _caption(
+    role: str, name: str, payload: Mapping[str, Any], privacy_mode: str
+) -> dict[str, Any] | None:
+    """`subtitle.shown` / `subtitle.cleared` for the desktop pet; nothing for the overlay."""
+    if role != "pet":
+        return None
+    utterance_id = payload.get("utterance_id")
+    shown_id = utterance_id if isinstance(utterance_id, str) else ""
+    if name == "subtitle.cleared":
+        return {"utterance_id": shown_id}
+    text = payload.get("text")
+    if not isinstance(text, str) or not text.strip() or privacy_mode in _NO_CAPTION_MODES:
+        return None
+    return {"utterance_id": shown_id, "text": text[:_CAPTION_MAX_CHARS]}
+
+
 def _device(payload: Mapping[str, Any]) -> str:
     device = payload.get("device")
     return device if isinstance(device, str) and _NODE_ID.fullmatch(device) else ""
@@ -99,6 +126,8 @@ def view(
 ) -> dict[str, Any] | None:
     """The payload `role` may receive for event `name`, or None when it gets nothing.
     `overlay_device`: the node whose own overlay credential this overlay used, or ""."""
+    if name.startswith("subtitle."):
+        return _caption(role, name, payload, privacy_mode) if name in _CAPTION_EVENTS else None
     if name.startswith("tts.") and payload.get("device"):
         device = _device(payload)
         # A node's own speech: only that node's overlay, never the desktop pet.

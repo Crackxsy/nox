@@ -357,7 +357,19 @@ export interface PetState {
   /** Loudness of the voice being played (`tts.level`, 0..1) and how many levels have arrived. */
   voiceLevel: number;
   voiceSeq: number;
+  /** The caption for the sentence being said (`subtitle.shown`); null when none is up. Only
+   * arrives when the user switched captions on, and never on the stream overlay. */
+  subtitle: Subtitle | null;
 }
+
+export interface Subtitle {
+  /** The utterance it belongs to; a later caption replaces it, a clear of another one does not. */
+  id: string;
+  text: string;
+}
+
+/** Longest caption the page accepts; the core sends at most this much. */
+export const SUBTITLE_MAX_CHARS = 400;
 
 export const INITIAL_STATE: PetState = {
   connected: false,
@@ -375,6 +387,7 @@ export const INITIAL_STATE: PetState = {
   muted: false,
   feeds: 0,
   aiVoiceLabel: '',
+  subtitle: null,
 };
 
 const FUNCTIONALS: ReadonlySet<string> = new Set([
@@ -449,7 +462,18 @@ export function reduceEvent(state: PetState, name: string, payload: Record<strin
     case 'voice.muted':
       return { ...state, muted: payload.muted !== false };
     case 'system.stopping':
-      return { ...state, functional: 'unavailable', speakingLevel: 0 };
+      return { ...state, functional: 'unavailable', speakingLevel: 0, subtitle: null };
+    case 'subtitle.shown': {
+      // Words as data: a string, cut to the limit, rendered as text and nothing else.
+      const text = typeof payload.text === 'string' ? payload.text.trim().slice(0, SUBTITLE_MAX_CHARS) : '';
+      if (!text) return state;
+      return { ...state, subtitle: { id: String(payload.utterance_id ?? ''), text } };
+    }
+    case 'subtitle.cleared': {
+      if (state.subtitle === null) return state;
+      const id = String(payload.utterance_id ?? '');
+      return id === '' || id === state.subtitle.id ? { ...state, subtitle: null } : state;
+    }
     case 'state.changed': {
       const path = String(payload.path ?? '');
       if (path === 'assistant.sleep' && typeof payload.new === 'string' && SLEEPS.has(payload.new)) {

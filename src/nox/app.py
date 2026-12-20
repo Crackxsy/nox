@@ -94,6 +94,7 @@ from nox.paths import (
     nox_home,
 )
 from nox.pet.service import PetService
+from nox.pet.subtitles import Subtitles
 from nox.plugins.manager import (
     ORIGIN_SELF_BUILT,
     PluginManager,
@@ -196,6 +197,7 @@ class NoxCore:
         self.provider_card: ProviderCard | None = None
         self.health: HealthService | None = None
         self.pet: PetService | None = None
+        self.subtitles: Subtitles | None = None
         self.speech_policy: SpeechPolicy | None = None
         self.sessions: SessionRepository | None = None
         self.speaker: WorkerSpeaker | None = None
@@ -477,6 +479,9 @@ class NoxCore:
         config = self.config
         self.pet = PetService(self.bus, self.state)
         await self.pet.start()
+        # Captions under the pet: off unless `pet.subtitles` is on, and the gate is in the service.
+        self.subtitles = Subtitles(self.bus, config, self.state, privacy_mode=self._privacy_mode)
+        self.subtitles.start()
         self.speech_policy = SpeechPolicy(
             state=self.state,
             config=config,
@@ -745,6 +750,7 @@ class NoxCore:
             ("stream_responder", self.stream_responder),
             ("funken_booking", self.funken_booking),
             ("stream_sessions", self.stream_sessions),
+            ("subtitles", self.subtitles),
             ("pet", self.pet),
             ("health", self.health),
             ("plugins", self.plugins),

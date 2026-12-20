@@ -132,6 +132,19 @@ class PetStateChanged(BaseModel):
     intensity: float = Field(default=0.5, ge=0.0, le=1.0)
 
 
+class SubtitleShown(BaseModel):
+    """The sentence being said, for the caption under the desktop pet."""
+
+    utterance_id: str
+    text: str = Field(max_length=400)
+
+
+class SubtitleCleared(BaseModel):
+    """The caption is over: the sentence ended, or something made it unwelcome."""
+
+    utterance_id: str = ""
+
+
 class PrivacyModeChanged(BaseModel):
     previous: str
     current: str  # full | balanced | private | offline

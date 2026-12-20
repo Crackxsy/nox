@@ -367,6 +367,15 @@ export interface PetStateChanged {
   intensity?: number;
 }
 
+export interface SubtitleShown {
+  utterance_id: string;
+  text: string;
+}
+
+export interface SubtitleCleared {
+  utterance_id?: string;
+}
+
 export interface PrivacyModeChanged {
   previous: string;
   current: string;

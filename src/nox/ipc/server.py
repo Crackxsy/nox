@@ -111,6 +111,10 @@ RESTRICTED_TO: tuple[tuple[str, frozenset[str]], ...] = (
     ("security.audit", frozenset({"dashboard", "shell", "device"})),
     # ~30 a second while Nox speaks and only of use to a mouth: the pet and the overlay.
     ("tts.level", frozenset({"pet", "overlay"})),
+    # The words Nox is saying, as a caption, and only when the user switched captions on
+    # (`pet.subtitles`): for the user's own desktop pet alone. Not for the stream overlay, a
+    # plugin, a phone or a dashboard; `nox.ipc.pet_view` is the second lock.
+    ("subtitle.*", frozenset({"pet"})),
 )
 
 

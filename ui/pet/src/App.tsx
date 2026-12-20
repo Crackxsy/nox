@@ -31,6 +31,8 @@ import type { ReliefPet as ReliefPetView } from './ReliefPet';
 import { type LoadedRig, type RigRenderer, loadRig } from './rig';
 import { RiggedPet } from './RiggedPet';
 import { SpritePet, loadImageElement } from './SpritePet';
+import { Subtitle } from './Subtitle';
+import { captionSuppressed } from './captionLogic';
 import { type Lang, petTranslator } from './strings';
 import { useThemeMode } from './theme';
 import { getVariant } from './variants';
@@ -395,7 +397,18 @@ export function App({
   }, []);
 
   // The shell says whether a game is running; the pet then draws at `pet.fps_in_game`.
-  const frameCeiling = fpsCeiling(useFrameBudget());
+  const budget = useFrameBudget();
+  const frameCeiling = fpsCeiling(budget);
+  // A caption is for the user's own desktop pet, when nothing asks for quiet (`captionSuppressed`).
+  const subtitleSuppressed = captionSuppressed({
+    overlay,
+    preview: still || animate,
+    gameActive: budget.gameActive,
+    connected: state.connected,
+    muted: state.muted,
+    privateSession: state.privateSession,
+    privacyMode: state.privacyMode,
+  });
   const input = useMemo(() => ({ ...toInput(state), fpsCeiling: frameCeiling }), [state, frameCeiling]);
   const params = useMemo(() => {
     const derived = deriveAnim(input, {
@@ -493,6 +506,7 @@ export function App({
         />
       )}
       <AiVoiceLabel label={state.aiVoiceLabel} overlay={overlay && !still} />
+      <Subtitle subtitle={state.subtitle} suppressed={subtitleSuppressed} />
       {overlay && !still && !animate && token && !state.connected && (
         <span className="pet-overlay-offline" role="status" data-testid="overlay-offline">
           {t('offline')}

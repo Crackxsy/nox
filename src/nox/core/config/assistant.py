@@ -367,6 +367,11 @@ class PetConfig(StrictSection):
     #: keeps the pet visible and only slows it to `fps_in_game`.
     hide_in_fullscreen: bool = True
     greeting_enabled: bool = True
+    #: Show each sentence Nox says as a short caption under the desktop pet. Off unless asked for:
+    #: it is the one setting that puts spoken words on a page. Never on the stream overlay, never
+    #: in private mode, never while a game runs or a program owns the screen
+    #: (`nox.pet.subtitles`).
+    subtitles: bool = False
     #: Block unsolicited speech - the greeting and proactive hints, never a reply to the user -
     #: while privacy mode is private or offline: the pet stays silent and just shows it is ready.
     quiet_in_private_modes: bool = True

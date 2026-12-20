@@ -80,6 +80,14 @@ connections). The role may subscribe and call `state.get`, nothing else; it rece
 allow-listed, text-free view of the pet's events (`nox.ipc.pet_view`), nothing about
 headphone-only speech, and nothing but the privacy mode while privacy is PRIVATE or OFFLINE.
 
+**Captions.** The pet page never sees the conversation (`tts.*` carries a number, not words).
+The one exception is `pet.subtitles` (off by default): then the core sends `subtitle.shown` with
+the sentence being said, one event of its own that only the `pet` role may receive
+(`RESTRICTED_TO` in `nox.ipc.server`). The stream overlay, plugins, phones, dashboards and paired
+devices never get it, and `nox.ipc.pet_view` withholds it from the pet while the privacy mode is
+PRIVATE. The core (`nox.pet.subtitles`) sends it only for speech the user hears in the room, and not
+while Nox is muted or stopped, private mode is on, or a game runs.
+
 ## Permission model
 
 Every tool call goes through the permission engine (`nox.security.permissions`) before it runs.

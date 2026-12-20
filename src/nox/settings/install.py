@@ -153,6 +153,13 @@ def build_appliers(core: _Core) -> dict[str, Applier]:
         # it sees `settings.changed`; the core-side value is what it re-reads.
         config.pet.variant = str(value)
 
+    async def set_pet_subtitles(value: Any) -> None:
+        config.pet.subtitles = bool(value)
+        # Off means off now, not after the sentence that is on screen.
+        captions = getattr(core, "subtitles", None)
+        if not config.pet.subtitles and captions is not None:
+            await captions.clear()
+
     async def push_voice_devices() -> None:
         """Hand the device settings to the voice worker, which switches for the next utterance.
         Without a running voice worker there is nothing to switch; it reads them when it starts."""
@@ -235,6 +242,7 @@ def build_appliers(core: _Core) -> dict[str, Applier]:
         "identity.user_display_name": set_user_display_name,
         "identity.ui_language": set_ui_language,
         "pet.variant": set_pet_variant,
+        "pet.subtitles": set_pet_subtitles,
         "voice.channels.private_device": set_private_device,
         "voice.channels.stream_device": set_stream_device,
         "voice.channels.routing": set_routing,

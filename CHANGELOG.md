@@ -23,6 +23,11 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 - **Voice: Nox's own sounds** for heard, done, a question back and an error, generated in code,
   quiet, switchable, and kept out of the speech input. Listening goes on while one sounds, so a
   stop or kill phrase said into a tone is still heard.
+- **Captions under the figure** (off by default; "Untertitel an der Figur" in the settings).
+  Each sentence Nox says appears for a moment below the desktop pet, two lines at a time, and goes
+  after the sentence. Never on the stream overlay, never in private mode, never while a game runs
+  or a program owns the screen. The words reach the pet page only through a `subtitle.*` event of
+  their own, which no other role may receive; the page still never sees the raw conversation.
 
 ### Fixed
 - **`/health` no longer repeats the speech detector's exception texts.** The energy-fallback note
