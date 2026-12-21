@@ -260,6 +260,95 @@ def test_a_posture_is_for_the_desktop_pet_not_the_overlay() -> None:
     assert shown == {"functional": "thinking", "expression": "thinking", "intensity": 0.6}
 
 
+# ---- captions (`pet.subtitles`) ------------------------------------------------------------------
+
+
+def test_the_desktop_pet_gets_the_words_of_a_caption_and_nothing_else() -> None:
+    shown = view(
+        "pet",
+        "subtitle.shown",
+        {"utterance_id": "u1", "text": "Das Licht ist an.", "channel": "private", "x": 1},
+    )
+    assert shown == {"utterance_id": "u1", "text": "Das Licht ist an."}
+    assert view("pet", "subtitle.cleared", {"utterance_id": "u1", "text": "gone"}) == {
+        "utterance_id": "u1"
+    }
+
+
+@pytest.mark.parametrize("name", ["subtitle.shown", "subtitle.cleared"])
+@pytest.mark.parametrize("mode", ["", "full", "balanced", "private", "offline"])
+def test_the_stream_overlay_never_gets_a_caption(name: str, mode: str) -> None:
+    payload = {"utterance_id": "u1", "text": "secret plan"}
+    assert view("overlay", name, payload, privacy_mode=mode) is None
+    assert view("overlay", name, payload, privacy_mode=mode, overlay_device="a" * 32) is None
+
+
+def test_the_pet_gets_no_words_in_private_mode() -> None:
+    payload = {"utterance_id": "u1", "text": "secret plan"}
+    assert view("pet", "subtitle.shown", payload, privacy_mode="private") is None
+    assert view("pet", "subtitle.shown", payload, privacy_mode="offline") == payload
+    # taking a caption down is never withheld
+    assert view("pet", "subtitle.cleared", payload, privacy_mode="private") == {
+        "utterance_id": "u1"
+    }
+
+
+@pytest.mark.parametrize("text", [None, "", "   ", 42, ["x"]])
+def test_a_caption_without_words_is_dropped(text: object) -> None:
+    assert view("pet", "subtitle.shown", {"utterance_id": "u1", "text": text}) is None
+
+
+def test_a_caption_is_cut_to_its_limit_and_other_subtitle_events_are_dropped() -> None:
+    long = view("pet", "subtitle.shown", {"utterance_id": "u1", "text": "x" * 5000})
+    assert long is not None and len(long["text"]) == 400
+    assert view("pet", "subtitle.debug", {"utterance_id": "u1", "text": "x"}) is None
+
+
+async def test_hub_delivers_a_caption_to_the_desktop_pet_alone(
+    hub: IpcHub, raw: Raw, store: OverlayTokenStore, tokens: TokenStore, bus: SimpleBus
+) -> None:
+    """The words of a caption reach the user's own pet and no other client on the wire - not the
+    stream overlay, a dashboard nor the shell - and not the pet in private mode."""
+    _, overlay_token = store.issue()
+    listeners: dict[str, RawClient] = {}
+    for role in ("pet", "dashboard", "shell"):
+        client = await raw(role, f"{role}:1")
+        assert (await client.auth(tokens.session_token)).kind is Kind.RESPONSE
+        listeners[role] = client
+    overlay = await raw("overlay", "overlay:1")
+    assert (await overlay.auth(overlay_token)).kind is Kind.RESPONSE
+    listeners["overlay"] = overlay
+    for client in listeners.values():
+        await client.request("ipc.subscribe", {"patterns": ["**"]})
+
+    hub.privacy_mode = lambda: "balanced"
+    await bus.publish(
+        Event(name="subtitle.shown", payload={"utterance_id": "u1", "text": "Das Licht ist an."})
+    )
+    await bus.publish(Event(name="system.stopping", payload={}))  # a marker that all can see
+    seen = {}
+    for role, client in listeners.items():
+        names = []
+        while True:
+            env = await client.recv(timeout=2.0)
+            names.append(env.name)
+            if env.name == "system.stopping":
+                break
+            if env.name == "subtitle.shown":
+                seen[role] = env.payload
+        assert ("subtitle.shown" in names) == (role == "pet"), (role, names)
+    assert seen == {"pet": {"utterance_id": "u1", "text": "Das Licht ist an."}}
+
+    hub.privacy_mode = lambda: "private"
+    await bus.publish(
+        Event(name="subtitle.shown", payload={"utterance_id": "u2", "text": "Geheim."})
+    )
+    await bus.publish(Event(name="privacy.mode_changed", payload={"current": "private"}))
+    pet = listeners["pet"]
+    after = await pet.recv(timeout=2.0)
+    assert after.name == "privacy.mode_changed"  # the caption before it never came
+
+
 def test_why_the_figure_rests_is_for_the_desktop_pet_not_the_overlay() -> None:
     state = {
         "functional": "idle",

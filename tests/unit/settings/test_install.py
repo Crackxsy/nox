@@ -15,7 +15,7 @@ from nox.ipc.protocol import Envelope, Kind, Source
 from nox.ipc.roles import LOCAL_UI_ROLES, UI_ROLES
 from nox.security.gate import SecurityChangeGate
 from nox.security.secrets import InMemorySecretStore, PinManager
-from nox.settings.install import install
+from nox.settings.install import build_appliers, install
 from nox.settings.secrets_ipc import KNOWN_SECRETS
 from tests.unit.fakes import FakeBus
 from tests.unit.settings.conftest import FakeAudit
@@ -257,3 +257,55 @@ async def test_the_registry_rejects_a_plugin_calling_a_settings_request(
         assert response.payload["code"] == ERR_PERMISSION
     finally:
         await runtime.stop()
+
+
+SWITCHES = (
+    "pet.subtitles",
+    "privacy.capture.microphone",
+    "privacy.capture.camera",
+    "privacy.capture.screen",
+    "desktop.computer_use.enabled",
+    "presets.enabled",
+    "voice.patience.learn",
+)
+
+
+def _read(config: NoxConfig, path: str) -> Any:
+    node: Any = config
+    for part in path.split("."):
+        node = getattr(node, part)
+    return node
+
+
+@pytest.mark.parametrize("path", SWITCHES)
+@pytest.mark.parametrize("wrong", ["false", "true", "0", "no", 1, 0, None, [], "off"])
+async def test_a_switch_is_set_by_a_real_boolean_only(
+    core: FakeCore, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, path: str, wrong: Any
+) -> None:
+    """`bool("false")` is True: a string sent over `config.set` must neither switch a capture,
+    computer use or a caption on, nor be saved as if it were a choice."""
+    monkeypatch.setenv("NOX_USER_CONFIG", str(tmp_path / "user.yaml"))
+    runtime = install(core)
+    try:
+        before = _read(core.config, path)
+        result = await _call(core, "config.set", {"values": {path: wrong}})
+        assert result["ok"] is False and path in result["errors"]
+        assert _read(core.config, path) == before
+        assert core.security.privacy.captures == []
+    finally:
+        await runtime.stop()
+
+
+@pytest.mark.parametrize("path", SWITCHES)
+@pytest.mark.parametrize("wrong", ["false", "true", "0", 1, None, "off"])
+async def test_a_live_applier_switches_on_only_for_true_itself(
+    core: FakeCore, path: str, wrong: Any
+) -> None:
+    """The second line of defence, should a value ever reach an applier unchecked."""
+    apply = build_appliers(core)[path]
+    await apply(wrong)
+    assert _read(core.config, path) is False
+    await apply(True)
+    assert _read(core.config, path) is True
+    await apply(False)
+    assert _read(core.config, path) is False
