@@ -89,7 +89,7 @@ describe('figure mapping', () => {
       for (const posture of ['unsure', 'asking'] as const) {
         expect(posed(posture, { sleep: 'offline' }), posture).toMatchObject({
           badge: posture,
-          extra: 'offline_mode',
+          extra: ['offline_mode'],
         });
       }
       expect(posed('asking', { connected: false }).badge).toBe('offline');
@@ -106,9 +106,20 @@ describe('figure mapping', () => {
         expect(d.face.zu).toBe(0);
         expect(d.face.schlaefrig).toBe(0);
       }
-      // and the sleep word never shows together with it
+      // the reason it would sleep stays written next to the question (honest: the mic is still off)
+      expect(posed('asking', { rest: 'microphone_off' })).toMatchObject({
+        asleep: false,
+        badge: 'asking',
+        extra: ['mic_off'],
+      });
+      expect(posed('unsure', { rest: 'quiet_hours', quiet: true })).toMatchObject({
+        asleep: false,
+        badge: 'unsure',
+        extra: ['quiet_hours'],
+      });
+      // all three words at once: the posture first, then the offline mode, then the reason
       const both = posed('asking', { rest: 'microphone_off', sleep: 'offline' });
-      expect([both.badge, both.extra]).toEqual(['asking', 'offline_mode']);
+      expect([both.badge, both.extra]).toEqual(['asking', ['offline_mode', 'mic_off']]);
       // without the posture the same figure sleeps
       expect(directiveFor(input({ rest: 'microphone_off' }))).toMatchObject({ asleep: true });
     });
@@ -153,13 +164,13 @@ describe('figure mapping', () => {
         ['quiet_hours', 'quiet_hours'],
       ] as const) {
         const d = directiveFor(input({ sleep: 'offline', rest }));
-        expect(d, rest).toMatchObject({ asleep: true, badge: 'offline_mode', extra: word });
+        expect(d, rest).toMatchObject({ asleep: true, badge: 'offline_mode', extra: [word] });
       }
       // alone, each one is the badge and there is no second word
-      expect(directiveFor(input({ sleep: 'offline' }))).toMatchObject({ badge: 'offline_mode', extra: null });
+      expect(directiveFor(input({ sleep: 'offline' }))).toMatchObject({ badge: 'offline_mode', extra: [] });
       expect(directiveFor(input({ rest: 'microphone_off' }))).toMatchObject({
         badge: 'mic_off',
-        extra: null,
+        extra: [],
       });
     });
 

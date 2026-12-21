@@ -222,8 +222,7 @@ export function FigurePet({
     mic_off: 'badge_mic_off',
     quiet_hours: 'badge_quiet_hours',
   };
-  const extraWord = extra ? t(words[extra]) : null;
-  const word = badge ? [t(words[badge]), extraWord].filter(Boolean).join(' · ') : null;
+  const word = badge ? [badge, ...extra].map((b) => t(words[b])).join(' · ') : null;
   const name = ['Nox', word, figure.name].filter(Boolean).join(' · ');
 
   const creature = (
@@ -238,7 +237,7 @@ export function FigurePet({
         <span
           className="pet-chip pet-badge"
           data-badge={badge}
-          data-extra={extra ?? undefined}
+          data-extra={extra.length > 0 ? extra.join(' ') : undefined}
           aria-hidden="true"
         >
           <span className="pet-badge-icon">{BADGE_ICONS[badge]}</span>

@@ -76,9 +76,9 @@ export interface Directive {
   talking: boolean;
   blink: boolean;
   badge: Badge | null;
-  /** A second word next to the badge, when two things must both stay readable (offline mode and
-   * a microphone that is off); null otherwise. */
-  extra: Badge | null;
+  /** More words next to the badge, when several things must all stay readable (a posture, the
+   * offline mode, a microphone that is off); empty otherwise. */
+  extra: Badge[];
   /** Asleep: eyes shut, slow breath. Waking from it is the stretch (`animator.ts`). */
   asleep: boolean;
   /** 0..1 how much colour is taken out of the picture. */
@@ -125,7 +125,7 @@ export function directiveFor(input: PetInput): Directive {
     talking: false,
     blink: expression !== 'sleeping',
     badge: null,
-    extra: null,
+    extra: [],
     asleep: expression === 'sleeping' && input.functional === 'idle',
     dim: 0,
     glow: expression === 'sleeping' ? 0.35 : 1,
@@ -167,13 +167,14 @@ export function directiveFor(input: PetInput): Directive {
   switch (input.functional) {
     case 'idle':
       if (input.sleep === 'offline') d.badge = 'offline_mode';
-      if (input.rest && !input.posture) {
+      if (input.rest) {
         // Nothing to hear with, or the user's quiet hours: asleep, and the reason in words. The
-        // offline mode keeps its word: both are written, neither hides the other.
-        sleep();
+        // offline mode keeps its word: both are written, neither hides the other. A posture (an
+        // open question) keeps the figure awake, but the reason stays written next to it.
+        if (!input.posture) sleep();
         const reason: Badge = input.rest === 'microphone_off' ? 'mic_off' : 'quiet_hours';
         if (d.badge === null) d.badge = reason;
-        else d.extra = reason;
+        else d.extra.push(reason);
       } else if (input.quiet) {
         calm(d);
       }
@@ -239,9 +240,9 @@ export function directiveFor(input: PetInput): Directive {
     d.face.zu = 0;
     d.face.schlaefrig = 0;
     d.glow = Math.max(d.glow, 0.9);
-    // The posture's word comes first and is never hidden; a word that was already there (the
-    // offline mode) stays next to it.
-    if (d.badge !== null && d.badge !== input.posture) d.extra = d.extra ?? d.badge;
+    // The posture's word comes first and is never hidden; the words that were already there (the
+    // offline mode, a microphone that is off) stay next to it.
+    if (d.badge !== null && d.badge !== input.posture) d.extra.unshift(d.badge);
     d.badge = input.posture;
   }
   return d;

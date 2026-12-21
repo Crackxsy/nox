@@ -39,8 +39,11 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   Antwort". The posture only ever backs up the word, ends with the answer, never holds an
   answer back, and the figure holds one resting pose under reduced motion. Errors, mute and
   privacy keep their own pose; an open question outranks sleep (the figure wakes and says "wartet
-  auf Antwort"), and in the offline mode both words are written. The mouth keeps following the
-  voice. The core decides from a number (the recognition confidence) and from the open questions,
+  auf Antwort") while the reason it would sleep ("Mikrofon aus", "Ruhezeit") and the offline mode
+  stay written next to it. A question lasts only until the time the core gave it (at most ten
+  minutes), and a turn that is cancelled while it waits closes its question with a denied,
+  audited decision, so no page keeps asking. A page that loads late is told the posture too. The
+  mouth keeps following the voice. The core decides from a number (the recognition confidence) and from the open questions,
   never from what was said; the posture goes to the desktop pet alone, like why the figure rests.
 
 ### Security

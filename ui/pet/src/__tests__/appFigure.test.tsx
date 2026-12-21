@@ -123,7 +123,7 @@ describe('the 3D figure in the app', () => {
     expect(chip?.textContent).toContain('Offline-Modus · Mikrofon aus');
   });
 
-  it('writes the posture and the offline mode together, and the question wins over sleep', async () => {
+  it('writes the posture, the offline mode and the resting reason, and the question wins over sleep', async () => {
     const figure = getFigure('funzel')!;
     const input = toInput({
       ...INITIAL_STATE,
@@ -145,10 +145,10 @@ describe('the 3D figure in the app', () => {
         onUnavailable={() => {}}
       />,
     );
-    expect(screen.getByRole('img', { name: /wartet auf Antwort · Offline-Modus/ })).toBeDefined();
+    expect(screen.getByRole('img', { name: /wartet auf Antwort · Offline-Modus · Mikrofon aus/ })).toBeDefined();
     const chip = document.querySelector('[data-badge="asking"]');
-    expect(chip?.getAttribute('data-extra')).toBe('offline_mode');
-    expect(chip?.textContent).not.toContain('Mikrofon');
+    expect(chip?.getAttribute('data-extra')).toBe('offline_mode mic_off');
+    expect(chip?.textContent).toContain('Mikrofon aus');
   });
 
   it('falls back to the 2D pet without WebGL', async () => {

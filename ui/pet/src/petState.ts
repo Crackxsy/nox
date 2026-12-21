@@ -309,15 +309,19 @@ export function deriveAnim(input: PetInput, palette: BasePalette = NEUTRAL_PALET
   }
 
   // Resting: eyes shut, slow breath, the light down - and the reason in words. A posture (an
-  // open question, doubt) outranks it: the figure is awake and says so.
-  if (input.functional === 'idle' && input.rest && !input.posture) {
-    p.eyeOpen = 0.05;
-    p.mouthOpen = 0;
-    p.mouthCurve = 0.1;
-    p.breathRate = 0.12;
-    p.bob = 0;
-    p.glow = 0.05;
-    p.label = input.rest === 'microphone_off' ? 'microphone off' : 'quiet time';
+  // open question, doubt) outranks the sleep: the figure is awake and says so, but the reason
+  // stays written next to it.
+  if (input.functional === 'idle' && input.rest) {
+    if (!input.posture) {
+      p.eyeOpen = 0.05;
+      p.mouthOpen = 0;
+      p.mouthCurve = 0.1;
+      p.breathRate = 0.12;
+      p.bob = 0;
+      p.glow = 0.05;
+    }
+    const reason = input.rest === 'microphone_off' ? 'microphone off' : 'quiet time';
+    p.label = p.label ? `${p.label} · ${reason}` : reason;
   }
 
   // Unsure / asking back: the head tilts and the eyes widen a little, and the word says why.
@@ -357,14 +361,17 @@ export function deriveAnim(input: PetInput, palette: BasePalette = NEUTRAL_PALET
 /** Why the figure rests, out of a `state.get` reply (`pet_rest`, which only the desktop pet is
  * given): a page that loads late is right at once instead of at the core's next 30 s tick. Null
  * when the reply does not say. */
-export function restFromSnapshot(reply: unknown): { rest: Rest; quiet: boolean } | null {
+export function restFromSnapshot(
+  reply: unknown,
+): { rest: Rest; quiet: boolean; posture: Posture } | null {
   if (typeof reply !== 'object' || reply === null) return null;
   const raw = (reply as Record<string, unknown>).pet_rest;
   if (typeof raw !== 'object' || raw === null) return null;
-  const { rest, quiet } = raw as Record<string, unknown>;
+  const { rest, quiet, posture } = raw as Record<string, unknown>;
   return {
     rest: typeof rest === 'string' && RESTS.has(rest) ? (rest as Rest) : '',
     quiet: quiet === true,
+    posture: POSTURES.includes(posture as Posture) ? (posture as Posture) : '',
   };
 }
 

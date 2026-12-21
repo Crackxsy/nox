@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, time, timedelta
 from typing import Any, Literal
 
@@ -187,10 +187,8 @@ class PetService:
         """
         if self._functional is not PetFunctional.IDLE or self._flash is not None:
             return ""
-        if self.posture():
-            # A question waiting for an answer (or something Nox is unsure of) outranks sleep: the
-            # figure is awake and says so in words. When it is answered, the rest comes back.
-            return ""
+        # A posture does not hide the reason: the page keeps the figure awake for an open question
+        # and writes "microphone off" next to it, so the word stays true and visible.
         if self._microphone_allowed is not None and not self._microphone_allowed():
             return "microphone_off"
         if self._in_quiet_hours() and self._idle_for() >= QUIET_REST_AFTER:
@@ -385,12 +383,28 @@ class PetService:
         if not request_id or request_id in self._asking:
             return
         self._asking[request_id] = asyncio.create_task(
-            self._forget_question(request_id), name="pet-asking"
+            self._forget_question(request_id, self._question_lifetime(ev.payload)),
+            name="pet-asking",
         )
         await self._emit(reason="security.permission_requested")
 
-    async def _forget_question(self, request_id: str) -> None:
-        await asyncio.sleep(ASKING_MAX_S)
+    def _question_lifetime(self, payload: Mapping[str, Any]) -> float:
+        """How long a question can still be open: until the `expires_at` the core sent with it
+        (the question becomes "no" then), at most `ASKING_MAX_S`. Without a readable time, the
+        longest."""
+        raw = payload.get("expires_at")
+        if isinstance(raw, str) and raw:
+            try:
+                expires = datetime.fromisoformat(raw)
+            except ValueError:
+                return ASKING_MAX_S
+            if expires.tzinfo is None:
+                expires = expires.replace(tzinfo=UTC)
+            return min(ASKING_MAX_S, max(0.0, (expires - self._clock()).total_seconds()))
+        return ASKING_MAX_S
+
+    async def _forget_question(self, request_id: str, lifetime_s: float = ASKING_MAX_S) -> None:
+        await asyncio.sleep(lifetime_s)
         if self._asking.pop(request_id, None) is not None:
             await self._emit(reason="asking.timeout")
 

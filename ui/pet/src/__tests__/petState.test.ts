@@ -222,8 +222,12 @@ describe('posture (unsure, asking back)', () => {
     // the offline mode keeps its word next to the posture's, and an open question beats sleep
     expect(deriveAnim({ ...base, posture: 'asking', sleep: 'offline' }).label).toBe('asking · offline mode');
     const awake = deriveAnim({ ...base, posture: 'asking', rest: 'microphone_off' });
-    expect(awake.label).toBe('asking');
+    // awake, and the reason the figure would sleep stays written
+    expect(awake.label).toBe('asking · microphone off');
     expect(awake.eyeOpen).toBeGreaterThan(0.5);
+    expect(deriveAnim({ ...base, posture: 'unsure', rest: 'quiet_hours', sleep: 'offline' }).label).toBe(
+      'unsure · offline mode · quiet time',
+    );
   });
 
   it('can be previewed by name', () => {
@@ -276,12 +280,29 @@ describe('rest from the state.get snapshot (a page that loads late)', () => {
     expect(restFromSnapshot({ pet_rest: { rest: 'microphone_off', quiet: false } })).toEqual({
       rest: 'microphone_off',
       quiet: false,
+      posture: '',
     });
     expect(restFromSnapshot({ pet_rest: { rest: 'quiet_hours', quiet: true } })).toEqual({
       rest: 'quiet_hours',
       quiet: true,
+      posture: '',
     });
-    expect(restFromSnapshot({ pet_rest: { rest: '', quiet: false } })).toEqual({ rest: '', quiet: false });
+    expect(restFromSnapshot({ pet_rest: { rest: '', quiet: false } })).toEqual({
+      rest: '',
+      quiet: false,
+      posture: '',
+    });
+  });
+
+  it('reads a held posture too: a reloaded page is not asleep while a question is open', () => {
+    for (const posture of ['unsure', 'asking'] as const) {
+      expect(restFromSnapshot({ pet_rest: { rest: 'microphone_off', quiet: false, posture } })).toEqual({
+        rest: 'microphone_off',
+        quiet: false,
+        posture,
+      });
+    }
+    expect(restFromSnapshot({ pet_rest: { rest: '', quiet: false, posture: 'angry' } })?.posture).toBe('');
   });
 
   it('knows nothing of an older core, nonsense or an unknown reason', () => {
@@ -292,6 +313,7 @@ describe('rest from the state.get snapshot (a page that loads late)', () => {
     expect(restFromSnapshot({ pet_rest: { rest: 'dreaming', quiet: 'yes' } })).toEqual({
       rest: '',
       quiet: false,
+      posture: '',
     });
   });
 });

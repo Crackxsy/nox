@@ -8,7 +8,7 @@ import pytest
 from nox.core.config import QuietHoursConfig
 from nox.core.events import E, Event
 from nox.core.state import EXPRESSIONS, Mood, PetFunctional
-from nox.pet.service import PetService, expression_for
+from nox.pet.service import ASKING_MAX_S, PetService, expression_for
 from tests.unit.fakes import FakeBus, FakeState, wait_until
 
 
@@ -450,7 +450,7 @@ async def test_the_push_to_talk_key_does_not_pretend_a_microphone_that_is_off_is
     await svc.stop()
 
 
-async def test_an_open_question_outranks_sleep_and_the_rest_comes_back_when_it_is_answered():
+async def test_an_open_question_outranks_sleep_and_the_reason_stays_known():
     svc, bus, _, _ = _resting_pet(hour=14, mic=[False], quiet=False)
     await svc.start()
     assert svc.snapshot().rest == "microphone_off"
@@ -458,7 +458,8 @@ async def test_an_open_question_outranks_sleep_and_the_rest_comes_back_when_it_i
         Event(name=E.SECURITY_PERMISSION_REQUESTED, payload={"request_id": "q1", "tool": "t"})
     )
     shown = bus.of(E.PET_STATE_CHANGED)[-1].payload
-    assert (shown["posture"], shown["rest"]) == ("asking", "")  # awake, with the word "asking"
+    # the page keeps the figure awake with the word "asking", and still writes why it would sleep
+    assert (shown["posture"], shown["rest"]) == ("asking", "microphone_off")
     await bus.publish(
         Event(name=E.SECURITY_PERMISSION_DECIDED, payload={"request_id": "q1", "decision": "allow"})
     )
@@ -467,7 +468,7 @@ async def test_an_open_question_outranks_sleep_and_the_rest_comes_back_when_it_i
     await svc.stop()
 
 
-async def test_quiet_hours_do_not_put_a_figure_to_sleep_that_is_asking():
+async def test_quiet_hours_stay_known_while_a_question_is_open():
     svc, bus, _, _ = _resting_pet(hour=23, quiet=True)
     await svc.start()
     assert svc.snapshot().rest == "quiet_hours"
@@ -475,5 +476,54 @@ async def test_quiet_hours_do_not_put_a_figure_to_sleep_that_is_asking():
         Event(name=E.SECURITY_PERMISSION_REQUESTED, payload={"request_id": "q1", "tool": "t"})
     )
     snap = svc.snapshot()
-    assert (snap.posture, snap.rest, snap.quiet) == ("asking", "", True)
+    assert (snap.posture, snap.rest, snap.quiet) == ("asking", "quiet_hours", True)
+    await svc.stop()
+
+
+def _question(request_id: str, *, expires_in_s: float | None, wall: _Wall) -> Event:
+    payload: dict[str, object] = {"request_id": request_id, "tool": "t"}
+    if expires_in_s is not None:
+        payload["expires_at"] = (wall() + timedelta(seconds=expires_in_s)).isoformat()
+    return Event(name=E.SECURITY_PERMISSION_REQUESTED, payload=payload)
+
+
+async def test_an_open_question_ends_at_the_time_the_core_gave_it():
+    # An aborted turn leaves a question nobody can answer; the core said when it lapses (about a
+    # minute), so the figure must not wait for the ten-minute ceiling.
+    svc, bus, wall, _ = _resting_pet(hour=14, mic=[False], quiet=False)
+    await svc.start()
+    await bus.publish(_question("q1", expires_in_s=0.05, wall=wall))
+    assert svc.snapshot().posture == "asking"
+    await asyncio.sleep(0.2)
+    assert svc.snapshot().posture == ""
+    shown = bus.of(E.PET_STATE_CHANGED)[-1].payload
+    assert (shown["posture"], shown["rest"]) == ("", "microphone_off")  # asleep again, in words
+    await svc.stop()
+
+
+async def test_the_time_the_core_gave_never_extends_the_ceiling():
+    svc, bus, wall, _ = _resting_pet(hour=14, quiet=False)
+    await svc.start()
+    for raw, expect in (
+        (None, ASKING_MAX_S),
+        ("not a time", ASKING_MAX_S),
+        ((wall() + timedelta(days=2)).isoformat(), ASKING_MAX_S),
+        ((wall() - timedelta(seconds=5)).isoformat(), 0.0),
+    ):
+        got = svc._question_lifetime({"expires_at": raw} if raw is not None else {})
+        assert got == pytest.approx(expect, abs=1.0), raw
+    await svc.stop()
+
+
+async def test_a_question_that_lapsed_unanswered_does_not_hold_the_posture_of_the_next():
+    svc, bus, wall, _ = _resting_pet(hour=14, quiet=False)
+    await svc.start()
+    await bus.publish(_question("q1", expires_in_s=0.05, wall=wall))
+    await bus.publish(_question("q2", expires_in_s=30, wall=wall))
+    await asyncio.sleep(0.2)
+    assert svc.snapshot().posture == "asking"  # q2 is still open
+    await bus.publish(
+        Event(name=E.SECURITY_PERMISSION_DECIDED, payload={"request_id": "q2", "decision": "deny"})
+    )
+    assert svc.snapshot().posture == ""
     await svc.stop()
