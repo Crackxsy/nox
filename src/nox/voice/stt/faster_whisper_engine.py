@@ -13,7 +13,9 @@ with Nox. Measured on eight German commands, it took `small` from 4/8 to 8/8 exa
 ("Lass uns striam" -> "Lass uns streamen"). Audio never leaves memory.
 
 The model is never downloaded from here: a missing one raises `WhisperModelMissingError`, which
-says how to install it (`nox voice setup`, after a yes).
+says how to install it (`nox voice setup`, after a yes). A model is loaded only when its files are
+the pinned ones (SHA-256, `nox.voice.models.locate_whisper_model`): a size without a pin, a swapped
+or damaged file raises `WhisperModelError` and nothing is loaded.
 """
 
 from __future__ import annotations
@@ -31,7 +33,7 @@ from nox.core.events import HealthStatus
 from nox.voice._logging import get_logger
 from nox.voice.audio import resample_linear
 from nox.voice.base import Transcript
-from nox.voice.models import WHISPER_SIZES_MB, engine_models_dir
+from nox.voice.models import WHISPER_SIZES_MB, engine_models_dir, locate_whisper_model
 
 log = get_logger(__name__)
 
@@ -102,15 +104,23 @@ class FasterWhisperStt:
 
         Path(self.models_dir).mkdir(parents=True, exist_ok=True)
         t0 = time.perf_counter()
-        # A model fetched by `nox voice setup` lies in a plain folder (a pinned revision).
-        pinned = Path(self.models_dir) / f"whisper-{self.model_size}"
-        source = str(pinned) if (pinned / "model.bin").is_file() else self.model_size
+        # A model fetched by `nox voice setup` lies in a plain folder (a pinned revision); a cache
+        # from an older install (faster-whisper's own layout under `models_dir`) is still found.
+        # Either one is loaded only after its files match their pinned SHA-256 (fail closed:
+        # `WhisperModelError` for an unpinned size or a file that differs).
+        source = locate_whisper_model(Path(self.models_dir), self.model_size)
+        missing = WhisperModelMissingError(
+            f"the speech model {self.model_size!r} is not installed in {self.models_dir}; "
+            "install it with `nox voice setup` (it asks first, about "
+            f"{WHISPER_SIZES_MB.get(self.model_size, '?')} MB)"
+        )
+        if source is None:
+            raise missing
         try:
             # Never a download from here: the model arrives through `nox voice setup`, after the
-            # user's yes and outside the privacy modes that allow nothing. A cache from an older
-            # install (faster-whisper's own layout under `models_dir`) is still found.
+            # user's yes and outside the privacy modes that allow nothing.
             self._model = WhisperModel(
-                source,
+                str(source),
                 device=self.device,
                 compute_type=self.compute_type,
                 download_root=self.models_dir,
@@ -118,11 +128,7 @@ class FasterWhisperStt:
                 local_files_only=True,
             )
         except FileNotFoundError as exc:
-            raise WhisperModelMissingError(
-                f"the speech model {self.model_size!r} is not installed in {self.models_dir}; "
-                "install it with `nox voice setup` (it asks first, about "
-                f"{WHISPER_SIZES_MB.get(self.model_size, '?')} MB)"
-            ) from exc
+            raise missing from exc
         self.load_time_ms = (time.perf_counter() - t0) * 1000.0
 
     async def load(self) -> None:
