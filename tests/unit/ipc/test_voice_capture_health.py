@@ -80,36 +80,45 @@ def context(role: str = "worker", client: str = "worker:voice") -> RequestContex
 async def test_a_voice_worker_with_a_working_microphone_is_available() -> None:
     workers = supervisor()
     worker = ready_voice_worker(workers)
-    workers.note_capture(worker, "available", "capturing")
+    workers.note_capture(worker, "available", "ok")
 
-    assert await voice_health(workers) == (HealthStatus.AVAILABLE, "worker registered")
+    assert await voice_health(workers) == (HealthStatus.AVAILABLE, "ok")
 
 
 @pytest.mark.parametrize("status", ["unavailable", "limited"])
 async def test_a_voice_worker_that_cannot_hear_is_limited_and_says_why(status: str) -> None:
     workers = supervisor()
     worker = ready_voice_worker(workers)
-    workers.note_capture(worker, status, "no microphone input, retrying in 30 s: no input device")
+    workers.note_capture(worker, status, "mic_no_input")
 
     got, reason = await voice_health(workers)
 
     assert got is HealthStatus.LIMITED  # it can still speak, so not unavailable
-    assert reason == "microphone: no microphone input, retrying in 30 s: no input device"
+    assert reason == "mic_no_input"
+
+
+async def test_a_microphone_reason_that_is_not_a_code_does_not_reach_the_health_line() -> None:
+    # An older worker sent the device error itself; it may name a folder (fictitious here).
+    workers = supervisor()
+    worker = ready_voice_worker(workers)
+    workers.note_capture(worker, "unavailable", r"cannot open C:\Users\example\mic.cfg")
+
+    assert await voice_health(workers) == (HealthStatus.LIMITED, "mic_failed")
 
 
 async def test_a_worker_that_reports_no_microphone_state_is_not_blamed_for_it() -> None:
     workers = supervisor()
     ready_voice_worker(workers)
 
-    assert await voice_health(workers) == (HealthStatus.AVAILABLE, "worker registered")
+    assert await voice_health(workers) == (HealthStatus.AVAILABLE, "ok")
 
 
 async def test_a_worker_that_is_still_loading_stays_limited_whatever_it_reports() -> None:
     workers = supervisor()
     worker = workers.attach("voice", "worker:voice")  # not ready yet
-    workers.note_capture(worker, "available", "capturing")
+    workers.note_capture(worker, "available", "ok")
 
-    assert await voice_health(workers) == (HealthStatus.LIMITED, "worker starting")
+    assert await voice_health(workers) == (HealthStatus.LIMITED, "worker_starting")
 
 
 async def test_the_microphone_state_is_forgotten_when_the_worker_disconnects() -> None:
@@ -144,20 +153,20 @@ async def test_a_change_of_microphone_state_refreshes_the_health_line_at_once() 
     handlers = CoreHandlers(cast("Any", core))
 
     await handlers.worker_heartbeat(
-        context(), WorkerHeartbeat(capture="unavailable", capture_reason="gone")
+        context(), WorkerHeartbeat(capture="unavailable", capture_reason="mic_no_input")
     )
     await handlers.worker_heartbeat(
-        context(), WorkerHeartbeat(capture="unavailable", capture_reason="gone")
+        context(), WorkerHeartbeat(capture="unavailable", capture_reason="mic_no_input")
     )
 
     assert core.spawned == 1  # the second heartbeat said nothing new
-    assert await voice_health(workers) == (HealthStatus.LIMITED, "microphone: gone")
+    assert await voice_health(workers) == (HealthStatus.LIMITED, "mic_no_input")
 
     await handlers.worker_heartbeat(
-        context(), WorkerHeartbeat(capture="available", capture_reason="capturing")
+        context(), WorkerHeartbeat(capture="available", capture_reason="ok")
     )
     assert core.spawned == 2
-    assert await voice_health(workers) == (HealthStatus.AVAILABLE, "worker registered")
+    assert await voice_health(workers) == (HealthStatus.AVAILABLE, "ok")
 
 
 async def test_a_heartbeat_from_a_worker_the_core_does_not_know_changes_nothing() -> None:
@@ -195,23 +204,23 @@ async def test_pauses_between_sentences_over_the_budget_make_the_voice_limited(
 ) -> None:
     workers = supervisor()
     worker = ready_voice_worker(workers)
-    workers.note_capture(worker, "available", "capturing")
+    workers.note_capture(worker, "available", "ok")
     workers.note_speech_gap(worker, p95_ms, gaps)
 
     got, reason = await voice_health(workers)
 
     assert got is status
     if status is HealthStatus.LIMITED:
-        assert reason == (f"speech pauses between sentences: p95 {p95_ms:g} ms (budget 120 ms)")
+        assert reason == "speech_pauses"  # the numbers are in the log
 
 
 async def test_a_broken_microphone_is_named_before_the_pauses() -> None:
     workers = supervisor()
     worker = ready_voice_worker(workers)
-    workers.note_capture(worker, "unavailable", "gone")
+    workers.note_capture(worker, "unavailable", "mic_retrying")
     workers.note_speech_gap(worker, 900.0, 50)
 
-    assert await voice_health(workers) == (HealthStatus.LIMITED, "microphone: gone")
+    assert await voice_health(workers) == (HealthStatus.LIMITED, "mic_retrying")
 
 
 def test_a_gap_report_without_numbers_clears_it() -> None:
@@ -245,7 +254,7 @@ async def test_the_heartbeat_hands_the_pauses_to_the_health_line_without_refresh
     await handlers.worker_heartbeat(
         context(),
         WorkerHeartbeat(
-            capture="available", capture_reason="capturing", speech_gap_p95_ms=400.0, speech_gaps=20
+            capture="available", capture_reason="ok", speech_gap_p95_ms=400.0, speech_gaps=20
         ),
     )
 
@@ -255,7 +264,7 @@ async def test_the_heartbeat_hands_the_pauses_to_the_health_line_without_refresh
     await handlers.worker_heartbeat(
         context(),
         WorkerHeartbeat(
-            capture="available", capture_reason="capturing", speech_gap_p95_ms=410.0, speech_gaps=21
+            capture="available", capture_reason="ok", speech_gap_p95_ms=410.0, speech_gaps=21
         ),
     )
     assert core.spawned == 1  # ever-changing numbers must not trigger a probe on every beat
@@ -272,32 +281,45 @@ async def test_an_old_heartbeat_without_pause_fields_is_still_valid() -> None:
 async def test_a_note_about_the_input_side_rides_in_the_reason_without_limiting_the_voice() -> None:
     workers = supervisor()
     worker = ready_voice_worker(workers)
-    workers.note_capture(worker, "available", "capturing", "headphones recommended")
+    workers.note_capture(worker, "available", "ok", "headphones_recommended")
 
-    assert await voice_health(workers) == (
-        HealthStatus.AVAILABLE,
-        "worker registered; headphones recommended",
-    )
+    assert await voice_health(workers) == (HealthStatus.AVAILABLE, "headphones_recommended")
+
+
+async def test_the_most_important_note_is_the_one_shown() -> None:
+    workers = supervisor()
+    worker = ready_voice_worker(workers)
+    workers.note_capture(worker, "available", "ok", "vad_fallback,headphones_recommended")
+
+    assert await voice_health(workers) == (HealthStatus.AVAILABLE, "vad_fallback")
+
+
+async def test_a_note_that_is_not_a_code_is_not_passed_on() -> None:
+    workers = supervisor()
+    worker = ready_voice_worker(workers)
+    workers.note_capture(worker, "available", "ok", "speech detection: energy fallback (/tmp/x)")
+
+    assert await voice_health(workers) == (HealthStatus.AVAILABLE, "ok")
 
 
 async def test_a_failing_microphone_outranks_a_note() -> None:
     workers = supervisor()
     worker = ready_voice_worker(workers)
-    workers.note_capture(worker, "unavailable", "gone", "headphones recommended")
+    workers.note_capture(worker, "unavailable", "mic_no_input", "headphones_recommended")
 
-    assert await voice_health(workers) == (HealthStatus.LIMITED, "microphone: gone")
+    assert await voice_health(workers) == (HealthStatus.LIMITED, "mic_no_input")
 
 
 def test_a_changed_note_counts_as_a_change_and_a_cleared_state_drops_it() -> None:
     workers = supervisor()
     worker = ready_voice_worker(workers)
 
-    assert workers.note_capture(worker, "available", "capturing", "a") is True
-    assert workers.note_capture(worker, "available", "capturing", "a") is False
-    assert workers.note_capture(worker, "available", "capturing", "b") is True
-    assert workers.note_capture(worker, "available", "capturing") is True  # note withdrawn
+    assert workers.note_capture(worker, "available", "ok", "a") is True
+    assert workers.note_capture(worker, "available", "ok", "a") is False
+    assert workers.note_capture(worker, "available", "ok", "b") is True
+    assert workers.note_capture(worker, "available", "ok") is True  # note withdrawn
     assert worker.capture_hint == ""
-    assert workers.note_capture(worker, "available", "capturing", "a") is True
+    assert workers.note_capture(worker, "available", "ok", "a") is True
     assert workers.note_capture(worker, "", "", "a") is True  # no status: no note either
     assert worker.capture is None and worker.capture_hint == ""
 
@@ -305,7 +327,7 @@ def test_a_changed_note_counts_as_a_change_and_a_cleared_state_drops_it() -> Non
 async def test_the_note_is_forgotten_when_the_worker_disconnects() -> None:
     workers = supervisor()
     worker = ready_voice_worker(workers)
-    workers.note_capture(worker, "available", "capturing", "a note")
+    workers.note_capture(worker, "available", "ok", "a note")
 
     workers.detach("worker:voice")
 
@@ -320,7 +342,7 @@ async def test_the_heartbeat_handler_passes_the_note_on() -> None:
 
     await handlers.worker_heartbeat(
         context(),
-        WorkerHeartbeat(capture="available", capture_reason="capturing", capture_hint="a note"),
+        WorkerHeartbeat(capture="available", capture_reason="ok", capture_hint="a note"),
     )
 
     assert worker.capture_hint == "a note"

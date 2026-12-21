@@ -153,7 +153,9 @@ async def test_plugin_health_is_reported_honestly(core: NoxCore):
     current = core.health.current()
     assert current["plugin.echo"].status is HealthStatus.AVAILABLE
     assert current["plugin.broken"].status is HealthStatus.UNAVAILABLE
-    assert "namespace" in current["plugin.broken"].reason
+    # `/health` gets the code; why it failed is in `plugin.status` (authenticated) and the log.
+    assert current["plugin.broken"].reason == "plugin_failed"
+    assert "namespace" in core.plugins.records()["broken"].reason
 
 
 async def test_kill_switch_stops_the_plugin_worker(core: NoxCore):

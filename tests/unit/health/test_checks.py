@@ -5,14 +5,19 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
+import pytest
+
 from nox.core.config import ConfigWarning
 from nox.core.events import HealthStatus
 from nox.health.checks import (
+    config_code,
+    config_summary,
     make_audit_chain_check,
     make_config_check,
     make_disk_full_check,
     make_vault_unreachable_check,
 )
+from tests.unit.fakes import record_health_details
 
 
 class FakeAudit:
@@ -27,7 +32,7 @@ async def test_disk_full_check_available_with_plenty_of_space(tmp_path: Path) ->
     check = make_disk_full_check(tmp_path, warn_free_mb=1.0, critical_free_mb=0.1)
     status, reason = await check.probe()
     assert status is HealthStatus.AVAILABLE
-    assert reason
+    assert reason == "ok"
 
 
 async def test_disk_full_check_unavailable_below_critical(tmp_path: Path) -> None:
@@ -46,7 +51,7 @@ async def test_vault_unreachable_check_missing_dir(tmp_path: Path) -> None:
     check = make_vault_unreachable_check(tmp_path / "does-not-exist")
     status, reason = await check.probe()
     assert status is HealthStatus.UNAVAILABLE
-    assert "missing" in reason
+    assert reason == "vault_missing"
 
 
 async def test_vault_unreachable_check_present_dir(tmp_path: Path) -> None:
@@ -65,7 +70,7 @@ async def test_audit_chain_check_broken(tmp_path: Path) -> None:
     check = make_audit_chain_check(FakeAudit(ok=False))
     status, reason = await check.probe()
     assert status is HealthStatus.UNAVAILABLE
-    assert "broken" in reason
+    assert reason == "audit_chain_broken"
 
 
 async def test_config_check_no_warnings() -> None:
@@ -94,14 +99,37 @@ async def test_config_check_with_warnings() -> None:
     check = make_config_check(lambda: found)
     status, reason = await check.probe()
     assert status is HealthStatus.LIMITED
-    assert "not used: ipc.bogus" in reason
-    assert "strictest value in force: privacy.mode" in reason
-    # The health page needs no authentication: no paths and no values.
-    assert "somewhere" not in reason
-    assert "secret-value" not in reason
+    assert reason == "config_strict_values"
 
 
-async def test_config_check_does_not_repeat_odd_keys() -> None:
+def test_config_summary_names_settings_but_no_paths_or_values() -> None:
+    found: list[object] = [
+        ConfigWarning(
+            layer="user",
+            source="C:/somewhere/user.yaml",
+            message="ipc.bogus: unknown setting, ignored",
+            key="ipc.bogus",
+            kind="unknown_key",
+        ),
+        ConfigWarning(
+            layer="user",
+            source="C:/somewhere/user.yaml",
+            message="privacy.mode: secret-value",
+            key="privacy.mode",
+            kind="strict_value",
+        ),
+    ]
+    summary = config_summary(found)
+    assert "not used: ipc.bogus" in summary
+    assert "strictest value in force: privacy.mode" in summary
+    assert "somewhere" not in summary
+    assert "secret-value" not in summary
+    assert config_code(found[:1]) == "config_settings_ignored"
+    unreadable = ConfigWarning(layer="user", source="x", message="m", key="", kind="unreadable")
+    assert config_code([*found, unreadable]) == "config_unreadable"
+
+
+def test_config_check_does_not_repeat_odd_keys() -> None:
     odd = ConfigWarning(
         layer="user",
         source="x",
@@ -109,9 +137,9 @@ async def test_config_check_does_not_repeat_odd_keys() -> None:
         key="sk-live-ABC123 not a setting",
         kind="unknown_key",
     )
-    _status, reason = await make_config_check(lambda: [odd]).probe()
-    assert "sk-live" not in reason
-    assert "(another key)" in reason
+    summary = config_summary([odd])
+    assert "sk-live" not in summary
+    assert "(another key)" in summary
 
 
 async def test_audit_chain_walk_runs_off_the_event_loop_with_room_for_a_cold_drive() -> None:
@@ -161,7 +189,7 @@ async def test_nothing_is_available_before_a_walk_has_completed() -> None:
     verifier = _Slow()
     check = make_audit_chain_check(verifier, wait_s=0.01)
     for _ in range(3):
-        assert await check.probe() == (HealthStatus.LIMITED, "audit chain not verified yet")
+        assert await check.probe() == (HealthStatus.LIMITED, "audit_chain_pending")
     assert verifier.walks == 1, "a running walk must not be started twice"
     verifier.release.set()
     assert await _until(check, HealthStatus.AVAILABLE) == (HealthStatus.AVAILABLE, "")
@@ -186,7 +214,7 @@ async def test_a_running_walk_never_hides_an_earlier_failure() -> None:
     verifier.release.set()
     now = [0.0]
     check = make_audit_chain_check(verifier, wait_s=0.5, clock=lambda: now[0])
-    broken = (HealthStatus.UNAVAILABLE, "audit hash chain broken")
+    broken = (HealthStatus.UNAVAILABLE, "audit_chain_broken")
     assert await check.probe() == broken
     verifier.release.clear()
     assert await check.probe() == broken
@@ -203,7 +231,7 @@ async def test_a_failure_that_ended_between_two_rounds_is_reported_first() -> No
     verifier.release.set()
     await asyncio.sleep(0.2)
     verifier.ok = True  # a walk started now would find nothing
-    assert await check.probe() == (HealthStatus.UNAVAILABLE, "audit hash chain broken")
+    assert await check.probe() == (HealthStatus.UNAVAILABLE, "audit_chain_broken")
     assert verifier.walks == 1
 
 
@@ -228,11 +256,16 @@ async def test_an_audit_walk_that_never_ends_counts_as_unverifiable() -> None:
     verifier.release.set()
 
 
-async def test_an_audit_verifier_that_raises_is_unavailable() -> None:
+async def test_an_audit_verifier_that_raises_is_unavailable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     class _Raises:
         def verify_chain(self) -> bool:
             raise OSError("disk gone")
 
+    details = record_health_details(monkeypatch)
     status, reason = await make_audit_chain_check(_Raises()).probe()
     assert status is HealthStatus.UNAVAILABLE
-    assert "disk gone" in reason
+    # The code goes to /health; the exception text only to the local log.
+    assert reason == "audit_chain_error"
+    assert "disk gone" in details.text()

@@ -168,16 +168,23 @@ def test_the_retry_delay_follows_the_schedule_and_stops_growing() -> None:
 
 
 @pytest.mark.parametrize(
-    ("failures", "status"),
-    [(0, HealthStatus.AVAILABLE), (1, HealthStatus.UNAVAILABLE), (3, HealthStatus.UNAVAILABLE)],
+    ("failures", "status", "code"),
+    [
+        (0, HealthStatus.AVAILABLE, "ok"),
+        (1, HealthStatus.UNAVAILABLE, "mic_retrying"),
+        (3, HealthStatus.UNAVAILABLE, "mic_no_input"),
+    ],
 )
-def test_the_monitor_health_follows_its_state(failures: int, status: HealthStatus) -> None:
+def test_the_monitor_health_follows_its_state(
+    failures: int, status: HealthStatus, code: str
+) -> None:
     monitor = CaptureMonitor()
     for _ in range(failures):
         monitor.failure("the headset was unplugged")
-    assert monitor.health()[0] is status
+    # The health line carries a code: the device's name and the error stay in the worker's log.
+    assert monitor.health() == (status, code)
     if failures:
-        assert "the headset was unplugged" in monitor.health()[1]
+        assert monitor.reason == "the headset was unplugged"
 
 
 def test_the_notice_is_german_unless_english_is_configured() -> None:
@@ -198,7 +205,7 @@ async def test_a_capture_loop_that_ends_is_started_again_and_listens(rig: Rig) -
     await rig.until(lambda: rig.audio_in.starts == 2)
     await rig.feed(5)  # audio flows again
 
-    assert rig.pipeline.capture_health() == (HealthStatus.AVAILABLE, "capturing")
+    assert rig.pipeline.capture_health() == (HealthStatus.AVAILABLE, "ok")
     assert rig.notices() == []  # a single hiccup is nothing to talk about
     await rig.pipeline.stop()
 
@@ -208,7 +215,8 @@ async def test_a_loop_that_raises_is_restarted_and_health_names_the_error(rig: R
     rig.audio_in.fail_with = RuntimeError("PortAudio device lost")
     rig.audio_in.push(tone(30)[:480])
     await rig.until(lambda: rig.pipeline.capture_health()[0] is HealthStatus.UNAVAILABLE)
-    assert "PortAudio device lost" in rig.pipeline.capture_health()[1]
+    assert rig.pipeline.capture_health()[1] in {"mic_retrying", "mic_no_input"}
+    assert "PortAudio" not in rig.pipeline.capture_health()[1]
 
     rig.audio_in.fail_with = None
     await rig.until(lambda: rig.audio_in.starts == 2)
@@ -240,8 +248,7 @@ async def test_a_microphone_that_stays_gone_is_announced_once_and_not_on_every_r
     assert len(rig.audio_in.start_times) > DEAF_AFTER_FAILURES + 3
     assert rig.notices() == ["deaf"]
     status, reason = rig.pipeline.capture_health()
-    assert status is HealthStatus.UNAVAILABLE
-    assert "no input device" in reason
+    assert (status, reason) == (HealthStatus.UNAVAILABLE, "mic_no_input")
     await rig.pipeline.stop()
 
 
@@ -291,7 +298,7 @@ async def test_frames_keep_the_stall_watchdog_quiet(rig: Rig) -> None:
 
     assert rig.time.now > 10 * STALL_AFTER_S  # plenty of fake time passed, with frames throughout
     assert rig.audio_in.starts == 1
-    assert rig.pipeline.capture_health() == (HealthStatus.AVAILABLE, "capturing")
+    assert rig.pipeline.capture_health() == (HealthStatus.AVAILABLE, "ok")
     await rig.pipeline.stop()
 
 
@@ -305,7 +312,7 @@ async def test_a_closed_gate_is_silence_not_a_stall() -> None:
     assert rig.audio_in.starts == 1
     assert rig.audio_in.opens == 0
     assert rig.notices() == []
-    assert rig.pipeline.capture_health() == (HealthStatus.AVAILABLE, "capturing")
+    assert rig.pipeline.capture_health() == (HealthStatus.AVAILABLE, "ok")
     await rig.pipeline.stop()
 
 
@@ -338,7 +345,7 @@ async def test_a_failure_to_open_on_push_to_talk_is_reported_not_raised() -> Non
     await rig.pipeline.push_to_talk(True)  # must not raise into the IPC handler
 
     status, reason = rig.pipeline.capture_health()
-    assert status is HealthStatus.UNAVAILABLE and "no input device" in reason
+    assert status is HealthStatus.UNAVAILABLE and reason in {"mic_retrying", "mic_no_input"}
     rig.audio_in.open_error = None
     await rig.until(lambda: rig.audio_in.enabled)  # the supervisor re-applied the held key
     await rig.pipeline.push_to_talk(False)
@@ -426,7 +433,7 @@ async def test_a_failure_does_not_outlive_the_push_to_talk_that_provoked_it() ->
     starts = rig.audio_in.starts
     await rig.run_for(120)
 
-    assert rig.pipeline.capture_health() == (HealthStatus.AVAILABLE, "capturing")
+    assert rig.pipeline.capture_health() == (HealthStatus.AVAILABLE, "ok")
     assert rig.audio_in.starts == starts  # and nothing keeps retrying
     assert rig.notices() == []
     await rig.pipeline.stop()
@@ -448,7 +455,7 @@ async def test_muting_a_broken_microphone_clears_the_failure_and_unmuting_report
 
     await rig.pipeline.set_muted(False)  # the device is still broken
     assert rig.pipeline.capture_health()[0] is HealthStatus.UNAVAILABLE
-    assert "no input device" in rig.pipeline.capture_health()[1]
+    assert rig.pipeline.capture_health()[1] in {"mic_retrying", "mic_no_input"}
     await rig.pipeline.stop()
 
 
@@ -640,7 +647,7 @@ async def test_a_failure_noted_while_waiting_is_not_held_against_the_device_that
 
     assert rig.time.now > 30
     assert rig.audio_in.starts == 2  # one restart; not a second one for the same trouble
-    assert rig.pipeline.capture_health() == (HealthStatus.AVAILABLE, "capturing")
+    assert rig.pipeline.capture_health() == (HealthStatus.AVAILABLE, "ok")
     await rig.pipeline.stop()
 
 

@@ -24,6 +24,7 @@ from nox.ai.config import OllamaConfig
 from nox.ai.providers.ollama import OllamaProvider
 from nox.core.events import E, Event, HealthStatus
 from nox.core.health import Check
+from nox.core.health_reasons import OK, note_detail
 from nox.core.logging import get_logger
 from nox.core.orchestrator import TurnContext
 from nox.data.repos import MemoryItemRepository
@@ -152,11 +153,15 @@ class MemoryRuntime:
             self.prompt_adapter = None
 
     async def health(self) -> tuple[HealthStatus, str]:
+        """A code (`nox.core.health_reasons`); why goes to the local log, never to `/health`."""
+        name = "memory.embeddings"
         if self.embeddings_unavailable:
-            return HealthStatus.UNAVAILABLE, self.embeddings_unavailable
+            return HealthStatus.UNAVAILABLE, note_detail(
+                name, "embeddings_unavailable", self.embeddings_unavailable
+            )
         if self.scan_error:
-            return HealthStatus.LIMITED, f"the first vault scan failed: {self.scan_error}"
-        return HealthStatus.AVAILABLE, "semantic search available"
+            return HealthStatus.LIMITED, note_detail(name, "vault_scan_failed", self.scan_error)
+        return HealthStatus.AVAILABLE, OK
 
 
 def _build_embed_provider(core: _Core, embed_model: str) -> tuple[OllamaProvider | None, str]:

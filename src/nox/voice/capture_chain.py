@@ -33,20 +33,21 @@ class CaptureChain:
         return self.guard.policy is not EchoMode.OFF
 
     def notes(self) -> str:
-        """Health notes about the input side, '' when nothing needs the user's attention.
+        """Health codes about the input side, most important first and comma-separated; '' when
+        nothing needs the user's attention.
 
-        Reported next to the microphone state: the energy fallback (the neural detector could not
-        be used) and, for loudspeakers, the headphones recommendation.
+        Reported next to the microphone state: `vad_fallback` (the neural detector could not be
+        used; why is in this worker's log) and, for loudspeakers, `headphones_recommended`. Codes,
+        not sentences: they end up in `/health`, which needs no authentication.
         """
         self.guard.refresh_if_stale()  # the heartbeat asks regularly: headphones plugged in?
         notes: list[str] = []
-        status, text = self.vad.health()
+        status, _text = self.vad.health()
         if status is not HealthStatus.AVAILABLE:
-            notes.append(text)
-        echo = self.guard.hint()
-        if echo:
-            notes.append(echo)
-        return "; ".join(notes)
+            notes.append("vad_fallback")
+        if self.guard.hint():
+            notes.append("headphones_recommended")
+        return ",".join(notes)
 
 
 def build_capture_chain(

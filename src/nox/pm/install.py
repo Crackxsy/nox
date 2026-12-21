@@ -103,8 +103,8 @@ def _add_health_check(core: Any, runtime: PmRuntime) -> None:
 
     async def probe() -> tuple[HealthStatus, str]:
         if not runtime.indexed.is_set():
-            return HealthStatus.LIMITED, "indexing the vault"
-        return HealthStatus.AVAILABLE, f"{runtime.item_count} work items"
+            return HealthStatus.LIMITED, "pm_indexing"
+        return HealthStatus.AVAILABLE, "ok"
 
     try:
         health.add_check(Check("pm", probe))

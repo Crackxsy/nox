@@ -12,7 +12,8 @@
  * part of the start bundle - the larger of the two is counted - and an area's first visit also
  * fetches the area copy (`de.more` / `en.more`), the larger of which is added to every area. The
  * computers section (`Nodes`) also fetches its own copy (`de.nodes` / `en.nodes`): the larger is
- * added to that section.
+ * added to that section. The views that show health reasons (`HealthParts`, `HealthHistoryTable`)
+ * fetch the health copy (`de.health` / `en.health`): the larger is added to each of them.
  * Exits non-zero over budget; prints the table either way, so CI logs show the trend.
  *
  * Usage: node scripts/bundle-budget.mjs [distDir]
@@ -51,9 +52,12 @@ const largest = (names) =>
 const DICTS = ['de', 'en'];
 const AREA_COPY = ['de.more', 'en.more'];
 const NODE_COPY = ['de.nodes', 'en.nodes'];
+const HEALTH_COPY = ['de.health', 'en.health'];
+const HEALTH_VIEWS = new Set(['HealthParts', 'HealthHistoryTable']);
 const startDict = largest(DICTS);
 const areaCopy = largest(AREA_COPY);
 const nodeCopy = largest(NODE_COPY);
+const healthCopy = largest(HEALTH_COPY);
 const startJs = [...start].reduce((sum, k) => sum + gzipped(manifest[k].file), 0) + startDict;
 
 const css = new Set();
@@ -63,12 +67,13 @@ const cssTotal = [...css].reduce((sum, f) => sum + gzipped(f), 0);
 const lazyKeys = new Set();
 for (const k of Object.keys(manifest)) for (const d of manifest[k].dynamicImports ?? []) lazyKeys.add(d);
 const lazy = [...lazyKeys]
-  .filter((k) => ![...DICTS, ...AREA_COPY, ...NODE_COPY].includes(manifest[k].name))
+  .filter((k) => ![...DICTS, ...AREA_COPY, ...NODE_COPY, ...HEALTH_COPY].includes(manifest[k].name))
   .map((k) => {
     const own = [...staticClosure(k)].filter((c) => !start.has(c));
     const size = own.reduce((sum, c) => sum + gzipped(manifest[c].file), 0);
     const name = manifest[k].name ?? k;
-    return { name, size: size + areaCopy + (name === 'Nodes' ? nodeCopy : 0) };
+    const extra = (name === 'Nodes' ? nodeCopy : 0) + (HEALTH_VIEWS.has(name) ? healthCopy : 0);
+    return { name, size: size + areaCopy + extra };
   })
   .sort((a, b) => b.size - a.size);
 
