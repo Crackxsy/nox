@@ -322,7 +322,7 @@ def _move_aside(db_path: Path, folder: Path) -> bool:
         raise
     for source in moved:
         with contextlib.suppress(OSError):
-            if not restrict_to_owner(folder / source.name):
+            if not restrict_to_owner(folder / source.name, strict=False):
                 log.error("db.set_aside_not_restricted", file=source.name)
     return True
 

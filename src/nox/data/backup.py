@@ -245,7 +245,7 @@ def _owner_only(path: Path, *, directory: bool = False, strict: bool = True) -> 
     `strict`: a copy that cannot be restricted is not made at all (`BackupError`), like a secret.
     Otherwise the failure is logged and reported back.
     """
-    if restrict_to_owner(path, directory=directory):
+    if restrict_to_owner(path, directory=directory, strict=False):
         return True
     if strict:
         raise BackupError("the copy could not be made readable by this account only", "not_private")

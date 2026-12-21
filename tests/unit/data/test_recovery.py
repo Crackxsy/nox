@@ -454,7 +454,8 @@ def test_set_aside_files_are_restricted_and_a_failure_is_not_silent(
     install.db_path.with_name("nox.db-wal").write_bytes(b"the last words")
     calls: list[tuple[str, bool]] = []
 
-    def refuse(path: Path, *, directory: bool = False) -> bool:
+    def refuse(path: Path, *, directory: bool = False, strict: bool = True) -> bool:
+        assert strict is False
         calls.append((path.name, directory))
         return False
 

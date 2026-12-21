@@ -2,9 +2,9 @@
 
 - The session token is generated once per core start and written to `<runtime>/session.token` with
   owner-only permissions; on Windows `icacls` removes inheritance and grants only the current
-  user. `session_file_restricted` reports whether that succeeded, and the core turns a `False`
-  into a `limited` health entry - so a token file the operating system left readable is visible
-  rather than assumed away.
+  user. If that does not work, no token file is written at all (`write_secret_file`);
+  `session_file_restricted` is then `False`, and the core turns it into a `limited` health entry -
+  so a token that could not be protected is visible rather than lying around readable.
 - Worker and plugin tokens are issued per spawn, delivered through the environment
   (`NOX_WORKER_TOKEN`, never on a command line), expire after a short lifetime and are consumed by
   the first authentication attempt, successful or not.
@@ -19,6 +19,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hmac
 import os
 import secrets
@@ -78,19 +79,22 @@ def constant_time_equals(a: str, b: str) -> bool:
     return hmac.compare_digest(a.encode("utf-8"), b.encode("utf-8"))
 
 
-def restrict_to_owner(path: Path, *, directory: bool = False) -> bool:
+def restrict_to_owner(path: Path, *, directory: bool = False, strict: bool = True) -> bool:
     """Make `path` readable/writable by the current user only.
 
     Windows: `icacls <path> /inheritance:r /grant:r <DOMAIN\\user>:F` (pywin32 is not a dependency);
-    for a `directory` the grant is inherited by what is created in it (`(OI)(CI)F`).
-    POSIX: chmod 600 (700 for a directory). Returns True when the restriction was applied, False
-    when it could not be - for whatever reason, never by raising: callers fail closed on False
-    (a backup is not made, a token file is reported as degraded), and an exception would skip that.
+    for a `directory` the grant is inherited by what is created in it (`(OI)(CI)F`). Returns False
+    when that did not work - whatever went wrong, an exception included.
+    POSIX: chmod 600 (700 for a directory). With `strict` (the default, and what every writer of a
+    secret relies on) a failing chmod raises `OSError`; with `strict=False` - only for callers that
+    act on the result themselves, such as backups (`nox.data.backup`) - it returns False instead.
     """
     if sys.platform != "win32":
         try:
             os.chmod(path, 0o700 if directory else 0o600)
         except OSError as exc:
+            if strict:
+                raise
             log.warning("token_acl_failed", error=f"{type(exc).__name__}: {exc}")
             return False
         return True
@@ -125,15 +129,43 @@ def _console_text(result: subprocess.CompletedProcess[bytes]) -> str:
     return raw.decode("utf-8", errors="replace").strip()
 
 
+class SecretNotProtectedError(PermissionError):
+    """A secret file could not be made the current user's alone, so nothing was written to it."""
+
+
+#: A new file only, never through a link: whatever stood at the path before is removed first.
+_SECRET_FLAGS = (
+    os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+)
+
+
 def write_secret_file(path: Path, content: str) -> bool:
-    """Create `path` owner-only, restrict its ACL, then write `content`. Returns ACL success."""
+    """Write `content` to `path`, readable by the current user only - or not at all.
+
+    Whatever is at `path` already (an old copy, a planted link, someone else's file) is removed,
+    not reused: the file is created new with mode 0600, restricted (`restrict_to_owner`, the ACL on
+    Windows) while it is still empty, and only then written. If the restriction fails, the empty
+    file is removed and `SecretNotProtectedError` (a `PermissionError`) is raised - no caller can
+    leave a secret in a file others may read. Returns True.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    os.close(fd)
-    restricted = restrict_to_owner(path)
-    with open(path, "w", encoding="utf-8") as fh:
-        fh.write(content)
-    return restricted
+    with contextlib.suppress(FileNotFoundError):
+        path.unlink()
+    fd = os.open(path, _SECRET_FLAGS, 0o600)
+    try:
+        if not restrict_to_owner(path):
+            raise SecretNotProtectedError(
+                f"{path.name} could not be made readable by this user only"
+            )
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            fd = -1
+            handle.write(content)
+    except BaseException:
+        if fd != -1:
+            os.close(fd)
+        path.unlink(missing_ok=True)
+        raise
+    return True
 
 
 def read_session_token(runtime_dir: Path) -> str:
@@ -213,12 +245,19 @@ class TokenStore:
 
     @property
     def session_file_restricted(self) -> bool | None:
-        """None until written; False means the ACL could not be tightened (report as degraded)."""
+        """None until written; False means the ACL could not be tightened, so the file was not
+        written (report as degraded)."""
         return self._session_file_restricted
 
     def write_session_token(self, runtime_dir: Path) -> Path:
         path = runtime_dir / SESSION_TOKEN_FILE
-        self._session_file_restricted = write_secret_file(path, self._session)
+        try:
+            self._session_file_restricted = write_secret_file(path, self._session)
+        except SecretNotProtectedError:
+            # Not written rather than written readable; the health page says so.
+            self._session_file_restricted = False
+            log.error("session_token_not_written", file=path.name)
+            return path
         self._session_file = path
         log.info("session_token_written", path=str(path), restricted=self._session_file_restricted)
         return path

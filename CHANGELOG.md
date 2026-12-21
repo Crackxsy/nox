@@ -351,6 +351,10 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   list - and no copy passes through the system's temporary folder. An update applies all its
   database changes or none. When the backup before an update cannot be made, Nox does not start
   and says why in one sentence (for example: not enough space).
+- **A secret file is written protected or not at all.** Tokens, keys and the MCP configuration are
+  written to a new file (a link or an existing file at the path is not reused), restricted to your
+  account while still empty, and removed again without content if that fails. A user or folder
+  name with an umlaut no longer breaks the Windows permission step.
   New: `nox backup`, `nox backup list|status|restore|acknowledge|purge` and `nox restore`.
 - **A damaged database no longer disappears behind an empty one.** It is set aside (never deleted),
   the newest good backup takes its place and you are told; without one Nox starts in safe mode. An

@@ -311,7 +311,8 @@ class Restrictions:
         self.works = works
         self.calls: list[tuple[str, bool, int]] = []
 
-    def __call__(self, path: Path, *, directory: bool = False) -> bool:
+    def __call__(self, path: Path, *, directory: bool = False, strict: bool = True) -> bool:
+        assert strict is False  # backups act on False themselves; they must never see a raise
         size = path.stat().st_size if path.is_file() else -1
         self.calls.append((path.name, directory, size))
         return self.works

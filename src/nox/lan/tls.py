@@ -213,7 +213,11 @@ def _write_key(path: Path, key: ec.EllipticCurvePrivateKey) -> None:
         serialization.PrivateFormat.PKCS8,
         serialization.NoEncryption(),
     )
-    if not write_secret_file(path, pem.decode("ascii")):
+    try:
+        protected = write_secret_file(path, pem.decode("ascii"))
+    except PermissionError:
+        protected = False
+    if not protected:
         path.unlink(missing_ok=True)
         log.error("lan.tls_key_not_restricted", file=path.name)
         raise KeyNotProtectedError(f"{path.name} could not be made readable by this user only")
