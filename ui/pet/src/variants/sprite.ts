@@ -191,6 +191,8 @@ export function spriteExpressionFor(input: PetInput): SpriteState {
       break;
   }
   if (input.expression === 'sleeping' || input.sleep === 'offline') return 'sleeping';
+  // Nothing to do and nothing to listen with, or the user's quiet hours: asleep.
+  if (input.functional === 'idle' && input.rest) return 'sleeping';
   return 'idle';
 }
 

@@ -182,7 +182,6 @@ async def test_vision_install_failure_never_breaks_stage1_install(
         assert runtime.vision is None
         assert "simulated vision wiring failure" in runtime.vision_unavailable
         status, reason = await runtime.vision_health()
-        assert status is HealthStatus.UNAVAILABLE
-        assert "simulated vision wiring failure" in reason
+        assert (status, reason) == (HealthStatus.UNAVAILABLE, "vision_unavailable")
     finally:
         await core.stop()

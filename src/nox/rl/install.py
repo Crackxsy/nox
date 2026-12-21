@@ -20,6 +20,7 @@ from typing import Any
 
 from nox.core.events import HealthStatus
 from nox.core.health import Check
+from nox.core.health_reasons import OK, note_detail
 from nox.core.logging import get_logger
 from nox.core.tasks import TaskQueue
 from nox.data.repos import TaskRepository, TaskRow
@@ -98,9 +99,12 @@ class RlRuntime:
         await self.mode_bridge.stop()
 
     async def vision_health(self) -> tuple[HealthStatus, str]:
+        # A code (`nox.core.health_reasons`); why goes to the local log, never to `/health`.
         if self.vision_unavailable:
-            return HealthStatus.UNAVAILABLE, self.vision_unavailable
-        return HealthStatus.AVAILABLE, "HUD frame analysis available"
+            return HealthStatus.UNAVAILABLE, note_detail(
+                "rl.vision", "vision_unavailable", self.vision_unavailable
+            )
+        return HealthStatus.AVAILABLE, OK
 
 
 class _NullCalloutEngine:

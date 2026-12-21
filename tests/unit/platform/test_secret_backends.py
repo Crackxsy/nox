@@ -114,11 +114,11 @@ def test_a_loose_or_linked_file_is_refused(tmp_path: Path) -> None:
 
 
 async def test_the_health_line_names_the_store() -> None:
-    for store, status, words in [
-        (KeyringSecretStore(backend=object()), HealthStatus.AVAILABLE, "OS keyring"),
-        (FileSecretStore(Path("unused")), HealthStatus.LIMITED, "owner-only file"),
-        (UnavailableSecretStore("gone"), HealthStatus.UNAVAILABLE, "unreachable"),
-        (InMemorySecretStore(), HealthStatus.AVAILABLE, "memory"),
+    for store, status, code in [
+        (KeyringSecretStore(backend=object()), HealthStatus.AVAILABLE, "secrets_keyring"),
+        (FileSecretStore(Path("unused")), HealthStatus.LIMITED, "secrets_file"),
+        (UnavailableSecretStore("gone"), HealthStatus.UNAVAILABLE, "secrets_keyring_unreachable"),
+        (InMemorySecretStore(), HealthStatus.AVAILABLE, "ok"),
     ]:
         checks = core_health_checks(
             database=lambda: None,
@@ -130,8 +130,7 @@ async def test_the_health_line_names_the_store() -> None:
             secrets=lambda s=store: s,
         )
         check = next(c for c in checks if c.name == "secrets")
-        got_status, detail = await check.probe()
-        assert got_status is status and words in detail
+        assert await check.probe() == (status, code)
 
 
 def test_a_plugin_worker_gets_the_folder_but_no_library_path(

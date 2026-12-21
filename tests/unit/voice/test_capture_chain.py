@@ -45,9 +45,9 @@ def no_bundled_model(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_without_a_model_the_chain_uses_energy_and_says_so(tmp_path: Path) -> None:
     chain = build(voice_config(tmp_path))
     assert chain.vad.engine == "energy"
-    assert chain.notes().startswith("speech detection: energy fallback")
-    assert "(model_missing)" in chain.notes()
-    assert str(tmp_path) not in chain.notes()
+    # A code for the health line; why (`model_missing`) is in the worker's log, never a path.
+    assert chain.notes() == "vad_fallback"
+    assert chain.vad.health()[1].endswith("(model_missing)")
 
 
 def test_the_energy_engine_chosen_in_the_settings_is_not_a_note(tmp_path: Path) -> None:
@@ -86,7 +86,8 @@ def test_a_model_that_cannot_be_opened_is_reported_not_raised(
     monkeypatch.setattr(vad_silero, "open_session", refuse)
     chain = build(voice_config(tmp_path))
     assert chain.vad.health()[0] is HealthStatus.LIMITED
-    assert "(load_failed)" in chain.notes() and "broken" not in chain.notes()
+    assert chain.notes() == "vad_fallback"
+    assert "(load_failed)" in chain.vad.health()[1] and "broken" not in chain.vad.health()[1]
     assert not chain.segmenter.vad.is_speech(np.zeros(480, dtype=np.float32))
 
 
@@ -130,14 +131,12 @@ def test_the_configured_private_device_is_the_one_that_is_looked_at(tmp_path: Pa
 
 def test_loudspeakers_add_the_headphones_hint_to_the_notes(tmp_path: Path) -> None:
     chain, _, _ = chain_with_probe(tmp_path, OutputKind.LOUDSPEAKER)
-    assert chain.notes().startswith("headphones recommended")
+    assert chain.notes() == "headphones_recommended"
 
 
 def test_notes_about_the_detector_and_the_output_are_joined(tmp_path: Path) -> None:
     chain, _, _ = chain_with_probe(tmp_path, OutputKind.LOUDSPEAKER, vad={"engine": "silero"})
-    notes = chain.notes()
-    assert notes.startswith("speech detection: energy fallback")
-    assert "; headphones recommended" in notes
+    assert chain.notes() == "vad_fallback,headphones_recommended"
 
 
 def test_headphones_leave_the_notes_empty(tmp_path: Path) -> None:

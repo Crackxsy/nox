@@ -23,6 +23,16 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 - **Voice: Nox's own sounds** for heard, done, a question back and an error, generated in code,
   quiet, switchable, and kept out of the speech input. Listening goes on while one sounds, so a
   stop or kill phrase said into a tone is still heard.
+- **The figure sleeps and wakes.** While Nox is muted, the microphone is not allowed, or the
+  user's quiet hours are on and nothing has happened for a few minutes, the figure sleeps: eyes
+  shut, slow breath, little drawing. The reason is always written next to it ("stumm",
+  "Mikrofon aus", "Ruhezeit"). When something wakes it, it stretches once, without holding the
+  answer back; under reduced motion it just wakes. In the quiet hours it also moves less while
+  awake. Only states that already existed are shown: no new permission, no new data to the page.
+  Why the figure rests goes to the desktop pet alone: the core sends every other role (dashboard,
+  phone, plugin, paired device) the event without it, and the stream overlay sees `pet.*` events
+  through an allow-list. A page that loads late is told through `state.get`, and the push-to-talk
+  key wakes the quiet-hours sleep at once. In the offline mode the figure writes both words.
 
 ### Security
 - **The speech model (Whisper) is checked against a fixed SHA-256, like the voice files.** The
@@ -44,6 +54,13 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 - **`/health` no longer repeats the speech detector's exception texts.** The energy-fallback note
   says `model_missing`, `hash_unknown`, `load_failed`, `run_failed` or `too_slow`; the text, which
   can name folders on this machine, goes to the worker's log only. `/health` needs no sign-in.
+- **Every `/health` reason is now a fixed code.** The notes folder, disk and audit-log checks, the
+  microphone, the AI providers, plugins, calendars, sensors and the stream sign-ins answer with
+  short documented codes (`vault_unreadable`, `mic_no_input`, `probe_error`, ...) instead of text
+  that could carry a folder, a device name or an exception. What went wrong is in the local log
+  (`health.detail`, with the usual masking), and a check that answers in its own words is reported
+  as `detail_in_log`. The dashboard words every code in German and English; the codes and what they
+  mean are listed in `src/nox/core/health_reasons.py`.
 - **A left click on the tray icon opens the dashboard.** It used to hide the figure; showing
   and hiding Nox is in the tray menu.
 - **A first start that speaks, or says why not.** `scripts/setup.ps1` installs the

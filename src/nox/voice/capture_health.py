@@ -195,13 +195,16 @@ class CaptureMonitor:
         self._announced_deaf = announced_deaf
 
     def health(self) -> tuple[HealthStatus, str]:
-        """`unavailable` with the reason while capture is down, `available` otherwise."""
+        """`unavailable` with a code while capture is down, `available` otherwise.
+
+        The code goes to the core's `voice` health line and from there to `/health`, which needs no
+        authentication; `self.reason` can name the device or carry an exception text, so it stays
+        in this worker's log (`voice.capture_failed`)."""
         if self.state is CaptureState.LISTENING:
-            return HealthStatus.AVAILABLE, "capturing"
-        retry = f"retrying in {self.next_delay_s():g} s"
+            return HealthStatus.AVAILABLE, "ok"
         if self.state is CaptureState.DEAF:
-            return HealthStatus.UNAVAILABLE, f"no microphone input, {retry}: {self.reason}"
-        return HealthStatus.UNAVAILABLE, f"{self.reason} ({retry})"
+            return HealthStatus.UNAVAILABLE, "mic_no_input"
+        return HealthStatus.UNAVAILABLE, "mic_retrying"
 
 
 class CaptureSupervisor:

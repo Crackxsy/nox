@@ -19,6 +19,7 @@ from dateutil import tz
 
 from nox.core.events import HealthStatus
 from nox.core.health import Check
+from nox.core.health_reasons import OK, note_detail
 from nox.core.logging import get_logger
 from nox.day.calendar import CalendarService, CalendarSource
 from nox.day.ipc import register_day_ipc
@@ -144,19 +145,20 @@ def _add_health_check(core: _Core, runtime: DayRuntime) -> None:
 
     async def probe() -> tuple[HealthStatus, str]:
         scheduler = runtime.scheduler
+        # Codes only (`nox.core.health_reasons`): a calendar's name and its error text can say
+        # whose calendar it is, and `/health` needs no authentication. They go to the local log.
         if scheduler.failing:
-            return HealthStatus.LIMITED, (
-                f"reminders: the loop failed {scheduler.tick_failures} times "
-                f"(last: {scheduler.last_tick_error})"
-            )
+            detail = f"failed {scheduler.tick_failures} times (last: {scheduler.last_tick_error})"
+            return HealthStatus.LIMITED, note_detail("day", "reminders_failing", detail)
         feeds = runtime.calendar.status()
         failing = [f for f in feeds if f.error]
         if failing:
-            return HealthStatus.LIMITED, "; ".join(f"{f.label}: {f.error}" for f in failing)
+            detail = "; ".join(f"{f.label}: {f.error}" for f in failing)
+            return HealthStatus.LIMITED, note_detail("day", "calendar_failing", detail)
         configured = [f for f in feeds if f.configured]
         if not configured:
-            return HealthStatus.LIMITED, "no calendar connected; reminders work"
-        return HealthStatus.AVAILABLE, f"{sum(f.count for f in configured)} appointments ahead"
+            return HealthStatus.LIMITED, "no_calendar"
+        return HealthStatus.AVAILABLE, OK
 
     try:
         health.add_check(Check("day", probe))

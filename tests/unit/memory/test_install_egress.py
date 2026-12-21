@@ -10,8 +10,11 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import Any
 
+import pytest
+
 from nox.core.events import HealthStatus
 from nox.memory.install import _build_embed_provider
+from tests.unit.fakes import record_health_details
 
 
 def _core(*, egress: Any, ollama_enabled: bool = True) -> Any:
@@ -50,7 +53,7 @@ def test_disabled_ollama_is_not_an_error() -> None:
     assert reason == ""  # switched off on purpose, so nothing is unavailable
 
 
-async def test_the_health_check_reports_the_reason() -> None:
+async def test_the_health_check_reports_the_reason(monkeypatch: pytest.MonkeyPatch) -> None:
     from nox.memory.install import MemoryRuntime
 
     runtime = MemoryRuntime(
@@ -64,7 +67,8 @@ async def test_the_health_check_reports_the_reason() -> None:
         embeddings_unavailable="no egress guard on the security layer, so embeddings stay disabled",
     )
 
+    details = record_health_details(monkeypatch)
     status, reason = await runtime.health()
 
-    assert status is HealthStatus.UNAVAILABLE
-    assert "egress guard" in reason
+    assert (status, reason) == (HealthStatus.UNAVAILABLE, "embeddings_unavailable")
+    assert "egress guard" in details.text()  # the log says why
