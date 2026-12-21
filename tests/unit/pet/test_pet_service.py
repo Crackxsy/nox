@@ -298,3 +298,21 @@ async def test_a_nod_is_movement_not_rest():
     assert await svc.flash("happy", 0.9, 0.01)
     assert svc.snapshot().rest == ""
     await svc.stop()
+
+
+async def test_the_push_to_talk_key_wakes_a_quiet_hours_sleep_before_the_microphone_opens():
+    svc, bus, _, _ = _resting_pet(hour=23, quiet=True)
+    await svc.start()
+    assert svc.snapshot().rest == "quiet_hours"
+    await bus.publish(Event(name=E.VOICE_PTT_PRESSED, payload={}))  # no voice.input_started yet
+    assert svc.snapshot().rest == ""
+    assert bus.of(E.PET_STATE_CHANGED)[-1].payload["rest"] == ""
+    await svc.stop()
+
+
+async def test_the_push_to_talk_key_does_not_pretend_a_microphone_that_is_off_is_on():
+    svc, bus, _, _ = _resting_pet(hour=14, mic=[False], quiet=False)
+    await svc.start()
+    await bus.publish(Event(name=E.VOICE_PTT_PRESSED, payload={}))
+    assert svc.snapshot().rest == "microphone_off"
+    await svc.stop()

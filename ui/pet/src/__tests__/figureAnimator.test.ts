@@ -135,6 +135,8 @@ describe('figure animator', () => {
       expect(cap({ rest: 'quiet_hours' })).toBe(ASLEEP_FPS);
       expect(cap({ functional: 'muted' })).toBe(ASLEEP_FPS);
       expect(cap({ rest: 'quiet_hours' }, 8)).toBe(8);
+    // asleep in the offline mode is still asleep: the second word does not wake the drawing
+    expect(cap({ rest: 'microphone_off', sleep: 'offline' })).toBe(ASLEEP_FPS);
     });
   });
 

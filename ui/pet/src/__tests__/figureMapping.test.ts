@@ -84,6 +84,22 @@ describe('figure mapping', () => {
       }
     });
 
+    it('writes both words when the offline mode and a resting reason meet, and hides neither', () => {
+      for (const [rest, word] of [
+        ['microphone_off', 'mic_off'],
+        ['quiet_hours', 'quiet_hours'],
+      ] as const) {
+        const d = directiveFor(input({ sleep: 'offline', rest }));
+        expect(d, rest).toMatchObject({ asleep: true, badge: 'offline_mode', extra: word });
+      }
+      // alone, each one is the badge and there is no second word
+      expect(directiveFor(input({ sleep: 'offline' }))).toMatchObject({ badge: 'offline_mode', extra: null });
+      expect(directiveFor(input({ rest: 'microphone_off' }))).toMatchObject({
+        badge: 'mic_off',
+        extra: null,
+      });
+    });
+
     it('is asleep for the sleeping expression only while idle', () => {
       expect(directiveFor(input({ expression: 'sleeping' })).asleep).toBe(true);
       expect(directiveFor(input({ expression: 'sleeping', functional: 'listening' })).asleep).toBe(false);

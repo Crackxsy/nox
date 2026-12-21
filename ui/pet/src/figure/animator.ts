@@ -137,7 +137,9 @@ export function fpsCap(fps: number, d: Directive, busy: boolean, reduced: boolea
   if (busy) return fps;
   if (reduced) return Math.min(fps, REDUCED_FPS);
   // asleep, or a state that holds still (offline, privacy, muted, stopped)
-  const resting = d.badge === null ? !d.blink : d.badge !== 'error' && d.badge !== 'offline_mode';
+  // asleep rests whatever else is written next to it (offline mode, say)
+  const resting =
+    d.asleep || (d.badge === null ? !d.blink : d.badge !== 'error' && d.badge !== 'offline_mode');
   if (resting) return Math.min(fps, ASLEEP_FPS);
   return Math.min(fps, d.clip === 'ruhe' ? IDLE_FPS : 30);
 }

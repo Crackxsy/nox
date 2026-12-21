@@ -31,8 +31,16 @@ HIDDEN_STATE_PATHS: frozenset[str] = frozenset(
 
 ROLES: frozenset[str] = frozenset({"pet", "overlay"})
 _NODE_ID = re.compile(r"^[0-9a-f]{32}$")
-#: What `pet.state_changed` says about the user's own day, for the desktop pet only.
-_REST_FIELDS: frozenset[str] = frozenset({"rest", "quiet"})
+#: What `pet.state_changed` says about the user's own day (why the figure rests, whether it is
+#: night), for the desktop pet only: every other role is sent the event without these fields
+#: (`without_pet_only`).
+PET_ONLY_FIELDS: frozenset[str] = frozenset({"rest", "quiet"})
+#: The stream overlay's own view of the pet events: an allow-list, so a field added to an event
+#: later reaches the overlay only when it is named here.
+_OVERLAY_PET_FIELDS: Mapping[str, frozenset[str]] = {
+    "pet.state_changed": frozenset({"functional", "mood", "expression", "intensity"}),
+    "pet.interaction": frozenset({"type"}),
+}
 #: Privacy modes in which the overlay is told nothing but the mode itself.
 _QUIET_MODES: frozenset[str] = frozenset({"private", "offline"})
 
@@ -49,6 +57,13 @@ _FIELDS: Mapping[str, frozenset[str]] = {
 
 def _pick(payload: Mapping[str, Any], fields: frozenset[str]) -> dict[str, Any]:
     return {k: v for k, v in payload.items() if k in fields}
+
+
+def without_pet_only(name: str, payload: Mapping[str, Any]) -> dict[str, Any]:
+    """`payload` of event `name` as every role but the desktop pet may see it."""
+    if name != "pet.state_changed":
+        return dict(payload)
+    return {k: v for k, v in payload.items() if k not in PET_ONLY_FIELDS}
 
 
 def public_state_path(path: str) -> bool:
@@ -121,10 +136,11 @@ def view(
             return None
     if name.startswith("pet."):
         if role == "overlay":
-            # Why the figure rests (microphone off, quiet hours) and whether it is night is for the
-            # user's own pet: the overlay's credential sits in a scene file, and a stream does not
-            # need either.
-            return {k: v for k, v in payload.items() if k not in _REST_FIELDS}
+            # Allow-list: why the figure rests (microphone off, quiet hours) and whether it is
+            # night are for the user's own pet. The overlay's credential sits in a scene file, and
+            # a stream needs none of it.
+            allowed = _OVERLAY_PET_FIELDS.get(name)
+            return None if allowed is None else _pick(payload, allowed)
         return dict(payload)
     if name == "tts.level":
         # How loud, nothing else: not the utterance, not the channel - one number in 0..1.

@@ -102,6 +102,7 @@ class PetService:
     async def start(self) -> None:
         sub = self._bus.subscribe
         self._unsubs = [
+            sub(E.VOICE_PTT_PRESSED, self._on_ptt_pressed),
             sub(E.VOICE_INPUT_STARTED, self._on_input_started),
             sub(E.VOICE_INPUT_STOPPED, self._on_input_stopped),
             sub(E.VOICE_MUTED, self._on_muted),
@@ -206,6 +207,14 @@ class PetService:
         await self._emit(reason=reason)
 
     # -- handlers ----------------------------------------------------------------------------------
+    async def _on_ptt_pressed(self, _: Event) -> None:
+        """The push-to-talk key is somebody asking for Nox: the quiet-hours sleep ends now, not
+        when the microphone has opened. A microphone that is not allowed keeps the figure asleep -
+        its word ("microphone off") is true until it is."""
+        self._active_at = self._clock()
+        if self.snapshot().rest != self._last_rest:
+            await self._emit(reason="voice.ptt_pressed")
+
     async def _on_input_started(self, _: Event) -> None:
         if self._blocked():
             return

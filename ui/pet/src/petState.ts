@@ -328,6 +328,20 @@ export function deriveAnim(input: PetInput, palette: BasePalette = NEUTRAL_PALET
   return p;
 }
 
+/** Why the figure rests, out of a `state.get` reply (`pet_rest`, which only the desktop pet is
+ * given): a page that loads late is right at once instead of at the core's next 30 s tick. Null
+ * when the reply does not say. */
+export function restFromSnapshot(reply: unknown): { rest: Rest; quiet: boolean } | null {
+  if (typeof reply !== 'object' || reply === null) return null;
+  const raw = (reply as Record<string, unknown>).pet_rest;
+  if (typeof raw !== 'object' || raw === null) return null;
+  const { rest, quiet } = raw as Record<string, unknown>;
+  return {
+    rest: typeof rest === 'string' && RESTS.has(rest) ? (rest as Rest) : '',
+    quiet: quiet === true,
+  };
+}
+
 const PRIVATE_SESSION_PATH = 'privacy.private_session';
 
 /** Private mode out of a `state.get` reply; null when the reply does not say. */

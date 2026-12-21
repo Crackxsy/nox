@@ -15,6 +15,7 @@ import {
   fpsFor,
   isStillExpressionName,
   reduceEvent,
+  restFromSnapshot,
   stillState,
   toInput,
 } from '../petState';
@@ -230,5 +231,30 @@ describe('rest (a sleeping figure)', () => {
     expect(stillState('microphone_off')).toMatchObject({ functional: 'idle', rest: 'microphone_off' });
     expect(stillState('quiet_hours').rest).toBe('quiet_hours');
     expect(stillState('normal').rest).toBe('');
+  });
+});
+
+describe('rest from the state.get snapshot (a page that loads late)', () => {
+  it('reads why the figure rests, so it is right at once', () => {
+    expect(restFromSnapshot({ pet_rest: { rest: 'microphone_off', quiet: false } })).toEqual({
+      rest: 'microphone_off',
+      quiet: false,
+    });
+    expect(restFromSnapshot({ pet_rest: { rest: 'quiet_hours', quiet: true } })).toEqual({
+      rest: 'quiet_hours',
+      quiet: true,
+    });
+    expect(restFromSnapshot({ pet_rest: { rest: '', quiet: false } })).toEqual({ rest: '', quiet: false });
+  });
+
+  it('knows nothing of an older core, nonsense or an unknown reason', () => {
+    expect(restFromSnapshot({ assistant: {} })).toBeNull();
+    expect(restFromSnapshot('nonsense')).toBeNull();
+    expect(restFromSnapshot(null)).toBeNull();
+    expect(restFromSnapshot({ pet_rest: 'x' })).toBeNull();
+    expect(restFromSnapshot({ pet_rest: { rest: 'dreaming', quiet: 'yes' } })).toEqual({
+      rest: '',
+      quiet: false,
+    });
   });
 });

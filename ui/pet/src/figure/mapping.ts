@@ -66,6 +66,9 @@ export interface Directive {
   talking: boolean;
   blink: boolean;
   badge: Badge | null;
+  /** A second word next to the badge, when two things must both stay readable (offline mode and
+   * a microphone that is off); null otherwise. */
+  extra: Badge | null;
   /** Asleep: eyes shut, slow breath. Waking from it is the stretch (`animator.ts`). */
   asleep: boolean;
   /** 0..1 how much colour is taken out of the picture. */
@@ -112,6 +115,7 @@ export function directiveFor(input: PetInput): Directive {
     talking: false,
     blink: expression !== 'sleeping',
     badge: null,
+    extra: null,
     asleep: expression === 'sleeping' && input.functional === 'idle',
     dim: 0,
     glow: expression === 'sleeping' ? 0.35 : 1,
@@ -154,9 +158,12 @@ export function directiveFor(input: PetInput): Directive {
     case 'idle':
       if (input.sleep === 'offline') d.badge = 'offline_mode';
       if (input.rest) {
-        // Nothing to hear with, or the user's quiet hours: asleep, and the reason in words
+        // Nothing to hear with, or the user's quiet hours: asleep, and the reason in words. The
+        // offline mode keeps its word: both are written, neither hides the other.
         sleep();
-        d.badge = input.rest === 'microphone_off' ? 'mic_off' : 'quiet_hours';
+        const reason: Badge = input.rest === 'microphone_off' ? 'mic_off' : 'quiet_hours';
+        if (d.badge === null) d.badge = reason;
+        else d.extra = reason;
       } else if (input.quiet) {
         calm(d);
       }

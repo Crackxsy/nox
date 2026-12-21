@@ -28,8 +28,11 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   shut, slow breath, little drawing. The reason is always written next to it ("stumm",
   "Mikrofon aus", "Ruhezeit"). When something wakes it, it stretches once, without holding the
   answer back; under reduced motion it just wakes. In the quiet hours it also moves less while
-  awake. Only states that already existed are shown: no new permission, no new data to the page,
-  and the stream overlay is not told why the figure rests.
+  awake. Only states that already existed are shown: no new permission, no new data to the page.
+  Why the figure rests goes to the desktop pet alone: the core sends every other role (dashboard,
+  phone, plugin, paired device) the event without it, and the stream overlay sees `pet.*` events
+  through an allow-list. A page that loads late is told through `state.get`, and the push-to-talk
+  key wakes the quiet-hours sleep at once. In the offline mode the figure writes both words.
 
 ### Security
 - **The speech model (Whisper) is checked against a fixed SHA-256, like the voice files.** The
