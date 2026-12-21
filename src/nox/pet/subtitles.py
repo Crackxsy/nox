@@ -80,6 +80,7 @@ class Subtitles:
         state: StateReader,
         *,
         privacy_mode: Callable[[], str],
+        stream_live: Callable[[], bool],
         linger_s: float = LINGER_S,
         game_locked: Callable[[], bool] | None = None,
     ) -> None:
@@ -89,6 +90,10 @@ class Subtitles:
         self._privacy_mode = privacy_mode
         self._linger_s = linger_s
         self._game_locked = game_locked
+        self._stream_live = stream_live
+        #: Bumped by everything that locks or clears captions. A sentence that was being decided
+        #: while one of those happened is dropped, however the checks came out before it.
+        self._epoch = 0
         self._streaming = False
         self._unsubs: list[Callable[[], None]] = []
         self._current: str | None = None
@@ -133,6 +138,8 @@ class Subtitles:
             return False
         if self._muted or self._killed or self._game or self._streaming:
             return False
+        if self._stream_is_live():
+            return False
         if bool(self._state.get("assistant.muted")):
             return False
         if str(self._state.get("assistant.mode")) in _NO_CAPTION_MODES:
@@ -141,9 +148,19 @@ class Subtitles:
             return False
         return self._privacy_mode() not in _PRIVATE_MODES
 
+    def _stream_is_live(self) -> bool:
+        """Whether a stream session runs, read from its source at every sentence (a stream that
+        began before Nox did, or an event that was missed, still counts). True when that cannot be
+        read: no source, no caption."""
+        try:
+            return bool(self._stream_live())
+        except Exception:  # noqa: BLE001 - cannot tell: no caption
+            return True
+
     # -- showing and clearing ----------------------------------------------------------------------
     async def clear(self) -> None:
-        """Take the caption down now."""
+        """Take the caption down now, and drop any sentence that is still being decided."""
+        self._epoch += 1
         await self._cancel_pending()
         await self._clear_now()
 
@@ -184,8 +201,13 @@ class Subtitles:
             and bool(utterance_id)
         )
         text = ""
+        epoch = self._epoch
         if heard and self.may_show() and not await self._screen_taken():
-            text = caption_text(payload.get("text"))
+            # The game check awaits: private mode, a stream, a game, mute or the kill switch may
+            # have come in the meantime. Ask again, right before showing - and drop the sentence
+            # if anything locked or cleared in between, whatever the second look says.
+            if epoch == self._epoch and self.may_show():
+                text = caption_text(payload.get("text"))
         await self._cancel_pending()
         if not text:
             # A sentence without a caption ends the previous one's, too: the words on screen must
@@ -247,8 +269,6 @@ class Subtitles:
     async def _on_state(self, event: Event) -> None:
         """Private mode, mute and a mode that shows nothing take a caption down at once - also
         when the privacy mode itself does not change (private mode over OFFLINE stays OFFLINE)."""
-        if self._current is None:
-            return
         payload = event.payload
         path, new = str(payload.get("path", "")), payload.get("new")
         if (

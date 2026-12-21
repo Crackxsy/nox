@@ -22,12 +22,19 @@ def make(
     mode: str = "balanced",
     linger_s: float = 0.02,
     game_locked: Callable[[], bool] | None = None,
+    stream_live: Callable[[], bool] = lambda: False,
 ) -> tuple[Subtitles, FakeBus, FakeState, NoxConfig]:
     config = NoxConfig()
     config.pet.subtitles = on
     bus, state = FakeBus(), FakeState()
     captions = Subtitles(
-        bus, config, state, privacy_mode=lambda: mode, linger_s=linger_s, game_locked=game_locked
+        bus,
+        config,
+        state,
+        privacy_mode=lambda: mode,
+        stream_live=stream_live,
+        linger_s=linger_s,
+        game_locked=game_locked,
     )
     captions.start()
     return captions, bus, state, config
@@ -383,3 +390,124 @@ async def test_muting_through_the_state_takes_the_caption_down_at_once() -> None
     await say(bus)
     await _state(bus, state, "assistant.muted", True)
     assert cleared(bus) == [{"utterance_id": "u1"}]
+
+
+async def test_a_stream_that_began_before_nox_did_blocks_captions_without_any_event() -> None:
+    """`stream.started` was never seen (the stream was live before the core started, or the event
+    was lost): the source of truth is asked at every sentence."""
+    live = {"on": True}
+    _, bus, _, _ = make(stream_live=lambda: live["on"])
+    await say(bus, uid="u1")
+    assert bus.of(E.SUBTITLE_SHOWN) == []
+    live["on"] = False
+    await say(bus, uid="u2")
+    assert [p["utterance_id"] for p in shown(bus)] == ["u2"]
+    live["on"] = True
+    await say(bus, uid="u3")
+    assert [p["utterance_id"] for p in shown(bus)] == ["u2"]
+
+
+async def test_a_stream_state_that_cannot_be_read_means_no_caption() -> None:
+    def broken() -> bool:
+        raise RuntimeError("session store unavailable")
+
+    _, bus, _, _ = make(stream_live=broken)
+    await say(bus)
+    assert bus.of(E.SUBTITLE_SHOWN) == []
+
+
+# ---- a lock that comes in while the game check is awaited (check, then act) ----------------------
+
+
+def _during_the_screen_check(captions: Subtitles, change: Callable[[], Any]) -> None:
+    """Whatever `change` does, it happens exactly while `_screen_taken()` is awaited."""
+
+    async def taken() -> bool:
+        await change()
+        return False  # the screen is free - but the world has moved on
+
+    captions._screen_taken = taken  # type: ignore[method-assign]
+
+
+async def test_private_mode_switched_on_during_the_check_never_shows_the_sentence() -> None:
+    captions, bus, state, _ = make()
+
+    async def change() -> None:
+        await _state(bus, state, "privacy.private_session", True)
+
+    _during_the_screen_check(captions, change)
+    await say(bus)
+    assert bus.of(E.SUBTITLE_SHOWN) == []
+    assert captions.current is None
+
+
+async def test_private_mode_that_sent_no_event_is_seen_by_the_second_look() -> None:
+    captions, bus, state, _ = make()
+
+    async def change() -> None:
+        await state.update("privacy.private_session", True)  # state only, no event
+
+    _during_the_screen_check(captions, change)
+    await say(bus)
+    assert bus.of(E.SUBTITLE_SHOWN) == []
+
+
+async def test_a_stream_starting_during_the_check_never_shows_the_sentence() -> None:
+    captions, bus, _, _ = make()
+
+    async def change() -> None:
+        await bus.publish(
+            Event(name=E.STREAM_STARTED, payload={"session_id": "s1", "mode": "live"})
+        )
+
+    _during_the_screen_check(captions, change)
+    await say(bus)
+    assert bus.of(E.SUBTITLE_SHOWN) == []
+
+
+async def test_a_stream_the_source_reports_during_the_check_is_seen_without_an_event() -> None:
+    live = {"on": False}
+    captions, bus, _, _ = make(stream_live=lambda: live["on"])
+
+    async def change() -> None:
+        live["on"] = True
+
+    _during_the_screen_check(captions, change)
+    await say(bus)
+    assert bus.of(E.SUBTITLE_SHOWN) == []
+
+
+async def test_the_kill_switch_and_a_game_during_the_check_never_show_the_sentence() -> None:
+    for event in (
+        Event(name=E.SECURITY_KILL_SWITCH, payload={"by": "hotkey"}),
+        Event(name=E.SYSTEM_MODE_CHANGED, payload={"game_running": True}),
+        Event(name=E.VOICE_MUTED, payload={"muted": True}),
+    ):
+        captions, bus, _, _ = make()
+
+        async def change(event: Event = event, bus: FakeBus = bus) -> None:
+            await bus.publish(event)
+
+        _during_the_screen_check(captions, change)
+        await say(bus)
+        assert bus.of(E.SUBTITLE_SHOWN) == [], event.name
+
+
+async def test_a_lock_and_release_during_the_check_still_drops_that_sentence() -> None:
+    """Locked and released again within the wait: the sentence was decided under a lock."""
+    captions, bus, state, _ = make()
+
+    async def change() -> None:
+        await _state(bus, state, "privacy.private_session", True)
+        await _state(bus, state, "privacy.private_session", False)
+
+    _during_the_screen_check(captions, change)
+    await say(bus)
+    assert bus.of(E.SUBTITLE_SHOWN) == []
+    _during_the_screen_check(captions, lambda: _nothing())
+    await say(bus, uid="u2")
+    assert [p["utterance_id"] for p in shown(bus)] == ["u2"]
+
+
+async def _nothing() -> None:
+    return None

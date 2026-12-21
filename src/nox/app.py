@@ -489,6 +489,9 @@ class NoxCore:
             config,
             self.state,
             privacy_mode=self._privacy_mode,
+            stream_live=lambda: (
+                self.stream_sessions.is_active() if self.stream_sessions is not None else True
+            ),
             game_locked=lambda: game_guard.lock() is not None,
         )
         self.subtitles.start()
