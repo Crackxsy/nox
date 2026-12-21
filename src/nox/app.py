@@ -78,6 +78,7 @@ from nox.data.stream_repos import (
     StreamSessionRepository,
     ViewerRepository,
 )
+from nox.desktop.game_guard import GameGuard
 from nox.ipc.dispatch import RequestRegistry
 from nox.ipc.handlers.core import register_core_handlers
 from nox.ipc.http import HttpServer, HttpSettings, create_app
@@ -480,7 +481,16 @@ class NoxCore:
         self.pet = PetService(self.bus, self.state)
         await self.pet.start()
         # Captions under the pet: off unless `pet.subtitles` is on, and the gate is in the service.
-        self.subtitles = Subtitles(self.bus, config, self.state, privacy_mode=self._privacy_mode)
+        # The game guard is the one the input modules use: processes, anti-cheat, the program in
+        # front and the shell's full-screen state, read fresh and fail closed.
+        game_guard = GameGuard(watched=lambda: config.sensors.game.process_names)
+        self.subtitles = Subtitles(
+            self.bus,
+            config,
+            self.state,
+            privacy_mode=self._privacy_mode,
+            game_locked=lambda: game_guard.lock() is not None,
+        )
         self.subtitles.start()
         self.speech_policy = SpeechPolicy(
             state=self.state,

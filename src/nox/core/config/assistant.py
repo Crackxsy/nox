@@ -369,8 +369,9 @@ class PetConfig(StrictSection):
     greeting_enabled: bool = True
     #: Show each sentence Nox says as a short caption under the desktop pet. Off unless asked for:
     #: it is the one setting that puts spoken words on a page. Never on the stream overlay, never
-    #: in private mode, never while a game runs or a program owns the screen
-    #: (`nox.pet.subtitles`).
+    #: in private mode, never in stream mode or while a stream is live, never while any game runs
+    #: or a program owns the screen (the fail-closed `GameGuard`, asked for every sentence), and
+    #: only for speech routed to both outputs (`nox.pet.subtitles`).
     subtitles: bool = False
     #: Block unsolicited speech - the greeting and proactive hints, never a reply to the user -
     #: while privacy mode is private or offline: the pet stays silent and just shows it is ready.

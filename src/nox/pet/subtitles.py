@@ -3,10 +3,16 @@
 The one place that decides whether words may go to a pet page at all. It is off unless the user
 switched `pet.subtitles` on, and then still stays silent when
 
-- the speech is not for this room: only the private device or both channels (never a stream-only
-  or muted utterance), and never a paired node's own speech (`device`);
+- the speech is not for this room: only the `both` channel. Speech for the headphones alone
+  (`private`) is private on purpose and never becomes text on a window a capture could pick up;
+  a stream-only or muted utterance and a paired node's own speech (`device`) are never shown;
 - private mode or the PRIVATE privacy mode is on;
-- Nox is muted, stopped by the kill switch, or a game is running.
+- Nox is muted, stopped by the kill switch, in stream mode, or a stream is live;
+- a game runs or something owns the screen: asked fresh, with the same fail-closed game guard the
+  input modules use (`game_locked`), and also from the `game_running` mode event.
+
+The text is run through `mask_personal` (secret values, addresses, user names in paths) before it
+leaves the core, and whatever is on screen is taken down at once when any of these switches on.
 
 The words leave the core as `subtitle.shown`, and only the `pet` role receives that event
 (`nox.ipc.server.RESTRICTED_TO`); `nox.ipc.pet_view` keeps it from the stream overlay and from
@@ -26,6 +32,7 @@ from collections.abc import Callable
 from nox.core.config import NoxConfig
 from nox.core.events import E, Event, EventBus
 from nox.core.logging import get_logger
+from nox.core.redact import mask_personal
 from nox.core.speech_policy import SILENT_MODES, StateReader
 
 log = get_logger(__name__)
@@ -36,8 +43,11 @@ __all__ = ["MAX_CHARS", "Subtitles", "caption_text"]
 MAX_CHARS = 400
 #: How long a caption stays after its sentence ended, so the last words can still be read.
 LINGER_S = 1.6
-#: Channels whose speech the user hears in the room (`nox.voice.base.Channel`).
-_HEARD_CHANNELS = frozenset({"private", "both"})
+#: Channels whose speech may become text (`nox.voice.base.Channel`). Not `private`: that speech is
+#: for the user's headphones only, and the pet window is not hidden from a screen capture.
+_HEARD_CHANNELS = frozenset({"both"})
+#: Modes in which no caption is shown: a game, and the stream mode (viewers may see the window).
+_NO_CAPTION_MODES = SILENT_MODES | {"stream"}
 #: Privacy modes in which nothing said is put on a screen.
 _PRIVATE_MODES = frozenset({"private"})
 
@@ -52,7 +62,7 @@ def caption_text(text: object) -> str:
     long sentence is cut at a word with an ellipsis rather than in the middle of one."""
     if not isinstance(text, str):
         return ""
-    clean = _SPACES.sub(" ", _CONTROL.sub(" ", text)).strip()
+    clean = _SPACES.sub(" ", _CONTROL.sub(" ", mask_personal(text))).strip()
     if len(clean) <= MAX_CHARS:
         return clean
     cut = clean[: MAX_CHARS - 1]
@@ -71,12 +81,15 @@ class Subtitles:
         *,
         privacy_mode: Callable[[], str],
         linger_s: float = LINGER_S,
+        game_locked: Callable[[], bool] | None = None,
     ) -> None:
         self._bus = bus
         self._config = config
         self._state = state
         self._privacy_mode = privacy_mode
         self._linger_s = linger_s
+        self._game_locked = game_locked
+        self._streaming = False
         self._unsubs: list[Callable[[], None]] = []
         self._current: str | None = None
         self._muted = False
@@ -96,6 +109,9 @@ class Subtitles:
             sub(E.SYSTEM_STARTED, self._on_system_started),
             sub(E.SYSTEM_MODE_CHANGED, self._on_mode),
             sub(E.PRIVACY_MODE_CHANGED, self._on_privacy),
+            sub(E.STATE_CHANGED, self._on_state),
+            sub(E.STREAM_STARTED, self._on_stream_started),
+            sub(E.STREAM_ENDED, self._on_stream_ended),
         ]
 
     async def stop(self) -> None:
@@ -115,11 +131,11 @@ class Subtitles:
         """Whether a caption is welcome right now, whatever is being said."""
         if not self._config.pet.subtitles:
             return False
-        if self._muted or self._killed or self._game:
+        if self._muted or self._killed or self._game or self._streaming:
             return False
         if bool(self._state.get("assistant.muted")):
             return False
-        if str(self._state.get("assistant.mode")) in SILENT_MODES:
+        if str(self._state.get("assistant.mode")) in _NO_CAPTION_MODES:
             return False
         if bool(self._state.get("privacy.private_session")):
             return False
@@ -167,7 +183,9 @@ class Subtitles:
             and not payload.get("device")
             and bool(utterance_id)
         )
-        text = caption_text(payload.get("text")) if heard and self.may_show() else ""
+        text = ""
+        if heard and self.may_show() and not await self._screen_taken():
+            text = caption_text(payload.get("text"))
         await self._cancel_pending()
         if not text:
             # A sentence without a caption ends the previous one's, too: the words on screen must
@@ -176,6 +194,15 @@ class Subtitles:
             return
         self._current = utterance_id
         await self._publish(E.SUBTITLE_SHOWN, {"utterance_id": utterance_id, "text": text})
+
+    async def _screen_taken(self) -> bool:
+        """A game runs, or something owns the screen - read fresh; True when that cannot be told."""
+        if self._game_locked is None:
+            return False
+        try:
+            return bool(await asyncio.to_thread(self._game_locked))
+        except Exception:  # noqa: BLE001 - cannot tell: no caption
+            return True
 
     async def _on_finished(self, event: Event) -> None:
         await self._ended(event, self._linger_s)
@@ -216,3 +243,24 @@ class Subtitles:
     async def _on_privacy(self, event: Event) -> None:
         if str(event.payload.get("current", "")) in _PRIVATE_MODES:
             await self.clear()
+
+    async def _on_state(self, event: Event) -> None:
+        """Private mode, mute and a mode that shows nothing take a caption down at once - also
+        when the privacy mode itself does not change (private mode over OFFLINE stays OFFLINE)."""
+        if self._current is None:
+            return
+        payload = event.payload
+        path, new = str(payload.get("path", "")), payload.get("new")
+        if (
+            (path in ("privacy.private_session", "assistant.muted") and bool(new))
+            or (path == "assistant.mode" and str(new) in _NO_CAPTION_MODES)
+            or (path == "privacy.mode" and str(new) in _PRIVATE_MODES)
+        ):
+            await self.clear()
+
+    async def _on_stream_started(self, _: Event) -> None:
+        self._streaming = True
+        await self.clear()
+
+    async def _on_stream_ended(self, _: Event) -> None:
+        self._streaming = False

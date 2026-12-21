@@ -94,6 +94,13 @@ class PersonalitySetRequest(BaseModel):
 # ---- live appliers ------------------------------------------------------------------------------
 
 
+def _on(value: Any) -> bool:
+    """A switch is on only for a real `True`. `bool("false")` is True, so a string, a number or
+    anything else a client sends can never switch a capture, computer use or a caption on: it reads
+    as off (and the editor refuses it before it gets here)."""
+    return value is True
+
+
 def build_appliers(core: _Core) -> dict[str, Applier]:
     """The settings the running core can genuinely adopt without a restart.
 
@@ -140,7 +147,7 @@ def build_appliers(core: _Core) -> dict[str, Applier]:
         config.presets = PresetsConfig.model_validate({**config.presets.model_dump(), **changes})
 
     async def set_presets_enabled(value: Any) -> None:
-        replace_presets(enabled=bool(value))
+        replace_presets(enabled=_on(value))
 
     async def set_presets_actions(value: Any) -> None:
         replace_presets(actions=value)
@@ -154,7 +161,7 @@ def build_appliers(core: _Core) -> dict[str, Applier]:
         config.pet.variant = str(value)
 
     async def set_pet_subtitles(value: Any) -> None:
-        config.pet.subtitles = bool(value)
+        config.pet.subtitles = _on(value)
         # Off means off now, not after the sentence that is on screen.
         captions = getattr(core, "subtitles", None)
         if not config.pet.subtitles and captions is not None:
@@ -193,14 +200,14 @@ def build_appliers(core: _Core) -> dict[str, Applier]:
 
     def capture_applier(kind: str) -> Applier:
         async def apply(value: Any) -> None:
-            config.privacy.capture.__setattr__(kind, bool(value))
-            await core.security.privacy.set_capture(**{kind: bool(value)}, by="settings")
+            config.privacy.capture.__setattr__(kind, _on(value))
+            await core.security.privacy.set_capture(**{kind: _on(value)}, by="settings")
 
         return apply
 
     async def set_computer_use(value: Any) -> None:
         # Read before every input event, so switching it off ends a running session at once.
-        config.desktop.computer_use.enabled = bool(value)
+        config.desktop.computer_use.enabled = _on(value)
 
     async def push_patience() -> None:
         """Hand the waiting time to the running voice worker; one that starts later reads it."""
@@ -216,7 +223,7 @@ def build_appliers(core: _Core) -> dict[str, Applier]:
             log.warning("settings.patience_not_applied", error=type(exc).__name__)
 
     async def set_patience_learn(value: Any) -> None:
-        config.voice.patience.learn = bool(value)
+        config.voice.patience.learn = _on(value)
         await push_patience()
 
     async def set_patience_adjust(value: Any) -> None:
