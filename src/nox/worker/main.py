@@ -44,7 +44,7 @@ from nox.ipc.protocol import Envelope
 from nox.voice._logging import get_logger
 from nox.voice.base import Transcript, TtsRequest, VoicePipeline
 from nox.voice.capture_chain import build_capture_chain
-from nox.voice.engine_status import HearingState, SpeechState, hearing_state_for
+from nox.voice.engine_status import HearingState, SpeechState, hearing_state_for, loggable_error
 from nox.voice.patience import Patience
 from nox.voice.pipeline import DefaultVoicePipeline, Emit, PipelineConfig
 from nox.voice.prefetch import ResourceGate, SystemLoad
@@ -776,7 +776,7 @@ async def load_engines(stt: Any, tts: Any, voice: VoiceConfig) -> tuple[Any, Any
         await stt.load()
     except Exception as exc:  # noqa: BLE001 - reported to the user instead of ending the worker
         hearing = hearing_state_for(exc)
-        log.error("worker.cannot_hear", error=f"{type(exc).__name__}: {exc}")
+        log.error("worker.cannot_hear", role="stt", error=loggable_error(exc))
         stt = _NoEngine()
     try:
         tts = await load_tts(tts, voice)
