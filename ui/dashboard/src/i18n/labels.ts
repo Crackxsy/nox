@@ -7,10 +7,11 @@
  * Inventing a friendly name for an unknown value would be worse than showing the id — the user
  * could not look it up, and we could not tell that the table had gone stale.
  *
- * `reasonLine` is the same idea for the free-text `reason` strings the core's health checks and
- * providers produce in English. It returns a translated sentence *plus* the original, so the page
- * can print the German line and keep the core's own wording in a muted second line — nothing is
- * hidden, and a reason nobody has translated yet still arrives on screen intact.
+ * `reasonLine` is the same idea for the `reason` the core's health checks and providers send. A
+ * health check sends a fixed code (`vault_unreadable`, listed in `src/nox/core/health_reasons.py`);
+ * the provider card still sends English text. It returns a translated sentence *plus* the original,
+ * so the page can print the German line and keep the core's own code or wording in a muted second
+ * line — nothing is hidden, and a reason nobody has translated yet still arrives on screen intact.
  */
 
 import { type Key, type Lang, type T, fill, hasKey } from './core';
@@ -432,11 +433,23 @@ export interface ReasonLine {
   original: string | null;
 }
 
+/**
+ * The health codes (`src/nox/core/health_reasons.py`): each has the sentence `health_reason_<code>`.
+ * `labels.test.ts` reads the core's table, so a code without a sentence fails CI.
+ */
+const HEALTH_CODE = /^[a-z][a-z0-9_]{1,47}$/;
+
+/** The sentence for one health code, or `null` when it is not a code this dictionary knows. */
+export function healthCodeText(t: T, code: string): string | null {
+  if (!HEALTH_CODE.test(code)) return null;
+  const key = `health_reason_${code}`;
+  return hasKey(key) ? t(key as Key) : null;
+}
+
+/** Free-text reasons from before the codes (still in `health.history`) and the provider card. */
 const REASON_KEYS: Record<string, Key> = {
-  ok: 'reason_ok',
   corrupt: 'reason_corrupt',
   missing: 'reason_missing',
-  disabled: 'reason_disabled',
   'disabled in config': 'reason_disabled_config',
   'deterministic rules, always available': 'reason_rules_always',
   'worker registered': 'reason_worker_registered',
@@ -459,6 +472,9 @@ const ABSOLUTE_PATH = /^(?:[a-zA-Z]:[\\/]|\/)/;
 export function reasonLine(t: T, lang: Lang, reason: string): ReasonLine {
   const raw = reason.trim();
   if (raw === '') return { text: '', original: null };
+
+  const coded = healthCodeText(t, raw);
+  if (coded !== null) return { text: coded, original: raw };
 
   const key = REASON_KEYS[raw];
   if (key) return { text: t(key), original: raw };

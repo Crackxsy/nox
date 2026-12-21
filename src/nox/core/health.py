@@ -2,7 +2,9 @@
 Lifecycle 9).
 
 Each `Check` is a named async probe returning `(HealthStatus, reason)` with its own timeout; a
-timeout or exception is reported honestly as `unavailable` (never faked as available). Status
+timeout or exception is reported honestly as `unavailable` (never faked as available). The reason is
+one of the fixed codes in `nox.core.health_reasons`; anything else is replaced by `detail_in_log`
+and its text goes to the local log, because `/health` needs no authentication. Status
 changes are emitted as `system.health_changed`, every run emits `health.report` (payload
 `HealthReport`), and changes (plus the first observation of a component) are persisted into
 `HealthHistoryRepository`.
@@ -16,6 +18,13 @@ from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 
 from nox.core.events import E, Event, EventBus, HealthChanged, HealthReport, HealthStatus
+from nox.core.health_reasons import (
+    DETAIL_IN_LOG,
+    PROBE_ERROR,
+    PROBE_TIMEOUT,
+    is_reason_code,
+    note_detail,
+)
 from nox.core.logging import get_logger
 from nox.core.state import StateManager
 from nox.data.repos import HealthHistoryRepository
@@ -76,11 +85,18 @@ class HealthService:
         try:
             status, reason = await asyncio.wait_for(check.probe(), check.timeout_s)
         except TimeoutError:
-            status, reason = HealthStatus.UNAVAILABLE, f"timeout after {check.timeout_s:g}s"
+            status = HealthStatus.UNAVAILABLE
+            reason = note_detail(check.name, PROBE_TIMEOUT, f"no answer in {check.timeout_s:g} s")
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 - a broken probe is a health finding, not a crash
-            status, reason = HealthStatus.UNAVAILABLE, f"probe error: {type(exc).__name__}: {exc}"
+            status = HealthStatus.UNAVAILABLE
+            reason = note_detail(check.name, PROBE_ERROR, f"{type(exc).__name__}: {exc}")
+        if not isinstance(reason, str) or not is_reason_code(reason):
+            # The last line of defence for `/health`, which needs no authentication: a probe that
+            # answers in its own words (a path, an exception text) is reported by a fixed code,
+            # and its words go to the local log.
+            reason = note_detail(check.name, DETAIL_IN_LOG, reason)
         return HealthChanged(component=check.name, status=status, reason=reason)
 
     async def run_once(self) -> HealthReport:
