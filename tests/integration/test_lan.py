@@ -23,7 +23,8 @@ from websockets.exceptions import ConnectionClosed, InvalidStatus
 
 from nox.app import DEFAULTS_PATH, PROFILES_DIR, NoxCore
 from nox.core.config import load_config
-from nox.core.events import HealthStatus
+from nox.core.events import E, Event, HealthStatus
+from nox.core.health_reasons import shown_plugin_id, unnamed_component
 from nox.data.repos import HealthHistoryRepository
 from nox.ipc.dispatch import RequestContext
 from nox.ipc.errors import ERR_PERMISSION, IpcError
@@ -703,6 +704,15 @@ _OWN_WORDS = (
 )
 
 
+async def _nothing() -> None:
+    return None
+
+
+#: A self-built plugin's folder name: a sentence with a (made-up) person's name in it.
+_HOMEMADE = "Plugin von Beispielnutzer"
+_LEAKS = ("example", "Unterlagen", "Errno", "PermissionError", "vault.db")
+
+
 async def test_a_device_sees_codes_where_this_computer_sees_the_detail(
     core: NoxCore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -719,9 +729,14 @@ async def test_a_device_sees_codes_where_this_computer_sees_the_detail(
         ]
 
     failed = PluginStatus(plugin_id="notizen", state=PluginState.FAILED, reason=_OWN_WORDS)
+    # A self-built plugin whose folder name is a sentence with a person's (made-up) name in it.
+    homemade = PluginStatus(
+        plugin_id=_HOMEMADE, state=PluginState.FAILED, enabled=True, reason=_OWN_WORDS
+    )
     plugins = SimpleNamespace(
-        status=lambda: [failed],
+        status=lambda: [failed, homemade],
         health_of=lambda _id: (HealthStatus.UNAVAILABLE, "plugin_failed"),
+        stop=_nothing,
     )
     monkeypatch.setattr(core, "providers_json", providers)
     monkeypatch.setattr(core, "plugins", plugins)
@@ -740,18 +755,24 @@ async def test_a_device_sees_codes_where_this_computer_sees_the_detail(
                 ("ai.providers", {}),
                 ("plugin.status", {}),
                 ("health.history", {"limit": 200}),
+                ("capabilities.report", {}),
             )
         }
 
     assert seen["ai.providers"]["providers"][0]["reason"] == "unreachable"
+    shown_id = shown_plugin_id(_HOMEMADE)
+    assert shown_id.startswith("#") and shown_id != _HOMEMADE
     assert seen["plugin.status"]["plugins"] == [
-        {"id": "notizen", "state": "failed", "reason": "plugin_failed"}
+        {"id": "notizen", "state": "failed", "reason": "plugin_failed"},
+        {"id": shown_id, "state": "failed", "reason": "plugin_failed"},
     ]
     rows = {(e["component"], e["reason"]) for e in seen["health.history"]["entries"]}
-    assert ("plugin.#1", "detail_in_log") in rows
+    assert (unnamed_component("plugin.C:\\Users\\example\\mein plugin"), "detail_in_log") in rows
+    gaps = {gap["name"]: gap for gap in seen["capabilities.report"]["gaps"]}
+    assert f"{shown_id}.*" in gaps
     for name, payload in seen.items():
-        text = json.dumps(payload)
-        for leak in ("example", "Unterlagen", "Errno", "PermissionError", "vault.db"):
+        text = json.dumps(payload, ensure_ascii=False)
+        for leak in (*_LEAKS, "Beispielnutzer"):
             assert leak not in text, (name, leak)
 
     # The computer Nox runs on keeps the detail: that is where it can be acted on.
@@ -765,7 +786,55 @@ async def test_a_device_sees_codes_where_this_computer_sees_the_detail(
     }
     assert "example-model" in local["ai.providers"]["providers"][0]["reason"]
     assert local["plugin.status"]["plugins"][0]["reason"] == _OWN_WORDS
+    assert local["plugin.status"]["plugins"][1]["id"] == _HOMEMADE
     assert any(e["reason"] == _OWN_WORDS for e in local["health.history"]["entries"])
+    report = await _local(core, "dashboard", "capabilities.report", {})
+    assert any(_OWN_WORDS in gap["detail"] for gap in report["gaps"])
+
+
+async def test_pushed_events_carry_no_own_words_to_a_device(core: NoxCore) -> None:
+    """`plugin.*` and `ai.*` events reach a paired device through the hub: their free text and a
+    self-built plugin's folder name are replaced there, in the core, not left to the page."""
+    assert core.bus is not None
+    paired = await _pair(core)
+    async with await _connect(core) as ws:
+        await _auth(ws, token=paired["token"], role="device", client_id=paired["client_id"])
+        reply = await _request(
+            ws, paired["client_id"], "ipc.subscribe", {"patterns": ["plugin.*", "ai.*"]}
+        )
+        assert reply.kind is Kind.RESPONSE, reply.payload
+        lifecycle = {"plugin_id": _HOMEMADE, "version": "1.0", "reason": _OWN_WORDS}
+        await core.bus.publish(Event(name=E.PLUGIN_FAILED, payload=lifecycle, source="plugins"))
+        failed = {
+            "request_id": "r1",
+            "provider": "ollama",
+            "error": f"httpx.ConnectError: {_OWN_WORDS}",
+            "fallback_to": "rules",
+        }
+        await core.bus.publish(Event(name=E.AI_REQUEST_FAILED, payload=failed, source="ai.router"))
+        changed = {
+            "request_id": "r1",
+            "previous": "ollama",
+            "current": "rules",
+            "reason": f"httpx.ConnectError: {_OWN_WORDS}",
+        }
+        await core.bus.publish(
+            Event(name=E.AI_PROVIDER_CHANGED, payload=changed, source="ai.router")
+        )
+        got: dict[str, dict[str, Any]] = {}
+        wanted = {E.PLUGIN_FAILED, E.AI_REQUEST_FAILED, E.AI_PROVIDER_CHANGED}
+        while not wanted <= set(got):
+            env = Envelope.model_validate(json.loads(await asyncio.wait_for(ws.recv(), 5)))
+            if env.kind is Kind.EVENT and env.name in wanted:
+                got[env.name] = env.payload
+    assert got[E.PLUGIN_FAILED]["plugin_id"] == shown_plugin_id(_HOMEMADE)
+    assert got[E.PLUGIN_FAILED]["reason"] == ""
+    assert got[E.AI_REQUEST_FAILED]["error"] == "unreachable"
+    assert got[E.AI_REQUEST_FAILED]["fallback_to"] == "rules"
+    assert got[E.AI_PROVIDER_CHANGED]["reason"] == "unreachable"
+    text = json.dumps(got, ensure_ascii=False)
+    for leak in (*_LEAKS, "Beispielnutzer"):
+        assert leak not in text, leak
 
 
 #: Every registered request the calm rule lets through while Nox controls mouse and keyboard

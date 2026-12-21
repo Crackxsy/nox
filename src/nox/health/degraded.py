@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from typing import Protocol
 
 from nox.core.events import E, Event, EventBus, HealthStatus
-from nox.core.health_reasons import OK, gate_reason, note_detail
+from nox.core.health_reasons import OK, forget_detail, gate_reason, note_detail
 from nox.core.logging import get_logger
 from nox.core.state import StateManager, SystemLevel
 
@@ -162,6 +162,8 @@ class DegradedModeService:
             )
         else:
             reason = OK
+            # Recovered: the same components failing again later is logged again.
+            forget_detail(_SYSTEM_LEVEL_COMPONENT)
         await self._bus.publish(
             Event(
                 name=E.SYSTEM_HEALTH_CHANGED,

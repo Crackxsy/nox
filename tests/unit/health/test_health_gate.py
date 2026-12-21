@@ -27,10 +27,16 @@ from nox.core.health_reasons import (
     mask_paths,
     note_detail,
     provider_reason_code,
+    unnamed_component,
 )
 from nox.core.logging import configure_logging, get_logger, shutdown_logging
 from nox.core.statemgr import NoxStateManager
+from nox.data.db import Database
+from nox.data.repos import HealthHistoryRepository
 from nox.health.degraded import DegradedModeService
+from nox.ipc.dispatch import RequestContext
+from nox.ipc.protocol import Envelope, Kind, Source
+from nox.proactive.dashboard import HealthHistoryRequest, make_health_history_handler
 from tests.unit.fakes import record_health_details
 
 #: Folder names a self-built plugin could have: a path, a line break, a sentence, far too long.
@@ -72,9 +78,9 @@ async def test_a_component_name_outside_the_fixed_shape_never_reaches_health() -
     published = " ".join(json.dumps(e.payload) for e in events) + report.model_dump_json()
     for leak in ("example", "Unterlagen", "injected", "\\n", "Beispielnutzer", "x" * 40, ".."):
         assert leak not in published, leak
-    assert {"plugin.#1", "plugin.#2", "plugin.#3", "plugin.#4", "component.#1"} == shown - {
-        "plugin.obs"
-    }
+    placeholders = shown - {"plugin.obs"}
+    assert {name.split(".", 1)[0] for name in placeholders} == {"plugin", "component"}
+    assert placeholders == {unnamed_component(name) for name in BAD_NAMES}
     # The check keeps its own name inside Nox: it can still be removed by it.
     service.remove_check(BAD_NAMES[0])
     assert len(service.public()) == len(BAD_NAMES)
@@ -88,23 +94,24 @@ def test_the_name_shape() -> None:
 
 
 async def test_a_plugin_named_like_a_placeholder_cannot_take_its_place() -> None:
-    # A self-built plugin picks the name a placeholder had before (`plugin.unnamed_1`) or tries the
-    # placeholder's own shape: it may neither cover nor fake the withheld component's status.
+    # A self-built plugin takes the exact name the withheld component is shown under, or a plain
+    # name that looks like a placeholder: it may neither cover nor fake that component's status.
+    withheld = unnamed_component(BAD_NAMES[0])
     service = HealthService(
         AsyncEventBus(),
         checks=[
             Check(BAD_NAMES[0], _ok(HealthStatus.UNAVAILABLE, "plugin_failed")),
+            Check(withheld, _ok()),
             Check("plugin.unnamed_1", _ok()),
-            Check("plugin.#1", _ok()),
         ],
     )
     report = await service.run_once()
     shown = {name: entry.status for name, entry in report.components.items()}
-    assert shown == {
-        "plugin.#1": HealthStatus.UNAVAILABLE,  # the withheld one, still failing
-        "plugin.unnamed_1": HealthStatus.AVAILABLE,  # a valid name stays as it is
-        "plugin.#2": HealthStatus.AVAILABLE,  # the impostor gets a placeholder of its own
-    }
+    assert len(shown) == 3
+    assert shown[withheld] is HealthStatus.UNAVAILABLE  # the withheld one, still failing
+    assert shown["plugin.unnamed_1"] is HealthStatus.AVAILABLE  # a valid name stays as it is
+    impostor = unnamed_component(withheld)  # gets a placeholder of its own
+    assert shown[impostor] is HealthStatus.AVAILABLE and impostor != withheld
 
 
 async def test_two_checks_never_share_a_shown_name() -> None:
@@ -115,8 +122,10 @@ async def test_two_checks_never_share_a_shown_name() -> None:
     service.add_check(Check("plugin.Ordner A", _ok(HealthStatus.UNAVAILABLE, "plugin_failed")))
     service.add_check(Check("plugin.Ordner B", _ok()))
     report = await service.run_once()
-    assert set(report.components) == {"plugin.notizen", "plugin.#1", "plugin.#2"}
-    assert report.components["plugin.#1"].status is HealthStatus.UNAVAILABLE
+    first, second = unnamed_component("plugin.Ordner A"), unnamed_component("plugin.Ordner B")
+    assert set(report.components) == {"plugin.notizen", first, second}
+    assert report.components[first].status is HealthStatus.UNAVAILABLE
+    assert report.components[second].status is HealthStatus.AVAILABLE
 
 
 async def test_a_name_clash_shows_the_worse_status_and_is_logged(
@@ -335,3 +344,101 @@ async def test_a_failure_that_comes_back_after_recovery_is_logged_again(real_log
         await service.run_once()
     logged = [r for r in real_log() if r.get("event") == "health.detail"]
     assert [r["detail"] for r in logged] == ["boom", "boom"]
+
+
+#: Unquoted paths with spaces, a share, a `file:` URL, an `err:` prefix, umlauts, a sentence end.
+#: Each pair: the detail, and the folder or user names none of which may reach the log.
+PATHS_WITH_NAMES = [
+    ("open failed: C:\\Users\\Mila Mustermann\\Nox\\vault.db", ("Mila", "Mustermann", "Nox\\")),
+    ("open failed: /home/Mila Mustermann/Nox/vault.db", ("Mila", "Mustermann", "Nox/")),
+    (
+        "err:C:\\Users\\example\\Kunden Akten\\Firma Beispiel\\vault.db",
+        ("example", "Kunden", "Firma"),
+    ),
+    ("share \\\\nas\\Freigabe Büro\\Akten Alt\\vault.db, retry", ("nas", "Freigabe", "Akten")),
+    (
+        "loaded file:///C:/Users/Mila%20Beispiel/Dokumente/vault.db",
+        ("Mila", "Beispiel", "Dokumente"),
+    ),
+    (
+        "Permission denied: C:\\Users\\Mila Jürgensen-Müller\\Geheim\\vault.db.",
+        ("Mila", "Jürgensen", "Müller", "Geheim"),
+    ),
+    ("missing /Users/Mila Zoë Beispiel/Library/vault.db", ("Mila", "Zoë", "Library")),
+]
+
+
+@pytest.mark.parametrize(("detail", "names"), PATHS_WITH_NAMES)
+def test_no_user_or_folder_name_reaches_the_detail_log(
+    real_log: Any, detail: str, names: tuple[str, ...]
+) -> None:
+    note_detail("memory.vault", "vault_unreadable", detail)
+    (logged,) = [r["detail"] for r in real_log() if r.get("event") == "health.detail"]
+    assert "vault.db" in logged, logged
+    for name in names:
+        assert name not in logged, (name, logged)
+
+
+def test_a_new_status_number_is_a_new_failure(real_log: Any) -> None:
+    for detail in ("HTTP 401 after 3 tries", "HTTP 401 after 4 tries", "HTTP 503 after 5 tries"):
+        note_detail("calendar", "calendar_failing", detail)
+    note_detail("vault", "vault_unreadable", "[Errno 13] denied")
+    note_detail("vault", "vault_unreadable", "[Errno 2] missing")
+    logged = [r["detail"] for r in real_log() if r.get("event") == "health.detail"]
+    assert logged == [
+        "HTTP 401 after 3 tries",
+        "HTTP 503 after 5 tries",
+        "[Errno 13] denied",
+        "[Errno 2] missing",
+    ]
+
+
+async def test_the_same_components_failing_again_are_logged_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    details = record_health_details(monkeypatch)
+    bus = AsyncEventBus()
+    service = DegradedModeService(
+        bus, NoxStateManager(bus), critical_components=frozenset({"system.disk"})
+    )
+    service.start()
+    for status in ("unavailable", "available", "unavailable"):
+        await bus.publish(
+            Event(
+                name=E.SYSTEM_HEALTH_CHANGED,
+                payload={"component": "system.disk", "status": status, "reason": "disk_low"},
+            )
+        )
+    service.stop()
+    level = [e for e in details.entries if e.get("component") == "system.level"]
+    assert [e["reason"] for e in level] == ["critical_degraded", "critical_degraded"]
+
+
+async def test_old_history_rows_keep_distinct_stable_placeholders_for_a_device(
+    tmp_path: Path,
+) -> None:
+    db = Database(tmp_path / "nox.db")
+    db.migrate()
+    try:
+        repo = HealthHistoryRepository(db)
+        for name in ("plugin.Ordner A", "plugin.Ordner B", "plugin.Ordner A"):
+            repo.add(name, HealthStatus.UNAVAILABLE, "C:\\Users\\example\\x failed")
+        handler = make_health_history_handler(db)
+
+        async def read(role: str) -> list[dict[str, Any]]:
+            env = Envelope(
+                kind=Kind.REQUEST, name="health.history", src=Source(role=role, id=f"{role}:t")
+            )
+            ctx = RequestContext(client_id=f"{role}:t", role=role, request=env)
+            result: dict[str, Any] = await handler(ctx, HealthHistoryRequest(limit=10))
+            return list(result["entries"])
+
+        device = [e["component"] for e in await read("device")]
+        again = [e["component"] for e in await read("device")]
+        owner = [e["component"] for e in await read("dashboard")]
+    finally:
+        db.close()
+    assert device == again  # stable
+    assert device[0] == device[2] != device[1]  # same name, same placeholder; others differ
+    assert all(is_shown_component(name) and "Ordner" not in name for name in device)
+    assert owner == ["plugin.Ordner A", "plugin.Ordner B", "plugin.Ordner A"]

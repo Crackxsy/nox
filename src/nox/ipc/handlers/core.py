@@ -25,7 +25,7 @@ from pydantic import BaseModel, Field, StrictBool
 from nox.core.config.assistant import WhisperModel
 from nox.core.config.speech import voice_section_for_worker
 from nox.core.events import CaptureChanged, E, Event, HealthStatus
-from nox.core.health_reasons import provider_reason_code
+from nox.core.health_reasons import provider_reason_code, shown_plugin_id
 from nox.core.logging import get_logger
 from nox.core.modes import DEFAULT_PROFILE as MODE_DEFAULT_PROFILE
 from nox.core.modes import PROFILE_FOR_MODE as MODE_PROFILES
@@ -640,7 +640,8 @@ class CoreHandlers:
         return {
             "plugins": [
                 {
-                    "id": entry.plugin_id,
+                    # Its folder name: shown to a device only in the shape `/health` shows.
+                    "id": entry.plugin_id if owner else shown_plugin_id(entry.plugin_id),
                     "state": entry.state.value,
                     # The plugin's own words (a manifest error with its path, an exception) for
                     # the computer Nox runs on; a paired device gets the health code instead.

@@ -91,7 +91,8 @@ class HealthService:
 
         A plugin's check is named after its folder (`plugin.<id>`), and a self-built plugin's folder
         can be called anything - a path, a line break, a person's name. `/health` needs no
-        authentication, so such a name is replaced (`plugin.#1`) and written to the local log only.
+        authentication, so such a name is replaced (`plugin.#3f09a2c1`, `unnamed_component`) and
+        written to the local log only.
         A placeholder contains `#`, which no shown name may: a check can never take a placeholder's
         name. A valid name another check already shows under is not shared either: the newcomer
         gets a placeholder and the clash is logged. The name stays the same while this service runs.
@@ -99,9 +100,9 @@ class HealthService:
         taken = set(self._public.values())
         if is_public_component(name) and name not in taken:
             return name
-        number = 1
-        while (public := unnamed_component(name, number)) in taken:
-            number += 1
+        attempt = 0
+        while (public := unnamed_component(name, attempt)) in taken:
+            attempt += 1
         if is_public_component(name):
             self._log.error("health.component_name_taken", component=name, shown=public)
         else:

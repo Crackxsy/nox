@@ -17,13 +17,17 @@ Adding a code: add it to `REASON_CODES` with a one-line description, and its two
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import re
+import secrets
 import time
 from collections.abc import Callable, Mapping
 from typing import Any, Final
 
 from nox.core.events import HealthStatus
 from nox.core.logging import get_logger
+from nox.core.redact import mask_personal
 
 __all__ = [
     "DETAIL_IN_LOG",
@@ -39,6 +43,7 @@ __all__ = [
     "mask_paths",
     "note_detail",
     "provider_reason_code",
+    "shown_plugin_id",
     "unnamed_component",
 ]
 
@@ -189,10 +194,14 @@ COMPONENT_MAX: Final = 64
 _UNNAMED_PREFIX: Final = "component"
 
 
-#: A placeholder: the first part of a name and `#<n>`. `#` never occurs in a name that is shown as
-#: it is (`COMPONENT_PATTERN`), so no check - a plugin named `unnamed_1` included - can take a
-#: placeholder's name and cover or fake another component's status.
-PLACEHOLDER_PATTERN: Final = re.compile(r"[a-z][a-z0-9_]{0,31}\.#[1-9][0-9]{0,5}")
+#: A placeholder: the first part of a name and `#` with eight hex digits. `#` never occurs in a name
+#: that is shown as it is (`COMPONENT_PATTERN`), so no check - a plugin named `unnamed_1` included -
+#: can take a placeholder's name and cover or fake another component's status.
+PLACEHOLDER_PATTERN: Final = re.compile(r"[a-z][a-z0-9_]{0,31}\.#[0-9a-f]{8}")
+#: Keys the placeholders: the same name gets the same placeholder for as long as this process runs
+#: (in `/health` and in an old history row alike), and a placeholder cannot be turned back into the
+#: name by trying likely folder names, because the key never leaves the process.
+_PLACEHOLDER_KEY: Final = secrets.token_bytes(32)
 
 
 def is_public_component(name: str) -> bool:
@@ -205,26 +214,48 @@ def is_shown_component(name: str) -> bool:
     return is_public_component(name) or PLACEHOLDER_PATTERN.fullmatch(name) is not None
 
 
-def unnamed_component(name: str, number: int = 1) -> str:
-    """The placeholder for a component whose own name may not be shown: `plugin.#2`.
+def unnamed_component(name: str, attempt: int = 0) -> str:
+    """The placeholder for a component whose own name may not be shown: `plugin.#3f09a2c1`.
 
     Only the first part survives (`plugin`), and only when it is a plain word; the rest - a path, a
-    line break, a person's name in a folder - is replaced by a number.
+    line break, a person's name in a folder - becomes a keyed hash of the whole name: stable, so
+    two different components never fall together and one component keeps its placeholder, and
+    meaningless outside this process. `attempt` picks another one in the (practically impossible)
+    case of a clash.
     """
     head = name.split(".", 1)[0]
     if not re.fullmatch(r"[a-z][a-z0-9_]{0,31}", head):
         head = _UNNAMED_PREFIX
-    return f"{head}.#{max(1, number)}"
+    message = f"{attempt}\x00{name}".encode("utf-8", "surrogatepass")
+    digest = hmac.new(_PLACEHOLDER_KEY, message, hashlib.sha256).hexdigest()
+    return f"{head}.#{digest[:8]}"
 
 
-#: How an absolute path starts: a Windows drive or share (`C:\`, `\\server\share`), a POSIX root or
-#: a home (`/`, `~/`).
-_PATH_START = r"(?:[A-Za-z]:[\\/]|\\\\[^\\/\s\"']+[\\/]|~?/(?=[^\s/]))"
-#: A quoted path runs to its closing quote, spaces included (`'C:\Program Files\x'`, as Python
-#: prints a path in an exception).
-_QUOTED_PATH = re.compile(rf"(?<![\w])(['\"])({_PATH_START}[^'\"\r\n]*)\1")
-#: An unquoted one runs until whitespace or a quote.
-_BARE_PATH = re.compile(rf"(?<![\w:./~\\\]-]){_PATH_START}[^\s\"'<>|]*")
+def shown_plugin_id(plugin_id: str) -> str:
+    """A plugin's id as a paired device and `/health` may see it: itself, or its placeholder."""
+    component = f"plugin.{plugin_id}"
+    if is_public_component(component):
+        return plugin_id
+    return unnamed_component(component).split(".", 1)[1]
+
+
+# -- paths in the detail log ---------------------------------------------------------------------
+
+#: One folder of a path. Spaces belong to it (`C:\Users\Mila Beispiel\...`, `/home/Mila Müller/`)
+#: as long as another separator follows; what a path name cannot hold (`:*?"<>|`), a line end, a
+#: comma or a semicolon ends the path.
+_FOLDER = r"[^\\/\r\n\"'<>|*?:,;]+[\\/]"
+#: The last part: no space, so the sentence after a path is not taken for part of it.
+_LAST = r"[^\\/\s\"'<>|*?:,;]*"
+#: Where an absolute path starts: a drive (also after `err:`), a share, a POSIX root or home.
+_DRIVE = r"(?<![A-Za-z0-9])[A-Za-z]:[\\/]"
+_SHARE = r"\\\\[^\\/\s\"']+[\\/]"
+_ROOT = r"(?<![\w:./~\\\[\]-])~?/(?=[^\s/])"
+_BARE_PATH = re.compile(rf"(?:{_DRIVE}|{_SHARE}|{_ROOT})(?:{_FOLDER})*{_LAST}")
+#: A quoted path runs to its closing quote (`'C:\Program Files\x'`, as Python prints a path).
+_QUOTED_PATH = re.compile(rf"(['\"])((?:{_DRIVE}|{_SHARE}|~?/)[^'\"\r\n]*)\1")
+#: `file:///C:/Users/...`, `file:/home/...`: the whole URL is the path.
+_FILE_URL = re.compile(r"(?i)\bfile:/{1,3}([^\s\"'<>|]+)")
 
 
 def _last_part(path: str) -> str:
@@ -233,33 +264,56 @@ def _last_part(path: str) -> str:
     return f"[path]/{parts[-1]}" if len(parts) > 1 else "[path]"
 
 
+def _bare(match: re.Match[str]) -> str:
+    path = match.group(0).rstrip(".,;:)]}")
+    return _last_part(path) + match.group(0)[len(path) :]
+
+
 def mask_paths(text: str) -> str:
-    """`text` with every absolute path reduced to its last part: `[path]/vault.db`.
+    """`text` with personal data masked and every absolute path reduced to its last part.
 
     The local log keeps which file (its role) failed, not where it lives: the folders above it name
-    the user, their drive layout and what else they keep. The logging filter masks only the user
-    name in a path (`nox.core.redact`); a health detail is written whenever a component changes, so
-    it hides the whole path.
+    the user, their drive layout and what else they keep. The log filter's own masking
+    (`nox.core.redact.mask_personal`, which hides the user name in a home path) runs first, so a
+    path this function does not recognise still loses its user name; then each path - quoted,
+    with spaces, a share, a `file:` URL, after `err:` - is cut to `[path]/<file>`.
     """
+    text = mask_personal(text)
+    text = _FILE_URL.sub(lambda m: "file:" + _last_part("/" + m.group(1)), text)
     text = _QUOTED_PATH.sub(lambda m: f"{m.group(1)}{_last_part(m.group(2))}{m.group(1)}", text)
-
-    def bare(match: re.Match[str]) -> str:
-        path = match.group(0).rstrip(".,;:)]}")
-        return _last_part(path) + match.group(0)[len(path) :]
-
-    return _BARE_PATH.sub(bare, text)
+    return _BARE_PATH.sub(_bare, text)
 
 
 #: How long the same code for the same component stays quiet in the log when only its text moved.
 DETAIL_REPEAT_S: Final = 600.0
-_DIGITS = re.compile(r"\d+")
+#: Numbers that tell one failure from another and stay in the comparison: an HTTP status, an errno,
+#: an exit or error code (`HTTP 401` is not `HTTP 503`). Every other number is a count or a size.
+_NUMBER = re.compile(
+    r"(?i)(\bhttp/\d(?:\.\d)?\s+\d+"
+    r"|\b(?:http|status|errno|error|code|exit|returncode)\b[\s:=#\[]*\d+)"
+    r"|\d+"
+)
+
+
+def _comparable(text: str) -> tuple[str, tuple[str, ...]]:
+    """`text` with its counts and sizes replaced, and the status and error numbers it names."""
+    kept: list[str] = []
+
+    def one(match: re.Match[str]) -> str:
+        if match.group(1):
+            kept.append(match.group(1).lower())
+            return match.group(1)
+        return "#"
+
+    return _NUMBER.sub(one, text), tuple(kept)
 
 
 class _DetailNotes:
     """Logs the detail behind a code once per change and component, not once per health round.
 
     A detail with a number in it (free megabytes, a failure count, a p95 in milliseconds, lost audit
-    entries) changes every round; the numbers are not part of what counts as a change. A new text
+    entries) changes every round; those numbers are not part of what counts as a change. A status
+    or error number is: `HTTP 401` -> `HTTP 503` is a new failure and is logged at once. A new text
     under the same code is logged at most once per `repeat_s`; a new code at once. `forget` (the
     component recovered) clears the memory, so the same failure coming back is logged again.
     """
@@ -272,18 +326,19 @@ class _DetailNotes:
     ) -> None:
         self._clock = clock
         self._repeat_s = repeat_s
-        #: component -> (code, text with its numbers replaced, when it was logged)
-        self._last: dict[str, tuple[str, str, float]] = {}
+        #: component -> (code, its status and error numbers, the text with its counts replaced,
+        #: when it was logged)
+        self._last: dict[str, tuple[str, tuple[str, ...], str, float]] = {}
 
     def note(self, component: str, code: str, detail: Any) -> str:
         text = mask_paths(str(detail))
-        key = _DIGITS.sub("#", text)
+        key, numbers = _comparable(text)
         now = self._clock()
         last = self._last.get(component)
-        if last is not None and last[0] == code:
-            if last[1] == key or now - last[2] < self._repeat_s:
+        if last is not None and last[0] == code and last[1] == numbers:
+            if last[2] == key or now - last[3] < self._repeat_s:
                 return code
-        self._last[component] = (code, key, now)
+        self._last[component] = (code, numbers, key, now)
         log.warning("health.detail", component=component, reason=code, detail=text)
         return code
 
