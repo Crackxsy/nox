@@ -85,6 +85,7 @@ def build(
     secrets: FakeSecrets | None = None,
     audit: Any = None,
     clock: Callable[[], float] | None = None,
+    privacy_state: Callable[[], Mapping[str, Any]] | None = None,
     **settings: Any,
 ) -> Harness:
     bus = FakeBus()
@@ -108,6 +109,7 @@ def build(
         audit=audit,
         settings=harness_settings,
         **({"clock": clock} if clock is not None else {}),
+        **({"privacy_state": privacy_state} if privacy_state is not None else {}),
     )
     harness = Harness(manager, hub, bus)
 
@@ -534,3 +536,62 @@ async def test_a_stream_plugin_started_outside_the_stream_profile_can_start_late
         assert record.state is PluginState.SPAWNED and len(built.processes) == 1
     finally:
         await manager.stop("test")
+
+
+# ---- privacy state on registration ---------------------------------------------------------------
+
+
+async def test_register_hands_the_plugin_the_privacy_state_in_force(plugins_dir: Path) -> None:
+    """`privacy.*` events announce changes only; a plugin that registers later still has to know
+    about a screen switched off, panic, safe mode, a zone or OFFLINE already in force."""
+    write_manifest(plugins_dir, "demo")
+    state = {
+        "mode": "offline",
+        "capture": {"microphone": False, "camera": False, "screen": False, "cloud": False, "seq": 4},
+    }
+    harness = build(plugins_dir, privacy_state=lambda: state)
+    await harness.manager.start()
+    try:
+        response = await harness.register()
+        assert response["privacy_mode"] == "offline"
+        assert response["capture"] == state["capture"]
+    finally:
+        await harness.manager.stop("test")
+
+
+async def test_register_without_a_privacy_source_says_offline_and_nothing_allowed(
+    harness: Harness,
+) -> None:
+    await harness.manager.start()
+    response = await harness.register()
+    assert response["privacy_mode"] == "offline"
+    assert response["capture"]["screen"] is False
+    assert not any(response["capture"][k] for k in ("microphone", "camera", "screen", "cloud"))
+
+
+async def test_register_reads_the_privacy_state_last(plugins_dir: Path) -> None:
+    """Read after the last await of the handler: a change published while the handler was still
+    awaiting would otherwise be missing from the reply and never reach the plugin."""
+    write_manifest(plugins_dir, "demo")
+    order: list[str] = []
+
+    def privacy_state() -> dict[str, Any]:
+        order.append("privacy")
+        return {"mode": "balanced", "capture": {"screen": True}}
+
+    harness = build(plugins_dir, privacy_state=privacy_state)
+    original = harness.bus.publish
+
+    async def publish(event: Any) -> None:
+        order.append(f"publish:{event.name}")
+        await original(event)
+
+    harness.bus.publish = publish  # type: ignore[method-assign]
+    await harness.manager.start()
+    try:
+        order.clear()
+        await harness.register()
+        assert order[-1] == "privacy"
+        assert f"publish:{E.PLUGIN_STARTED}" in order
+    finally:
+        await harness.manager.stop("test")

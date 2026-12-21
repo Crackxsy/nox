@@ -129,7 +129,7 @@ async def test_the_microphone_allowed_later_opens_it_then() -> None:
     task = asyncio.create_task(worker.run())
     await settle(10)
     assert audio_in.opens == 0
-    await client.deliver_event(E.PRIVACY_CAPTURE_CHANGED, ALLOWED)
+    await client.deliver_event(E.PRIVACY_CAPTURE_CHANGED, {**ALLOWED, "seq": 1})
     assert audio_in.enabled and audio_in.opens == 1
     await _stop(worker, task)
 

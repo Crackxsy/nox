@@ -161,3 +161,40 @@ def test_from_config_reads_defaults_yaml() -> None:
     assert svc.mode is PrivacyMode.BALANCED
     assert len(svc.zones) == 6
     assert svc.allows_capture("screen") and not svc.allows_capture("camera")
+
+
+# ---- ordering of capture states ------------------------------------------------------------------
+
+
+async def test_every_capture_state_carries_a_rising_sequence_number(
+    privacy: PrivacyService, bus: FakeBus
+) -> None:
+    """Workers compare it to drop an event that a newer state (a later event, or the state in a
+    registration reply) has already overtaken."""
+    first = privacy.effective_capture().seq
+    await privacy.set_capture(screen=False)
+    await privacy.set_panic(True)
+    published = [e.payload["seq"] for e in bus.published if e.name == E.PRIVACY_CAPTURE_CHANGED]
+    later = privacy.effective_capture().seq
+    seqs = [first, *published, later]
+    assert len(published) == 2
+    assert all(a < b for a, b in zip(seqs, seqs[1:], strict=False))
+
+
+def test_the_registration_state_for_workers_is_fail_closed_without_the_service() -> None:
+    from nox.security.privacy import privacy_state_for_workers
+
+    state = privacy_state_for_workers(None)
+    assert state["mode"] == "offline"
+    assert state["capture"]["microphone"] is False
+    assert not any(state["capture"][k] for k in ("microphone", "camera", "screen", "cloud"))
+
+
+async def test_the_registration_state_for_workers_is_what_is_in_force() -> None:
+    from nox.security.privacy import privacy_state_for_workers
+
+    service = PrivacyService(mode=PrivacyMode.PRIVATE, capture={"screen": False})
+    state = privacy_state_for_workers(service)
+    assert state["mode"] == "private"
+    assert state["capture"]["screen"] is False and state["capture"]["microphone"] is True
+    assert isinstance(state["capture"]["seq"], int)

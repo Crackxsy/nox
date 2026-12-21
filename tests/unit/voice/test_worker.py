@@ -185,7 +185,7 @@ async def test_capture_changed_and_panic_gate(client: FakeIpcClient) -> None:
     assert not worker.capture_allowed() and pipeline.refreshes == 1
     await client.deliver_event(
         E.PRIVACY_CAPTURE_CHANGED,
-        {"microphone": True, "camera": False, "screen": True, "cloud": True},
+        {"microphone": True, "camera": False, "screen": True, "cloud": True, "seq": 1},
     )
     assert worker.capture_allowed() and pipeline.refreshes == 2
     await client.deliver_event(E.SECURITY_PANIC, {"origin": "tray"})

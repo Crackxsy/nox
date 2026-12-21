@@ -1,0 +1,285 @@
+"""A plugin worker knows nothing about privacy until the core has told it, and assumes the worst.
+
+`privacy.capture_changed` and `privacy.mode_changed` are only published when something changes. A
+plugin worker connects after the core started, so it never saw the state the core booted with.
+The `plugin.register` reply now carries that state (mode and every capture kind), the worker's
+`PrivacyView` starts at the strictest setting (OFFLINE, nothing captured) until it arrives, an
+event older than the state the worker already has is ignored, and a lost connection closes
+everything again until the next registration answers.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Mapping
+from typing import Any
+
+import pytest
+
+from nox.core.events import E
+from nox.core.state import PrivacyMode
+from nox.ipc.protocol import Envelope, Kind, Source
+from nox.plugins.api import PrivacyView
+from nox.plugins.manifest import parse_manifest
+from nox.worker.plugin import PluginWorker
+from tests.unit.plugins.conftest import VALID_MANIFEST
+
+ALLOWED = {"microphone": True, "camera": True, "screen": True, "cloud": True}
+NOTHING = {"microphone": False, "camera": False, "screen": False, "cloud": False}
+
+
+# ---- the view on its own -------------------------------------------------------------------------
+
+
+def test_a_fresh_view_is_offline_and_captures_nothing() -> None:
+    view = PrivacyView()
+    assert view.mode is PrivacyMode.OFFLINE
+    assert view.capture == NOTHING
+    assert not any(view.allows_capture(kind) for kind in NOTHING)
+
+
+def test_the_registration_sets_mode_and_every_capture_kind() -> None:
+    view = PrivacyView()
+    view.apply_registration(
+        {
+            "privacy_mode": "private",
+            "capture": {"microphone": True, "camera": False, "screen": True, "cloud": False},
+        }
+    )
+    assert view.mode is PrivacyMode.PRIVATE
+    assert view.allows_capture("microphone") and view.allows_capture("screen")
+    assert not view.allows_capture("camera") and not view.allows_capture("cloud")
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        {},
+        {"privacy_mode": "warp-speed", "capture": "everything"},
+        {"privacy_mode": None, "capture": {"screen": "yes", "microphone": 1}},
+    ],
+)
+def test_a_missing_or_unclear_registration_answer_stays_closed(reply: dict[str, Any]) -> None:
+    view = PrivacyView()
+    view.apply_registration(reply)
+    assert view.mode is PrivacyMode.OFFLINE
+    assert view.capture == NOTHING
+
+
+def test_an_event_older_than_the_state_held_is_ignored() -> None:
+    view = PrivacyView()
+    view.apply_registration({"privacy_mode": "balanced", "capture": {**NOTHING, "seq": 10}})
+    assert view.apply_capture_event({**ALLOWED, "seq": 9}) is False
+    assert view.apply_capture_event({**ALLOWED, "seq": 10}) is False
+    assert view.capture == NOTHING
+    assert view.apply_capture_event({**ALLOWED, "seq": 11}) is True
+    assert view.capture == ALLOWED
+
+
+def test_an_event_without_a_sequence_number_can_close_but_never_open() -> None:
+    view = PrivacyView()
+    view.apply_registration({"privacy_mode": "balanced", "capture": {**NOTHING, "seq": 1}})
+    view.apply_capture_event(ALLOWED)
+    assert view.capture == NOTHING
+
+    view.apply_capture_event({**ALLOWED, "seq": 2})
+    view.apply_capture_event({**ALLOWED, "screen": False})
+    assert view.allows_capture("microphone") and not view.allows_capture("screen")
+
+
+def test_a_new_registration_wins_even_with_a_lower_sequence_number() -> None:
+    """A restarted core counts from the beginning again; its reply is the state in force."""
+    view = PrivacyView()
+    view.apply_registration({"privacy_mode": "balanced", "capture": {**NOTHING, "seq": 500}})
+    view.apply_registration({"privacy_mode": "balanced", "capture": {**ALLOWED, "seq": 3}})
+    assert view.capture == ALLOWED
+    view.apply_capture_event({**NOTHING, "seq": 4})
+    assert view.capture == NOTHING
+
+
+def test_listeners_hear_every_change_and_close() -> None:
+    view = PrivacyView()
+    heard: list[dict[str, bool]] = []
+    unsubscribe = view.on_capture(lambda capture: heard.append(dict(capture)))
+    view.apply_registration({"privacy_mode": "full", "capture": {**ALLOWED, "seq": 1}})
+    view.close()
+    assert heard == [ALLOWED, NOTHING]
+    assert view.mode is PrivacyMode.OFFLINE
+    unsubscribe()
+    view.apply_registration({"privacy_mode": "full", "capture": ALLOWED})
+    assert len(heard) == 2
+
+
+# ---- inside the worker ---------------------------------------------------------------------------
+
+
+class FakeClient:
+    """`IpcClient` shape: records requests and lets a test deliver events."""
+
+    def __init__(self, register_reply: dict[str, Any]) -> None:
+        self.register_reply = register_reply
+        self.requests: list[tuple[str, dict[str, Any]]] = []
+        self.event_handlers: list[tuple[str, Any]] = []
+        self.request_handlers: dict[str, Any] = {}
+        self.on_register: Any = None
+        self.closed = False
+
+    async def connect(self) -> None:
+        return None
+
+    async def close(self) -> None:
+        self.closed = True
+
+    async def subscribe(self, patterns: Any, handler: Any = None) -> list[str]:
+        return list(patterns)
+
+    def handle(self, name: str, handler: Any) -> None:
+        self.request_handlers[name] = handler
+
+    def on(self, name_glob: str, handler: Any) -> Any:
+        entry = (name_glob, handler)
+        self.event_handlers.append(entry)
+        return lambda: self.event_handlers.remove(entry)
+
+    async def request(
+        self, name: str, payload: Mapping[str, Any] | None = None, *, timeout: float | None = None
+    ) -> dict[str, Any]:
+        self.requests.append((name, dict(payload or {})))
+        if name == "plugin.register":
+            if self.on_register is not None:
+                await self.on_register()
+            return dict(self.register_reply)
+        return {"ok": True}
+
+    async def send_event(
+        self, name: str, payload: Mapping[str, Any] | None = None, *, corr: str | None = None
+    ) -> None:
+        return None
+
+    async def deliver(self, name: str, payload: dict[str, Any]) -> None:
+        env = Envelope(kind=Kind.EVENT, name=name, src=Source(role="core", id="core"), payload=payload)
+        for pattern, handler in list(self.event_handlers):
+            if pattern == name or (pattern.endswith("*") and name.startswith(pattern[:-1])):
+                result = handler(env)
+                if result is not None:
+                    await result
+
+
+class SeesPrivacy:
+    """A plugin that records what it saw when its `start` ran."""
+
+    def __init__(self, api: Any) -> None:
+        self.api = api
+        self.seen_at_start: tuple[PrivacyMode, dict[str, bool]] | None = None
+
+    async def start(self) -> None:
+        self.seen_at_start = (self.api.privacy.mode, self.api.privacy.capture)
+
+
+def _worker(client: FakeClient) -> PluginWorker:
+    manifest = parse_manifest(VALID_MANIFEST)
+    return PluginWorker(client=client, manifest=manifest, factory=SeesPrivacy, heartbeat_s=60)
+
+
+async def _running(worker: PluginWorker) -> asyncio.Task[None]:
+    task = asyncio.create_task(worker.run())
+    for _ in range(200):
+        if worker.status == "running" and getattr(worker.plugin, "seen_at_start", None):
+            break
+        await asyncio.sleep(0.005)
+    return task
+
+
+async def _stop(worker: PluginWorker, task: asyncio.Task[None]) -> None:
+    worker.request_stop()
+    await asyncio.wait_for(task, timeout=5)
+
+
+async def test_the_plugin_starts_with_the_state_the_core_handed_over() -> None:
+    client = FakeClient(
+        {"ok": True, "config": {}, "privacy_mode": "private", "capture": {**ALLOWED, "seq": 7}}
+    )
+    worker = _worker(client)
+    assert worker.privacy.mode is PrivacyMode.OFFLINE  # before the core has answered
+    task = await _running(worker)
+    assert worker.plugin.seen_at_start == (PrivacyMode.PRIVATE, ALLOWED)
+    assert worker.privacy is worker.api.privacy  # one view: the egress guard reads the same one
+    await _stop(worker, task)
+
+
+async def test_a_core_that_says_nothing_leaves_the_plugin_offline_and_blind() -> None:
+    client = FakeClient({"ok": True, "config": {}})
+    worker = _worker(client)
+    task = await _running(worker)
+    assert worker.plugin.seen_at_start == (PrivacyMode.OFFLINE, NOTHING)
+    await _stop(worker, task)
+
+
+async def test_capture_events_reach_the_view_in_order() -> None:
+    client = FakeClient(
+        {"ok": True, "config": {}, "privacy_mode": "balanced", "capture": {**NOTHING, "seq": 5}}
+    )
+    worker = _worker(client)
+    task = await _running(worker)
+    await client.deliver(E.PRIVACY_CAPTURE_CHANGED, {**ALLOWED, "seq": 4})
+    assert worker.privacy.capture == NOTHING
+    await client.deliver(E.PRIVACY_CAPTURE_CHANGED, {**ALLOWED, "seq": 6})
+    assert worker.privacy.capture == ALLOWED
+    await _stop(worker, task)
+
+
+async def test_an_event_that_arrived_before_the_reply_does_not_override_it() -> None:
+    client = FakeClient(
+        {"ok": True, "config": {}, "privacy_mode": "balanced", "capture": {**NOTHING, "seq": 9}}
+    )
+
+    async def early_event() -> None:
+        await client.deliver(E.PRIVACY_CAPTURE_CHANGED, {**ALLOWED, "seq": 8})
+
+    client.on_register = early_event
+    worker = _worker(client)
+    task = await _running(worker)
+    assert worker.plugin.seen_at_start == (PrivacyMode.BALANCED, NOTHING)
+    await _stop(worker, task)
+
+
+async def test_a_lost_connection_closes_everything_and_a_reconnect_asks_again() -> None:
+    client = FakeClient(
+        {"ok": True, "config": {}, "privacy_mode": "balanced", "capture": {**ALLOWED, "seq": 1}}
+    )
+    worker = _worker(client)
+    task = await _running(worker)
+    assert worker.privacy.capture == ALLOWED
+
+    worker.on_connection_change(False)
+    assert worker.privacy.capture == NOTHING
+    assert worker.privacy.mode is PrivacyMode.OFFLINE
+
+    # The core came back with the screen switched off in the meantime.
+    client.register_reply = {
+        "ok": True,
+        "config": {},
+        "privacy_mode": "balanced",
+        "capture": {**ALLOWED, "screen": False, "seq": 1},
+    }
+    worker.on_connection_change(True)
+    for _ in range(200):
+        if worker.privacy.allows_capture("microphone"):
+            break
+        await asyncio.sleep(0.005)
+    registrations = [name for name, _ in client.requests if name == "plugin.register"]
+    assert len(registrations) == 2
+    assert worker.privacy.mode is PrivacyMode.BALANCED
+    assert worker.privacy.allows_capture("microphone")
+    assert not worker.privacy.allows_capture("screen")
+    await _stop(worker, task)
+
+
+async def test_the_first_connect_does_not_register_twice() -> None:
+    client = FakeClient({"ok": True, "config": {}, "privacy_mode": "balanced", "capture": ALLOWED})
+    worker = _worker(client)
+    worker.on_connection_change(True)  # the client's own connect, before run() registered
+    task = await _running(worker)
+    await asyncio.sleep(0.02)
+    assert [name for name, _ in client.requests].count("plugin.register") == 1
+    await _stop(worker, task)
