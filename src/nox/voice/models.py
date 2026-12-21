@@ -250,6 +250,10 @@ EXIT_ABORTED = 3
 CancelFn = Callable[[], str | None]
 
 
+#: What `download_files` says about a file whose SHA-256 is not the pinned one.
+SHA256_MISMATCH_TEXT = "SHA-256 does not match the pinned value; file discarded"
+
+
 class DownloadAbortedError(Exception):
     """`cancel` asked a running download to stop."""
 
@@ -364,7 +368,7 @@ def download_files(
                             )
                         _check_cancel(cancel)
             if source.sha256 and digest.hexdigest() != source.sha256:
-                raise ValueError("SHA-256 does not match the pinned value; file discarded")
+                raise ValueError(SHA256_MISMATCH_TEXT)
             if source.size > 0 and done != source.size:
                 raise ValueError(f"received {done} bytes, expected {source.size}; file discarded")
         except DownloadAbortedError as exc:
@@ -433,33 +437,228 @@ WHISPER_REVISIONS: dict[str, str] = {
 }
 WHISPER_SIZES_MB: dict[str, int] = {"tiny": 75, "base": 145, "small": 480}
 
+WHISPER_REPO_PREFIX = "Systran/faster-whisper-"
+
+#: The exact bytes of every file faster-whisper reads for a model, at the pinned revision: size and
+#: SHA-256. `model.bin` carries the LFS object id Hugging Face lists for the revision (the SHA-256
+#: of the content, confirmed by hashing a download); the small files were hashed from a download
+#: of that revision. The files are checked like the Kokoro and Supertonic ones: while they stream
+#: (`download_files`) and again, fail closed, before a model is loaded (`locate_whisper_model`). A
+#: model with no entry here is never fetched and never loaded: adding one means adding its hashes
+#: together with its pin.
+_WHISPER_PINS: dict[str, dict[str, tuple[int, str]]] = {
+    "tiny": {
+        "config.json": (
+            2_249,
+            "a73a28cdfe1c43ccc7202fa333d1f89c202477271407ae9a7f19afa52039cac8",
+        ),
+        "model.bin": (
+            75_538_270,
+            "dcb76c6586fc06cbdac6dd21f14cfd129cc4cdd9dce19bf4ffa62e59cbe6e6d1",
+        ),
+        "tokenizer.json": (
+            2_203_239,
+            "fb7b63191e9bb045082c79fd742a3106a12c99513ab30df4a0d47fa6cb6fd0ab",
+        ),
+        "vocabulary.txt": (
+            459_861,
+            "34ce3fe1c5041027b3f8d42912270993f986dbc4bb34cf27f951e34a1e453913",
+        ),
+    },
+    "base": {
+        "config.json": (
+            2_309,
+            "56a6d8110d311f19c8f0471e562832c7527f146b567275bfca59fcf7c184da9a",
+        ),
+        "model.bin": (
+            145_217_532,
+            "d01c3014881c9c6f3133c182f3d2887eb6ca1c789a7538c5c007196857a0a6a9",
+        ),
+        "tokenizer.json": (
+            2_203_239,
+            "fb7b63191e9bb045082c79fd742a3106a12c99513ab30df4a0d47fa6cb6fd0ab",
+        ),
+        "vocabulary.txt": (
+            459_861,
+            "34ce3fe1c5041027b3f8d42912270993f986dbc4bb34cf27f951e34a1e453913",
+        ),
+    },
+    "small": {
+        "config.json": (
+            2_370,
+            "b55496ac7940a7ae47d2c01eab40edfd8701feec1229d9cce3b40014383fb828",
+        ),
+        "model.bin": (
+            483_546_902,
+            "3e305921506d8872816023e4c273e75d2419fb89b24da97b4fe7bce14170d671",
+        ),
+        "tokenizer.json": (
+            2_203_239,
+            "fb7b63191e9bb045082c79fd742a3106a12c99513ab30df4a0d47fa6cb6fd0ab",
+        ),
+        "vocabulary.txt": (
+            459_861,
+            "34ce3fe1c5041027b3f8d42912270993f986dbc4bb34cf27f951e34a1e453913",
+        ),
+    },
+}
+
+
+def _whisper_manifest(model: str) -> dict[str, ModelFile]:
+    base = f"https://huggingface.co/{WHISPER_REPO_PREFIX}{model}/resolve/{WHISPER_REVISIONS[model]}"
+    return {
+        name: ModelFile(f"{base}/{name}", size, digest)
+        for name, (size, digest) in _WHISPER_PINS[model].items()
+    }
+
+
+WHISPER_FILES: dict[str, dict[str, ModelFile]] = {
+    model: _whisper_manifest(model) for model in _WHISPER_PINS
+}
+
+#: Why a speech model is refused. Fixed words on purpose: they reach the health line, which needs
+#: no sign-in, so no path or exception text may travel with them.
+WHISPER_UNPINNED = "model_unpinned"  # no SHA-256 on record for this model: never loaded
+WHISPER_HASH_MISMATCH = "hash_mismatch"  # a file is not the pinned one
+WHISPER_INCOMPLETE = "files_incomplete"  # a pinned file is missing
+WHISPER_DOWNLOAD_FAILED = "download_failed"  # the transfer itself failed
+_WHISPER_REFUSALS: dict[str, str] = {
+    WHISPER_UNPINNED: "no SHA-256 is on record for this speech model, so it is not used",
+    WHISPER_HASH_MISMATCH: "a speech model file does not match its pinned SHA-256; not used",
+    WHISPER_INCOMPLETE: "a speech model file is missing; not used",
+    WHISPER_DOWNLOAD_FAILED: "the speech model download failed; nothing of it was kept",
+}
+
+
+class WhisperModelError(Exception):
+    """A speech model that Nox refuses to fetch or load. `code` is one of the `WHISPER_*` words;
+    the text says the same in a fixed sentence and never carries a path."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(_WHISPER_REFUSALS[code])
+        self.code = code
+
 
 def whisper_folder(directory: Path, model: str) -> Path:
     """Where a downloaded model lives: `<faster-whisper models dir>/whisper-<model>`."""
     return directory / f"whisper-{model}"
 
 
+def _whisper_cache_snapshots(directory: Path, model: str) -> list[Path]:
+    cache = directory / f"models--Systran--faster-whisper-{model}" / "snapshots"
+    return sorted(p for p in cache.glob("*") if p.is_dir()) if cache.is_dir() else []
+
+
 def whisper_installed(directory: Path, model: str) -> bool:
     """The model is on disk, either as a pinned download or in faster-whisper's own cache layout
-    (`models--Systran--faster-whisper-<model>/snapshots/<rev>/model.bin`)."""
+    (`models--Systran--faster-whisper-<model>/snapshots/<rev>/model.bin`). This says nothing about
+    whether the files are the pinned ones: `whisper_verified` does."""
     if (whisper_folder(directory, model) / "model.bin").is_file():
         return True
-    cache = directory / f"models--Systran--faster-whisper-{model}" / "snapshots"
-    return cache.is_dir() and any(cache.glob("*/model.bin"))
+    return any(
+        (snapshot / "model.bin").is_file()
+        for snapshot in _whisper_cache_snapshots(directory, model)
+    )
+
+
+#: Folders that passed `verify_whisper_folder` in this process, keyed by every file's size and
+#: modification time, so a status poll or a restart of the engine does not hash 480 MB again. A
+#: file that changes on disk changes its stamp and is hashed anew.
+_verified_stamps: set[tuple[str, tuple[tuple[str, int, int], ...]]] = set()
+
+
+def _stamp(folder: Path, names: tuple[str, ...]) -> tuple[str, tuple[tuple[str, int, int], ...]]:
+    parts: list[tuple[str, int, int]] = []
+    for name in names:
+        try:
+            info = (folder / name).stat()
+        except OSError:
+            return (str(folder), ())
+        parts.append((name, info.st_size, info.st_mtime_ns))
+    return (str(folder), tuple(parts))
+
+
+def verify_whisper_folder(folder: Path, model: str) -> None:
+    """Raise `WhisperModelError` unless every file of `model` in `folder` is the pinned one.
+
+    Fails closed: a model without a pin, a missing file and a different byte are all a refusal."""
+    files = WHISPER_FILES.get(model)
+    if not files:
+        raise WhisperModelError(WHISPER_UNPINNED)
+    stamp = _stamp(folder, tuple(files))
+    if stamp[1] and stamp in _verified_stamps:
+        return
+    for name, source in files.items():
+        path = folder / name
+        if not path.is_file():
+            raise WhisperModelError(WHISPER_INCOMPLETE)
+        if not file_matches(path, source):
+            raise WhisperModelError(WHISPER_HASH_MISMATCH)
+    if stamp[1]:
+        _verified_stamps.add(stamp)
+
+
+def locate_whisper_model(directory: Path, model: str) -> Path | None:
+    """The folder the engine may load `model` from: the pinned download `whisper-<model>` or a
+    snapshot of faster-whisper's own cache, whichever passes `verify_whisper_folder`.
+
+    None when no weights are on disk at all (the model is simply not installed). Raises
+    `WhisperModelError` when some are but none of them is the pinned model - an unpinned size, a
+    corrupt or swapped file, an incomplete copy. Nothing unverified is ever returned."""
+    present = [
+        folder
+        for folder in [
+            whisper_folder(directory, model),
+            *_whisper_cache_snapshots(directory, model),
+        ]
+        if (folder / "model.bin").is_file()
+    ]
+    refusal: WhisperModelError | None = None
+    for folder in present:
+        try:
+            verify_whisper_folder(folder, model)
+        except WhisperModelError as exc:
+            refusal = refusal or exc
+        else:
+            return folder
+    if refusal is not None:
+        raise refusal
+    return None
+
+
+def whisper_verified(directory: Path, model: str) -> bool:
+    """Whether `locate_whisper_model` would hand the engine a model."""
+    try:
+        return locate_whisper_model(directory, model) is not None
+    except WhisperModelError:
+        return False
 
 
 def download_whisper(model: str, directory: Path) -> None:
-    """faster-whisper's own download, pinned to `WHISPER_REVISIONS`, into the plain folder
-    `whisper-<model>` below `directory` - which the speech engine prefers over its cache.
-    User-initiated only; raises on a model without a pin and on any failure."""
-    from faster_whisper.utils import download_model  # noqa: PLC0415 - the extra `voice`
+    """The pinned download of `model` into the plain folder `whisper-<model>` below `directory` -
+    which the speech engine prefers over its cache. User-initiated only.
 
-    revision = WHISPER_REVISIONS.get(model)
-    if revision is None:
-        raise ValueError(f"no pinned revision for the model {model!r}")
+    The files come from the pinned revision through `download_files`: each one is hashed while it
+    streams and discarded unless size and SHA-256 are the pinned ones; a file already there stays
+    only when it matches. Afterwards the folder is verified once more and a file that still does
+    not match is deleted. Raises `WhisperModelError` (fixed code, no path) for a model without a
+    pin, a failed transfer and a mismatch."""
+    files = WHISPER_FILES.get(model)
+    if not files:
+        raise WhisperModelError(WHISPER_UNPINNED)
     folder = whisper_folder(directory, model)
-    folder.mkdir(parents=True, exist_ok=True)
-    download_model(model, output_dir=str(folder), revision=revision)
+    lines: list[str] = []
+    code = download_files(folder, files, echo=lines.append)
+    if code != 0:
+        mismatch = any(SHA256_MISMATCH_TEXT in line for line in lines)
+        raise WhisperModelError(WHISPER_HASH_MISMATCH if mismatch else WHISPER_DOWNLOAD_FAILED)
+    try:
+        verify_whisper_folder(folder, model)
+    except WhisperModelError:
+        for name, source in files.items():
+            if (folder / name).is_file() and not file_matches(folder / name, source):
+                (folder / name).unlink(missing_ok=True)
+        raise
 
 
 def download_engine(
