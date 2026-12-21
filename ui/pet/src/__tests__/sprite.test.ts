@@ -271,3 +271,13 @@ describe('loading and fallback', () => {
     ).rejects.toThrow(SpriteManifestError);
   });
 });
+
+describe('a resting creature', () => {
+  it('sleeps for a microphone that is off or for quiet hours, but only while idle', () => {
+    const resting = { ...baseInput, rest: 'microphone_off' as const };
+    expect(spriteExpressionFor(resting)).toBe('sleeping');
+    expect(spriteExpressionFor({ ...resting, rest: 'quiet_hours' })).toBe('sleeping');
+    expect(spriteExpressionFor({ ...resting, functional: 'listening' })).toBe('listening');
+    expect(spriteExpressionFor({ ...resting, rest: '' })).toBe('idle');
+  });
+});

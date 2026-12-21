@@ -10,7 +10,7 @@ import pytest
 
 from nox.core.events import Event
 from nox.ipc.overlay_tokens import OverlayTokenStore
-from nox.ipc.pet_view import public_snapshot, view
+from nox.ipc.pet_view import public_snapshot, view, without_pet_only
 from nox.ipc.protocol import Kind
 from nox.ipc.server import IpcHub
 from nox.ipc.tokens import TokenStore
@@ -245,3 +245,78 @@ def test_only_the_pet_and_the_overlay_receive_levels() -> None:
     for role in ("dashboard", "shell", "remote", "plugin", "worker"):
         assert not role_may_see(role, "tts.level"), role
     assert role_may_see("dashboard", "tts.started")
+
+
+def test_why_the_figure_rests_is_for_the_desktop_pet_not_the_overlay() -> None:
+    state = {
+        "functional": "idle",
+        "expression": "normal",
+        "intensity": 0.5,
+        "rest": "quiet_hours",
+        "quiet": True,
+    }
+    assert view("pet", "pet.state_changed", state) == state
+    shown = view("overlay", "pet.state_changed", state)
+    assert shown == {"functional": "idle", "expression": "normal", "intensity": 0.5}
+
+
+def test_the_overlay_sees_pet_events_through_an_allow_list_only() -> None:
+    """A field added to a pet event later does not reach the overlay until it is named: this one
+    stands for any such field."""
+    state = {
+        "functional": "idle",
+        "expression": "normal",
+        "intensity": 0.5,
+        "mood": {"mood": 0.5},
+        "rest": "microphone_off",
+        "quiet": True,
+        "some_future_field": "x",
+    }
+    assert view("overlay", "pet.state_changed", state) == {
+        "functional": "idle",
+        "expression": "normal",
+        "intensity": 0.5,
+        "mood": {"mood": 0.5},
+    }
+    assert view("overlay", "pet.interaction", {"type": "feed", "x": 1, "y": 2}) == {"type": "feed"}
+    assert view("overlay", "pet.something_new", {"a": 1}) is None
+    # the desktop pet keeps the whole payload
+    assert view("pet", "pet.state_changed", state) == state
+
+
+def test_every_other_role_is_sent_a_pet_event_without_the_rest_fields() -> None:
+    state = {"functional": "idle", "rest": "quiet_hours", "quiet": True, "expression": "normal"}
+    assert without_pet_only("pet.state_changed", state) == {
+        "functional": "idle",
+        "expression": "normal",
+    }
+    other = {"type": "feed", "rest": "kept: not this event's business"}
+    assert without_pet_only("pet.interaction", other) == other
+
+
+async def test_hub_tells_only_the_desktop_pet_why_the_figure_rests(
+    hub: IpcHub, raw: Raw, store: OverlayTokenStore, tokens: TokenStore, bus: SimpleBus
+) -> None:
+    _, overlay_token = store.issue()
+    listeners: dict[str, RawClient] = {}
+    for role in ("pet", "dashboard", "shell"):
+        client = await raw(role, f"{role}:1")
+        assert (await client.auth(tokens.session_token)).kind is Kind.RESPONSE
+        listeners[role] = client
+    overlay = await raw("overlay", "overlay:1")
+    assert (await overlay.auth(overlay_token)).kind is Kind.RESPONSE
+    listeners["overlay"] = overlay
+    for client in listeners.values():
+        await client.request("ipc.subscribe", {"patterns": ["**"]})
+
+    hub.privacy_mode = lambda: "balanced"
+    await bus.publish(
+        Event(
+            name="pet.state_changed",
+            payload={"functional": "idle", "rest": "microphone_off", "quiet": True},
+        )
+    )
+    for role, client in listeners.items():
+        env = await client.recv_named("pet.state_changed")
+        has = "rest" in env.payload or "quiet" in env.payload
+        assert has == (role == "pet"), (role, env.payload)

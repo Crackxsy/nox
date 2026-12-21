@@ -23,6 +23,16 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 - **Voice: Nox's own sounds** for heard, done, a question back and an error, generated in code,
   quiet, switchable, and kept out of the speech input. Listening goes on while one sounds, so a
   stop or kill phrase said into a tone is still heard.
+- **The figure sleeps and wakes.** While Nox is muted, the microphone is not allowed, or the
+  user's quiet hours are on and nothing has happened for a few minutes, the figure sleeps: eyes
+  shut, slow breath, little drawing. The reason is always written next to it ("stumm",
+  "Mikrofon aus", "Ruhezeit"). When something wakes it, it stretches once, without holding the
+  answer back; under reduced motion it just wakes. In the quiet hours it also moves less while
+  awake. Only states that already existed are shown: no new permission, no new data to the page.
+  Why the figure rests goes to the desktop pet alone: the core sends every other role (dashboard,
+  phone, plugin, paired device) the event without it, and the stream overlay sees `pet.*` events
+  through an allow-list. A page that loads late is told through `state.get`, and the push-to-talk
+  key wakes the quiet-hours sleep at once. In the offline mode the figure writes both words.
 
 ### Security
 - **The speech model (Whisper) is checked against a fixed SHA-256, like the voice files.** The
@@ -32,6 +42,13 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   recorded hash (`medium`, `large-v3-turbo`) is never downloaded or loaded, also not from files
   placed by hand; the voice health line says "no recorded SHA-256" or "do not match" in fixed words,
   without a path. The dashboard shows a damaged model as missing, so the download is offered again.
+- **The voice worker no longer listens before the core has allowed it.** It started with the
+  microphone allowed and only learned otherwise from the next privacy change, so a microphone
+  switched off in the configuration (or panic, safe mode, a privacy zone already in force when it
+  connected) did not stop it from listening. The core now sends the capture state in force with
+  the registration reply, on the first connection and after every reconnect; the worker stays deaf
+  until then, closes the microphone while the connection is lost, and takes a missing or unclear
+  answer as "off".
 
 ### Fixed
 - **`/health` no longer repeats the speech detector's exception texts.** The energy-fallback note

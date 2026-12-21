@@ -130,6 +130,11 @@ class PetStateChanged(BaseModel):
     mood: dict[str, float] = Field(default_factory=dict)
     expression: str = "normal"  # one of the 21 expression states
     intensity: float = Field(default=0.5, ge=0.0, le=1.0)
+    #: Why the figure rests while Nox is otherwise idle: "microphone_off" (no capture allowed) or
+    #: "quiet_hours"; "" when it is awake. A muted Nox is the functional state `muted`.
+    rest: Literal["", "microphone_off", "quiet_hours"] = ""
+    #: The user's quiet hours are on (awake or not): the figure moves less.
+    quiet: bool = False
 
 
 class PrivacyModeChanged(BaseModel):

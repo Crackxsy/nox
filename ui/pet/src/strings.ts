@@ -29,6 +29,8 @@ const DE = {
   badge_offline_mode: 'Offline-Modus',
   badge_unavailable: 'nicht verfügbar',
   badge_error: 'Fehler',
+  badge_mic_off: 'Mikrofon aus',
+  badge_quiet_hours: 'Ruhezeit',
 } as const;
 
 export type PetKey = keyof typeof DE;
@@ -50,6 +52,8 @@ const EN: Record<PetKey, string> = {
   badge_offline_mode: 'offline mode',
   badge_unavailable: 'unavailable',
   badge_error: 'error',
+  badge_mic_off: 'microphone off',
+  badge_quiet_hours: 'quiet time',
 };
 
 export type PetT = (key: PetKey) => string;

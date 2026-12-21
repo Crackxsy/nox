@@ -475,7 +475,13 @@ class NoxCore:
         assert self.bus is not None and self.state is not None and self.security is not None
         assert self.db is not None and self.hub is not None and self.router is not None
         config = self.config
-        self.pet = PetService(self.bus, self.state)
+        privacy = self.security.privacy
+        self.pet = PetService(
+            self.bus,
+            self.state,
+            quiet_hours=config.attention.quiet_hours,
+            microphone_allowed=lambda: privacy.allows_capture("microphone"),
+        )
         await self.pet.start()
         self.speech_policy = SpeechPolicy(
             state=self.state,
