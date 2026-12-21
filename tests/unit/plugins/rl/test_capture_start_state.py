@@ -116,3 +116,52 @@ async def test_a_lost_connection_closes_the_screen(plugin_api: PluginApi) -> Non
         assert plugin._capture_allowed is False
     finally:
         await plugin.stop()
+
+
+# ---- calibration goes through the same gate --------------------------------------------------
+
+
+async def test_calibration_takes_no_screenshot_while_the_screen_is_not_allowed(
+    plugin_api: PluginApi, tmp_path: Path
+) -> None:
+    from nox_plugin_rl.plugin import EmptyInput
+
+    plugin_api.privacy.apply_registration({"privacy_mode": "balanced", "capture": FORBIDDEN})
+    plugin = await _started(plugin_api)
+    grabbed: list[int] = []
+
+    def capture() -> Any:
+        grabbed.append(1)
+        raise AssertionError("no frame may be grabbed while the gate is closed")
+
+    plugin._capture_fn = capture
+    try:
+        result = await plugin.calibrate_tool(EmptyInput())
+    finally:
+        await plugin.stop()
+    assert result["calibrated"] is False
+    assert result["error"] == "capture.not_allowed"
+    assert grabbed == []
+    assert not (tmp_path / "calibration_screenshot.png").exists()
+    assert not (tmp_path / "calibration.json").exists()
+
+
+async def test_calibration_captures_once_the_screen_is_allowed(plugin_api: PluginApi) -> None:
+    import numpy as np
+    from nox_plugin_rl.plugin import EmptyInput
+
+    plugin_api.privacy.apply_registration({"privacy_mode": "balanced", "capture": ALLOWED})
+    plugin = await _started(plugin_api)
+    grabbed: list[int] = []
+
+    def capture() -> Any:
+        grabbed.append(1)
+        return np.zeros((72, 128, 3), dtype=np.uint8)
+
+    plugin._capture_fn = capture
+    try:
+        result = await plugin.calibrate_tool(EmptyInput())
+    finally:
+        await plugin.stop()
+    assert grabbed == [1]
+    assert "error" not in result

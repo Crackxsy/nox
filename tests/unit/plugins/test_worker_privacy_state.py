@@ -87,14 +87,122 @@ def test_an_event_without_a_sequence_number_can_close_but_never_open() -> None:
     assert view.allows_capture("microphone") and not view.allows_capture("screen")
 
 
-def test_a_new_registration_wins_even_with_a_lower_sequence_number() -> None:
-    """A restarted core counts from the beginning again; its reply is the state in force."""
+def test_a_restarted_core_is_a_new_baseline_even_with_a_lower_sequence_number() -> None:
+    """A restarted core counts from one again under a new epoch; its reply is the state in force,
+    with or without the lost connection in between."""
     view = PrivacyView()
-    view.apply_registration({"privacy_mode": "balanced", "capture": {**NOTHING, "seq": 500}})
-    view.apply_registration({"privacy_mode": "balanced", "capture": {**ALLOWED, "seq": 3}})
+    view.apply_registration(
+        {"privacy_mode": "balanced", "capture": {**NOTHING, "seq": 500, "epoch": "core-a"}}
+    )
+    view.apply_registration(
+        {"privacy_mode": "balanced", "capture": {**ALLOWED, "seq": 3, "epoch": "core-b"}}
+    )
     assert view.capture == ALLOWED
-    view.apply_capture_event({**NOTHING, "seq": 4})
+    view.apply_capture_event({**NOTHING, "seq": 4, "epoch": "core-b"})
     assert view.capture == NOTHING
+
+    view.close()
+    view.apply_registration(
+        {"privacy_mode": "balanced", "capture": {**ALLOWED, "seq": 1, "epoch": "core-c"}}
+    )
+    assert view.capture == ALLOWED
+    view.apply_capture_event({**NOTHING, "seq": 2, "epoch": "core-c"})
+    assert view.capture == NOTHING
+
+
+# ---- the reply can be overtaken too ------------------------------------------------------------
+#
+# The reply resolves a future; events run as their own tasks. An event the core sent right after
+# the reply (seq N+1) can therefore be applied before the reply (seq N). The older reply must not
+# undo it.
+
+
+def test_an_event_newer_than_the_reply_that_ran_first_stays_in_force() -> None:
+    view = PrivacyView()
+    view.apply_capture_event({**NOTHING, "seq": 11, "epoch": "core"})
+    view.apply_registration(
+        {"privacy_mode": "balanced", "capture": {**ALLOWED, "seq": 10, "epoch": "core"}}
+    )
+    assert view.capture == NOTHING
+    view.apply_capture_event({**ALLOWED, "seq": 11, "epoch": "core"})
+    assert view.capture == NOTHING  # not newer than what is in force
+    view.apply_capture_event({**ALLOWED, "seq": 12, "epoch": "core"})
+    assert view.capture == ALLOWED
+
+
+def test_a_newer_event_that_ran_first_may_also_open_once_the_reply_confirms_it() -> None:
+    """Before the reply nothing opens; the newer event's state applies once the reply (same core,
+    older number) has arrived."""
+    view = PrivacyView()
+    view.apply_capture_event({**ALLOWED, "seq": 11, "epoch": "core"})
+    assert view.capture == NOTHING
+    view.apply_registration(
+        {"privacy_mode": "balanced", "capture": {**NOTHING, "seq": 10, "epoch": "core"}}
+    )
+    assert view.capture == ALLOWED
+
+
+def test_events_before_the_first_reply_can_only_close() -> None:
+    view = PrivacyView()
+    view.apply_capture_event({**ALLOWED, "seq": 1, "epoch": "core"})
+    assert view.capture == NOTHING
+    view.apply_mode_event({"previous": "offline", "current": "full", "seq": 2, "epoch": "core"})
+    assert view.mode is PrivacyMode.OFFLINE
+
+
+def test_an_older_reply_on_a_live_session_changes_nothing() -> None:
+    view = PrivacyView()
+    view.apply_registration(
+        {"privacy_mode": "balanced", "capture": {**ALLOWED, "seq": 5, "epoch": "core"}}
+    )
+    view.apply_capture_event({**NOTHING, "seq": 7, "epoch": "core"})
+    view.apply_registration(
+        {"privacy_mode": "full", "capture": {**ALLOWED, "seq": 6, "epoch": "core"}}
+    )
+    assert view.capture == NOTHING
+    assert view.mode is PrivacyMode.BALANCED
+
+
+def test_an_event_from_another_core_instance_can_only_close() -> None:
+    view = PrivacyView()
+    view.apply_registration(
+        {"privacy_mode": "balanced", "capture": {**NOTHING, "seq": 5, "epoch": "core-a"}}
+    )
+    view.apply_capture_event({**ALLOWED, "seq": 99, "epoch": "core-b"})
+    assert view.capture == NOTHING
+
+
+def test_a_mode_event_newer_than_the_reply_that_ran_first_stays_in_force() -> None:
+    view = PrivacyView()
+    view.apply_mode_event({"previous": "balanced", "current": "offline", "seq": 11, "epoch": "e"})
+    view.apply_registration(
+        {"privacy_mode": "balanced", "capture": {**ALLOWED, "seq": 10, "epoch": "e"}}
+    )
+    assert view.mode is PrivacyMode.OFFLINE
+
+
+def test_an_older_mode_event_never_relaxes_the_mode() -> None:
+    view = PrivacyView()
+    view.apply_registration(
+        {"privacy_mode": "private", "capture": {**ALLOWED, "seq": 10, "epoch": "e"}}
+    )
+    assert view.apply_mode_event({"current": "full", "seq": 9, "epoch": "e"}) is False
+    assert view.mode is PrivacyMode.PRIVATE
+    assert view.apply_mode_event({"current": "balanced", "seq": 12, "epoch": "e"}) is True
+    assert view.mode is PrivacyMode.BALANCED
+
+
+def test_a_mode_event_without_a_number_can_only_tighten() -> None:
+    view = PrivacyView()
+    view.apply_registration(
+        {"privacy_mode": "balanced", "capture": {**ALLOWED, "seq": 1, "epoch": "e"}}
+    )
+    view.apply_mode_event({"current": "full"})
+    assert view.mode is PrivacyMode.BALANCED
+    view.apply_mode_event({"current": "private"})
+    assert view.mode is PrivacyMode.PRIVATE
+    view.apply_mode_event({"current": "balanced"})
+    assert view.mode is PrivacyMode.PRIVATE
 
 
 def test_listeners_hear_every_change_and_close() -> None:
@@ -285,3 +393,53 @@ async def test_the_first_connect_does_not_register_twice() -> None:
     await asyncio.sleep(0.02)
     assert [name for name, _ in client.requests].count("plugin.register") == 1
     await _stop(worker, task)
+
+
+async def test_mode_events_reach_the_view_in_order() -> None:
+    client = FakeClient(
+        {
+            "ok": True,
+            "config": {},
+            "privacy_mode": "private",
+            "capture": {**NOTHING, "seq": 5, "epoch": "e"},
+        }
+    )
+    worker = _worker(client)
+    task = await _running(worker)
+    await client.deliver(
+        E.PRIVACY_MODE_CHANGED, {"previous": "x", "current": "full", "seq": 4, "epoch": "e"}
+    )
+    assert worker.privacy.mode is PrivacyMode.PRIVATE
+    await client.deliver(
+        E.PRIVACY_MODE_CHANGED, {"previous": "x", "current": "full", "seq": 6, "epoch": "e"}
+    )
+    assert worker.privacy.mode is PrivacyMode.FULL
+    await _stop(worker, task)
+
+
+async def test_the_plugin_worker_reconnects_on_its_own(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:  # noqa: ANN001
+    """After a dropped connection the plugin must not stay offline for good: the client reconnects
+    with backoff, and the reconnect registers again (see the test above)."""
+    import nox.ipc.client as ipc_client
+    from nox.worker import plugin as plugin_module
+
+    seen: dict[str, Any] = {}
+
+    class _StopError(Exception):
+        pass
+
+    class _Client:
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            seen.update(kwargs)
+            raise _StopError
+
+    manifest = parse_manifest(VALID_MANIFEST)
+    monkeypatch.setattr(ipc_client, "IpcClient", _Client)
+    monkeypatch.setattr(plugin_module, "load_manifest", lambda *_a, **_k: manifest)
+    monkeypatch.setattr(plugin_module, "load_entry", lambda *_a, **_k: SeesPrivacy)
+    with pytest.raises(_StopError):
+        await plugin_module.run_plugin_worker("demo", "ws://127.0.0.1:1/ws", "token")
+    assert seen["reconnect"] is True
+    assert callable(seen["on_connection_change"])

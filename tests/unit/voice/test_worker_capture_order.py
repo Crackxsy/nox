@@ -233,3 +233,68 @@ async def test_the_heartbeat_turns_honest_after_a_failed_reregistration() -> Non
     await _wait_for(lambda: worker._reregister_task is not None and worker._reregister_task.done())
     assert worker._capture_report()["capture_reason"] == "mic_not_allowed"
     await _stop(worker, task)
+
+
+# ---- the reply can be overtaken ------------------------------------------------------------------
+
+
+class _EventBeforeReply(FakeIpcClient):
+    """The core sent an event right after the reply, and its task ran before the reply's waiter
+    resumed: the worker sees the newer event first, the older reply second."""
+
+    def __init__(self, event: dict[str, Any], **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self.event = event
+        self.allowed_before_reply: bool | None = None
+        self.worker: VoiceWorker | None = None
+
+    async def request(
+        self, name: str, payload: Any = None, *, timeout: float | None = None
+    ) -> dict[str, Any]:
+        if name == "worker.register":
+            await self.deliver_event(E.PRIVACY_CAPTURE_CHANGED, self.event)
+            assert self.worker is not None
+            self.allowed_before_reply = self.worker.capture_allowed()
+        return await super().request(name, payload, timeout=timeout)
+
+
+async def test_an_older_reply_does_not_undo_a_newer_event_that_ran_first() -> None:
+    client = _EventBeforeReply(
+        {**FORBIDDEN, "seq": 11, "epoch": "core"},
+        register_response=_registered({**ALLOWED, "seq": 10, "epoch": "core"}),
+    )
+    worker, audio_in = _worker(client)
+    client.worker = worker
+    task = asyncio.create_task(worker.run())
+    await settle(10)
+    assert audio_in.opens == 0 and not worker.capture_allowed()
+    await _stop(worker, task)
+
+
+async def test_an_event_before_the_first_reply_never_opens_the_microphone() -> None:
+    client = _EventBeforeReply(
+        {**ALLOWED, "seq": 3, "epoch": "core"},
+        register_response=_registered({**FORBIDDEN, "seq": 2, "epoch": "core"}),
+    )
+    worker, _audio_in = _worker(client)
+    client.worker = worker
+    task = asyncio.create_task(worker.run())
+    await settle(10)
+    assert client.allowed_before_reply is False
+    # Once the reply (same core, older number) is in, the newer event's state applies.
+    assert worker.capture_allowed()
+    await _stop(worker, task)
+
+
+async def test_after_a_reconnect_an_event_cannot_open_before_the_new_reply() -> None:
+    client = FakeIpcClient(register_response=_registered({**ALLOWED, "seq": 50, "epoch": "a"}))
+    worker, audio_in = _worker(client)
+    task = asyncio.create_task(worker.run())
+    await settle(10)
+
+    worker.on_connection_change(False)
+    await settle(10)
+    # A number above the old baseline, but no reply from the new session yet: it may only close.
+    await client.deliver_event(E.PRIVACY_CAPTURE_CHANGED, {**ALLOWED, "seq": 60, "epoch": "a"})
+    assert not worker.capture_allowed() and not audio_in.enabled
+    await _stop(worker, task)

@@ -601,3 +601,22 @@ async def test_register_reads_the_privacy_state_last(plugins_dir: Path) -> None:
         assert f"publish:{E.PLUGIN_STARTED}" in order
     finally:
         await harness.manager.stop("test")
+
+
+async def test_health_says_so_while_a_running_plugin_has_lost_its_connection(
+    harness: Harness,
+) -> None:
+    """Without a connection the plugin is OFFLINE and captures nothing until it registers again;
+    the health line says that instead of `ok`."""
+    from types import SimpleNamespace
+
+    from nox.core.health_reasons import REASON_CODES
+
+    connected: list[str] = []
+    harness.hub.clients = lambda: [SimpleNamespace(client_id=c) for c in connected]  # type: ignore[attr-defined]
+    await harness.manager.start()
+    await harness.register()
+    assert harness.manager.health_of("demo") == (HealthStatus.LIMITED, "plugin_disconnected")
+    assert "plugin_disconnected" in REASON_CODES
+    connected.append("plugin:demo")
+    assert harness.manager.health_of("demo") == (HealthStatus.AVAILABLE, "ok")

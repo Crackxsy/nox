@@ -198,3 +198,26 @@ async def test_the_registration_state_for_workers_is_what_is_in_force() -> None:
     assert state["mode"] == "private"
     assert state["capture"]["screen"] is False and state["capture"]["microphone"] is True
     assert isinstance(state["capture"]["seq"], int)
+
+
+async def test_mode_changes_share_the_numbering_and_name_the_core_instance(
+    privacy: PrivacyService, bus: FakeBus
+) -> None:
+    before = privacy.effective_capture()
+    await privacy.set_mode(PrivacyMode.PRIVATE, by="hotkey")
+    mode = [e.payload for e in bus.published if e.name == E.PRIVACY_MODE_CHANGED][-1]
+    capture = [e.payload for e in bus.published if e.name == E.PRIVACY_CAPTURE_CHANGED][-1]
+    assert before.seq < mode["seq"] < capture["seq"]
+    assert mode["epoch"] == capture["epoch"] == before.epoch != ""
+    assert PrivacyService().effective_capture().epoch != before.epoch  # a restart is a new epoch
+
+
+def test_the_capture_indicator_never_claims_more_than_is_allowed() -> None:
+    """While a hand captures, the indicator may show the kind as on, but never one the privacy
+    state does not allow: a forged "allowed" with a fresh number would open every gate."""
+    from nox.hands.install import capture_indicator_state
+
+    service = PrivacyService(capture={"screen": False, "camera": True})
+    assert capture_indicator_state(service, "screen", True).screen is False
+    assert capture_indicator_state(service, "camera", True).camera is True
+    assert capture_indicator_state(service, "camera", False).camera is True
