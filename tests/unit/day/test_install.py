@@ -17,6 +17,7 @@ from nox.data.db import Database
 from nox.day.install import CALENDAR_SECRETS, install
 from nox.ipc.dispatch import RequestRegistry
 from nox.tools.registry import ToolRegistry
+from tests.unit.fakes import record_health_details
 
 
 class _Secrets:
@@ -67,7 +68,7 @@ async def test_install_registers_tools_requests_and_a_health_check(core: Any) ->
         assert {"calendar.today", "reminder.set"} <= set(core.tool_registry.names())
         assert {"day.today", "day.reminder.cancel"} <= set(core.registry.names())
         status, detail = await core.health.checks["day"].probe()
-        assert status is HealthStatus.LIMITED and "no calendar" in detail
+        assert (status, detail) == (HealthStatus.LIMITED, "no_calendar")
         assert len(CALENDAR_SECRETS) == 2
     finally:
         await runtime.stop()
@@ -109,13 +110,15 @@ async def test_an_unavailable_credential_store_is_reported_as_such_not_as_no_cal
     try:
         await runtime.calendar.refresh()
         status, detail = await core.health.checks["day"].probe()
-        assert status is HealthStatus.LIMITED
-        assert "credential store unavailable" in detail and "no calendar" not in detail
+        assert (status, detail) == (HealthStatus.LIMITED, "calendar_failing")
     finally:
         await runtime.stop()
 
 
-async def test_a_failing_reminder_loop_shows_in_the_health_check(core: Any) -> None:
+async def test_a_failing_reminder_loop_shows_in_the_health_check(
+    core: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    details = record_health_details(monkeypatch)
     runtime = install(core)
     assert runtime is not None
     try:
@@ -124,7 +127,8 @@ async def test_a_failing_reminder_loop_shows_in_the_health_check(core: Any) -> N
         runtime.scheduler.tick_failures = 3
         runtime.scheduler.last_tick_error = "OperationalError"
         status, detail = await core.health.checks["day"].probe()
-        assert status is HealthStatus.LIMITED
-        assert "reminders" in detail and "OperationalError" in detail and "3" in detail
+        assert (status, detail) == (HealthStatus.LIMITED, "reminders_failing")
+        # What failed, and how often, is in the local log - not in `/health`.
+        assert "OperationalError" in details.text() and "3" in details.text()
     finally:
         await runtime.stop()

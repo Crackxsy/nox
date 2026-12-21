@@ -63,9 +63,13 @@ def test_an_existing_installation_is_not_a_first_start(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("reason", "problem"),
     [
-        ("cannot speak: no voice loaded", "speak"),
-        ("cannot hear: the speech model is not installed", "hear"),
-        ("cannot speak and cannot hear: no engine loaded", "both"),
+        ("cannot_speak", "speak"),
+        ("cannot_hear", "hear"),
+        ("speech_model_missing", "hear"),
+        ("speech_model_unsupported", "hear"),
+        ("speech_model_unverified", "hear"),
+        ("speech_model_corrupt", "hear"),
+        ("cannot_speak_or_hear", "both"),
         (WORKER_DOWN, "both"),
     ],
 )
@@ -75,7 +79,7 @@ def test_the_health_wording_is_understood(reason: str, problem: str) -> None:
 
 
 def test_a_working_or_switched_off_voice_is_no_problem() -> None:
-    for reason in ("worker registered", "worker starting", "disabled", ""):
+    for reason in ("ok", "worker_starting", "disabled", "mic_no_input", "fallback_voice", ""):
         assert voice_problem(reason) == ""
 
 
@@ -90,14 +94,14 @@ def test_a_mute_nox_is_announced_once_and_stays_in_the_tooltip(
     shown: list[str] = []
     monkeypatch.setattr(app.tray, "notify", lambda _t, text, **_k: shown.append(text))
 
-    app.handle_event(_report("cannot speak: no voice loaded"))
-    app.handle_event(_report("cannot speak: no voice loaded"))
+    app.handle_event(_report("cannot_speak"))
+    app.handle_event(_report("cannot_speak"))
 
     assert len(shown) == 1
     app.model.connected = True
     assert "cannot speak" in tray_tooltip(app.model, "en")
 
-    app.handle_event(_report("worker registered"))
+    app.handle_event(_report("ok"))
     assert app.model.voice_problem == ""
 
 

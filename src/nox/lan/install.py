@@ -37,6 +37,7 @@ from pydantic import BaseModel, Field
 
 from nox.core.events import HealthStatus
 from nox.core.health import Check
+from nox.core.health_reasons import OK, note_detail
 from nox.core.logging import get_logger
 from nox.ipc.dispatch import RequestContext
 from nox.ipc.errors import ERR_NOT_FOUND, ERR_PERMISSION, ERR_UNAVAILABLE, IpcError
@@ -362,18 +363,16 @@ def _add_health_check(core: Any, runtime: LanRuntime) -> None:
         return
 
     async def probe() -> tuple[HealthStatus, str]:
+        # Codes only (`nox.core.health_reasons`); the error texts go to the local log.
         if runtime.server is None:
             if runtime.error:
-                return HealthStatus.UNAVAILABLE, runtime.error
+                return HealthStatus.UNAVAILABLE, note_detail("lan", "lan_failed", runtime.error)
             return HealthStatus.LIMITED, "starting"
         if runtime.warning:
-            return (
-                HealthStatus.LIMITED,
-                f"serving; the last certificate check failed: {runtime.warning}",
+            return HealthStatus.LIMITED, note_detail(
+                "lan", "lan_cert_check_failed", runtime.warning
             )
-        listed = await asyncio.to_thread(runtime.devices.devices)
-        active = sum(1 for d in listed if not d.revoked)
-        return HealthStatus.AVAILABLE, f"{active} paired device(s)"
+        return HealthStatus.AVAILABLE, OK
 
     with contextlib.suppress(ValueError):  # a second install in one process (tests)
         health.add_check(Check("lan", probe))

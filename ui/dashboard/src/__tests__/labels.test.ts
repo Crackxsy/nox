@@ -12,7 +12,18 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-import { DICT, type Key, clipStatusLabel, modeLabel, optionLabel, reasonLine, settingLabel, statusLabel, translator } from '../i18n';
+import {
+  DICT,
+  type Key,
+  clipStatusLabel,
+  healthCodeText,
+  modeLabel,
+  optionLabel,
+  reasonLine,
+  settingLabel,
+  statusLabel,
+  translator,
+} from '../i18n';
 import { MODES, PRIVACY_MODES } from '../model';
 
 const de = translator('de');
@@ -29,6 +40,49 @@ function editablePaths(): string[] {
   const end = source.indexOf('\n}', start);
   return [...source.slice(start, end).matchAll(/^\s*"([a-z0-9_.]+)":/gm)].map((m) => m[1]);
 }
+
+/** The core's health reason codes (`REASON_CODES`), parsed out of its source like the settings. */
+function healthCodes(): string[] {
+  const source = readFileSync(
+    join(process.cwd(), '..', '..', 'src', 'nox', 'core', 'health_reasons.py'),
+    'utf8',
+  );
+  const start = source.indexOf('REASON_CODES');
+  expect(start, 'REASON_CODES not found in the core').toBeGreaterThan(-1);
+  const end = source.indexOf('\n}', start);
+  return [...source.slice(start, end).matchAll(/^\s*"([a-z0-9_]+)":/gm)].map((m) => m[1]);
+}
+
+describe('every health code the core can send has a sentence, in both languages', () => {
+  const codes = healthCodes();
+
+  it('finds the core table at all', () => {
+    expect(codes.length).toBeGreaterThan(40);
+    expect(codes).toContain('vault_unreadable');
+    expect(codes).toContain('probe_error');
+  });
+
+  for (const code of codes) {
+    it(`${code} is worded`, () => {
+      expect(`health_reason_${code}` in DICT.de, `no German sentence for ${code}`).toBe(true);
+      expect(`health_reason_${code}` in DICT.en, `no English sentence for ${code}`).toBe(true);
+      expect(healthCodeText(de, code)).not.toBe(code);
+      expect(healthCodeText(en, code)).not.toBe(code);
+    });
+  }
+
+  it('words a code in German and keeps the code as the detail line', () => {
+    const line = reasonLine(de, 'de', 'vault_unreadable');
+    expect(line.text).toBe('Der Notizen-Ordner lässt sich nicht lesen');
+    expect(line.original).toBe('vault_unreadable');
+  });
+
+  it('does not treat a sentence or a path as a code', () => {
+    expect(healthCodeText(de, 'vault unreadable')).toBeNull();
+    expect(healthCodeText(de, 'C:\\Users\\example\\vault')).toBeNull();
+    expect(healthCodeText(de, 'not_a_code_anyone_defined')).toBeNull();
+  });
+});
 
 describe('every editable setting has a word, in both languages', () => {
   const paths = editablePaths();

@@ -29,7 +29,7 @@ async def ok() -> tuple[HealthStatus, str]:
 
 
 async def limited() -> tuple[HealthStatus, str]:
-    return HealthStatus.LIMITED, "no gpu"
+    return HealthStatus.LIMITED, "disk_low"
 
 
 async def broken() -> tuple[HealthStatus, str]:
@@ -62,9 +62,14 @@ async def test_run_once_reports_honestly(repo: HealthHistoryRepository) -> None:
     report = await svc.run_once()
     comps = report.components
     assert comps["ollama"].status is HealthStatus.AVAILABLE
-    assert comps["gpu"].status is HealthStatus.LIMITED and comps["gpu"].reason == "no gpu"
-    assert comps["vault"].status is HealthStatus.UNAVAILABLE and "refused" in comps["vault"].reason
-    assert comps["stt"].status is HealthStatus.UNAVAILABLE and "timeout" in comps["stt"].reason
+    assert comps["gpu"].status is HealthStatus.LIMITED and comps["gpu"].reason == "disk_low"
+    # A broken or slow probe is a fixed code; what happened is in the log, not in the reason.
+    assert (
+        comps["vault"].status is HealthStatus.UNAVAILABLE and comps["vault"].reason == "probe_error"
+    )
+    assert (
+        comps["stt"].status is HealthStatus.UNAVAILABLE and comps["stt"].reason == "probe_timeout"
+    )
     assert len(changed) == 4 and len(reports) == 1
     assert reports[0].payload["components"]["stt"]["status"] == "unavailable"
     assert state.get("system.health") == {
