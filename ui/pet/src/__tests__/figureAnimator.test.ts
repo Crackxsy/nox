@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { ASLEEP_FPS, FigureAnimator, IDLE_FPS, REDUCED_FPS, fpsCap } from '../figure/animator';
+import { ASLEEP_FPS, FigureAnimator, IDLE_FPS, REDUCED_FPS, STRETCH_MS, fpsCap } from '../figure/animator';
 import { directiveFor } from '../figure/mapping';
 import { INITIAL_STATE, type PetState, toInput } from '../petState';
 
@@ -70,6 +70,74 @@ describe('figure animator', () => {
     expect(cap({ connected: false })).toBe(ASLEEP_FPS);
     expect(cap({}, false, true)).toBe(REDUCED_FPS);
     expect(cap({}, false, false, 15)).toBe(15);
+  });
+
+  describe('waking up', () => {
+    const asleep = () => state({ rest: 'microphone_off' });
+    const lifts = (poses: { lift: number }[]) => poses.map((p) => p.lift);
+
+    it('stretches once when the figure wakes, and then settles', () => {
+      const animator = new FigureAnimator();
+      const sleeping = run(animator, 0, 1000, asleep);
+      expect(animator.busy).toBe(false);
+      const woken = run(animator, 1000, STRETCH_MS, () => state());
+      const rest = Math.max(...lifts(sleeping.slice(-5)));
+      expect(Math.max(...lifts(woken))).toBeGreaterThan(rest + 0.03);
+      expect(Math.min(...woken.map((p) => p.tilt))).toBeLessThan(-0.05);
+      expect(animator.busy).toBe(true);
+      const after = run(animator, 1000 + STRETCH_MS, 3000, () => state());
+      expect(Math.max(...lifts(after.slice(-20)))).toBeLessThan(0.01);
+      expect(animator.busy).toBe(false);
+    });
+
+    it('does not stretch on the first frame, or for a figure that was already awake', () => {
+      const first = run(new FigureAnimator(), 0, STRETCH_MS, () => state());
+      expect(Math.max(...lifts(first))).toBeLessThan(0.01);
+      const animator = new FigureAnimator();
+      run(animator, 0, 1000, () => state());
+      const again = run(animator, 1000, STRETCH_MS, () => state({ functional: 'listening' }));
+      expect(Math.max(...lifts(again))).toBeLessThan(0.05);
+    });
+
+    it('does not stretch under reduced motion, and holds the clips', () => {
+      const animator = new FigureAnimator();
+      const feed = (t: number, st: PetState) => {
+        const input = toInput(st);
+        return animator.sample(t, 0.033, input, directiveFor(input), { reduced: true });
+      };
+      for (let t = 0; t < 1000; t += 33) feed(t, asleep());
+      const poses = [];
+      for (let t = 1000; t < 1000 + STRETCH_MS; t += 33) poses.push(feed(t, state()));
+      expect(Math.max(...lifts(poses))).toBeLessThan(0.01);
+      expect(poses.every((p) => p.speed === 0)).toBe(true);
+    });
+
+    it('does not hold the answer back: the mouth moves while it stretches', () => {
+      const animator = new FigureAnimator();
+      run(animator, 0, 1000, asleep);
+      const talking = run(animator, 1000, 600, (t) =>
+        state({ functional: 'speaking', speakingLevel: 0.6, voiceLevel: 0.3, voiceSeq: Math.floor(t / 33) }),
+      );
+      expect(talking.at(-1)!.morphs.reden).toBeGreaterThan(0.4);
+    });
+
+    it('wakes from sleep that came from muting, too', () => {
+      const animator = new FigureAnimator();
+      run(animator, 0, 1000, () => state({ functional: 'muted' }));
+      const woken = run(animator, 1000, STRETCH_MS, () => state());
+      expect(Math.max(...lifts(woken))).toBeGreaterThan(0.03);
+    });
+
+    it('draws little while it sleeps and never more than allowed', () => {
+      const cap = (over: Partial<PetState>, fps = 60) =>
+        fpsCap(fps, directiveFor(toInput(state(over))), false, false);
+      expect(cap({ rest: 'microphone_off' })).toBe(ASLEEP_FPS);
+      expect(cap({ rest: 'quiet_hours' })).toBe(ASLEEP_FPS);
+      expect(cap({ functional: 'muted' })).toBe(ASLEEP_FPS);
+      expect(cap({ rest: 'quiet_hours' }, 8)).toBe(8);
+    // asleep in the offline mode is still asleep: the second word does not wake the drawing
+    expect(cap({ rest: 'microphone_off', sleep: 'offline' })).toBe(ASLEEP_FPS);
+    });
   });
 
   it('settles after a farewell', () => {
