@@ -29,6 +29,15 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   or a program owns the screen. The words reach the pet page only through a `subtitle.*` event of
   their own, which no other role may receive; the page still never sees the raw conversation.
 
+### Security
+- **The speech model (Whisper) is checked against a fixed SHA-256, like the voice files.** The
+  `tiny`, `base` and `small` files are pinned to their size and SHA-256 next to the pinned revision.
+  The download discards a file that differs, and the engine loads a model only when its files match
+  - also one that is already on disk (an older install's cache layout included). A size without a
+  recorded hash (`medium`, `large-v3-turbo`) is never downloaded or loaded, also not from files
+  placed by hand; the voice health line says "no recorded SHA-256" or "do not match" in fixed words,
+  without a path. The dashboard shows a damaged model as missing, so the download is offered again.
+
 ### Fixed
 - **`/health` no longer repeats the speech detector's exception texts.** The energy-fallback note
   says `model_missing`, `hash_unknown`, `load_failed`, `run_failed` or `too_slow`; the text, which

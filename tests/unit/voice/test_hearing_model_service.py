@@ -7,6 +7,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import pytest
+
 from nox.ipc.dispatch import RequestRegistry
 from nox.voice import install as voice_install
 from nox.voice.model_setup import (
@@ -16,6 +18,7 @@ from nox.voice.model_setup import (
 )
 from nox.voice.service import HearingModelService
 from nox.worker.main import parse_args
+from tests.unit.voice.whisper_fixtures import pin_fake_model, write_fake_model
 
 
 def _service(tmp_path: Path, model: str, privacy: str = "balanced") -> HearingModelService:
@@ -37,12 +40,21 @@ def test_a_missing_model_is_offered_with_its_size(tmp_path: Path) -> None:
     assert status.missing_bytes == 480_000_000 and status.license == "MIT"
 
 
-def test_an_installed_model_is_present(tmp_path: Path) -> None:
-    folder = tmp_path / "faster-whisper" / "whisper-small"
-    folder.mkdir(parents=True)
-    (folder / "model.bin").write_bytes(b"x")
+def test_an_installed_model_is_present(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    pin_fake_model(monkeypatch, "small")
+    write_fake_model(tmp_path / "faster-whisper" / "whisper-small")
     assert hearing_status("small", tmp_path).present
     assert _service(tmp_path, "small").download()["outcome"] == "already_present"
+
+
+def test_weights_that_are_not_the_pinned_ones_are_not_present(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pin_fake_model(monkeypatch, "small")
+    folder = tmp_path / "faster-whisper" / "whisper-small"
+    write_fake_model(folder)
+    (folder / "model.bin").write_bytes(b"x")  # what a swapped file looks like from outside
+    assert not hearing_status("small", tmp_path).present
 
 
 def test_nothing_is_started_for_a_size_without_a_download_or_in_a_closed_mode(
