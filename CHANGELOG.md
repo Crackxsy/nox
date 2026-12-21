@@ -67,7 +67,7 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   history rows in their own words stay with the dashboard on the computer Nox runs on.
 - **`/health` shows no self-chosen component names.** A plugin's check is named after its folder; a
   name outside the fixed shape (a path, a line break, a sentence, too long) appears as
-  `plugin.unnamed_1`, and the real name goes to the local log. The system level's reason is a code
+  `plugin.#1`, and the real name goes to the local log. The system level's reason is a code
   (`critical_degraded`) instead of the list of failing components.
 - **The health detail log keeps file names, not folders,** and no longer writes a new warning every
   round for a detail whose numbers move (free megabytes, failure counts). A failure that comes back

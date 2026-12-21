@@ -34,6 +34,13 @@ from nox.data.repos import HealthHistoryRepository
 
 Probe = Callable[[], Awaitable[tuple[HealthStatus, str]]]
 
+#: How bad a status is, for the one case two results would share a shown name (`public`).
+_SEVERITY: dict[HealthStatus, int] = {
+    HealthStatus.AVAILABLE: 0,
+    HealthStatus.LIMITED: 1,
+    HealthStatus.UNAVAILABLE: 2,
+}
+
 
 @dataclass(frozen=True, slots=True)
 class Check:
@@ -84,16 +91,21 @@ class HealthService:
 
         A plugin's check is named after its folder (`plugin.<id>`), and a self-built plugin's folder
         can be called anything - a path, a line break, a person's name. `/health` needs no
-        authentication, so such a name is replaced (`plugin.unnamed_1`) and written to the local log
-        only. The placeholder stays the same for as long as this service runs.
+        authentication, so such a name is replaced (`plugin.#1`) and written to the local log only.
+        A placeholder contains `#`, which no shown name may: a check can never take a placeholder's
+        name. A valid name another check already shows under is not shared either: the newcomer
+        gets a placeholder and the clash is logged. The name stays the same while this service runs.
         """
-        if is_public_component(name):
-            return name
         taken = set(self._public.values())
+        if is_public_component(name) and name not in taken:
+            return name
         number = 1
-        while (public := unnamed_component(name, number)) in taken or public in self._public:
+        while (public := unnamed_component(name, number)) in taken:
             number += 1
-        note_detail(public, "detail_in_log", f"component name withheld: {name!r}")
+        if is_public_component(name):
+            self._log.error("health.component_name_taken", component=name, shown=public)
+        else:
+            note_detail(public, "detail_in_log", f"component name withheld: {name!r}")
         return public
 
     def current(self) -> dict[str, HealthChanged]:
@@ -101,8 +113,23 @@ class HealthService:
         return dict(self._current)
 
     def public(self) -> dict[str, HealthChanged]:
-        """The last result of every check, by the name `/health` shows."""
-        return {entry.component: entry for entry in self._current.values()}
+        """The last result of every check, by the name `/health` shows.
+
+        Two results under one shown name must not happen (`_public_name`); if it ever does, nothing
+        is overwritten silently: the clash is logged and the worse status is shown, so a component
+        can never hide another one's failure.
+        """
+        shown: dict[str, HealthChanged] = {}
+        for check_name in sorted(self._current):
+            entry = self._current[check_name]
+            other = shown.get(entry.component)
+            if other is None:
+                shown[entry.component] = entry
+                continue
+            self._log.error("health.component_name_clash", component=entry.component)
+            if _SEVERITY[entry.status] > _SEVERITY[other.status]:
+                shown[entry.component] = entry
+        return shown
 
     @property
     def runs(self) -> int:

@@ -748,7 +748,7 @@ async def test_a_device_sees_codes_where_this_computer_sees_the_detail(
         {"id": "notizen", "state": "failed", "reason": "plugin_failed"}
     ]
     rows = {(e["component"], e["reason"]) for e in seen["health.history"]["entries"]}
-    assert ("plugin.unnamed_1", "detail_in_log") in rows
+    assert ("plugin.#1", "detail_in_log") in rows
     for name, payload in seen.items():
         text = json.dumps(payload)
         for leak in ("example", "Unterlagen", "Errno", "PermissionError", "vault.db"):

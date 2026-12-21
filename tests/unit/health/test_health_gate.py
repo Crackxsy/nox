@@ -23,6 +23,7 @@ from nox.core.health import Check, HealthService
 from nox.core.health_reasons import (
     is_public_component,
     is_reason_code,
+    is_shown_component,
     mask_paths,
     note_detail,
     provider_reason_code,
@@ -66,12 +67,14 @@ async def test_a_component_name_outside_the_fixed_shape_never_reaches_health() -
     assert "plugin.obs" in shown  # a valid name stays as it is
     assert len(shown) == len(BAD_NAMES) + 1  # every placeholder is its own entry
     for name in shown:
-        assert is_public_component(name), name
+        assert is_shown_component(name), name
         assert report.components[name].component == name
     published = " ".join(json.dumps(e.payload) for e in events) + report.model_dump_json()
     for leak in ("example", "Unterlagen", "injected", "\\n", "Beispielnutzer", "x" * 40, ".."):
         assert leak not in published, leak
-    assert {"plugin.unnamed_1", "plugin.unnamed_2", "component.unnamed_1"} <= shown
+    assert {"plugin.#1", "plugin.#2", "plugin.#3", "plugin.#4", "component.#1"} == shown - {
+        "plugin.obs"
+    }
     # The check keeps its own name inside Nox: it can still be removed by it.
     service.remove_check(BAD_NAMES[0])
     assert len(service.public()) == len(BAD_NAMES)
@@ -82,6 +85,70 @@ def test_the_name_shape() -> None:
         assert is_public_component(good), good
     for bad in BAD_NAMES:
         assert not is_public_component(bad), bad
+
+
+async def test_a_plugin_named_like_a_placeholder_cannot_take_its_place() -> None:
+    # A self-built plugin picks the name a placeholder had before (`plugin.unnamed_1`) or tries the
+    # placeholder's own shape: it may neither cover nor fake the withheld component's status.
+    service = HealthService(
+        AsyncEventBus(),
+        checks=[
+            Check(BAD_NAMES[0], _ok(HealthStatus.UNAVAILABLE, "plugin_failed")),
+            Check("plugin.unnamed_1", _ok()),
+            Check("plugin.#1", _ok()),
+        ],
+    )
+    report = await service.run_once()
+    shown = {name: entry.status for name, entry in report.components.items()}
+    assert shown == {
+        "plugin.#1": HealthStatus.UNAVAILABLE,  # the withheld one, still failing
+        "plugin.unnamed_1": HealthStatus.AVAILABLE,  # a valid name stays as it is
+        "plugin.#2": HealthStatus.AVAILABLE,  # the impostor gets a placeholder of its own
+    }
+
+
+async def test_two_checks_never_share_a_shown_name() -> None:
+    service = HealthService(AsyncEventBus(), checks=[Check("plugin.notizen", _ok())])
+    with pytest.raises(ValueError, match="duplicate"):
+        service.add_check(Check("plugin.notizen", _ok(HealthStatus.UNAVAILABLE, "plugin_failed")))
+    # Two folders whose names are both withheld: two placeholders, never one entry for both.
+    service.add_check(Check("plugin.Ordner A", _ok(HealthStatus.UNAVAILABLE, "plugin_failed")))
+    service.add_check(Check("plugin.Ordner B", _ok()))
+    report = await service.run_once()
+    assert set(report.components) == {"plugin.notizen", "plugin.#1", "plugin.#2"}
+    assert report.components["plugin.#1"].status is HealthStatus.UNAVAILABLE
+
+
+async def test_a_name_clash_shows_the_worse_status_and_is_logged(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    errors: list[str] = []
+    service = HealthService(
+        AsyncEventBus(),
+        checks=[
+            Check("plugin.a", _ok()),
+            Check("plugin.b", _ok(HealthStatus.UNAVAILABLE, "plugin_failed")),
+        ],
+    )
+    # Force the clash `_public_name` prevents, to pin what `public()` does if it ever happens.
+    service._public["plugin.b"] = "plugin.a"
+    monkeypatch.setattr(service, "_log", _ErrorLog(errors))
+    await service.run_once()
+    shown = service.public()
+    assert list(shown) == ["plugin.a"]
+    assert shown["plugin.a"].status is HealthStatus.UNAVAILABLE
+    assert "health.component_name_clash" in errors
+
+
+class _ErrorLog:
+    def __init__(self, into: list[str]) -> None:
+        self._into = into
+
+    def error(self, event: str, **_fields: Any) -> None:
+        self._into.append(event)
+
+    def info(self, event: str, **_fields: Any) -> None:
+        pass
 
 
 # ---- the system level ---------------------------------------------------------------------------

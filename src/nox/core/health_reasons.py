@@ -35,6 +35,7 @@ __all__ = [
     "gate_reason",
     "is_public_component",
     "is_reason_code",
+    "is_shown_component",
     "mask_paths",
     "note_detail",
     "provider_reason_code",
@@ -188,13 +189,24 @@ COMPONENT_MAX: Final = 64
 _UNNAMED_PREFIX: Final = "component"
 
 
+#: A placeholder: the first part of a name and `#<n>`. `#` never occurs in a name that is shown as
+#: it is (`COMPONENT_PATTERN`), so no check - a plugin named `unnamed_1` included - can take a
+#: placeholder's name and cover or fake another component's status.
+PLACEHOLDER_PATTERN: Final = re.compile(r"[a-z][a-z0-9_]{0,31}\.#[1-9][0-9]{0,5}")
+
+
 def is_public_component(name: str) -> bool:
     """Whether `name` may appear in `/health` and the health events as it is."""
     return len(name) <= COMPONENT_MAX and COMPONENT_PATTERN.fullmatch(name) is not None
 
 
+def is_shown_component(name: str) -> bool:
+    """Whether `name` may appear in `/health` at all: a public name or a placeholder."""
+    return is_public_component(name) or PLACEHOLDER_PATTERN.fullmatch(name) is not None
+
+
 def unnamed_component(name: str, number: int = 1) -> str:
-    """The placeholder for a component whose own name may not be shown: `plugin.unnamed_2`.
+    """The placeholder for a component whose own name may not be shown: `plugin.#2`.
 
     Only the first part survives (`plugin`), and only when it is a plain word; the rest - a path, a
     line break, a person's name in a folder - is replaced by a number.
@@ -202,7 +214,7 @@ def unnamed_component(name: str, number: int = 1) -> str:
     head = name.split(".", 1)[0]
     if not re.fullmatch(r"[a-z][a-z0-9_]{0,31}", head):
         head = _UNNAMED_PREFIX
-    return f"{head}.unnamed_{number}"
+    return f"{head}.#{max(1, number)}"
 
 
 #: How an absolute path starts: a Windows drive or share (`C:\`, `\\server\share`), a POSIX root or

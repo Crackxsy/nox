@@ -18,8 +18,8 @@ from pydantic import BaseModel, Field
 from nox.core.config import NoxConfig
 from nox.core.health_reasons import (
     DETAIL_IN_LOG,
-    is_public_component,
     is_reason_code,
+    is_shown_component,
     unnamed_component,
 )
 from nox.data.db import Database
@@ -64,7 +64,7 @@ def _shown_reason(reason: str) -> str:
 
 def _shown_component(component: str) -> str:
     """A stored component name as a paired device may see it (see `HealthService._public_name`)."""
-    return component if is_public_component(component) else unnamed_component(component)
+    return component if is_shown_component(component) else unnamed_component(component)
 
 
 def make_health_history_handler(db: Database) -> Any:
