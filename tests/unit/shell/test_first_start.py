@@ -67,6 +67,8 @@ def test_an_existing_installation_is_not_a_first_start(tmp_path: Path) -> None:
         ("cannot_hear", "hear"),
         ("speech_model_missing", "hear"),
         ("speech_model_unsupported", "hear"),
+        ("speech_model_unverified", "hear"),
+        ("speech_model_corrupt", "hear"),
         ("cannot_speak_or_hear", "both"),
         (WORKER_DOWN, "both"),
     ],
