@@ -287,6 +287,16 @@ class TurnRepository:
         )
         return int(cur.rowcount)
 
+    def count_unexpiring(self) -> int:
+        """Turns without a `retain_until` of their own (`nox.core.boot.transcripts`)."""
+        row = self._db.fetch_one("SELECT count(*) FROM turns WHERE retain_until IS NULL")
+        return int(row[0]) if row is not None else 0
+
+    def purge_unexpiring(self) -> int:
+        """Remove the turns without a `retain_until` - only ever on the user's explicit request."""
+        cur = self._db.execute("DELETE FROM turns WHERE retain_until IS NULL")
+        return int(cur.rowcount)
+
 
 # ---- tasks ---------------------------------------------------------------------------------------
 

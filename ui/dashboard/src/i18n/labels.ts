@@ -317,6 +317,12 @@ export function settingLabel(t: T, path: string): string {
   return hasKey(key) ? t(key as Key) : path;
 }
 
+/** Text of the `null` choice beside a nullable number ("forever" for the retention of text). */
+export function settingNullLabel(t: T, path: string): string {
+  const key = `setting_${path.replace(/\./g, '_')}_null`;
+  return hasKey(key) ? t(key as Key) : t('settings_null_choice');
+}
+
 /**
  * Option text for one `enum` setting. Scoped by path first, because the same value means different
  * things in different places (`de` is a language here and could be something else elsewhere).

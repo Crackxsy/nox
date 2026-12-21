@@ -94,7 +94,7 @@ def test_a_stricter_profile_is_not_undone_by_a_floor(
         assert got == expected
 
 
-async def test_zero_days_expire_at_once_instead_of_never(tmp_path: Path) -> None:
+async def test_zero_days_write_no_text_instead_of_keeping_it_forever(tmp_path: Path) -> None:
     db = Database(tmp_path / "nox.db")
     db.migrate()
     columns = "id, started_at, mode, privacy_mode"
@@ -103,5 +103,6 @@ async def test_zero_days_expire_at_once_instead_of_never(tmp_path: Path) -> None
 
     await DbTurnStore(turns, 0).record("s", "user", "hello")
 
-    assert turns.purge_expired(datetime.now(UTC)) == 1
+    assert db.fetch_all("SELECT id FROM turns") == []
+    assert turns.purge_expired(datetime.now(UTC)) == 0
     db.close()

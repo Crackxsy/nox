@@ -136,7 +136,9 @@ class CaptureConfig(StrictSection):
 
 
 class RetentionConfig(StrictSection):
-    raw_transcripts_days: int = Field(default=7, ge=0)
+    #: Days a conversation turn's text is kept. `0` keeps none (the text is not written at all);
+    #: `None` (`null`) keeps it without a time limit (`nox.core.boot.persistence.DbTurnStore`).
+    raw_transcripts_days: int | None = Field(default=7, ge=0)
     logs_days: int = Field(default=14, ge=1)
     metrics_days: int = Field(default=365, ge=1)
     viewer_data_inactive_months: int = Field(default=12, ge=1)

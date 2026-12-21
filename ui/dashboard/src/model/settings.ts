@@ -46,6 +46,8 @@ export interface SettingSpec {
   options: string[];
   /** `multi`: the order of the chosen values matters, so they can be moved up and down. */
   ordered: boolean;
+  /** `null` is a value of its own (retention: "forever"), offered as a choice next to the input. */
+  nullable?: boolean;
   min: number | null;
   max: number | null;
   restartRequired: boolean;
@@ -58,6 +60,7 @@ export const SETTING_FIELDS: FieldMap<WireConfigFieldSchema, SettingSpec> = {
   type: 'type',
   options: 'options',
   ordered: 'ordered',
+  nullable: 'nullable',
   min: 'min',
   max: 'max',
   restart_required: 'restartRequired',
@@ -91,6 +94,7 @@ export function parseEditableConfig(payload: unknown): EditableConfig | null {
         ? entry.options.map((o) => String(o)).filter((o) => o.length > 0)
         : [],
       ordered: bool(entry.ordered),
+      nullable: bool(entry.nullable),
       min: numOrNull(entry.min),
       max: numOrNull(entry.max),
       restartRequired: bool(entry.restart_required),

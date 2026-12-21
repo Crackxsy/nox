@@ -38,6 +38,7 @@ from nox.ai.base import AiProvider
 from nox.ai.config import AiConfig
 from nox.ai.prompting import DECIDED_PERSONALITY_BLOCK, build_system_prompt, format_facts
 from nox.ai.router import DefaultRouter
+from nox.core.boot import transcripts
 from nox.core.boot.ai import (
     ProviderCard,
     build_providers,
@@ -486,6 +487,13 @@ class NoxCore:
         )
         if self.backups is not None:
             self.health.add_check(self.backups.health_check())
+        self.health.add_check(
+            transcripts.health_check(
+                self.config.privacy.retention.raw_transcripts_days,
+                self.db,
+                Path(self.config.paths.database_dir),
+            )
+        )
         await self.health.run_once()
         self.health.start()
         register_v01_tools(self.tool_registry, state=self.state, health=self.health)
@@ -667,6 +675,14 @@ class NoxCore:
         self.extensions = await install_extensions(self, names)
         if self.backups is not None:
             await announce_recovery(self.backups, self.extensions, self.config.identity.ui_language)
+        assert self.db is not None
+        await transcripts.announce_zero_retention(
+            self.config.privacy.retention.raw_transcripts_days,
+            self.db,
+            Path(self.config.paths.database_dir),
+            self.extensions,
+            self.config.identity.ui_language,
+        )
 
     async def _announce_started(self) -> None:
         assert self.bus is not None

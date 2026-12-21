@@ -312,6 +312,40 @@ def backup_purge(
     )
 
 
+transcripts_app = typer.Typer(help="Stored conversation text and how long it is kept.")
+app.add_typer(transcripts_app, name="transcripts")
+
+
+def _transcripts_setting() -> tuple[int | None, Path]:
+    config = _config()
+    return (
+        config.privacy.retention.raw_transcripts_days,
+        Path(config.paths.database_dir) / "nox.db",
+    )
+
+
+@transcripts_app.command("status")
+def transcripts_status() -> None:
+    """How long conversation text is kept, and how many turns have no expiry."""
+    from nox.core.boot.transcripts import show_status  # noqa: PLC0415
+
+    days, db_path = _transcripts_setting()
+    raise typer.Exit(show_status(days, db_path, typer.echo))
+
+
+@transcripts_app.command("forget-older")
+def transcripts_forget_older(
+    yes: bool = typer.Option(False, "--yes", help="Do not ask before removing."),
+) -> None:
+    """With a retention of 0 days: remove the turns stored without an expiry before."""
+    from nox.core.boot.transcripts import forget_older  # noqa: PLC0415
+
+    days, db_path = _transcripts_setting()
+    raise typer.Exit(
+        forget_older(days, db_path, say=typer.echo, confirm=typer.confirm, assume_yes=yes)
+    )
+
+
 rl_app = typer.Typer(help="Rocket League coaching helpers.")
 app.add_typer(rl_app, name="rl")
 

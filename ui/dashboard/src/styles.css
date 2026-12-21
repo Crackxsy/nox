@@ -2535,6 +2535,20 @@ details > summary:hover {
   justify-self: stretch;
 }
 
+/* A number with a "no limit" choice beside it (retention: "forever"). */
+.nullable-number {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2, 0.5rem);
+}
+
+.nullable-number-choice {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1, 0.25rem);
+}
+
 /* The creature `pet.variant` names, under its select. The pictures are cut-outs with real
    transparency, so they sit on the field colour rather than a white box of their own. */
 .pet-preview {

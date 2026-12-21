@@ -914,6 +914,7 @@ export const deMore = {
   ux_set_privacy_lede: 'Was Nox darf, was er wahrnehmen darf und wer ihn erreicht.',
   ux_set_privacy_perceive: 'Was Nox wahrnehmen darf',
   ux_set_privacy_control: 'Maus und Tastatur',
+  ux_set_privacy_keep: 'Was Nox aufbewahrt',
   ux_set_telegram: 'Telegram',
   ux_set_voice: 'Stimme',
   ux_set_voice_lede: 'Wie Nox klingt, wo er zu hören ist und wann er zuhört.',

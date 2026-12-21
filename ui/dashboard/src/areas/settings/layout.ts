@@ -36,6 +36,7 @@ export const SETTINGS_LAYOUT: readonly SettingsPageLayout[] = [
         paths: ['privacy.capture.microphone', 'privacy.capture.camera', 'privacy.capture.screen'],
       },
       { title: 'ux_set_privacy_control', paths: ['desktop.computer_use.enabled'] },
+      { title: 'ux_set_privacy_keep', paths: ['privacy.retention.raw_transcripts_days'] },
     ],
     more: ['ipc.lan.enabled', 'remote.enabled'],
   },
