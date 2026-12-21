@@ -222,7 +222,12 @@ class FakeIpcClient:
         self.subscriptions: list[str] = []
         self.inbound: dict[str, Any] = {}
         self.event_handlers: list[tuple[str, Callable[[Envelope], Awaitable[None] | None]]] = []
-        self.register_response = register_response or {"ok": True, "config": {}}
+        # Like the real core: the capture state in force comes with the reply (here: allowed).
+        self.register_response = register_response or {
+            "ok": True,
+            "config": {},
+            "capture": {"microphone": True, "camera": False, "screen": True, "cloud": True},
+        }
         self.fail_requests = False
 
     async def connect(self) -> Any:
