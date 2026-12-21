@@ -8,6 +8,7 @@ words the codes (`nox.core.health_reasons`).
 
 from __future__ import annotations
 
+import os
 import re
 from typing import Literal
 
@@ -36,19 +37,41 @@ SPEECH_MODEL_CORRUPT = "speech_model_corrupt"
 FALLBACK_VOICE = "fallback_voice"
 
 
-#: A file path of either flavour; `redact_paths` keeps only its last part.
-_PATH = re.compile(r"(?:[A-Za-z]:)?[\\/](?:[^\\/\s'\"]+[\\/])+([^\\/\s'\"]+)")
+#: Anything that looks like part of a path: a separator or a drive letter.
+_PATH_MARK = re.compile(r"[\\/]|\b[A-Za-z]:")
+_SEPARATORS = re.compile(r"[\\/]+")
 _ERROR_TEXT_MAX = 200
 
 
+def _file_name(path: object) -> str:
+    """The last part of a path of either flavour (doubled backslashes, spaces, a UNC share and a
+    drive letter included), or "" for something that is no path."""
+    return _SEPARATORS.split(str(path))[-1] if isinstance(path, str | bytes | os.PathLike) else ""
+
+
 def loggable_error(exc: BaseException) -> str:
-    """An exception as the voice worker's log may carry it: the class and the message with every
-    path cut down to its file name (the models folder says where the user keeps things), at most
-    200 characters. A refused speech model is its fixed code and nothing else."""
+    """An exception as the voice worker's log may carry it: its class, for an `OSError` the system's
+    own words and the *file name* (never the folder: it says where the user keeps things), and
+    for any other exception its message only when that message holds nothing path-like. A refused
+    speech model is its fixed code and nothing else. At most 200 characters.
+
+    The message of an `OSError` is not parsed for paths - it repeats the path (doubled backslashes
+    on Windows, spaces in a folder name) in ways a pattern does not cut reliably - it is dropped."""
+    name = type(exc).__name__
     if isinstance(exc, WhisperModelError):
-        return f"{type(exc).__name__}: {exc.code}"
-    text = _PATH.sub(r"\1", str(exc))
-    return f"{type(exc).__name__}: {text}"[:_ERROR_TEXT_MAX]
+        return f"{name}: {exc.code}"
+    parts: list[str] = []
+    if isinstance(exc, OSError) and (exc.strerror or exc.filename):
+        if exc.strerror and not _PATH_MARK.search(str(exc.strerror)):
+            parts.append(str(exc.strerror))
+        file = _file_name(exc.filename)
+        if file:
+            parts.append(file)
+    else:
+        text = str(exc)
+        if text and not _PATH_MARK.search(text):
+            parts.append(text)
+    return f"{name}: {': '.join(parts)}"[:_ERROR_TEXT_MAX] if parts else name
 
 
 def hearing_state_for(exc: BaseException) -> HearingState:

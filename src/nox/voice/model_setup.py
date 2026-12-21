@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from nox.voice.engine_status import loggable_error
 from nox.voice.models import (
     DOWNLOADABLE_ENGINES,
     WHISPER_REVISIONS,
@@ -157,7 +158,9 @@ def model_status(configured_engine: str, root: Path) -> ModelStatus:
     )
 
 
-def hearing_status(stt_model: str, root: Path, *, verify: bool = True) -> ModelStatus:
+def hearing_status(
+    stt_model: str, root: Path, *, verify: bool = True, fresh: bool = False
+) -> ModelStatus:
     """The speech-recognition model, as `voice.hearing.status` shows it. It counts as present only
     when its files are the pinned ones (SHA-256): a damaged or swapped copy is shown as missing, so
     the dashboard offers the download again. A size without a pinned revision cannot be
@@ -169,7 +172,7 @@ def hearing_status(stt_model: str, root: Path, *, verify: bool = True) -> ModelS
     starts `verify=True` elsewhere - its verdict is remembered, so the next ask is answered."""
     directory = root / "faster-whisper"
     if verify:
-        present = whisper_verified(directory, stt_model)
+        present = whisper_verified(directory, stt_model, fresh=fresh)
         checking = False
     else:
         state = whisper_state(directory, stt_model)
@@ -248,7 +251,7 @@ def download_whisper_with_json_progress(
     try:
         download(model, directory)
     except Exception as exc:  # noqa: BLE001 - the tile shows the reason
-        out.log(f"failed {type(exc).__name__}: {str(exc)[:200]}")
+        out.log(f"failed {loggable_error(exc)}")
         out.result(1)
         return 1
     out.result(0)
@@ -510,7 +513,7 @@ def run_whisper_setup(
     try:
         download(model, directory)
     except Exception as exc:  # noqa: BLE001 - reported, nothing half-claimed
-        echo(t["whisper_failed"].format(error=f"{type(exc).__name__}: {str(exc)[:200]}"))
+        echo(t["whisper_failed"].format(error=loggable_error(exc)))
         return 1
     echo(t["whisper_done"])
     return 0

@@ -210,3 +210,60 @@ def test_the_core_registers_both_downloads_for_the_local_ui(tmp_path: Path) -> N
         registration = registry.get(name)
         assert registration is not None
         assert registration.allowed_roles == frozenset({"shell", "dashboard"})
+
+
+async def test_a_finished_download_hashes_in_a_thread_and_afresh(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pin_fake_model(monkeypatch, "small")
+    write_fake_model(tmp_path / "faster-whisper" / "whisper-small")
+    hashed = _count_hashing(monkeypatch, pause_s=0.25)
+    service = _service(tmp_path, "small")
+    await service._settled_model()  # noqa: SLF001 - remembers the verdict
+    before = len(hashed)
+    ticks = 0
+
+    async def heartbeat() -> None:
+        nonlocal ticks
+        while True:
+            await asyncio.sleep(0.01)
+            ticks += 1
+
+    beat = asyncio.create_task(heartbeat())
+    try:
+        after = await service._settled_model()  # noqa: SLF001
+    finally:
+        beat.cancel()
+    assert after.present
+    assert len(hashed) - before == len(FAKE_BYTES)  # hashed again, whatever was remembered
+    assert ticks >= 20  # and the loop kept turning for the second it took (0 when it hashes itself)
+
+
+async def test_a_check_that_keeps_failing_is_given_up_with_a_next_step_not_repeated_forever(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pin_fake_model(monkeypatch, "small")
+    write_fake_model(tmp_path / "faster-whisper" / "whisper-small")
+    attempts: list[Path] = []
+    real = models._sha256  # noqa: SLF001
+    locked = {"on": True}
+
+    def scanner(path: Path) -> str:
+        attempts.append(path)
+        if locked["on"]:
+            raise PermissionError(13, "The process cannot access the file", str(path))
+        return real(path)
+
+    monkeypatch.setattr(models, "_sha256", scanner)
+    service = _service(tmp_path, "small")
+    for _ in range(8):  # eight polls of the tile
+        service.status()
+        await service.settled()
+    assert len(attempts) == 3  # three tries, then it stays quiet
+    status = service.status()
+    assert status["checking"] is False and status["check_failed"] is True
+    assert status["present"] is False
+    locked["on"] = False  # the download that follows, or a restart, judges afresh
+    after = await service._settled_model()  # noqa: SLF001
+    assert after.present
+    assert service.status()["check_failed"] is False

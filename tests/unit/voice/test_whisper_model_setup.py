@@ -321,6 +321,7 @@ async def test_a_missing_model_is_an_unavailable_engine_with_the_reason(
         await stt.load()
     status, reason = await stt.health()
     assert str(status) == "unavailable" and "nox voice setup" in reason
+    assert str(tmp_path) not in reason and tmp_path.name not in reason  # no folder in the health
 
 
 # ---- the pinned download ------------------------------------------------------------------------
@@ -433,6 +434,50 @@ def test_an_old_different_file_does_not_stay_behind_when_the_new_download_fails(
     assert not (folder / "model.bin").exists()  # not left lying around, never loaded either
     assert not (folder / "preprocessor_config.json").exists()
     assert (folder / "config.json").read_bytes() == FAKE_BYTES["config.json"]  # what matches stays
+
+
+def test_a_file_that_cannot_be_removed_does_not_cost_the_fixed_refusal_code(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, served: dict[str, Any], caplog: Any
+) -> None:
+    pin_fake_model(monkeypatch, "small")
+    folder = whisper_folder(tmp_path, "small")
+    write_fake_model(folder)
+    (folder / "preprocessor_config.json").mkdir()  # a folder where the extra file would be
+    (folder / "model.bin").write_bytes(b"old and different")
+    del served["bodies"]["model.bin"]
+    real_unlink = Path.unlink
+
+    def locked(self: Path, missing_ok: bool = False) -> None:
+        if self.name == "model.bin":
+            raise PermissionError(13, "Access is denied", str(self))
+        real_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", locked)
+    with pytest.raises(WhisperModelError) as caught:
+        download_whisper("small", tmp_path)
+    assert caught.value.code == WHISPER_DOWNLOAD_FAILED  # not an OSError, not a path in a text
+    assert str(tmp_path) not in str(caught.value)
+    assert not whisper_verified(tmp_path, "small")  # and what stayed is never loaded
+
+
+def test_a_read_that_failed_is_not_remembered_as_a_verdict(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pin_fake_model(monkeypatch, "small")
+    write_fake_model(whisper_folder(tmp_path, "small"))
+    real = models._sha256  # noqa: SLF001
+    busy = {"on": True}
+
+    def scanner(path: Path) -> str:
+        if busy["on"]:
+            raise PermissionError(13, "The process cannot access the file", str(path))
+        return real(path)
+
+    monkeypatch.setattr(models, "_sha256", scanner)
+    assert not whisper_verified(tmp_path, "small")
+    assert whisper_state(tmp_path, "small") == "unchecked"  # no verdict was kept
+    busy["on"] = False  # the scanner let go: same sizes, same mtimes
+    assert whisper_verified(tmp_path, "small")
 
 
 def test_a_damaged_file_is_replaced_by_the_pinned_one(

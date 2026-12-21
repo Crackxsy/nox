@@ -122,7 +122,7 @@ class FasterWhisperStt:
         # dropped. What this cannot see is a replacement that keeps size and modification time.
         located = locate_verified_whisper(Path(self.models_dir), self.model_size, fresh=True)
         missing = WhisperModelMissingError(
-            f"the speech model {self.model_size!r} is not installed in {self.models_dir}; "
+            f"the speech model {self.model_size!r} is not installed; "
             "install it with `nox voice setup` (it asks first, about "
             f"{WHISPER_SIZES_MB.get(self.model_size, '?')} MB)"
         )

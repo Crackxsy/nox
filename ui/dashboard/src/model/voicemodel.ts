@@ -30,6 +30,8 @@ export interface VoiceModelStatus {
   license: string;
   /** The files have the right sizes and the core is checking them (off its event loop). */
   checking: boolean;
+  /** The core could not read the files to check them and gave up: download again or restart. */
+  checkFailed: boolean;
   running: boolean;
   /** `done` | `already_present` | `privacy_blocked` | `failed`, or `null` before any run. */
   outcome: string | null;
@@ -51,6 +53,7 @@ export const IDLE_VOICE_MODEL: VoiceModelStatus = {
   missingBytes: 0,
   license: '',
   checking: false,
+  checkFailed: false,
   running: false,
   outcome: null,
   detail: '',
@@ -85,6 +88,7 @@ export function parseVoiceModelStatus(payload: unknown): VoiceModelStatus {
     missingBytes: numOrNull(payload.missing_bytes) ?? 0,
     license: str(payload.license),
     checking: bool(payload.checking),
+    checkFailed: bool(payload.check_failed),
     running: bool(payload.running),
     outcome: str(payload.outcome) || null,
     detail: str(payload.detail),

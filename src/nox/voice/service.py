@@ -26,6 +26,8 @@ import os
 import subprocess
 import sys
 from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -54,6 +56,8 @@ __all__ = [
 _DETAIL_MAX = 300
 #: The fields of a `progress` line the tile gets to see.
 _PROGRESS_KEYS = ("file", "file_done", "file_total", "done", "total", "index", "count")
+#: How many checks in a row may end without a verdict before the tile is told so.
+_CHECK_ATTEMPTS = 3
 #: How long a privacy abort waits for the terminated downloader before it stops waiting for it.
 _ABORT_WAIT_S = 10.0
 
@@ -331,17 +335,37 @@ class HearingModelService(VoiceModelService):
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self._check: asyncio.Task[None] | None = None
+        #: Checks in a row that ended without a verdict (the files could not be read). At
+        #: `_CHECK_ATTEMPTS` the service stops trying and says so (`check_failed`) instead of
+        #: starting a new check with every poll.
+        self._check_failures = 0
+
+    @property
+    def _check_failed(self) -> bool:
+        return self._check_failures >= _CHECK_ATTEMPTS
 
     def _model(self) -> ModelStatus:
         status = hearing_status(self._engine(), self._root(), verify=False)
         if status.checking:
+            if self._check_failed:
+                return replace(status, checking=False)  # no verdict to wait for: say so
             self._start_check()
         return status
 
+    def status(self) -> dict[str, Any]:
+        payload = super().status()
+        # The next step for the user is on the tile: download again (the downloader reads the
+        # files itself and keeps those that match) or restart Nox.
+        payload["check_failed"] = self._check_failed and not payload["present"]
+        return payload
+
     async def _settled_model(self) -> ModelStatus:
         # The files just downloaded were verified by the downloader process; this process has
-        # not hashed them yet.
-        return await asyncio.to_thread(hearing_status, self._engine(), self._root())
+        # not hashed them yet. Afresh, in a thread: no earlier verdict or failure counts.
+        self._check_failures = 0
+        return await asyncio.to_thread(
+            partial(hearing_status, self._engine(), self._root(), fresh=True)
+        )
 
     def _start_check(self) -> None:
         if self._check is not None and not self._check.done():
@@ -356,8 +380,16 @@ class HearingModelService(VoiceModelService):
         engine, root = self._engine(), self._root()
         try:
             await asyncio.to_thread(hearing_status, engine, root)
+            judged = not hearing_status(engine, root, verify=False).checking
         except Exception as exc:  # noqa: BLE001 - a check that fails is not a reason to stop
             log.warning("voice.hearing_check_failed", error=type(exc).__name__)
+            judged = False
+        if judged:
+            self._check_failures = 0
+            return
+        self._check_failures += 1
+        if self._check_failed:
+            log.warning("voice.hearing_check_given_up", attempts=self._check_failures)
 
     async def settled(self) -> None:
         if self._check is not None:

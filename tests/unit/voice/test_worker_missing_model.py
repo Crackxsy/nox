@@ -277,23 +277,51 @@ async def test_what_the_worker_reports_when_ready_reaches_the_health_line() -> N
 
 
 @pytest.mark.parametrize(
-    ("error", "expected"),
+    "error",
     [
-        (WhisperModelError(WHISPER_HASH_MISMATCH), "WhisperModelError: hash_mismatch"),
-        (
-            WhisperModelMissingError(
-                "the speech model 'small' is not installed in C:\\Users\\Someone\\Nox\\models; x"
-            ),
-            "WhisperModelMissingError: the speech model 'small' is not installed in models; x",
+        # what Windows really writes: the path twice over, backslashes doubled
+        PermissionError(
+            13,
+            "Access is denied",
+            "C:\\Users\\Someone Beispiel\\Nox\\models\\whisper-small\\model.bin",
         ),
-        (
-            OSError("cannot read /home/someone/nox/models/whisper-small/model.bin: denied"),
-            "OSError: cannot read model.bin: denied",
+        OSError(2, "No such file", "C:\\Users\\Someone Beispiel\\Nox\\models\\model.bin"),
+        OSError(2, "No such file", "\\\\fileserver\\share\\Someone Beispiel\\model.bin"),
+        OSError(2, "No such file", "/home/someone beispiel/nox/models/model.bin"),
+        OSError(
+            "[WinError 5] Access is denied: 'C:\\Users\\Someone Beispiel\\Nox\\models\\model.bin'"
         ),
+        WhisperModelMissingError(
+            "the speech model 'small' is not installed in C:\\Users\\Someone Beispiel\\Nox"
+        ),
+        RuntimeError("Unable to open file 'model.bin' in model 'C:/Users/Someone Beispiel/models'"),
     ],
 )
-def test_the_worker_log_names_the_role_and_the_file_never_the_folder(
-    error: Exception, expected: str
+def test_the_worker_log_never_carries_a_folder_whatever_the_path_looks_like(
+    error: Exception,
 ) -> None:
-    assert loggable_error(error) == expected
-    assert "Someone" not in loggable_error(error) and "someone" not in loggable_error(error)
+    logged = loggable_error(error)
+    for part in (
+        "Someone",
+        "Beispiel",
+        "Users",
+        "fileserver",
+        "share",
+        "someone",
+        "\\",
+        "/",
+        "C:",
+    ):
+        assert part not in logged, logged
+    assert logged.startswith(type(error).__name__)
+
+
+def test_the_worker_log_keeps_the_class_the_reason_and_the_file_name() -> None:
+    denied = PermissionError(13, "Access is denied", "C:\\Users\\Someone Beispiel\\model.bin")
+    assert loggable_error(denied) == "PermissionError: Access is denied: model.bin"
+    assert loggable_error(WhisperModelError(WHISPER_HASH_MISMATCH)) == (
+        "WhisperModelError: hash_mismatch"
+    )
+    assert loggable_error(ImportError("No module named 'faster_whisper'")) == (
+        "ImportError: No module named 'faster_whisper'"
+    )

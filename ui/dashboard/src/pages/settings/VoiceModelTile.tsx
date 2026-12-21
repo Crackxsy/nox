@@ -264,6 +264,12 @@ export function VoiceModelTile({ t, lang, client, kind = 'voice' }: VoiceModelTi
         </p>
       )}
 
+      {current.checkFailed && !current.present && (
+        <p role="alert" className="alert">
+          {t('voicehearing_check_failed')}
+        </p>
+      )}
+
       {status && !current.present && !current.checking && current.files > 0 && (
         <div className="tile-actions">
           <button

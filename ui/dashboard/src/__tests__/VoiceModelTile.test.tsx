@@ -199,6 +199,17 @@ describe('the hearing tile', () => {
     expect(sent.filter((name) => name === 'voice.hearing.status').length).toBeGreaterThan(1);
   });
 
+  it('says what to do when the files could not be checked', async () => {
+    const { client } = fakeClient({
+      'voice.hearing.status': [{ ...HEARING, checking: false, check_failed: true }],
+    });
+    await act(async () => {
+      render(<VoiceModelTile kind="hearing" t={t} lang="de" client={client} />);
+    });
+    expect(screen.getByText(t('voicehearing_check_failed'))).toBeTruthy();
+    expect(screen.getByRole('button', { name: t('voicemodel_download') })).toBeTruthy();
+  });
+
   it('says so when the chosen size cannot be downloaded', async () => {
     const { client } = fakeClient({ 'voice.hearing.status': [{ ...HEARING, engine: 'medium', files: 0 }] });
     await act(async () => {

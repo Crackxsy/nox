@@ -641,8 +641,10 @@ def verify_whisper_folder(folder: Path, model: str, *, fresh: bool = False) -> _
             if not file_matches(folder / name, source):
                 verdict = WHISPER_HASH_MISMATCH
                 break
-    except OSError:
-        verdict = WHISPER_INCOMPLETE
+    except OSError as exc:
+        # A read that failed (a virus scanner holding the file, say) says nothing about the bytes:
+        # it is refused now but not remembered, so the next look reads again.
+        raise WhisperModelError(WHISPER_INCOMPLETE) from exc
     _remember(stamp, verdict)
     if verdict:
         raise WhisperModelError(verdict)
@@ -726,28 +728,44 @@ def locate_whisper_model(directory: Path, model: str, *, fresh: bool = False) ->
     return located[0] if located is not None else None
 
 
-def whisper_verified(directory: Path, model: str) -> bool:
+def whisper_verified(directory: Path, model: str, *, fresh: bool = False) -> bool:
     """Whether `locate_whisper_model` would hand the engine a model. Blocking (hashes once per
     state of the files); the event loop uses `whisper_state` instead."""
     try:
-        return locate_whisper_model(directory, model) is not None
+        return locate_whisper_model(directory, model, fresh=fresh) is not None
     except WhisperModelError:
         return False
 
 
 def _discard_unpinned(folder: Path, files: dict[str, ModelFile], *, check_content: bool) -> None:
     """Delete what in `folder` is not the pinned model: a file that differs (by size, and with
-    `check_content` by hash) and the extra files the engine would read. What matches stays."""
+    `check_content` by hash) and the extra files the engine would read. What matches stays.
+
+    Best effort: a file that cannot be read or deleted (locked, a folder in its place, no right)
+    stays and is logged by name only; the caller's fixed refusal code is not lost over it, and the
+    folder is refused anyway while such a file is there."""
     for name in _UNPINNED_READS:
-        (folder / name).unlink(missing_ok=True)
+        _try_discard(folder / name, lambda: True)
     for name, source in files.items():
         path = folder / name
-        if not path.is_file():
-            continue
-        size = path.stat().st_size
-        differs = size <= 0 or (source.sha256 and size != source.size)
-        if differs or (check_content and not file_matches(path, source)):
+
+        def differs(path: Path = path, source: ModelFile = source) -> bool:
+            if not path.is_file():
+                return False
+            size = path.stat().st_size
+            if size <= 0 or (source.sha256 and size != source.size):
+                return True
+            return check_content and not file_matches(path, source)
+
+        _try_discard(path, differs)
+
+
+def _try_discard(path: Path, should: Callable[[], bool]) -> None:
+    try:
+        if should():
             path.unlink(missing_ok=True)
+    except OSError as exc:
+        log.warning("voice.whisper_file_not_removed", file=path.name, error=type(exc).__name__)
 
 
 def download_whisper(model: str, directory: Path) -> None:
