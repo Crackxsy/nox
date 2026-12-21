@@ -33,7 +33,15 @@ from nox.core.events import HealthStatus
 from nox.voice._logging import get_logger
 from nox.voice.audio import resample_linear
 from nox.voice.base import Transcript
-from nox.voice.models import WHISPER_SIZES_MB, engine_models_dir, locate_whisper_model
+from nox.voice.engine_status import loggable_error
+from nox.voice.models import (
+    WHISPER_HASH_MISMATCH,
+    WHISPER_SIZES_MB,
+    WhisperModelError,
+    engine_models_dir,
+    locate_verified_whisper,
+    whisper_unchanged,
+)
 
 log = get_logger(__name__)
 
@@ -107,15 +115,20 @@ class FasterWhisperStt:
         # A model fetched by `nox voice setup` lies in a plain folder (a pinned revision); a cache
         # from an older install (faster-whisper's own layout under `models_dir`) is still found.
         # Either one is loaded only after its files match their pinned SHA-256 (fail closed:
-        # `WhisperModelError` for an unpinned size or a file that differs).
-        source = locate_whisper_model(Path(self.models_dir), self.model_size)
+        # `WhisperModelError` for an unpinned size or a file that differs). This runs in a thread
+        # of the voice worker (never the core's event loop) and hashes afresh - the worker is a
+        # new process, so no earlier verdict is trusted - then looks at the files once more after
+        # faster-whisper has read them: a file replaced in between is noticed and the model
+        # dropped. What this cannot see is a replacement that keeps size and modification time.
+        located = locate_verified_whisper(Path(self.models_dir), self.model_size, fresh=True)
         missing = WhisperModelMissingError(
-            f"the speech model {self.model_size!r} is not installed in {self.models_dir}; "
+            f"the speech model {self.model_size!r} is not installed; "
             "install it with `nox voice setup` (it asks first, about "
             f"{WHISPER_SIZES_MB.get(self.model_size, '?')} MB)"
         )
-        if source is None:
+        if located is None:
             raise missing
+        source, stamp = located
         try:
             # Never a download from here: the model arrives through `nox voice setup`, after the
             # user's yes and outside the privacy modes that allow nothing.
@@ -129,13 +142,16 @@ class FasterWhisperStt:
             )
         except FileNotFoundError as exc:
             raise missing from exc
+        if not whisper_unchanged(source, self.model_size, stamp):
+            self._model = None
+            raise WhisperModelError(WHISPER_HASH_MISMATCH)
         self.load_time_ms = (time.perf_counter() - t0) * 1000.0
 
     async def load(self) -> None:
         try:
             await asyncio.to_thread(self._load_sync)
         except Exception as exc:
-            self._error = f"{type(exc).__name__}: {exc}"
+            self._error = loggable_error(exc)
             log.error("stt.load_failed", model=self.model_size, error=self._error)
             raise
         log.info("stt.loaded", model=self.model_size, load_ms=round(self.load_time_ms))
