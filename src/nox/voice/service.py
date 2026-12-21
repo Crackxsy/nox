@@ -35,6 +35,7 @@ from nox.core.events.names import E
 from nox.ipc.dispatch import EmptyPayload, RequestContext, RequestRegistry
 from nox.ipc.roles import LOCAL_UI_ROLES
 from nox.voice._logging import get_logger
+from nox.voice.engine_status import loggable_error, safe_detail
 from nox.voice.model_setup import (
     ModelStatus,
     download_allowed,
@@ -233,8 +234,9 @@ class VoiceModelService:
             raise
         except Exception as exc:  # noqa: BLE001 - the tile shows the reason instead of a traceback
             self.outcome = "failed"
-            self.detail = f"{type(exc).__name__}: {exc}"[:_DETAIL_MAX]
-            log.warning("voice.model_download_failed", engine=engine, error=self.detail)
+            # The tile gets the class only: the text of a failed start can name the folder.
+            self.detail = type(exc).__name__[:_DETAIL_MAX]
+            log.warning("voice.model_download_failed", engine=engine, error=loggable_error(exc))
             return
         finally:
             self._process = None
@@ -250,7 +252,7 @@ class VoiceModelService:
             return
         self.outcome = "failed"
         if last_log:
-            self.detail = last_log.removeprefix("failed").strip()[:_DETAIL_MAX]
+            self.detail = safe_detail(last_log.removeprefix("failed"))[:_DETAIL_MAX]
         elif code == 0:
             self.detail = f"still missing: {', '.join(after.missing)}"[:_DETAIL_MAX]
         else:
@@ -305,7 +307,9 @@ class VoiceModelService:
                 try:
                     part.unlink()
                 except OSError as exc:
-                    log.warning("voice.model_part_not_removed", file=part.name, error=str(exc))
+                    log.warning(
+                        "voice.model_part_not_removed", file=part.name, error=loggable_error(exc)
+                    )
         log.info("voice.model_download_stopped", engine=engine, privacy_mode=self._abort_reason)
 
     async def stop(self) -> None:

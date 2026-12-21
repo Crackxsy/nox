@@ -186,7 +186,7 @@ class VoiceWorker:
         try:
             await self.client.send_event(name, payload)
         except Exception as exc:  # noqa: BLE001 - IPC hiccups must not break the audio path
-            log.warning("worker.emit_failed", name=name, error=str(exc))
+            log.warning("worker.emit_failed", name=name, error=loggable_error(exc))
 
     # ---- inbound requests ------------------------------------------------------------------------
 
@@ -243,9 +243,7 @@ class VoiceWorker:
         exc = task.exception()
         if exc is None:
             return
-        log.error(
-            "worker.say_failed", utterance_id=utterance_id, error=f"{type(exc).__name__}: {exc}"
-        )
+        log.error("worker.say_failed", utterance_id=utterance_id, error=loggable_error(exc))
         self._spawn_emit(
             E.TTS_FINISHED,
             {"utterance_id": utterance_id, "ok": False, "reason": type(exc).__name__},
@@ -401,7 +399,7 @@ class VoiceWorker:
         try:
             return VoiceConfig.model_validate(raw)
         except ValidationError as exc:
-            log.warning("worker.config_invalid", error=str(exc))
+            log.warning("worker.config_invalid", error=loggable_error(exc))
             return self.default_config
 
     async def _heartbeat_loop(self) -> None:
@@ -511,7 +509,7 @@ class VoiceWorker:
                 await self._report_ready()
             log.info("worker.reregistered", service=self.service)
         except Exception as exc:  # noqa: BLE001 - the next reconnect tries again
-            log.warning("worker.reregister_failed", error=str(exc))
+            log.warning("worker.reregister_failed", error=loggable_error(exc))
 
     async def _connect_with_retry(self) -> None:
         """The core spawns us while it is still booting (extensions import OpenCV and friends
@@ -527,7 +525,7 @@ class VoiceWorker:
             except IpcError as exc:
                 if not exc.retryable or loop.time() + delay > deadline:
                     raise
-                log.warning("worker.connect_retry", error=str(exc), retry_in_s=delay)
+                log.warning("worker.connect_retry", error=loggable_error(exc), retry_in_s=delay)
             await asyncio.sleep(delay)
             delay = min(delay * 2, 5.0)
 
@@ -555,7 +553,7 @@ class VoiceWorker:
             try:
                 await output.close()  # the output streams that were kept open between sentences
             except Exception as exc:  # noqa: BLE001 - the process is ending; the system closes them
-                log.debug("worker.output_close_failed", error=f"{type(exc).__name__}: {exc}")
+                log.debug("worker.output_close_failed", error=loggable_error(exc))
         await self.client.close()
 
 
@@ -579,7 +577,7 @@ def apply_priority(level: str) -> bool:
         }
         psutil.Process().nice(classes[level])
     except Exception as exc:  # noqa: BLE001 - priority is best effort
-        log.warning("worker.priority_failed", priority=level, error=str(exc))
+        log.warning("worker.priority_failed", priority=level, error=loggable_error(exc))
         return False
     return True
 
@@ -595,7 +593,7 @@ def process_load() -> float | None:
 
         return float(psutil.Process().cpu_percent(interval=None)) / 100.0
     except Exception as exc:  # noqa: BLE001 - load is diagnostic, never a reason to fail
-        log.info("worker.load_unavailable", error=f"{type(exc).__name__}: {exc}")
+        log.info("worker.load_unavailable", error=loggable_error(exc))
         return None
 
 
@@ -722,7 +720,7 @@ async def load_tts(tts: Any, voice: VoiceConfig) -> Any:
     except Exception as exc:
         if tts.id in ("piper", "none"):
             raise
-        reason = f"{type(exc).__name__}: {exc}"
+        reason = loggable_error(exc)
         log.warning("tts.fallback", wanted=tts.id, using="piper", reason=reason)
         from nox.voice.tts.fallback import FallbackTts
 
@@ -784,7 +782,7 @@ async def load_engines(stt: Any, tts: Any, voice: VoiceConfig) -> tuple[Any, Any
             speech = "fallback"
     except Exception as exc:  # noqa: BLE001 - same
         speech = "none"
-        log.error("worker.cannot_speak", error=f"{type(exc).__name__}: {exc}")
+        log.error("worker.cannot_speak", error=loggable_error(exc))
         tts = _NoEngine()
     report: dict[str, str] = {"speech": speech, "hearing": hearing}
     if hearing != "ok":

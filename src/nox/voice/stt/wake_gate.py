@@ -46,6 +46,7 @@ import numpy as np
 
 from nox.core.events import HealthStatus
 from nox.voice._logging import get_logger
+from nox.voice.engine_status import loggable_error
 from nox.voice.models import engine_models_dir
 
 log = get_logger(__name__)
@@ -152,7 +153,7 @@ class OpenWakeWordDetector:
             try:
                 scores = model.predict(pcm)
             except Exception as exc:  # noqa: BLE001 - a detector hiccup must not stop capture
-                log.warning("voice.wake_detector_failed", error=f"{type(exc).__name__}: {exc}")
+                log.warning("voice.wake_detector_failed", error=loggable_error(exc))
                 return best
             self.last_scores = {str(k): float(v) for k, v in dict(scores).items()}
             best = max(best, max(self.last_scores.values(), default=0.0))
@@ -178,13 +179,13 @@ def build_detector(
     paths = openwakeword_models(directory, model)
     if not paths:
         return TextFallbackDetector(
-            reason=f"no wake-word model in {directory} (openWakeWord has no pre-trained 'Nox')"
+            reason="no wake-word model in the models folder (openWakeWord has no pre-trained 'Nox')"
         )
     detector = OpenWakeWordDetector(paths)
     try:
         detector.load()
     except Exception as exc:  # noqa: BLE001 - any failure degrades to text matching, never crashes
-        reason = f"openWakeWord unavailable: {type(exc).__name__}: {exc}"
+        reason = f"openWakeWord unavailable: {loggable_error(exc)}"
         log.warning("voice.wake_detector_unavailable", error=reason)
         return TextFallbackDetector(reason=reason)
     log.info("voice.wake_detector_ready", models=[p.name for p in paths])

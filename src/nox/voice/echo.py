@@ -39,6 +39,7 @@ from typing import Any, Protocol
 
 from nox.voice._logging import get_logger
 from nox.voice.barge_in import BargeInThreshold
+from nox.voice.engine_status import loggable_error
 
 log = get_logger(__name__)
 
@@ -270,7 +271,7 @@ def resolve_output_name(setting: str) -> str:
             return ""
         return str(sd.query_devices(index)["name"])
     except Exception as exc:  # noqa: BLE001 - an unreadable device is "unknown", not a failure
-        log.debug("echo.device_unresolved", error=f"{type(exc).__name__}: {exc}")
+        log.debug("echo.device_unresolved", error=loggable_error(exc))
         return ""
 
 
@@ -463,7 +464,7 @@ class EchoGuard:
             try:
                 self._kind = self._probe.kind(self._device)
             except Exception as exc:  # noqa: BLE001 - detection must never stop capture
-                log.warning("echo.detect_failed", error=f"{type(exc).__name__}: {exc}")
+                log.warning("echo.detect_failed", error=loggable_error(exc))
                 self._kind = OutputKind.UNKNOWN
         self._probed_at = self._clock()
         log.info("echo.output_kind", kind=str(self._kind), mode=str(self.params.mode))

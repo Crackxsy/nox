@@ -108,10 +108,7 @@ class KokoroTts:
         """Why the engine cannot run, phrased so the user can act on it."""
         missing = self.missing_model_files()
         if missing:
-            return (
-                f"kokoro model files missing in {self.models_dir}: "
-                f"{', '.join(missing)} - {KOKORO_DOWNLOAD_HINT}"
-            )
+            return f"kokoro model files missing: {', '.join(missing)} - {KOKORO_DOWNLOAD_HINT}"
         return self._error or "not loaded"
 
     async def health(self) -> tuple[HealthStatus, str]:

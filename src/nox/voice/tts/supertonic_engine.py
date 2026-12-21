@@ -123,8 +123,7 @@ class SupertonicTts:
         missing = self.missing_model_files()
         if missing:
             return (
-                f"supertonic model files missing in {self.models_dir}: "
-                f"{', '.join(missing)} - {SUPERTONIC_DOWNLOAD_HINT}"
+                f"supertonic model files missing: {', '.join(missing)} - {SUPERTONIC_DOWNLOAD_HINT}"
             )
         return self._error or "not loaded"
 

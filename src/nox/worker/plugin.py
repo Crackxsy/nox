@@ -23,6 +23,7 @@ from nox.ipc.protocol import Envelope
 from nox.plugins.api import PluginApi, PluginApiError, PrivacyView
 from nox.plugins.manifest import MANIFEST_FILE, PluginManifest, load_manifest
 from nox.util.aio import maybe_await
+from nox.voice.engine_status import loggable_error
 from nox.worker.heartbeat import heartbeat_loop
 
 log = get_logger(__name__)
@@ -51,7 +52,9 @@ def load_entry(manifest: PluginManifest, plugin_dir: Path) -> Any:
     try:
         module = importlib.import_module(module_name)
     except ImportError as exc:
-        raise PluginApiError(f"cannot import plugin entry {manifest.entry!r}: {exc}") from exc
+        raise PluginApiError(
+            f"cannot import plugin entry {manifest.entry!r}: {loggable_error(exc)}"
+        ) from exc
     factory = getattr(module, attribute, None)
     if not callable(factory):
         raise PluginApiError(f"plugin entry {manifest.entry!r} is not callable")
@@ -182,7 +185,9 @@ class PluginWorker:
             try:
                 await self._call_plugin(self.plugin, "stop")
             except Exception as exc:  # noqa: BLE001 - a failing plugin must not block shutdown
-                log.warning("plugin.stop_failed", plugin=self.manifest.id, error=str(exc))
+                log.warning(
+                    "plugin.stop_failed", plugin=self.manifest.id, error=loggable_error(exc)
+                )
         if self._heartbeat_task is not None:
             self._heartbeat_task.cancel()
             await asyncio.gather(self._heartbeat_task, return_exceptions=True)

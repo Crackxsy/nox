@@ -12,6 +12,7 @@ from typing import Any, Protocol
 
 from nox.core.logging import get_logger
 from nox.util.aio import wait_or_stop
+from nox.voice.engine_status import loggable_error
 
 log = get_logger(__name__)
 
@@ -48,13 +49,17 @@ async def heartbeat_loop(
             # that hears nothing marks the worker unavailable after three missed heartbeats.
             payload = {**extra(), **payload}
         except Exception as exc:  # noqa: BLE001 - the heartbeat outlives a broken report
-            log.warning(log_event.replace("failed", "extra_failed"), error=str(exc), **log_context)
+            log.warning(
+                log_event.replace("failed", "extra_failed"),
+                error=loggable_error(exc),
+                **log_context,
+            )
         current_load = load()
         if current_load is not None:
             payload["load"] = float(current_load)
         try:
             await client.request("worker.heartbeat", payload, timeout=interval_s)
         except Exception as exc:  # noqa: BLE001 - the core marks us unavailable after 3 misses
-            log.warning(log_event, error=str(exc), **log_context)
+            log.warning(log_event, error=loggable_error(exc), **log_context)
         if await wait_or_stop(stop, interval_s):
             return

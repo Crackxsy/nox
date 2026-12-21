@@ -422,7 +422,7 @@ class RecordingLog:
     [
         (SileroModelError("cannot be loaded: SECRET"), "load_failed"),
         (SileroModelError("not a known build: SECRET", "hash_unknown"), "hash_unknown"),
-        (PermissionError(13, "denied", "SECRET"), "load_failed"),
+        (PermissionError(13, "denied", "SECRET.onnx"), "load_failed"),
     ],
 )
 def test_health_gets_a_fixed_code_and_the_log_gets_the_text(
