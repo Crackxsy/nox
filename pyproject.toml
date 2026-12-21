@@ -35,7 +35,7 @@ dependencies = [
     "sqlite-vec>=0.1.9",
     "keyring>=25.7.0",
     "watchdog>=6.0.0",
-    "numpy>=2.5.3",
+    "numpy>=2.5.5",
     "typer>=0.27.3",
     # Argon2id for the PIN hash (`nox.security.secrets`). Without it the PIN falls back to
     # PBKDF2-SHA256 and the log says so on every start. MIT.
@@ -88,7 +88,7 @@ e2e = ["playwright>=1.64.0", "pytest-playwright>=0.10.0"]
 browser = ["playwright>=1.64.0"]
 # `screen.capture` (mss, MIT) and `camera.snapshot` (OpenCV, Apache-2.0).
 senses = ["mss>=10.2.0", "opencv-python-headless>=5.0.0.93"]
-rl = ["mss>=10.2.0", "opencv-python-headless>=5.0.0.93", "numpy>=2.5.3"]
+rl = ["mss>=10.2.0", "opencv-python-headless>=5.0.0.93", "numpy>=2.5.5"]
 
 [project.scripts]
 nox = "nox.cli:main"
