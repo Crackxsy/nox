@@ -28,7 +28,7 @@ import os
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import NamedTuple
+from typing import Literal, NamedTuple
 
 from nox.paths import nox_home
 from nox.voice._logging import get_logger
@@ -561,13 +561,26 @@ def whisper_installed(directory: Path, model: str) -> bool:
     )
 
 
-#: Folders that passed `verify_whisper_folder` in this process, keyed by every file's size and
-#: modification time, so a status poll or a restart of the engine does not hash 480 MB again. A
-#: file that changes on disk changes its stamp and is hashed anew.
-_verified_stamps: set[tuple[str, tuple[tuple[str, int, int], ...]]] = set()
+#: The outcome of every check of a model folder in this process, keyed by every file's size and
+#: modification time: "" for a folder that is the pinned model, otherwise the `WHISPER_*` code that
+#: refused it. A status poll or a restart of the engine therefore never hashes 480 MB twice, and a
+#: damaged folder of the right size is hashed once, not on every poll. A file that changes on disk
+#: changes its stamp and is hashed anew.
+_Stamp = tuple[str, tuple[tuple[str, int, int], ...]]
+_verdicts: dict[_Stamp, str] = {}
+_VERDICTS_MAX = 64
+
+#: Files faster-whisper reads from a model folder when they exist, which the pinned revisions do
+#: not have (checked against the revision listing at Hugging Face): `preprocessor_config.json`
+#: overrides the audio front end, `vocabulary.json` the vocabulary. A copy that has either was not
+#: put there by the pinned download, so the folder is refused instead of pinning bytes nobody
+#: published.
+_UNPINNED_READS: tuple[str, ...] = ("preprocessor_config.json", "vocabulary.json")
+
+WhisperState = Literal["absent", "verified", "refused", "unchecked"]
 
 
-def _stamp(folder: Path, names: tuple[str, ...]) -> tuple[str, tuple[tuple[str, int, int], ...]]:
+def _stamp(folder: Path, names: tuple[str, ...]) -> _Stamp:
     parts: list[tuple[str, int, int]] = []
     for name in names:
         try:
@@ -578,34 +591,81 @@ def _stamp(folder: Path, names: tuple[str, ...]) -> tuple[str, tuple[tuple[str, 
     return (str(folder), tuple(parts))
 
 
-def verify_whisper_folder(folder: Path, model: str) -> None:
+def _remember(stamp: _Stamp, verdict: str) -> None:
+    if not stamp[1]:
+        return
+    if len(_verdicts) >= _VERDICTS_MAX:
+        _verdicts.clear()
+    _verdicts[stamp] = verdict
+
+
+def _cheap_refusal(folder: Path, files: dict[str, ModelFile]) -> str | None:
+    """The refusal that needs no hashing: an extra file the engine would read, a missing file or a
+    size that is not the pinned one."""
+    if any((folder / name).exists() for name in _UNPINNED_READS):
+        return WHISPER_HASH_MISMATCH
+    for name, source in files.items():
+        path = folder / name
+        try:
+            if not path.is_file():
+                return WHISPER_INCOMPLETE
+            size = path.stat().st_size
+        except OSError:
+            return WHISPER_INCOMPLETE
+        if size <= 0 or (source.sha256 and size != source.size):
+            return WHISPER_HASH_MISMATCH
+    return None
+
+
+def verify_whisper_folder(folder: Path, model: str, *, fresh: bool = False) -> _Stamp:
     """Raise `WhisperModelError` unless every file of `model` in `folder` is the pinned one.
 
-    Fails closed: a model without a pin, a missing file and a different byte are all a refusal."""
+    Fails closed: a model without a pin, a missing file, an extra file the engine would read and a
+    different byte are all a refusal. Hashes the files (blocking: a thread or a process, never the
+    event loop) unless this very state of the folder was judged before; `fresh` hashes regardless.
+    Returns the stamp taken *before* hashing, which `whisper_unchanged` compares later."""
     files = WHISPER_FILES.get(model)
     if not files:
         raise WhisperModelError(WHISPER_UNPINNED)
+    refusal = _cheap_refusal(folder, files)
+    if refusal is not None:
+        raise WhisperModelError(refusal)
     stamp = _stamp(folder, tuple(files))
-    if stamp[1] and stamp in _verified_stamps:
-        return
-    for name, source in files.items():
-        path = folder / name
-        if not path.is_file():
-            raise WhisperModelError(WHISPER_INCOMPLETE)
-        if not file_matches(path, source):
-            raise WhisperModelError(WHISPER_HASH_MISMATCH)
-    if stamp[1]:
-        _verified_stamps.add(stamp)
+    if not fresh and stamp[1] and stamp in _verdicts:
+        if _verdicts[stamp]:
+            raise WhisperModelError(_verdicts[stamp])
+        return stamp
+    verdict = ""
+    try:
+        for name, source in files.items():
+            if not file_matches(folder / name, source):
+                verdict = WHISPER_HASH_MISMATCH
+                break
+    except OSError as exc:
+        # A read that failed (a virus scanner holding the file, say) says nothing about the bytes:
+        # it is refused now but not remembered, so the next look reads again.
+        raise WhisperModelError(WHISPER_INCOMPLETE) from exc
+    _remember(stamp, verdict)
+    if verdict:
+        raise WhisperModelError(verdict)
+    return stamp
 
 
-def locate_whisper_model(directory: Path, model: str) -> Path | None:
-    """The folder the engine may load `model` from: the pinned download `whisper-<model>` or a
-    snapshot of faster-whisper's own cache, whichever passes `verify_whisper_folder`.
+def whisper_unchanged(folder: Path, model: str, stamp: _Stamp) -> bool:
+    """Whether `folder` still has the sizes and modification times it had when `stamp` was taken
+    (and no extra file the engine would read). A copy of a file that keeps both is not noticed:
+    anyone who can write there can do worse, so this closes the gap between verifying and loading
+    only as far as an unprivileged replacement goes."""
+    files = WHISPER_FILES.get(model)
+    if not files or not stamp[1]:
+        return False
+    if any((folder / name).exists() for name in _UNPINNED_READS):
+        return False
+    return _stamp(folder, tuple(files)) == stamp
 
-    None when no weights are on disk at all (the model is simply not installed). Raises
-    `WhisperModelError` when some are but none of them is the pinned model - an unpinned size, a
-    corrupt or swapped file, an incomplete copy. Nothing unverified is ever returned."""
-    present = [
+
+def _whisper_candidates(directory: Path, model: str) -> list[Path]:
+    return [
         folder
         for folder in [
             whisper_folder(directory, model),
@@ -613,25 +673,99 @@ def locate_whisper_model(directory: Path, model: str) -> Path | None:
         ]
         if (folder / "model.bin").is_file()
     ]
-    refusal: WhisperModelError | None = None
+
+
+def whisper_state(directory: Path, model: str) -> WhisperState:
+    """What can be said about the model without hashing a byte: `absent` (no weights on disk),
+    `verified` (a folder judged to be the pinned one), `refused` (every folder is known not to be)
+    or `unchecked` (a folder has the pinned sizes and was not hashed yet - the event loop may ask
+    this, and starts the hashing elsewhere)."""
+    present = _whisper_candidates(directory, model)
+    if not present:
+        return "absent"
+    files = WHISPER_FILES.get(model)
+    if not files:
+        return "refused"
+    pending = False
     for folder in present:
+        if _cheap_refusal(folder, files) is not None:
+            continue
+        stamp = _stamp(folder, tuple(files))
+        verdict = _verdicts.get(stamp) if stamp[1] else None
+        if verdict == "":
+            return "verified"
+        pending = pending or verdict is None
+    return "unchecked" if pending else "refused"
+
+
+def locate_verified_whisper(
+    directory: Path, model: str, *, fresh: bool = False
+) -> tuple[Path, _Stamp] | None:
+    """`locate_whisper_model` together with the stamp the folder was verified under.
+
+    None when no weights are on disk at all (the model is simply not installed). Raises
+    `WhisperModelError` when some are but none of them is the pinned model - an unpinned size, a
+    corrupt or swapped file, an incomplete copy. Nothing unverified is ever returned. Blocking:
+    call it from a thread or a process."""
+    refusal: WhisperModelError | None = None
+    for folder in _whisper_candidates(directory, model):
         try:
-            verify_whisper_folder(folder, model)
+            stamp = verify_whisper_folder(folder, model, fresh=fresh)
         except WhisperModelError as exc:
             refusal = refusal or exc
         else:
-            return folder
+            return folder, stamp
     if refusal is not None:
         raise refusal
     return None
 
 
-def whisper_verified(directory: Path, model: str) -> bool:
-    """Whether `locate_whisper_model` would hand the engine a model."""
+def locate_whisper_model(directory: Path, model: str, *, fresh: bool = False) -> Path | None:
+    """The folder the engine may load `model` from: the pinned download `whisper-<model>` or a
+    snapshot of faster-whisper's own cache, whichever passes `verify_whisper_folder`. See
+    `locate_verified_whisper`."""
+    located = locate_verified_whisper(directory, model, fresh=fresh)
+    return located[0] if located is not None else None
+
+
+def whisper_verified(directory: Path, model: str, *, fresh: bool = False) -> bool:
+    """Whether `locate_whisper_model` would hand the engine a model. Blocking (hashes once per
+    state of the files); the event loop uses `whisper_state` instead."""
     try:
-        return locate_whisper_model(directory, model) is not None
+        return locate_whisper_model(directory, model, fresh=fresh) is not None
     except WhisperModelError:
         return False
+
+
+def _discard_unpinned(folder: Path, files: dict[str, ModelFile], *, check_content: bool) -> None:
+    """Delete what in `folder` is not the pinned model: a file that differs (by size, and with
+    `check_content` by hash) and the extra files the engine would read. What matches stays.
+
+    Best effort: a file that cannot be read or deleted (locked, a folder in its place, no right)
+    stays and is logged by name only; the caller's fixed refusal code is not lost over it, and the
+    folder is refused anyway while such a file is there."""
+    for name in _UNPINNED_READS:
+        _try_discard(folder / name, lambda: True)
+    for name, source in files.items():
+        path = folder / name
+
+        def differs(path: Path = path, source: ModelFile = source) -> bool:
+            if not path.is_file():
+                return False
+            size = path.stat().st_size
+            if size <= 0 or (source.sha256 and size != source.size):
+                return True
+            return check_content and not file_matches(path, source)
+
+        _try_discard(path, differs)
+
+
+def _try_discard(path: Path, should: Callable[[], bool]) -> None:
+    try:
+        if should():
+            path.unlink(missing_ok=True)
+    except OSError as exc:
+        log.warning("voice.whisper_file_not_removed", file=path.name, error=type(exc).__name__)
 
 
 def download_whisper(model: str, directory: Path) -> None:
@@ -640,9 +774,10 @@ def download_whisper(model: str, directory: Path) -> None:
 
     The files come from the pinned revision through `download_files`: each one is hashed while it
     streams and discarded unless size and SHA-256 are the pinned ones; a file already there stays
-    only when it matches. Afterwards the folder is verified once more and a file that still does
-    not match is deleted. Raises `WhisperModelError` (fixed code, no path) for a model without a
-    pin, a failed transfer and a mismatch."""
+    only when it matches. A file that cannot be replaced (the transfer failed) and still differs
+    from the pin is deleted, so no old, different copy stays behind; afterwards the folder is
+    verified once more and a file that still does not match is deleted. Raises `WhisperModelError`
+    (fixed code, no path) for a model without a pin, a failed transfer and a mismatch."""
     files = WHISPER_FILES.get(model)
     if not files:
         raise WhisperModelError(WHISPER_UNPINNED)
@@ -650,14 +785,14 @@ def download_whisper(model: str, directory: Path) -> None:
     lines: list[str] = []
     code = download_files(folder, files, echo=lines.append)
     if code != 0:
+        _discard_unpinned(folder, files, check_content=True)
         mismatch = any(SHA256_MISMATCH_TEXT in line for line in lines)
         raise WhisperModelError(WHISPER_HASH_MISMATCH if mismatch else WHISPER_DOWNLOAD_FAILED)
+    _discard_unpinned(folder, files, check_content=False)
     try:
-        verify_whisper_folder(folder, model)
+        verify_whisper_folder(folder, model, fresh=True)
     except WhisperModelError:
-        for name, source in files.items():
-            if (folder / name).is_file() and not file_matches(folder / name, source):
-                (folder / name).unlink(missing_ok=True)
+        _discard_unpinned(folder, files, check_content=True)
         raise
 
 
