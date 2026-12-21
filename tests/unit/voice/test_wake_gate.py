@@ -178,7 +178,8 @@ def test_missing_model_falls_back_to_text_with_a_limited_reason(tmp_path: Path) 
     assert detector.acoustic is False
     status, reason = detector.health()
     assert status is HealthStatus.LIMITED
-    assert "nothing-here" in reason
+    assert "nothing-here" not in reason  # the folder is the user's
+    assert "no wake-word model" in reason
 
 
 def test_unloadable_model_falls_back_instead_of_raising(tmp_path: Path) -> None:

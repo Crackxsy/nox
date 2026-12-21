@@ -42,6 +42,7 @@ import numpy as np
 
 from nox.core.events import HealthStatus
 from nox.voice._logging import get_logger
+from nox.voice.engine_status import loggable_error
 from nox.voice.vad import EnergyVad, Vad
 
 log = get_logger(__name__)
@@ -150,7 +151,7 @@ def open_session(path: Path) -> Session:
             str(path), providers=["CPUExecutionProvider"], sess_options=options
         )
     except Exception as exc:  # noqa: BLE001 - ONNX Runtime raises its own error types
-        raise SileroModelError(f"the model cannot be loaded: {type(exc).__name__}: {exc}") from exc
+        raise SileroModelError(f"the model cannot be loaded: {loggable_error(exc)}") from exc
     names = {item.name for item in session.get_inputs()}
     if names != _EXPECTED_INPUTS:
         raise SileroModelError(f"unexpected model inputs {sorted(names)}")
@@ -314,7 +315,7 @@ class ResilientVad:
         try:
             decision = primary.is_speech(frame)
         except Exception as exc:  # noqa: BLE001 - any failure of the model hands over to energy
-            self._degrade(RUN_FAILED, f"{type(exc).__name__}: {exc}")
+            self._degrade(RUN_FAILED, loggable_error(exc))
             return self._fallback.is_speech(frame)
         if primary.over_budget:
             self._degrade(
@@ -354,7 +355,7 @@ def build_vad(
         primary = SileroVad(session, params)
     except (SileroModelError, OSError) as exc:  # OSError: a model file that cannot be read
         code = exc.code if isinstance(exc, SileroModelError) else LOAD_FAILED
-        detail = f"{type(exc).__name__}: {exc}"
+        detail = loggable_error(exc)
         log.warning("voice.vad_unavailable", using="energy", reason=code, detail=detail)
         return ResilientVad(None, energy, reason=code)
     log.info("voice.vad_ready", engine="silero", model=path.name)

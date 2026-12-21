@@ -68,7 +68,7 @@ async def test_missing_models_are_unavailable_with_an_actionable_reason(tmp_path
     engine = KokoroTts(models_dir=tmp_path / "nowhere")
     status, reason = await engine.health()
     assert status is HealthStatus.UNAVAILABLE
-    assert "nowhere" in reason
+    assert "nowhere" not in reason  # the folder is the user's: the reason names the files only
     for name in KOKORO_FILES:
         assert name in reason
     assert "nox voice setup" in reason
