@@ -51,6 +51,46 @@ describe('figure mapping', () => {
     expect(directiveFor(input({ expression: 'made-up' }))).toEqual(directiveFor(input()));
   });
 
+  describe('posture: unsure and asking back', () => {
+    const calm = directiveFor(input());
+    const posed = (posture: PetState['posture'], over: Partial<PetState> = {}) =>
+      directiveFor(input({ posture, ...over }));
+
+    it('tilts the head and always says it in words', () => {
+      for (const posture of ['unsure', 'asking'] as const) {
+        const d = posed(posture);
+        expect(d.badge, posture).toBe(posture);
+        expect(d.tilt, posture).toBeGreaterThan(calm.tilt + 0.1);
+        expect(d.bounce, posture).toBe(0);
+      }
+      expect(posed('unsure').face.nachdenklich).toBeGreaterThan(0.4);
+      expect(posed('unsure').speed).toBeLessThan(calm.speed);
+      expect(posed('asking').face.ueberrascht).toBeGreaterThan(0.3);
+    });
+
+    it('does nothing for no posture', () => {
+      expect(posed('')).toEqual(calm);
+    });
+
+    it('leaves the states that have a pose and a word of their own as they are', () => {
+      for (const functional of ['error', 'muted', 'privacy', 'unavailable'] as const) {
+        expect(posed('unsure', { functional }), functional).toEqual(directiveFor(input({ functional })));
+      }
+    });
+
+    it('does not stop Nox talking, and keeps a face that is not neutral', () => {
+      expect(posed('asking', { functional: 'speaking' }).talking).toBe(true);
+      const hype = posed('unsure', { expression: 'hype', intensity: 1 });
+      expect(hype.bounce).toBe(0);
+      expect(hype.badge).toBe('unsure');
+    });
+
+    it('does not hide the offline mode, and is not shown without a connection', () => {
+      expect(posed('asking', { sleep: 'offline' }).badge).toBe('offline_mode');
+      expect(posed('asking', { connected: false }).badge).toBe('offline');
+    });
+  });
+
   it('knows funzel and nothing it was not told about', () => {
     expect(getFigure('funzel')?.model).toMatch(/\.gl(tf|b)$/);
     expect(getFigure('fox')).toBeNull();

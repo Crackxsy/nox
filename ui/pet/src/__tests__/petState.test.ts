@@ -194,3 +194,35 @@ describe('treats', () => {
     expect(toInput(fed).feeds).toBe(1);
   });
 });
+
+describe('posture (unsure, asking back)', () => {
+  it('starts without one and takes it from pet.state_changed, and only a known one', () => {
+    expect(INITIAL_STATE.posture).toBe('');
+    let s = reduceEvent(INITIAL_STATE, 'pet.state_changed', { functional: 'thinking', posture: 'unsure' });
+    expect(s.posture).toBe('unsure');
+    expect(toInput(s).posture).toBe('unsure');
+    s = reduceEvent(s, 'pet.state_changed', { functional: 'idle', posture: 'asking' });
+    expect(s.posture).toBe('asking');
+    // a core that says nothing, or something unknown, means no posture
+    expect(reduceEvent(s, 'pet.state_changed', { functional: 'idle' }).posture).toBe('');
+    expect(reduceEvent(s, 'pet.state_changed', { functional: 'idle', posture: 'angry' }).posture).toBe('');
+    expect(reduceEvent(s, 'pet.state_changed', { functional: 'idle', posture: 3 }).posture).toBe('');
+  });
+
+  it('tilts the 2D creature and puts the word on it, except where a state has its own', () => {
+    const calm = deriveAnim(base);
+    const unsure = deriveAnim({ ...base, posture: 'unsure' });
+    expect(unsure.tilt).toBeGreaterThan(calm.tilt + 0.1);
+    expect(unsure.label).toBe('unsure');
+    expect(deriveAnim({ ...base, posture: 'asking' }).label).toBe('asking');
+    expect(deriveAnim({ ...base, functional: 'error', posture: 'asking' }).label).toBe('error');
+    expect(deriveAnim({ ...base, functional: 'privacy', posture: 'unsure' }).label).toBe('privacy');
+    expect(deriveAnim({ ...base, posture: 'unsure', connected: false }).label).toBe('offline');
+  });
+
+  it('can be previewed by name', () => {
+    expect(stillState('unsure')).toMatchObject({ functional: 'idle', posture: 'unsure' });
+    expect(stillState('asking').posture).toBe('asking');
+    expect(stillState('normal').posture).toBe('');
+  });
+});

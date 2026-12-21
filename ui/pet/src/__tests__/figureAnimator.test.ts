@@ -67,6 +67,9 @@ describe('figure animator', () => {
     expect(cap({})).toBe(IDLE_FPS);
     expect(cap({ expression: 'sleeping' })).toBe(ASLEEP_FPS);
     expect(cap({ functional: 'privacy' })).toBe(ASLEEP_FPS);
+    // a posture is an awake figure with a word next to it, not a still one
+    expect(cap({ posture: 'unsure' })).toBe(IDLE_FPS);
+    expect(cap({ posture: 'asking' })).toBe(IDLE_FPS);
     expect(cap({ connected: false })).toBe(ASLEEP_FPS);
     expect(cap({}, false, true)).toBe(REDUCED_FPS);
     expect(cap({}, false, false, 15)).toBe(15);

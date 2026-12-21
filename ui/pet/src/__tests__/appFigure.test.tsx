@@ -78,6 +78,16 @@ describe('the 3D figure in the app', () => {
     expect(document.querySelector('[data-badge="privacy"]')?.textContent).toContain('Privatsphäre');
   });
 
+  it('says in words when it is unsure or waits for an answer, never by posture alone', async () => {
+    const { unmount } = render(app({ stillExpression: 'unsure' }));
+    await waitFor(() => expect(screen.getByRole('img', { name: /unsicher/ })).toBeDefined());
+    expect(document.querySelector('[data-badge="unsure"]')?.textContent).toContain('unsicher');
+    unmount();
+    render(app({ stillExpression: 'asking' }));
+    await waitFor(() => expect(screen.getByRole('img', { name: /wartet auf Antwort/ })).toBeDefined());
+    expect(document.querySelector('[data-badge="asking"]')?.textContent).toContain('wartet auf Antwort');
+  });
+
   it('falls back to the 2D pet without WebGL', async () => {
     gpu.webgl = false;
     render(app());

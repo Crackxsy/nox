@@ -31,6 +31,8 @@ HIDDEN_STATE_PATHS: frozenset[str] = frozenset(
 
 ROLES: frozenset[str] = frozenset({"pet", "overlay"})
 _NODE_ID = re.compile(r"^[0-9a-f]{32}$")
+#: What `pet.state_changed` says about the moment (a posture), for the desktop pet only.
+_PERSONAL_FIELDS: frozenset[str] = frozenset({"posture"})
 #: Privacy modes in which the overlay is told nothing but the mode itself.
 _QUIET_MODES: frozenset[str] = frozenset({"private", "offline"})
 
@@ -118,6 +120,10 @@ def view(
         if name.startswith("tts.") and payload.get("channel") == "private":
             return None
     if name.startswith("pet."):
+        if role == "overlay":
+            # A held posture says what Nox is unsure of or waiting to be answered: for the user's
+            # own pet. The overlay's credential sits in a scene file, and a stream needs neither.
+            return {k: v for k, v in payload.items() if k not in _PERSONAL_FIELDS}
         return dict(payload)
     if name == "tts.level":
         # How loud, nothing else: not the utterance, not the channel - one number in 0..1.

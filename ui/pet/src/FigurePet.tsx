@@ -27,6 +27,8 @@ const BADGE_ICONS = {
   error: '!',
   muted: '✕',
   privacy: '⛨',
+  unsure: '?',
+  asking: '…',
 } as const;
 
 export interface FigurePetProps {
@@ -213,6 +215,8 @@ export function FigurePet({
     error: 'badge_error',
     muted: 'muted',
     privacy: 'privacy',
+    unsure: 'badge_unsure',
+    asking: 'badge_asking',
   };
   const word = badge ? t(words[badge]) : null;
   const name = ['Nox', word, figure.name].filter(Boolean).join(' · ');

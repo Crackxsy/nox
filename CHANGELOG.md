@@ -23,6 +23,13 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 - **Voice: Nox's own sounds** for heard, done, a question back and an error, generated in code,
   quiet, switchable, and kept out of the speech input. Listening goes on while one sounds, so a
   stop or kill phrase said into a tone is still heard.
+- **The figure shows doubt and asking back, in words and in posture.** When what Nox heard was
+  recognised with low confidence the figure tilts its head and says "unsicher"; while a question
+  waits for the user's answer (a permission prompt) it stands attentive and says "wartet auf
+  Antwort". The posture only ever backs up the word, ends with the answer, never holds an
+  answer back, and the figure holds one resting pose under reduced motion. Errors, mute and
+  privacy keep their own pose. The core decides from a number (the recognition confidence) and
+  from the open questions, never from what was said; the stream overlay is not told.
 
 ### Fixed
 - **`/health` no longer repeats the speech detector's exception texts.** The energy-fallback note
