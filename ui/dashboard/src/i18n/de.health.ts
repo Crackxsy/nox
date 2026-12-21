@@ -63,6 +63,7 @@ export const deHealth = {
   health_reason_audit_chain_slow: 'Die Prüfung der Protokollkette dauert lange',
   health_reason_pin_weak: 'Deine PIN ist kürzer als 6 Zeichen. Sie funktioniert, aber setz bitte eine längere',
   health_reason_config_rejected: 'Eine Konfigurationsdatei wurde abgelehnt. Nox nutzt die Standardwerte',
+  health_reason_critical_degraded: 'Ein wichtiger Teil arbeitet nicht. Welcher, steht bei den Komponenten',
   health_reason_reminders_failing: 'Die Erinnerungen laufen wiederholt auf Fehler',
   health_reason_calendar_failing: 'Ein Kalender lässt sich nicht abrufen',
   health_reason_no_calendar: 'Kein Kalender verbunden. Erinnerungen funktionieren',

@@ -24,7 +24,8 @@ from pydantic import BaseModel, Field, StrictBool
 
 from nox.core.config.assistant import WhisperModel
 from nox.core.config.speech import voice_section_for_worker
-from nox.core.events import CaptureChanged, E, Event
+from nox.core.events import CaptureChanged, E, Event, HealthStatus
+from nox.core.health_reasons import provider_reason_code, shown_plugin_id
 from nox.core.logging import get_logger
 from nox.core.modes import DEFAULT_PROFILE as MODE_DEFAULT_PROFILE
 from nox.core.modes import PROFILE_FOR_MODE as MODE_PROFILES
@@ -33,7 +34,13 @@ from nox.core.state import Mode, PrivacyMode, SystemLevel
 from nox.ipc import pet_view
 from nox.ipc.dispatch import EmptyPayload, RequestContext
 from nox.ipc.errors import ERR_PERMISSION, ERR_UNAVAILABLE, ERR_VALIDATION, IpcError
-from nox.ipc.roles import CONFIRMING_ROLES, DEVICE_ROLE, LOCAL_UI_ROLES, UI_ROLES
+from nox.ipc.roles import (
+    CONFIRMING_ROLES,
+    DEVICE_ROLE,
+    LOCAL_UI_ROLES,
+    UI_ROLES,
+    is_owner_role,
+)
 from nox.memory.capture import turn_origin
 from nox.private.install import PrivateRuntime
 from nox.security.access import Allow, Approval
@@ -199,6 +206,27 @@ def _capture_for_worker(core: NoxCore) -> dict[str, bool]:
     return current.model_dump()
 
 
+# ---- what a paired device sees -------------------------------------------------------------------
+
+
+def _provider_for_device(card: dict[str, Any]) -> dict[str, Any]:
+    """A provider card with its reason as a code (`nox.core.health_reasons`), for a device."""
+    try:
+        status = HealthStatus(str(card.get("status", "")))
+    except ValueError:
+        status = HealthStatus.UNAVAILABLE
+    return {**card, "reason": provider_reason_code(status, str(card.get("reason") or ""))}
+
+
+def _plugin_code(plugins: Any, plugin_id: str) -> str:
+    """The health code for one plugin's state (`PluginManager.health_of`), for a paired device."""
+    try:
+        _status, code = plugins.health_of(plugin_id)
+    except Exception:  # noqa: BLE001 - a status list must answer, whatever one plugin does
+        return "plugin_unknown"
+    return str(code)
+
+
 # ---- registration -------------------------------------------------------------------------------
 
 
@@ -287,8 +315,14 @@ class CoreHandlers:
     async def health_get(self, _ctx: RequestContext, _p: EmptyPayload) -> dict[str, Any]:
         return self._core.health_json()
 
-    async def ai_providers(self, _ctx: RequestContext, _p: EmptyPayload) -> dict[str, Any]:
-        return {"providers": await self._core.providers_json()}
+    async def ai_providers(self, ctx: RequestContext, _p: EmptyPayload) -> dict[str, Any]:
+        providers = await self._core.providers_json()
+        if not is_owner_role(ctx.role):
+            # A paired device shows the same provider rail, worded from the code: a provider's
+            # own reason can carry a version, a model name, a path or an exception text, which
+            # stay on the computer Nox runs on.
+            providers = [_provider_for_device(card) for card in providers]
+        return {"providers": providers}
 
     # ---- mode and privacy ------------------------------------------------------------------------
 
@@ -593,7 +627,7 @@ class CoreHandlers:
 
     # ---- plugins ---------------------------------------------------------------------------------
 
-    async def plugin_status(self, _ctx: RequestContext, _p: EmptyPayload) -> dict[str, Any]:
+    async def plugin_status(self, ctx: RequestContext, _p: EmptyPayload) -> dict[str, Any]:
         """What each plugin is doing, and why.
 
         A plugin the active profile refuses never starts, and it says so during boot - before any
@@ -602,9 +636,17 @@ class CoreHandlers:
         """
         plugins = self._core.plugins
         entries = [] if plugins is None else plugins.status()
+        owner = is_owner_role(ctx.role)
         return {
             "plugins": [
-                {"id": entry.plugin_id, "state": entry.state.value, "reason": entry.reason}
+                {
+                    # Its folder name: shown to a device only in the shape `/health` shows.
+                    "id": entry.plugin_id if owner else shown_plugin_id(entry.plugin_id),
+                    "state": entry.state.value,
+                    # The plugin's own words (a manifest error with its path, an exception) for
+                    # the computer Nox runs on; a paired device gets the health code instead.
+                    "reason": entry.reason if owner else _plugin_code(plugins, entry.plugin_id),
+                }
                 for entry in entries
             ]
         }

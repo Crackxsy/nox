@@ -19,7 +19,14 @@ only `nox.node.wire.protocol.NODE_TO_CORE` on its own listener, and never answer
 
 from __future__ import annotations
 
-__all__ = ["CONFIRMING_ROLES", "DEVICE_ROLE", "LOCAL_UI_ROLES", "NODE_ROLE", "UI_ROLES"]
+__all__ = [
+    "CONFIRMING_ROLES",
+    "DEVICE_ROLE",
+    "LOCAL_UI_ROLES",
+    "NODE_ROLE",
+    "UI_ROLES",
+    "is_owner_role",
+]
 
 DEVICE_ROLE = "device"
 NODE_ROLE = "node"
@@ -34,3 +41,13 @@ UI_ROLES: tuple[str, ...] = (*LOCAL_UI_ROLES, DEVICE_ROLE)
 #: (`DefaultPermissionEngine.reply`) and every client sees the outcome. A device's answer is never
 #: remembered as a lasting grant (`CoreHandlers.permission_reply`).
 CONFIRMING_ROLES: tuple[str, ...] = UI_ROLES
+
+
+def is_owner_role(role: str) -> bool:
+    """Whether `role` is the person at the computer Nox runs on (`LOCAL_UI_ROLES`).
+
+    What a check, a provider or a plugin says in its own words - a path, a model name, an exception
+    text - is shown to these roles only. A paired device sees the same views worded from the fixed
+    health codes (`nox.core.health_reasons`): it can be lost in the home network.
+    """
+    return role in LOCAL_UI_ROLES

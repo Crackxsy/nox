@@ -51,6 +51,7 @@ from nox.ipc.errors import (
     ERR_VALIDATION,
     IpcError,
 )
+from nox.ipc.event_views import FREE_TEXT_EVENTS, without_own_words
 from nox.ipc.protocol import (
     NAME_AUTH,
     NAME_ERROR,
@@ -66,7 +67,7 @@ from nox.ipc.protocol import (
     Kind,
     Source,
 )
-from nox.ipc.roles import CONFIRMING_ROLES
+from nox.ipc.roles import CONFIRMING_ROLES, is_owner_role
 from nox.ipc.tokens import TokenStore, constant_time_equals, generate_token
 from nox.security.access import ClientContext
 
@@ -966,6 +967,7 @@ class IpcHub:
         serialized: str | None = None
         without_detail: str | None = None
         without_rest: str | None = None
+        without_words: str | None = None
         for client in list(self._clients.values()):
             if client.closing or not role_may_see(client.role, event.name):
                 continue
@@ -991,6 +993,19 @@ class IpcHub:
                             payload=shown,
                         ).model_dump_json(),
                     )
+                continue
+            if event.name in FREE_TEXT_EVENTS and not is_owner_role(client.role):
+                # A provider's or a plugin's own words stay with the shell and the dashboard on
+                # this computer (`nox.ipc.event_views`).
+                if without_words is None:
+                    without_words = Envelope(
+                        kind=Kind.EVENT,
+                        name=event.name,
+                        corr=event.corr,
+                        src=CORE_SOURCE,
+                        payload=without_own_words(event.name, event.payload) or event.payload,
+                    ).model_dump_json()
+                self._enqueue_text(client, without_words)
                 continue
             if event.name == E.PET_STATE_CHANGED:
                 # Why the figure rests is for the desktop pet alone (handled above): the dashboard,

@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from typing import Protocol
 
 from nox.core.events import E, Event, EventBus, HealthStatus
+from nox.core.health_reasons import OK, forget_detail, gate_reason, note_detail
 from nox.core.logging import get_logger
 from nox.core.state import StateManager, SystemLevel
 
@@ -152,6 +153,17 @@ class DegradedModeService:
         if current_value == target.value:
             return
         await self._state.update("system.level", target.value, reason="degraded_mode")
+        if self._bad:
+            # Which components are down is in the components' own entries; the reason is a code,
+            # through the same gate as every check's (`nox.core.health_reasons`), and the list
+            # goes to the local log.
+            reason = note_detail(
+                _SYSTEM_LEVEL_COMPONENT, "critical_degraded", ",".join(sorted(self._bad))
+            )
+        else:
+            reason = OK
+            # Recovered: the same components failing again later is logged again.
+            forget_detail(_SYSTEM_LEVEL_COMPONENT)
         await self._bus.publish(
             Event(
                 name=E.SYSTEM_HEALTH_CHANGED,
@@ -160,7 +172,7 @@ class DegradedModeService:
                     "status": HealthStatus.LIMITED.value
                     if target is SystemLevel.DEGRADED
                     else HealthStatus.AVAILABLE.value,
-                    "reason": ",".join(sorted(self._bad)),
+                    "reason": gate_reason(_SYSTEM_LEVEL_COMPONENT, reason),
                 },
                 source="health.degraded",
             )

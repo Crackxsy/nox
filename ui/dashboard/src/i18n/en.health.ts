@@ -63,6 +63,7 @@ export const enHealth: Record<HealthKey, string> = {
   health_reason_audit_chain_slow: 'Checking the audit log’s hash chain is taking long',
   health_reason_pin_weak: 'Your PIN is shorter than 6 characters. It still works; please set a longer one',
   health_reason_config_rejected: 'A config file was rejected. Nox uses the defaults',
+  health_reason_critical_degraded: 'A critical part does not work. The components say which',
   health_reason_reminders_failing: 'Reminders keep failing',
   health_reason_calendar_failing: 'A calendar cannot be fetched',
   health_reason_no_calendar: 'No calendar connected. Reminders work',

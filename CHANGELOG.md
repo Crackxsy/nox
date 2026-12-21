@@ -74,6 +74,25 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   (`health.detail`, with the usual masking), and a check that answers in its own words is reported
   as `detail_in_log`. The dashboard words every code in German and English; the codes and what they
   mean are listed in `src/nox/core/health_reasons.py`.
+- **A paired device sees health codes, not this computer's details.** The provider rail, the plugin
+  list, the capability overview and the health history on a phone or tablet show the same codes as
+  `/health` (worded in German and English); the `plugin.*` and `ai.*` events the hub pushes to it
+  carry codes or nothing instead of a plugin's or a provider's own words. A provider's version,
+  model name or exception text, a plugin's error and old history rows in their own words stay with
+  the shell and the dashboard on the computer Nox runs on. Decided in the core, per role.
+- **`/health` shows no self-chosen component names.** A plugin's check is named after its folder; a
+  name outside the fixed shape (a path, a line break, a sentence, too long) appears as a stable
+  placeholder (`plugin.#3f09a2c1`) that no other component can take, and the real name goes to the
+  local log. The system level's reason is a code (`critical_degraded`) instead of the list of
+  failing components.
+- **The health detail log keeps file names, not folders or user names** - also for paths with
+  spaces, shares, `file:` URLs and umlauts - and no longer writes a new warning every round for a
+  detail whose counts move (free megabytes, failure counts); a new HTTP status or error number is
+  logged at once, and a failure that comes back after recovering is logged again. Provider texts
+  and the start greeting are matched by whole words and exact codes: "disconnected" is no
+  connection failure, and an unverified sign-in no longer gets the advice for an expired one.
+- **Dashboard: the health sentences follow a language switch,** and fall back to English when the
+  German part cannot be fetched, instead of showing raw codes.
 - **A left click on the tray icon opens the dashboard.** It used to hide the figure; showing
   and hiding Nox is in the tray menu.
 - **A first start that speaks, or says why not.** `scripts/setup.ps1` installs the
