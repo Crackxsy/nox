@@ -24,7 +24,7 @@ from pydantic import BaseModel, Field, StrictBool
 
 from nox.core.config.assistant import WhisperModel
 from nox.core.config.speech import voice_section_for_worker
-from nox.core.events import E, Event
+from nox.core.events import CaptureChanged, E, Event
 from nox.core.logging import get_logger
 from nox.core.modes import DEFAULT_PROFILE as MODE_DEFAULT_PROFILE
 from nox.core.modes import PROFILE_FOR_MODE as MODE_PROFILES
@@ -186,6 +186,17 @@ class WorkerHeartbeat(BaseModel):
 
 class FunkenTopRequest(BaseModel):
     limit: int = 10
+
+
+def _capture_for_worker(core: NoxCore) -> dict[str, bool]:
+    """What `privacy.capture_changed` would say right now; everything off without the privacy
+    service, so a worker never takes a missing answer for permission."""
+    security = getattr(core, "security", None)
+    if security is None:
+        nothing = CaptureChanged(microphone=False, camera=False, screen=False, cloud=False)
+        return nothing.model_dump()
+    current: CaptureChanged = security.privacy.effective_capture()
+    return current.model_dump()
 
 
 # ---- registration -------------------------------------------------------------------------------
@@ -535,7 +546,16 @@ class CoreHandlers:
         # register and ready the worker is still loading its engines, and health says `limited`.
         log.info("worker.registered", service=p.service, client=ctx.client_id, pid=p.pid)
         core.spawn_task(core.health.run_once())
-        return {"ok": True, "config": voice_section_for_worker(core.config)}
+        # The capture state in force right now. `privacy.capture_changed` only announces changes,
+        # so a worker that connects later (always, and again after every reconnect) would not
+        # know about a microphone switched off in the configuration, panic, safe mode or a zone.
+        # Read last, with no await before the reply is queued: an event the worker receives
+        # before this reply is older than it, one received after it is newer.
+        return {
+            "ok": True,
+            "config": voice_section_for_worker(core.config),
+            "capture": _capture_for_worker(core),
+        }
 
     async def worker_ready(self, ctx: RequestContext, p: WorkerReady) -> dict[str, Any]:
         core = self._core
