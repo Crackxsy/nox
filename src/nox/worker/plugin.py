@@ -5,6 +5,11 @@ Loads `plugins/<id>/manifest.yaml`, imports the manifest's `entry` (`package:cal
 (`plugin.register`, declaring the tools the plugin registered during `create`), heartbeats like any
 other worker, answers `tool.call` from the core and stops within the kill switch's two-second ack
 window on `plugin.stop`. This module owns one plugin process; it owns none of the voice path.
+
+Privacy fails closed here: the plugin's `PrivacyView` is OFFLINE with nothing captured until the
+`plugin.register` reply hands over the state in force, `privacy.capture_changed` events after that
+are applied in order (`seq`), a lost connection closes everything again, and a reconnect registers
+again and takes the state anew.
 """
 
 from __future__ import annotations
@@ -74,12 +79,15 @@ class PluginWorker:
         self.manifest = manifest
         self.factory = factory
         self.heartbeat_s = heartbeat_s
-        self.privacy = PrivacyView()
-        self.api = api or PluginApi(manifest=manifest, client=client, privacy=self.privacy)
+        self.api = api or PluginApi(manifest=manifest, client=client, privacy=PrivacyView())
+        #: The same view the plugin's egress guard and capture gates read.
+        self.privacy: PrivacyView = self.api.privacy
         self.plugin: Any = None
         self.status = "starting"
         self._stop = asyncio.Event()
         self._heartbeat_task: asyncio.Task[None] | None = None
+        self._registered_once = False
+        self._reregister_task: asyncio.Task[None] | None = None
 
     # -- inbound -----------------------------------------------------------------------------
 
@@ -87,6 +95,7 @@ class PluginWorker:
         self.client.handle("tool.call", self._on_tool_call)
         self.client.handle("plugin.stop", self._on_plugin_stop)
         self.client.on(E.PRIVACY_MODE_CHANGED, self._on_privacy_mode)
+        self.client.on(E.PRIVACY_CAPTURE_CHANGED, self._on_capture_changed)
         self.client.on(E.SECURITY_KILL_SWITCH, self._on_kill_switch)
         self.client.on(E.SYSTEM_STOPPING, self._on_system_stopping)
 
@@ -105,12 +114,12 @@ class PluginWorker:
         return {"ok": True, "plugin_id": self.manifest.id}
 
     async def _on_privacy_mode(self, env: Envelope) -> None:
-        mode = env.payload.get("current")
-        if isinstance(mode, str):
-            try:
-                self.privacy.set(mode)
-            except ValueError:
-                log.warning("plugin.privacy_mode_unknown", plugin=self.manifest.id)
+        if not self.privacy.apply_mode_event(env.payload):
+            log.info("plugin.mode_event_overtaken", plugin=self.manifest.id)
+
+    async def _on_capture_changed(self, env: Envelope) -> None:
+        if not self.privacy.apply_capture_event(env.payload):
+            log.info("plugin.capture_event_overtaken", plugin=self.manifest.id)
 
     async def _on_kill_switch(self, _env: Envelope) -> None:
         self.status = "safe_mode"
@@ -141,18 +150,8 @@ class PluginWorker:
         # `create(api)` registers tools/handlers; events may only be emitted after `plugin.register`
         # has declared the plugin's namespaces to the hub, i.e. from `start()` onwards.
         self.plugin = plugin = await maybe_await(self.factory(self.api))
-        response = await self.client.request(
-            "plugin.register",
-            {
-                "plugin_id": self.manifest.id,
-                "version": self.manifest.version,
-                "pid": os.getpid(),
-                "tools": self.api.tools.declarations(),
-            },
-        )
-        config = response.get("config")
-        if isinstance(config, dict):
-            self.api.config.update(config)
+        await self._register()
+        self._registered_once = True
         self._heartbeat_task = asyncio.create_task(
             self._heartbeat_loop(), name=f"plugin-heartbeat-{self.manifest.id}"
         )
@@ -163,6 +162,52 @@ class PluginWorker:
             await self._stop.wait()
         finally:
             await self.shutdown()
+
+    async def _register(self) -> dict[str, Any]:
+        response: dict[str, Any] = await self.client.request(
+            "plugin.register",
+            {
+                "plugin_id": self.manifest.id,
+                "version": self.manifest.version,
+                "pid": os.getpid(),
+                "tools": self.api.tools.declarations(),
+            },
+        )
+        # Not necessarily applied before every event: the reply resumes this waiting request while
+        # each event runs as its own task, so an event sent right after the reply may already have
+        # been applied. The view keeps both in order by their stamp; this reply cannot undo it.
+        self.privacy.apply_registration(response)
+        config = response.get("config")
+        if isinstance(config, dict):
+            self.api.config.update(config)
+        return response
+
+    def on_connection_change(self, connected: bool) -> None:
+        """IpcClient connection hook (sync). Without a core nobody can say what is allowed, so a
+        lost connection closes everything; a new connection after the first registration registers
+        again, which hands over the state in force anew."""
+        if not connected:
+            self.privacy.close()
+            return
+        if not self._registered_once:
+            return  # the first connect: `run()` registers itself
+        pending = self._reregister_task
+        if pending is not None and not pending.done():
+            return
+        self._reregister_task = asyncio.get_running_loop().create_task(
+            self._reregister(), name=f"plugin-reregister-{self.manifest.id}"
+        )
+
+    async def _reregister(self) -> None:
+        try:
+            patterns = sorted(
+                {"security.*", "privacy.*", "system.stopping", *self.manifest.events.listens}
+            )
+            await self.client.subscribe(patterns)
+            await self._register()
+            log.info("plugin.reregistered", plugin=self.manifest.id)
+        except Exception as exc:  # noqa: BLE001 - stays closed; the next reconnect tries again
+            log.warning("plugin.reregister_failed", plugin=self.manifest.id, error=str(exc))
 
     @staticmethod
     async def _call_plugin(plugin: Any, hook: str) -> None:
@@ -183,10 +228,12 @@ class PluginWorker:
                 await self._call_plugin(self.plugin, "stop")
             except Exception as exc:  # noqa: BLE001 - a failing plugin must not block shutdown
                 log.warning("plugin.stop_failed", plugin=self.manifest.id, error=str(exc))
-        if self._heartbeat_task is not None:
-            self._heartbeat_task.cancel()
-            await asyncio.gather(self._heartbeat_task, return_exceptions=True)
-            self._heartbeat_task = None
+        for task in (self._heartbeat_task, self._reregister_task):
+            if task is not None:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+        self._heartbeat_task = None
+        self._reregister_task = None
         await self.client.close()
 
 
@@ -208,6 +255,10 @@ async def run_plugin_worker(plugin_id: str, hub_url: str, token: str) -> int:
         f"plugin:{plugin_id}",
         client_version="0.1.0",
         request_timeout_s=30.0,
+        # A dropped connection is retried with backoff; every new connection registers again and
+        # takes the privacy state anew (OFFLINE and nothing captured in between).
+        reconnect=True,
+        on_connection_change=lambda connected: worker.on_connection_change(connected),
     )
     worker = PluginWorker(client=client, manifest=manifest, factory=factory)
     try:

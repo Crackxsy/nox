@@ -143,7 +143,9 @@ def install(core: CoreLike) -> ExtensionRuntime:
 
     if getattr(core, "db", None) is not None:
         consents = ConsentRepository(core.db)
-        _maybe_register_mic(registry, consents)
+        _maybe_register_mic(
+            registry, consents, getattr(getattr(core, "security", None), "privacy", None)
+        )
         register_consent_tools(registry, consents)
         ipc = getattr(core, "registry", None)
         if ipc is not None:
@@ -217,9 +219,7 @@ def _build_senses(core: CoreLike, captures: Path, privacy: Any) -> Senses:
         async def indicator(kind: str, active: bool) -> None:
             from nox.core.events import E, Event
 
-            state = privacy.effective_capture()
-            if active:
-                state = state.model_copy(update={kind: True})
+            state = capture_indicator_state(privacy, kind, active)
             await bus.publish(Event(name=E.PRIVACY_CAPTURE_CHANGED, payload=state.model_dump()))
 
         senses.indicator = indicator
@@ -237,12 +237,30 @@ async def _real_package_runner(argv: list[str]) -> tuple[int, str, str]:
     return proc.returncode or 0, out.decode("utf-8", "replace"), err.decode("utf-8", "replace")
 
 
-def _maybe_register_mic(registry: ToolRegistry, consents: ConsentRepository) -> None:
-    """Register `mic.record_long` with the consent gate. The recording backend is wired by the
-    voice layer; until it is, the transcriber refuses so the tool never records blindly."""
+def capture_indicator_state(privacy: Any, kind: str, active: bool) -> Any:
+    """The `privacy.capture_changed` state the capture indicator publishes while a hand captures.
+
+    It carries a fresh stamp, so every worker takes it as the newest state. It may therefore show
+    `kind` as on only where the privacy state allows it: a kind forced to `True` beyond that would
+    open the microphone or screen gates of every worker until the next change."""
+    state = privacy.effective_capture()
+    if active and kind in ("microphone", "camera", "screen") and privacy.allows_capture(kind):
+        state = state.model_copy(update={kind: True})
+    return state
+
+
+def _maybe_register_mic(
+    registry: ToolRegistry, consents: ConsentRepository, privacy: Any = None
+) -> None:
+    """Register `mic.record_long` with the consent and privacy gates. The recording backend is
+    wired by the voice layer; until it is, the transcriber refuses so the tool never records
+    blindly. Without the privacy service the tool refuses as well (fail closed)."""
     from nox.hands.mic import register_mic_tool
 
     async def _unwired(_seconds: int) -> str:
         raise RuntimeError("no transcription backend is wired yet")
 
-    register_mic_tool(registry, consents=consents, transcribe=_unwired)
+    allows_capture = None if privacy is None else (lambda: privacy.allows_capture("microphone"))
+    register_mic_tool(
+        registry, consents=consents, transcribe=_unwired, allows_capture=allows_capture
+    )

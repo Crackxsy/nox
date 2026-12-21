@@ -46,6 +46,7 @@ from nox.plugins.manifest import (
 )
 from nox.plugins.scopes import scope_for
 from nox.security.model import Decision, PermissionRequest, Profile, Risk
+from nox.security.privacy import privacy_state_for_workers
 
 WORKER_TOKEN_ENV = "NOX_WORKER_TOKEN"  # noqa: S105 - an env var name, not a secret
 
@@ -466,8 +467,12 @@ class PluginManager:
         clock: Callable[[], float] = time.monotonic,
         extra_dirs: Mapping[str, Path] | None = None,
         sandboxed_spawner: SandboxedSpawner | None = None,
+        privacy_state: Callable[[], Mapping[str, Any]] | None = None,
     ) -> None:
         self.plugins_dir = plugins_dir
+        #: The privacy mode and capture state in force (`privacy_state_for_workers`), handed to a
+        #: plugin on `plugin.register`. None answers OFFLINE with nothing allowed.
+        self._privacy_state = privacy_state
         #: Further plugin folders by origin (`self_built` -> `<nox home>/plugins`). A plugin there
         #: can never shadow a bundled one: the bundled folder is discovered first and wins.
         self.extra_dirs: dict[str, Path] = dict(extra_dirs or {})
@@ -747,6 +752,10 @@ class PluginManager:
         if rec.state is PluginState.RUNNING:
             if rec.process is not None and rec.process.poll() is not None:
                 return HealthStatus.UNAVAILABLE, "plugin_worker_gone"
+            if not self._connected(rec):
+                # The worker lives but lost its connection: it is OFFLINE and captures nothing
+                # until it has reconnected and registered again.
+                return HealthStatus.LIMITED, "plugin_disconnected"
             return HealthStatus.AVAILABLE, "ok"
         if rec.state is PluginState.STOPPING:
             return HealthStatus.LIMITED, "plugin_stopping"
@@ -755,6 +764,14 @@ class PluginManager:
         if rec.state is PluginState.ENABLED:
             return HealthStatus.LIMITED, "plugin_not_spawned"
         return HealthStatus.UNAVAILABLE, _unavailable_code(rec)
+
+    def _connected(self, rec: PluginRecord) -> bool:
+        """Whether the plugin's worker is connected to the hub right now; True when the hub cannot
+        tell (no `clients()`), so a missing capability is not reported as a fault."""
+        clients = getattr(self._hub, "clients", None)
+        if not callable(clients) or rec.client_id is None:
+            return True
+        return any(getattr(c, "client_id", None) == rec.client_id for c in clients())
 
     def health_checks(self) -> list[Check]:
         return [self._check_for(plugin_id) for plugin_id in sorted(self._records)]
@@ -999,12 +1016,25 @@ class PluginManager:
         rec.registered.set()
         await self._publish(E.PLUGIN_STARTED, rec, f"{len(rec.tools)} tools")
         log.info("plugin.running", plugin=rec.plugin_id, tools=rec.tools, pid=p.pid)
+        # The privacy state in force. `privacy.*` events only announce changes, so a plugin that
+        # registers later (always, and again after a reconnect) would not know about a screen
+        # switched off, panic, safe mode, a zone or OFFLINE already in force. Read last, with no
+        # await before the reply is queued, so no change slips in between. The plugin may still
+        # apply a later event before this reply; the stamp (epoch, seq) sorts that out.
+        privacy = self._current_privacy_state()
         return {
             "ok": True,
             "config": dict(manifest.config),
             "profile": self._engine.active_profile().id,
             "tools": list(rec.tools),
+            "privacy_mode": privacy["mode"],
+            "capture": privacy["capture"],
         }
+
+    def _current_privacy_state(self) -> dict[str, Any]:
+        source = self._privacy_state
+        state = privacy_state_for_workers(None) if source is None else dict(source())
+        return {"mode": state.get("mode"), "capture": state.get("capture")}
 
     def _register_tools(
         self,

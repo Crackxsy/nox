@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +31,10 @@ from .replay_watcher import ReplayWatcher
 from .vision import DEFAULT_ARENA_REGION, FrameSampler, VisionBudgetConfig, build_detector
 
 PARSER_VERSION = replay_parser.PARSER_VERSION
+
+
+class _CaptureRefusedError(RuntimeError):
+    """The screen gate closed between the check and the grab."""
 
 
 class EmptyInput(BaseModel):
@@ -88,10 +93,12 @@ class RlPlugin:
         if not bool(vision_cfg.get("enabled", False)):
             self._vision_sampler.disable_manually()  # opt-in-by-default (Spec open point)
         self._vision_task: asyncio.Task[None] | None = None
-        # /: both stages stop together when a privacy zone (or a privacy
-        # mode, or `privacy.capture.screen: false`) blocks screen capture. One gate for both loops:
-        # while it is closed no frame is grabbed at all, and the transition is logged once.
-        self._gate = CaptureGate(initially_allowed=True, log=self.api.log)
+        # Both stages stop together when a privacy zone (or a privacy mode, panic, safe mode, or
+        # `privacy.capture.screen: false`) blocks screen capture. One gate for both loops: while it
+        # is closed no frame is grabbed at all, and the transition is logged once. It starts
+        # closed and follows the worker's `PrivacyView` (registration state, ordered changes).
+        self._gate = CaptureGate(log=self.api.log)
+        self._unsubscribe_capture: Any = None
 
     # -- lifecycle ---------------------------------------------------------------------------
 
@@ -99,13 +106,19 @@ class RlPlugin:
         self.api.events.on("system.mode_changed", self._on_mode_changed)
         self.api.events.on("security.kill_switch", self._on_stop_signal)
         self.api.events.on("security.panic", self._on_stop_signal)
-        self.api.events.on("privacy.capture_changed", self._on_capture_changed)
         self.api.events.on("privacy.zone_changed", self._on_zone_changed)
+        # Not the raw `privacy.capture_changed` event: the view has the state the core handed over
+        # on registration and drops events that a newer state already overtook.
+        self._unsubscribe_capture = self.api.privacy.on_capture(self._on_capture_state)
+        self._on_capture_state(self.api.privacy.capture)
         self._watcher.seed_known()
         self._watcher.start()
         self._detect_task = asyncio.create_task(self._detect_loop(), name="rl-detect")
 
     async def stop(self) -> None:
+        if self._unsubscribe_capture is not None:
+            self._unsubscribe_capture()
+            self._unsubscribe_capture = None
         for task in (self._detect_task, self._recognize_task, self._vision_task):
             if task is not None:
                 task.cancel()
@@ -150,10 +163,10 @@ class RlPlugin:
         if str(payload.get("current", "")) != "rocket_league":
             self._cancel_capture_loops()
 
-    async def _on_capture_changed(self, _name: str, payload: dict[str, Any]) -> None:
-        """`privacy.capture_changed`: both capture loops go through `_gate`, so
-        they pause together within one poll interval and resume together."""
-        self._gate.on_capture_changed(payload)
+    def _on_capture_state(self, capture: Mapping[str, bool]) -> None:
+        """The worker's capture state changed: both capture loops go through `_gate`, so they pause
+        together within one poll interval and resume together."""
+        self._gate.on_capture_changed(capture)
 
     async def _on_zone_changed(self, _name: str, payload: dict[str, Any]) -> None:
         self._gate.on_zone_changed(payload)
@@ -387,10 +400,34 @@ class RlPlugin:
 
     async def calibrate_tool(self, _data: EmptyInput) -> dict[str, Any]:
         """`rl.calibrate`: dashboard-triggered only (medium risk, confirmed in the `rocket_league`
-        profile), never invoked automatically mid-match."""
-        result = await asyncio.to_thread(
-            calibration.calibrate, state_path=self._calibration_state_path, capture=self._capture_fn
-        )
+        profile), never invoked automatically mid-match.
+
+        It takes a screenshot, so it goes through the same gate as both capture loops: while
+        screen capture is not allowed (setting, panic, safe mode, a zone, a kill-switch latch, or
+        no answer from the core yet) it refuses with a code and grabs no frame and writes no file.
+        """
+        refused = {
+            "calibrated": False,
+            "error": "capture.not_allowed",
+            "detail": "screen capture is not allowed right now; nothing was captured",
+        }
+        if not self._gate.allowed:
+            return refused
+
+        def gated_capture() -> Any:
+            # Checked again on the capture thread, right before the frame is grabbed.
+            if not self._gate.allowed:
+                raise _CaptureRefusedError
+            return self._capture_fn()
+
+        try:
+            result = await asyncio.to_thread(
+                calibration.calibrate,
+                state_path=self._calibration_state_path,
+                capture=gated_capture,
+            )
+        except _CaptureRefusedError:
+            return refused
         self._calibration = result
         return {
             "calibrated": result.calibrated,

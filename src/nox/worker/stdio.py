@@ -233,7 +233,6 @@ async def run_stdio_plugin_worker(plugin_id: str, directory: Path) -> int:
         transport_factory=(lambda: httpx.AsyncHTTPTransport(proxy=proxy)) if proxy else None,
     )
     worker = PluginWorker(client=client, manifest=manifest, factory=factory, api=api)
-    worker.privacy = privacy
     stopper = asyncio.create_task(_stop_when_closed(client, worker))
     try:
         await worker.run()

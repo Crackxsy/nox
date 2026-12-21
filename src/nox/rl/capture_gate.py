@@ -21,9 +21,16 @@ state itself, only react to it. `on_zone_changed` is optional and only sharpens 
 *reason* (naming the zone instead of a generic fallback) when a caller also forwards
 `privacy.zone_changed`.
 
-A plugin worker has no core-side `PrivacyService` access (`nox.plugins.api.PluginApi` exposes only
-events/tools/state/secrets/egress - see `nox.rl.services`'s module docstring for the identical
-constraint), which is exactly why this stays event-driven rather than querying a service directly.
+A plugin worker has no core-side `PrivacyService` access, which is why this stays driven from
+outside rather than querying a service directly. The RL plugin feeds it from the worker's
+`PrivacyView` (`nox.plugins.api`): the state the core handed over on `plugin.register`, then the
+`privacy.capture_changed` changes in order (`seq`), and everything closed while the connection to
+the core is lost.
+
+Fail closed: the gate starts closed, and only an explicit `screen: true` opens it. A plugin that
+starts while screen capture is already off (configuration, panic, safe mode, a zone) never saw the
+event that switched it off - `privacy.capture_changed` only announces changes - so assuming
+"allowed" until told otherwise would capture exactly when it must not.
 
 NOTE (open point, out of this module's scope): wiring `_recognize_loop` to actually call through
 `CaptureGate.maybe_capture` - and refactoring `_vision_loop` to use it instead of its inline
@@ -33,7 +40,7 @@ this change (see the report for the exact call-site edit needed).
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from typing import Any, Protocol, TypeVar
 
 from nox.core.logging import get_logger
@@ -53,13 +60,11 @@ class LoggerLike(Protocol):
 class CaptureGate:
     """Tracks whether screen capture is currently allowed and gates a capture call on it.
 
-    `initially_allowed` defaults to `True` to match Stage 2's existing `_capture_allowed = True`
-    starting value (`RlPlugin.__init__`) - a loop built on this gate behaves like Stage 2 already
-    does until the first `privacy.capture_changed` event narrows it down, rather than changing
-    Stage 2's startup behaviour as a side effect of reuse.
+    `initially_allowed` defaults to `False`: no frame is grabbed before the core's capture state
+    has arrived (see the module docstring).
     """
 
-    def __init__(self, *, initially_allowed: bool = True, log: LoggerLike | None = None) -> None:
+    def __init__(self, *, initially_allowed: bool = False, log: LoggerLike | None = None) -> None:
         self._log: LoggerLike = log if log is not None else globals()["log"]
         self._allowed = initially_allowed
         self._reason = "" if initially_allowed else _GENERIC_PAUSE_REASON
@@ -110,10 +115,11 @@ class CaptureGate:
         `on_capture_changed` alone is enough to gate capture correctly (see module docstring)."""
         self._active_zone = payload.get("zone") if payload.get("active") else None
 
-    def on_capture_changed(self, payload: dict[str, Any]) -> None:
-        """`privacy.capture_changed` handler (`CaptureChanged`). `screen` is the only field this
-        gate looks at - microphone/camera/cloud are other capture kinds this loop never touches."""
-        self._set(bool(payload.get("screen", True)))
+    def on_capture_changed(self, payload: Mapping[str, Any]) -> None:
+        """A capture state (`CaptureChanged` fields). `screen` is the only field this gate looks
+        at - microphone/camera/cloud are other capture kinds this loop never touches. Only an
+        explicit `True` opens it; a missing or unclear value is no permission."""
+        self._set(payload.get("screen") is True)
 
     def _set(self, allowed: bool) -> None:
         if allowed == self._allowed:

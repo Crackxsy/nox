@@ -62,6 +62,27 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   the registration reply, on the first connection and after every reconnect; the worker stays deaf
   until then, closes the microphone while the connection is lost, and takes a missing or unclear
   answer as "off".
+- **Extensions start with nothing allowed, too.** The Rocket League extension could capture the
+  screen right after it started even when screen capture was off, panic, safe mode or a privacy
+  zone was already in force, and an extension's network access followed "balanced" until the first
+  mode change. Every extension now starts offline with no capture allowed; the core hands over the
+  privacy mode and the state of microphone, camera, screen and cloud when the extension registers,
+  a lost connection closes everything again, and a missing answer counts as "off".
+- **Privacy changes can no longer overtake each other.** Every capture and mode state, and the
+  state sent with a registration, carries a rising number and the identity of the running core;
+  the voice worker and extensions ignore an older "allowed" or a looser mode that arrives after a
+  newer one, also when the newer change is processed before the registration reply. Before that
+  reply, a change can only close. A failed re-registration of the voice worker is tried again a
+  few times; until it succeeds the voice tile says the microphone is not allowed instead of
+  claiming Nox listens. The capture indicator of the computer tools no longer reports a kind as
+  on that the privacy settings do not allow.
+- **Rocket League calibration respects the screen setting.** `rl.calibrate` takes its screenshot
+  through the same gate as the capture loops: while screen capture is not allowed it refuses
+  with a reason and captures and stores nothing.
+- **Extensions reconnect after a lost connection** and register again; until then they stay
+  offline with nothing allowed, and their health line says "lost its connection to the core".
+- **`mic.record_long` also checks whether the microphone is allowed**, not only the stored consent,
+  so a recording backend wired later cannot record past the privacy settings.
 
 ### Fixed
 - **`/health` no longer repeats the speech detector's exception texts.** The energy-fallback note

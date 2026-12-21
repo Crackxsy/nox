@@ -154,6 +154,10 @@ class PrivacyModeChanged(BaseModel):
     previous: str
     current: str  # full | balanced | private | offline
     by: str  # user | hotkey | telegram | system
+    #: Same numbering as `CaptureChanged.seq`/`epoch`, so a worker never lets an older mode event
+    #: relax a newer mode. 0 / "" means unnumbered: such an event may only tighten the mode.
+    seq: int = 0
+    epoch: str = ""
 
 
 class CaptureChanged(BaseModel):
@@ -161,6 +165,13 @@ class CaptureChanged(BaseModel):
     camera: bool
     screen: bool
     cloud: bool
+    #: Rises with every state the privacy service hands out (event or registration reply), so a
+    #: worker can drop a state that a newer one already overtook. 0 means unnumbered: such a state
+    #: may only tighten what a worker holds.
+    seq: int = 0
+    #: Names the core instance that numbered it; new after every core start, where `seq` starts
+    #: again from one. Stamps of different epochs are not compared.
+    epoch: str = ""
 
 
 class KillSwitch(BaseModel):
