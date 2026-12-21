@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import deque
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -71,9 +72,18 @@ class DbTurnStore:
       still follow what was just said, and it is gone when Nox stops.
     """
 
-    def __init__(self, turns: TurnRepository, retention_days: int | None) -> None:
+    def __init__(
+        self,
+        turns: TurnRepository,
+        retention_days: int | None,
+        *,
+        older_released: Callable[[], bool] = lambda: False,
+    ) -> None:
         self._turns = turns
         self._retention_days = retention_days
+        #: With 0 days: whether the user has decided about the turns stored before
+        #: (`nox.core.boot.transcripts.older_released`). Until then the job removes none.
+        self._older_released = older_released
         #: Retention 0: (session, conversation, turn), never written to the database.
         self._volatile: deque[tuple[str, str, RecordedTurn]] = deque(maxlen=VOLATILE_TURNS)
 
@@ -117,9 +127,14 @@ class DbTurnStore:
 
         "Forever" (`None`) removes nothing, not even turns stamped while a window was set -
         whoever chose it wants to keep them. Turns without an expiry are never touched here,
-        whatever the setting (`nox.core.boot.transcripts`).
+        whatever the setting (`nox.core.boot.transcripts`). With 0 days nothing new is written, so
+        every stored turn is from before: none goes until the user has decided about them - not
+        even one whose expiry has passed. Whoever set 0 when it still meant "forever" must not lose
+        the last days' turns at the first start, before the notice is heard.
         """
         if self._retention_days is None:
+            return 0
+        if self._retention_days == 0 and not await asyncio.to_thread(self._older_released):
             return 0
         return await asyncio.to_thread(self._turns.purge_expired)
 

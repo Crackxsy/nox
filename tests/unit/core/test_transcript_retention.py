@@ -124,6 +124,36 @@ async def test_older_turns_are_never_removed_by_the_retention_job_at_zero(db: Da
     assert texts(db) == ["old talk one", "old talk two"]
 
 
+async def test_at_zero_the_job_keeps_even_expired_turns_until_the_user_decided(
+    db: Database,
+) -> None:
+    """Someone who set 0 when it meant "forever" had turns stamped with the old 7 days. The first
+    hourly job after the update must not take them before the notice is heard and answered."""
+    folder = db.path.parent
+    sid = session(db)
+    now = datetime.now(UTC)
+    TurnRepository(db).add(sid, "user", "a week ago", retain_until=now - timedelta(hours=1))
+    TurnRepository(db).add(sid, "user", "yesterday", retain_until=now + timedelta(days=6))
+    stored_before_the_update(db, sid, "kept forever")
+    store = DbTurnStore(
+        TurnRepository(db), 0, older_released=lambda: transcripts.older_released(folder)
+    )
+
+    counts = await purge_expired_text(store, db, _Audit())
+    assert counts["turns"] == 0
+    assert texts(db) == ["a week ago", "yesterday", "kept forever"]
+    assert transcripts.older_turns(db) == 3
+    assert transcripts.status(0, db, folder) == (HealthStatus.LIMITED, "transcripts_older_waiting")
+
+    # Once the user has decided, the job works as before.
+    transcripts.save_notice(
+        folder, transcripts.TranscriptNotice(announced=True, acknowledged_at=NOW)
+    )
+    TurnRepository(db).add(sid, "user", "expired later", retain_until=now - timedelta(hours=1))
+    assert (await purge_expired_text(store, db, _Audit()))["turns"] == 2
+    assert texts(db) == ["yesterday", "kept forever"]
+
+
 # ---- telling the user, and their decision --------------------------------------------------------
 
 
@@ -185,7 +215,7 @@ def test_older_turns_go_only_on_an_explicit_request(db: Database) -> None:
 
     done = transcripts.forget_older(0, db.path, say=said.append, confirm=lambda _q: True, now=NOW)
     assert done == 0
-    assert texts(db) == ["still within its days"]
+    assert texts(db) == []  # with 0 days every stored turn is an older one
     assert transcripts.load_notice(folder).acknowledged_at == NOW
     assert transcripts.status(0, db, folder)[0] is HealthStatus.AVAILABLE
 

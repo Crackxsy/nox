@@ -44,10 +44,12 @@ cannot be hidden or disabled by configuration.
   The raw text of conversation turns is kept 7 days by default (`privacy.retention.raw_transcripts_days`),
   Twitch chat text likewise (`stream.chat.retain_raw_text_days`). `0` keeps none: the text of a turn
   is not written at all, and Nox follows the conversation in memory until it stops. `null`
-  ("forever" in the dashboard) keeps it without a time limit. Turns that were stored without an
-  expiry - under `null`, or under `0` in earlier versions, when it still meant "no expiry" - are never
-  removed by the setting alone: Nox says once that they are there, the health page lists them while
-  `0` is set, and only `nox transcripts forget-older` removes them.
+  ("forever" in the dashboard) keeps it without a time limit. Switching to `0` removes nothing that
+  was stored before - neither turns without an expiry (under `null`, or under `0` in earlier
+  versions, when it still meant "no expiry") nor turns whose days run out: while `0` is set and you
+  have not decided, the hourly cleanup leaves all of them alone. Nox says once that they are there,
+  the health page counts them, and only `nox transcripts forget-older` (it asks first) removes them;
+  after that the cleanup works as before.
 - **Raw audio is never persisted**, in any mode, at any privacy level. Only the transcript (if
   transcription is enabled) is kept, under the retention window above.
 - **Secrets** (API keys, OAuth tokens, passwords for Twitch/OBS/Telegram, calendar addresses) — the

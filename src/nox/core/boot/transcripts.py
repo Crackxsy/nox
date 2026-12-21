@@ -6,9 +6,13 @@ meant "forever", so the change is handled gently:
 
 * it is said once, in plain words, the first time 0 is in force (`announce_zero_retention`), and
   the way to keep everything - `null`, "forever" in the dashboard - is named;
-* turns stored without an expiry before (`retain_until` empty: the old meaning of 0, or "forever")
-  are never deleted by themselves. They stay until the user deletes them on purpose
-  (`nox transcripts forget-older`), and the health page says they are waiting for that decision.
+* nothing stored before goes by itself. With 0 in force no new turn is written, so every stored
+  turn is an older one - without an expiry (the old meaning of 0, or "forever") or with one from an
+  earlier number of days. Until the user has decided (`nox transcripts forget-older`, which asks
+  first), the retention job removes none of them, not even those whose expiry has passed
+  (`DbTurnStore.purge_expired`, `older_released`): someone who set 0 to mean "forever" must not
+  lose the last week's turns at the first start, before the notice is heard. The health page
+  says they are waiting for that decision.
 
 Nothing here names a folder: the texts are shown and spoken.
 """
@@ -40,6 +44,7 @@ __all__ = [
     "health_check",
     "load_notice",
     "notice_text",
+    "older_released",
     "older_turns",
     "save_notice",
     "show_status",
@@ -84,8 +89,14 @@ def save_notice(database_dir: Path, notice: TranscriptNotice) -> None:
 
 
 def older_turns(db: Database) -> int:
-    """Turns stored without an expiry of their own: they are only ever deleted on purpose."""
-    return TurnRepository(db).count_unexpiring()
+    """With 0 days in force nothing new is written: every stored turn is an older one."""
+    return TurnRepository(db).count_all()
+
+
+def older_released(database_dir: Path) -> bool:
+    """Whether the user has decided about the older turns (`forget_older`). Until then the
+    retention job leaves every stored turn alone while 0 days is in force."""
+    return load_notice(database_dir).acknowledged_at is not None
 
 
 def notice_text(older: int, language: str) -> str:
@@ -126,7 +137,7 @@ def status(
         return HealthStatus.AVAILABLE, OK
     older = older_turns(db)
     if older and load_notice(database_dir).acknowledged_at is None:
-        detail = f"{older} older turns without an expiry"
+        detail = f"{older} older turns wait for a decision"
         return (
             HealthStatus.LIMITED,
             note_detail(TRANSCRIPTS_COMPONENT, "transcripts_older_waiting", detail),
@@ -181,7 +192,7 @@ def forget_older(
     assume_yes: bool = False,
     now: datetime | None = None,
 ) -> int:
-    """`nox transcripts forget-older`: delete the turns stored without an expiry, on purpose."""
+    """`nox transcripts forget-older`: delete the turns stored before 0 days, on purpose."""
     if retention_days != 0:
         say(
             "Conversation text is kept (retention is not 0 days), so older turns are not deleted "
@@ -209,7 +220,7 @@ def forget_older(
         ):
             say("Nothing was changed.")
             return 1
-        removed = TurnRepository(db).purge_unexpiring()
+        removed = TurnRepository(db).delete_all()
     finally:
         db.close()
     save_notice(
@@ -237,7 +248,7 @@ def show_status(retention_days: int | None, db_path: Path, say: Say) -> int:
             older = older_turns(db)
         finally:
             db.close()
-        say(f"Turns stored without an expiry: {older}.")
+        say(f"Stored conversation turns: {older}.")
         if older and retention_days == 0:
             say("They stay until you run: nox transcripts forget-older")
     return 0

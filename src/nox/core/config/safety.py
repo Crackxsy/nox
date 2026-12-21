@@ -130,8 +130,8 @@ SAFETY_RULES: Mapping[str, Rule] = {
     "proactive.enabled": _OFF,
     "stream.auto_session.enabled": _OFF,
     # how long speech is kept: an unreadable value keeps none - never the default's 7 days, never
-    # "forever" (`null`). Turns stored earlier without an expiry stay until the user removes them
-    # (`nox.core.boot.transcripts`), so this fallback writes nothing new and deletes nothing old.
+    # "forever" (`null`). Turns stored earlier - with or without an expiry - stay until the user
+    # decides (`nox.core.boot.transcripts`): this fallback writes nothing new, deletes nothing old.
     "privacy.retention.raw_transcripts_days": _fixed(0),
     "stream.chat.retain_raw_text_days": _fixed(0),
     # permissions and the network

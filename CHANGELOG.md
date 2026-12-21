@@ -341,9 +341,10 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 - **Changed behaviour: `privacy.retention.raw_transcripts_days: 0` now keeps no conversation text**
   (it used to mean no expiry). The text of a turn is not written at all; Nox follows the
   conversation in memory until it stops. **To keep everything, set it to `null`** ("forever" in the
-  dashboard's privacy settings). Nothing stored before is removed by this: with `0`, Nox says once
-  what changed, the health page counts the older turns, and only `nox transcripts forget-older`
-  removes them.
+  dashboard's privacy settings). Nothing stored before is removed by this - not turns without an
+  expiry, and not turns whose earlier days run out: with `0`, the hourly cleanup leaves every stored
+  turn alone until you decide. Nox says once what changed, the health page counts the older turns,
+  and only `nox transcripts forget-older` (asks first) removes them.
 - **The database is backed up.** A verified copy before every schema migration and once a day,
   rotated (`backup:` - 7 copies, none older than 14 days), with deleted rows removed from each copy.
   Copies and the files of a damaged database are kept owner-only - on Windows through their access

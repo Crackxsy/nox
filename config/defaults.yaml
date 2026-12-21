@@ -88,9 +88,9 @@ privacy:
   retention:
     raw_transcripts_days: 7      # days a conversation's text is kept. 0 = none: the text is not
                                  # written at all (Nox follows the conversation in memory until it
-                                 # stops). null = forever, no time limit. Turns stored earlier
-                                 # without an expiry are never removed by this setting alone -
-                                 # only by `nox transcripts forget-older`.
+                                 # stops). null = forever, no time limit. With 0, turns stored
+                                 # earlier (with or without an expiry) are kept until you decide:
+                                 # only `nox transcripts forget-older` removes them.
     logs_days: 14
     metrics_days: 365
     viewer_data_inactive_months: 12

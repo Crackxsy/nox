@@ -395,11 +395,12 @@ start rather than starting empty. After any restore, pair your devices again and
 `privacy.retention.raw_transcripts_days` (Settings > Privacy, "Keep conversation text") is the
 number of days the text of a conversation is kept - 7 by default. `0` keeps none: nothing is
 written, Nox only follows the conversation while it runs. "Forever" (`null` in `user.yaml`) keeps
-everything. Turns stored earlier without an expiry stay until you remove them on purpose:
+everything. With `0`, turns stored earlier stay - even those whose days have run out - until you
+remove them on purpose:
 
 | Command | What it does |
 | --- | --- |
-| `nox transcripts status` | the setting, and how many turns have no expiry |
+| `nox transcripts status` | the setting, and how many turns are stored |
 | `nox transcripts forget-older` | with `0`: remove those older turns; it asks first |
 
 If Nox cannot use a line in `user.yaml` (a typo, a wrong value), only that line is left out and the

@@ -530,7 +530,9 @@ class NoxCore:
             router=self.router,
             speaker=self.speaker,
             turns=DbTurnStore(
-                TurnRepository(self.db), config.privacy.retention.raw_transcripts_days
+                TurnRepository(self.db),
+                config.privacy.retention.raw_transcripts_days,
+                older_released=lambda: transcripts.older_released(Path(config.paths.database_dir)),
             ),
             memory_policy=self.security.privacy,
             system_prompt=self._system_prompt,
