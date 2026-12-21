@@ -24,6 +24,8 @@ export const deHealth = {
   health_reason_cannot_speak_or_hear: 'Nox kann weder sprechen noch hören. Details: „nox doctor“',
   health_reason_speech_model_missing: 'Das Sprachmodell ist nicht installiert. Lade es unter Einstellungen › Sprache herunter und starte Nox neu',
   health_reason_speech_model_unsupported: 'Das Sprachmodell ist nicht installiert, und Nox kann es nicht herunterladen. Wähle unter Einstellungen › Sprache tiny, base oder small',
+  health_reason_speech_model_unverified: 'Für dieses Sprachmodell ist keine Prüfsumme hinterlegt, deshalb lädt Nox es nicht. Wähle unter Einstellungen › Sprache tiny, base oder small und lade es dort herunter',
+  health_reason_speech_model_corrupt: 'Die Dateien des Sprachmodells stimmen nicht mit der hinterlegten Prüfsumme überein oder sind unvollständig. Lade es unter Einstellungen › Sprache neu herunter und starte Nox neu',
   health_reason_fallback_voice: 'Nox spricht mit der Ersatzstimme, die eingestellte Stimme ließ sich nicht laden',
   health_reason_mic_no_input: 'Vom Mikrofon kommt nichts an. Nox versucht es weiter',
   health_reason_mic_retrying: 'Das Mikrofon ist ausgefallen. Nox versucht es gleich wieder',

@@ -14,7 +14,7 @@ Scope: every installed Python package (`importlib.metadata` against the project 
 | argon2-cffi | 25.1.0 | MIT | allow | MIT |
 | argon2-cffi-bindings | 26.1.0 | MIT | allow | MIT |
 | ast_serialize | 0.11.1 | MIT | allow | MIT |
-| av | 18.1.0 | BSD-3-Clause | allow | BSD-3-Clause |
+| av | 18.1.1 | BSD-3-Clause | allow | BSD-3-Clause |
 | certifi | 2026.7.22 | MPL-2.0 | allow | [package exception] MPL-2.0 (Mozilla Public License, file-level copyleft). Used unmodified as an httpx/requests CA-bundle dependency; MPL-2.0 imposes no obligation on code that merely depends on an unmodified MPL file, only on modifications to MPL-licensed files themselves. |
 | cffi | 2.1.1 | MIT-0 | allow | MIT-0 |
 | charset-normalizer | 3.5.1 | MIT | allow | MIT |

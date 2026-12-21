@@ -198,7 +198,15 @@ def tray_tooltip(model: ShellModel, language: str = "de") -> str:
 WORKER_DOWN = "worker_not_running"
 _CANNOT_BOTH = frozenset({"cannot_speak_or_hear", WORKER_DOWN})
 _CANNOT_SPEAK = frozenset({"cannot_speak"})
-_CANNOT_HEAR = frozenset({"cannot_hear", "speech_model_missing", "speech_model_unsupported"})
+_CANNOT_HEAR = frozenset(
+    {
+        "cannot_hear",
+        "speech_model_missing",
+        "speech_model_unsupported",
+        "speech_model_unverified",
+        "speech_model_corrupt",
+    }
+)
 
 _VOICE_PROBLEM_SHORT = {
     "speak": ("kann nicht sprechen", "cannot speak"),

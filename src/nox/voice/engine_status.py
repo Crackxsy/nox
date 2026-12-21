@@ -11,11 +11,13 @@ from __future__ import annotations
 from typing import Literal
 
 from nox.core.events import HealthStatus
-from nox.voice.models import WHISPER_REVISIONS
+from nox.voice.models import WHISPER_REVISIONS, WHISPER_UNPINNED, WhisperModelError
 
 SpeechState = Literal["ok", "fallback", "none"]
-#: `missing`: the speech model is not on disk. `none`: it could not be loaded for another reason.
-HearingState = Literal["ok", "missing", "none"]
+#: `missing`: the speech model is not on disk. `unverified`: it has no pinned SHA-256, so Nox does
+#: not load it. `corrupt`: its files differ from the pinned ones or are incomplete, so Nox does not
+#: load them. `none`: it could not be loaded for another reason.
+HearingState = Literal["ok", "missing", "unverified", "corrupt", "none"]
 
 #: The `voice` health codes for the engines (`nox.core.health_reasons`); the shell reacts to them.
 CANNOT_SPEAK = "cannot_speak"
@@ -26,10 +28,29 @@ WORKER_DOWN = "worker_not_running"
 #: because the configured size has no pinned revision (`SPEECH_MODEL_UNSUPPORTED`).
 SPEECH_MODEL_MISSING = "speech_model_missing"
 SPEECH_MODEL_UNSUPPORTED = "speech_model_unsupported"
+#: The speech model has no recorded SHA-256 (`SPEECH_MODEL_UNVERIFIED`), or its files do not match
+#: it or are incomplete (`SPEECH_MODEL_CORRUPT`): Nox does not load it either way.
+SPEECH_MODEL_UNVERIFIED = "speech_model_unverified"
+SPEECH_MODEL_CORRUPT = "speech_model_corrupt"
 FALLBACK_VOICE = "fallback_voice"
 
 
+def hearing_state_for(exc: BaseException) -> HearingState:
+    """The `worker.ready` word for a speech model that did not load."""
+    from nox.voice.stt.faster_whisper_engine import WhisperModelMissingError  # noqa: PLC0415
+
+    if isinstance(exc, WhisperModelMissingError):
+        return "missing"
+    if isinstance(exc, WhisperModelError):
+        return "unverified" if exc.code == WHISPER_UNPINNED else "corrupt"
+    return "none"
+
+
 def _hearing_code(hearing: str, stt_model: str) -> str:
+    if hearing == "unverified":
+        return SPEECH_MODEL_UNVERIFIED
+    if hearing == "corrupt":
+        return SPEECH_MODEL_CORRUPT
     if hearing != "missing":
         return CANNOT_HEAR
     return SPEECH_MODEL_MISSING if stt_model in WHISPER_REVISIONS else SPEECH_MODEL_UNSUPPORTED

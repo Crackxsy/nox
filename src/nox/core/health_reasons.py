@@ -70,6 +70,8 @@ REASON_CODES: Final[Mapping[str, str]] = {
     "cannot_speak_or_hear": "neither a voice nor speech recognition could be loaded",
     "speech_model_missing": "the speech model is not installed; it can be downloaded",
     "speech_model_unsupported": "the speech model is not installed and cannot be downloaded",
+    "speech_model_unverified": "the speech model has no recorded SHA-256 and is not loaded",
+    "speech_model_corrupt": "the speech model's files do not match their SHA-256 and are not used",
     "fallback_voice": "speaking with the fallback voice; the configured one did not load",
     "mic_no_input": "no input from the microphone; retrying",
     "mic_retrying": "the microphone failed; retrying",

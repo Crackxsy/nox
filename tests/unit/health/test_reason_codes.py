@@ -272,6 +272,14 @@ async def test_the_voice_check_in_every_state() -> None:
 
     worker.speech, worker.hearing, worker.stt_model = "none", "missing", "small"
     assert await reason_of(checks["voice"]) == "cannot_speak_or_hear"
+    for hearing, code in (
+        ("missing", "speech_model_missing"),
+        ("unverified", "speech_model_unverified"),
+        ("corrupt", "speech_model_corrupt"),
+        ("none", "cannot_hear"),
+    ):
+        worker.speech, worker.hearing = "ok", hearing
+        assert await reason_of(checks["voice"]) == code
     worker.speech, worker.hearing = "ok", "ok"
 
     # A worker that sends the device error itself, path and all (an older one, or a bug).

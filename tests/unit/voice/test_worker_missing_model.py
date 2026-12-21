@@ -24,11 +24,21 @@ from nox.voice.engine_status import (
     CANNOT_HEAR,
     CANNOT_SPEAK,
     FALLBACK_VOICE,
+    SPEECH_MODEL_CORRUPT,
     SPEECH_MODEL_MISSING,
     SPEECH_MODEL_UNSUPPORTED,
+    SPEECH_MODEL_UNVERIFIED,
     engine_health,
+    hearing_state_for,
 )
-from nox.voice.stt.faster_whisper_engine import FasterWhisperStt
+from nox.voice.models import (
+    WHISPER_HASH_MISMATCH,
+    WHISPER_INCOMPLETE,
+    WHISPER_UNPINNED,
+    WhisperModelError,
+    whisper_folder,
+)
+from nox.voice.stt.faster_whisper_engine import FasterWhisperStt, WhisperModelMissingError
 from nox.worker import main as worker_main
 from tests.unit.voice.conftest import (
     FakeAudioInput,
@@ -36,6 +46,7 @@ from tests.unit.voice.conftest import (
     FakeIpcClient,
     FakeTts,
 )
+from tests.unit.voice.whisper_fixtures import pin_fake_model, write_fake_model
 
 
 @pytest.fixture
@@ -162,6 +173,59 @@ def test_a_model_nox_cannot_download_is_said_so() -> None:
 
     assert pinned == (HealthStatus.LIMITED, SPEECH_MODEL_MISSING)
     assert unpinned == (HealthStatus.LIMITED, SPEECH_MODEL_UNSUPPORTED)
+
+
+def test_a_model_without_a_hash_or_with_wrong_files_is_said_so_in_fixed_words() -> None:
+    assert engine_health("ok", "unverified", "medium") == (
+        HealthStatus.LIMITED,
+        SPEECH_MODEL_UNVERIFIED,
+    )
+    assert engine_health("ok", "corrupt", "small") == (HealthStatus.LIMITED, SPEECH_MODEL_CORRUPT)
+
+
+@pytest.mark.parametrize(
+    ("error", "word"),
+    [
+        (WhisperModelMissingError("not installed"), "missing"),
+        (WhisperModelError(WHISPER_UNPINNED), "unverified"),
+        (WhisperModelError(WHISPER_HASH_MISMATCH), "corrupt"),
+        (WhisperModelError(WHISPER_INCOMPLETE), "corrupt"),
+        (RuntimeError("anything else"), "none"),
+    ],
+)
+def test_what_the_worker_reports_for_each_way_the_speech_model_fails(
+    error: Exception, word: str
+) -> None:
+    assert hearing_state_for(error) == word
+
+
+async def test_a_swapped_speech_model_is_never_loaded_and_is_reported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pin_fake_model(monkeypatch, "small")
+    write_fake_model(whisper_folder(tmp_path, "small"))
+    (whisper_folder(tmp_path, "small") / "model.bin").write_bytes(b"swapped")
+    loaded: list[str] = []
+
+    class Spy:
+        def __init__(self, source: str, **_kwargs: Any) -> None:
+            loaded.append(source)
+
+    module = types.ModuleType("faster_whisper")
+    module.WhisperModel = Spy  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "faster_whisper", module)
+
+    class Silent:
+        id = "silent"
+
+        async def load(self) -> None:
+            return None
+
+    stt = FasterWhisperStt(model_size="small", models_dir=str(tmp_path))
+    _, _, report = await worker_main.load_engines(stt, Silent(), VoiceConfig())
+
+    assert loaded == []
+    assert report == {"speech": "ok", "hearing": "corrupt", "stt_model": "small"}
 
 
 def test_nothing_to_say_when_both_work() -> None:

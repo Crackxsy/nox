@@ -24,6 +24,8 @@ export const enHealth: Record<HealthKey, string> = {
   health_reason_cannot_speak_or_hear: 'Nox can neither speak nor hear. Details: `nox doctor`',
   health_reason_speech_model_missing: 'The speech model is not installed. Download it in Settings › Voice, then restart Nox',
   health_reason_speech_model_unsupported: 'The speech model is not installed and Nox cannot download it. Choose tiny, base or small in Settings › Voice',
+  health_reason_speech_model_unverified: 'This speech model has no recorded checksum, so Nox does not load it. Choose tiny, base or small in Settings › Voice and download it there',
+  health_reason_speech_model_corrupt: 'The speech model’s files do not match the recorded checksum or are incomplete. Download it again in Settings › Voice, then restart Nox',
   health_reason_fallback_voice: 'Nox speaks with the fallback voice; the configured one did not load',
   health_reason_mic_no_input: 'Nothing arrives from the microphone. Nox keeps trying',
   health_reason_mic_retrying: 'The microphone failed. Nox tries again shortly',
