@@ -13,6 +13,11 @@ export type Functional =
 
 export type SleepTier = 'none' | 'normal' | 'high_load' | 'offline';
 
+/** Why the figure sleeps while Nox is idle (`pet.state_changed` `rest`): the microphone is not
+ * allowed, or it is the user's quiet hours. Empty: awake. A muted Nox is the functional `muted`. */
+export type Rest = '' | 'microphone_off' | 'quiet_hours';
+const RESTS: ReadonlySet<string> = new Set(['microphone_off', 'quiet_hours']);
+
 export const EXPRESSIONS = [
   'normal', 'happy', 'excited', 'confused', 'curious', 'bored', 'proud', 'shy', 'scared', 'angry',
   'sad', 'coding', 'working', 'thinking', 'coaching', 'streaming', 'celebrating', 'sleeping',
@@ -55,6 +60,10 @@ export interface PetInput {
   voiceLevel?: number;
   /** Counts `tts.level` events, so the view can tell a fresh level from a stale one. */
   voiceSeq?: number;
+  /** Why the figure sleeps while idle; empty when awake. Only `idle` can rest. */
+  rest?: Rest;
+  /** The user's quiet hours are on: the figure moves less, awake or not. */
+  quiet?: boolean;
   /** The most frames per second the pet may draw (`pet.fps_target`, or `pet.fps_in_game` while a
    * game runs); the sleep tiers only go lower. Defaults to 60. */
   fpsCeiling?: number;
@@ -289,6 +298,17 @@ export function deriveAnim(input: PetInput, palette: BasePalette = NEUTRAL_PALET
     p.label = 'offline mode';
   }
 
+  // Resting: eyes shut, slow breath, the light down - and the reason in words.
+  if (input.functional === 'idle' && input.rest) {
+    p.eyeOpen = 0.05;
+    p.mouthOpen = 0;
+    p.mouthCurve = 0.1;
+    p.breathRate = 0.12;
+    p.bob = 0;
+    p.glow = 0.05;
+    p.label = input.rest === 'microphone_off' ? 'microphone off' : 'quiet time';
+  }
+
   // Honest offline state: no connection means we do not know anything about Nox.
   if (!input.connected) {
     p.ring = 'bar';
@@ -306,6 +326,20 @@ export function deriveAnim(input: PetInput, palette: BasePalette = NEUTRAL_PALET
     p.label = 'offline';
   }
   return p;
+}
+
+/** Why the figure rests, out of a `state.get` reply (`pet_rest`, which only the desktop pet is
+ * given): a page that loads late is right at once instead of at the core's next 30 s tick. Null
+ * when the reply does not say. */
+export function restFromSnapshot(reply: unknown): { rest: Rest; quiet: boolean } | null {
+  if (typeof reply !== 'object' || reply === null) return null;
+  const raw = (reply as Record<string, unknown>).pet_rest;
+  if (typeof raw !== 'object' || raw === null) return null;
+  const { rest, quiet } = raw as Record<string, unknown>;
+  return {
+    rest: typeof rest === 'string' && RESTS.has(rest) ? (rest as Rest) : '',
+    quiet: quiet === true,
+  };
 }
 
 const PRIVATE_SESSION_PATH = 'privacy.private_session';
@@ -350,6 +384,9 @@ export interface PetState {
   /** Private mode: nothing said is saved (`privacy.private_session`). */
   privateSession: boolean;
   muted: boolean;
+  /** Why the figure sleeps while idle, and whether quiet hours are on (`pet.state_changed`). */
+  rest: Rest;
+  quiet: boolean;
   /** Counter, not a timestamp: a reducer that reads the clock cannot be tested for what it does. */
   feeds: number;
   /** The overlay's "AI voice" label (`system.ai_voice_label`); empty = no label. */
@@ -370,6 +407,8 @@ export const INITIAL_STATE: PetState = {
   capture: { microphone: false, camera: false, screen: false, cloud: false },
   privacyMode: 'balanced',
   privateSession: false,
+  rest: '',
+  quiet: false,
   voiceLevel: 0,
   voiceSeq: 0,
   muted: false,
@@ -406,6 +445,9 @@ export function reduceEvent(state: PetState, name: string, payload: Record<strin
         expression: String(payload.expression ?? state.expression),
         intensity: clamp(num(payload.intensity, state.intensity)),
         mood,
+        // absent (an older core) means awake, never "keep the last reason"
+        rest: typeof payload.rest === 'string' && RESTS.has(payload.rest) ? (payload.rest as Rest) : '',
+        quiet: payload.quiet === true,
         speakingLevel: f === 'speaking' ? state.speakingLevel : 0,
       };
     }
@@ -492,7 +534,8 @@ export function isStillExpressionName(x: string): x is StillExpressionName {
  * frame of a named state so `render_variants.py` can screenshot it headlessly. Unknown names fall
  * back to `normal`. */
 export function stillState(name: string | null): PetState {
-  const preset = name && isStillExpressionName(name) ? STILL_PRESETS[name] : previewPreset(name);
+  const preset: { functional: Functional; expression: Expression; rest?: Rest } =
+    name && isStillExpressionName(name) ? STILL_PRESETS[name] : previewPreset(name);
   return {
     ...INITIAL_STATE,
     connected: name !== 'offline',
@@ -500,13 +543,18 @@ export function stillState(name: string | null): PetState {
     expression: preset.expression,
     intensity: 0.85,
     speakingLevel: preset.functional === 'speaking' ? 0.8 : 0,
+    rest: preset.rest ?? '',
   };
 }
 
 /** Beyond the six gallery presets, a preview may name any of the 21 expressions (idle and
- * showing it), any functional state (with a neutral face), or `offline` (no core). Anything else
+ * showing it), any functional state (with a neutral face), a resting reason (`microphone_off`,
+ * `quiet_hours`) or `offline` (no core). Anything else
  * is `normal`. Used by the relief renderer's per-state recordings. */
-function previewPreset(name: string | null): { functional: Functional; expression: Expression } {
+function previewPreset(
+  name: string | null,
+): { functional: Functional; expression: Expression; rest?: Rest } {
+  if (name && RESTS.has(name)) return { functional: 'idle', expression: 'normal', rest: name as Rest };
   if (name && isExpression(name)) return { functional: 'idle', expression: name };
   if (name && FUNCTIONALS.has(name)) return { functional: name as Functional, expression: 'normal' };
   return STILL_PRESETS.normal;
@@ -524,5 +572,7 @@ export function toInput(state: PetState): PetInput {
     feeds: state.feeds,
     voiceLevel: state.voiceLevel,
     voiceSeq: state.voiceSeq,
+    rest: state.rest,
+    quiet: state.quiet,
   };
 }

@@ -114,7 +114,9 @@ async def test_pet_role_is_restricted(core: NoxCore):
     pet = await _client(core, role="pet")
     try:
         state = await pet.request("state.get", {})
-        assert set(state) == {"assistant", "privacy", "system"}
+        # the public roots, and why the figure rests (for a page that loads late): nothing else
+        assert set(state) == {"assistant", "privacy", "system", "pet_rest"}
+        assert set(state["pet_rest"]) == {"rest", "quiet"}
         with pytest.raises(Exception, match="may not call|permission"):
             await pet.request("security.kill", {"reason": "nope"})
     finally:
