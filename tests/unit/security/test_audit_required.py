@@ -12,6 +12,7 @@ from nox.core.events import HealthStatus
 from nox.health.checks import make_audit_write_check, make_pin_check
 from nox.security.audit_sink import QueuedAuditLog
 from nox.security.secrets import InMemorySecretStore, PinManager
+from tests.unit.fakes import record_health_details
 
 
 class Disk:
@@ -42,7 +43,8 @@ def entry(action: str) -> dict[str, Any]:
     }
 
 
-async def test_a_failed_write_is_counted_and_shown() -> None:
+async def test_a_failed_write_is_counted_and_shown(monkeypatch: pytest.MonkeyPatch) -> None:
+    details = record_health_details(monkeypatch)
     disk = Disk()
     audit = QueuedAuditLog(disk)
     check = make_audit_write_check(audit)
@@ -58,7 +60,9 @@ async def test_a_failed_write_is_counted_and_shown() -> None:
         audit.append(**entry("back"))
         assert audit.failing is False
         status, reason = await check.probe()
-        assert status is HealthStatus.LIMITED and reason.startswith("1 audit entries")
+        # The health line shows a fixed code, the count is in the local log.
+        assert status is HealthStatus.LIMITED and reason == "audit_entries_lost"
+        assert "1 lost" in details.text()
     finally:
         audit.stop()
 
@@ -100,7 +104,8 @@ async def test_an_older_short_pin_stays_valid_and_gets_a_hint() -> None:
     assert (await check.probe())[0] is HealthStatus.AVAILABLE
     assert pins.verify_pin("4711").ok
     status, reason = await check.probe()
-    assert status is HealthStatus.LIMITED and "shorter than 6" in reason
+    # A fixed code; the dashboard words it as the hint to set a longer PIN.
+    assert status is HealthStatus.LIMITED and reason == "pin_weak"
     pins.set_pin("471147")
     assert (await check.probe())[0] is HealthStatus.AVAILABLE
 
