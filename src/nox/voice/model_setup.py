@@ -42,6 +42,7 @@ from nox.voice.models import (
     models_root,
     whisper_folder,
     whisper_installed,
+    whisper_verified,
 )
 
 __all__ = [
@@ -152,10 +153,12 @@ def model_status(configured_engine: str, root: Path) -> ModelStatus:
 
 
 def hearing_status(stt_model: str, root: Path) -> ModelStatus:
-    """The speech-recognition model, as `voice.hearing.status` shows it. A size without a pinned
-    revision cannot be downloaded: while it is missing it has no files to offer (`files` 0)."""
+    """The speech-recognition model, as `voice.hearing.status` shows it. It counts as present only
+    when its files are the pinned ones (SHA-256): a damaged or swapped copy is shown as missing, so
+    the dashboard offers the download again. A size without a pinned revision cannot be
+    downloaded (or loaded): it has no files to offer (`files` 0)."""
     directory = root / "faster-whisper"
-    present = whisper_installed(directory, stt_model)
+    present = whisper_verified(directory, stt_model)
     size = WHISPER_SIZES_MB.get(stt_model, 0) * 1_000_000
     return ModelStatus(
         engine=stt_model,
@@ -287,11 +290,16 @@ TEXTS: dict[str, dict[str, str]] = {
             "(Revision {revision}), nach {dir}"
         ),
         "whisper_unpinned": (
-            "Für das Modell „{model}“ lädt Nox nichts herunter (keine festgelegte Revision). "
-            "Wähle tiny, base oder small (Dashboard: Einstellungen -> Stimme) oder lege die "
-            "Dateien selbst nach {dir}{sep}whisper-{model} ab."
+            "Für das Modell „{model}“ lädt Nox nichts herunter und lädt auch keine vorhandenen "
+            "Dateien: Es gibt keine festgelegte Revision und keine SHA-256-Prüfsumme dafür. "
+            "Wähle tiny, base oder small (Dashboard: Einstellungen -> Stimme)."
         ),
         "whisper_present": "Das Whisper-Modell ist schon da ({dir}).",
+        "whisper_corrupt": (
+            "Die vorhandenen Whisper-Dateien stimmen nicht mit den festgelegten SHA-256-"
+            "Prüfsummen überein oder sind unvollständig. Nox nutzt sie nicht und lädt die "
+            "festgelegten Dateien neu."
+        ),
         "whisper_blocked": (
             "Whisper nicht heruntergeladen: Im Privatsphäre-Modus „{mode}“ lädt Nox nichts aus "
             "dem Netz. Ohne dieses Modell versteht Nox nichts."
@@ -329,11 +337,15 @@ TEXTS: dict[str, dict[str, str]] = {
             "(revision {revision}), into {dir}"
         ),
         "whisper_unpinned": (
-            "Nox downloads nothing for the model {model!r} (no pinned revision). Choose tiny, "
-            "base or small (dashboard: Settings -> Voice), or place the files in "
-            "{dir}{sep}whisper-{model} yourself."
+            "Nox downloads nothing for the model {model!r} and does not load files that are "
+            "already there: it has no pinned revision and no SHA-256 on record. Choose tiny, "
+            "base or small (dashboard: Settings -> Voice)."
         ),
         "whisper_present": "The Whisper model is already there ({dir}).",
+        "whisper_corrupt": (
+            "The Whisper files on disk do not match the pinned SHA-256 values or are incomplete. "
+            "Nox does not use them and fetches the pinned files again."
+        ),
         "whisper_blocked": (
             "Whisper not downloaded: privacy mode {mode!r} allows no downloads. Without this "
             "model Nox cannot understand speech."
@@ -459,14 +471,13 @@ def run_whisper_setup(
     """
     t = texts(language)
     if model not in WHISPER_REVISIONS:
-        if whisper_installed(directory, model):
-            echo(t["whisper_present"].format(dir=directory))
-        else:
-            echo(t["whisper_unpinned"].format(model=model, dir=directory, sep=os.sep))
+        echo(t["whisper_unpinned"].format(model=model))
         return 0
-    if whisper_installed(directory, model):
+    if whisper_verified(directory, model):
         echo(t["whisper_present"].format(dir=directory))
         return 0
+    if whisper_installed(directory, model):
+        echo(t["whisper_corrupt"])
     mb = WHISPER_SIZES_MB[model]
     echo(
         t["whisper_intro"].format(
