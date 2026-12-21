@@ -30,6 +30,7 @@ __all__ = [
     "RetentionConfig",
     "SecurityConfig",
     "SecurityProfileId",
+    "feed_host",
 ]
 
 
@@ -42,6 +43,14 @@ class AuditConfig(StrictSection):
 #: A calendar provider: a host name with a domain, or every name below one (`*.example.org`).
 #: Never `*` or `*.org`, which would open the whole internet or a whole top-level domain.
 _FEED_HOST = re.compile(r"(?:\*\.(?:[a-z0-9-]+\.)+|(?:[a-z0-9-]+\.)+)[a-z0-9-]+")
+
+
+def feed_host(entry: object) -> str | None:
+    """`entry` as a calendar feed host (`calendar_feed_hosts`), or None if it is not one."""
+    if not isinstance(entry, str):
+        return None
+    host = entry.strip().lower().rstrip(".")
+    return host if _FEED_HOST.fullmatch(host) else None
 
 
 def _validated_allowlist(entries: list[str]) -> list[str]:
@@ -107,13 +116,16 @@ class SecurityConfig(StrictSection):
     @field_validator("calendar_feed_hosts")
     @classmethod
     def _feed_hosts_name_one_provider(cls, value: list[str]) -> list[str]:
-        hosts = [entry.strip().lower().rstrip(".") for entry in value]
-        for host in hosts:
-            if not _FEED_HOST.fullmatch(host):
+        hosts: list[str] = []
+        for entry in value:
+            host = feed_host(entry)
+            if host is None:
                 raise ValueError(
-                    f"calendar_feed_hosts: {host!r} is not a host name such as "
-                    "`calendar.example.org` or `*.example.org` (no scheme, port or path)"
+                    f"calendar_feed_hosts: {entry.strip().lower().rstrip('.')!r} is not a host "
+                    "name such as `calendar.example.org` or `*.example.org` (no scheme, port or "
+                    "path)"
                 )
+            hosts.append(host)
         return hosts
 
 
@@ -124,7 +136,9 @@ class CaptureConfig(StrictSection):
 
 
 class RetentionConfig(StrictSection):
-    raw_transcripts_days: int = Field(default=7, ge=0)
+    #: Days a conversation turn's text is kept. `0` keeps none (the text is not written at all);
+    #: `None` (`null`) keeps it without a time limit (`nox.core.boot.persistence.DbTurnStore`).
+    raw_transcripts_days: int | None = Field(default=7, ge=0)
     logs_days: int = Field(default=14, ge=1)
     metrics_days: int = Field(default=365, ge=1)
     viewer_data_inactive_months: int = Field(default=12, ge=1)

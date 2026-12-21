@@ -372,6 +372,49 @@ All of this is under Settings → *Voice* (in German: *Stimme*), and most of it 
   never a config file, never a log, never a prompt sent to the AI. (A Linux server without a
   desktop keyring keeps them in an owner-only file instead; see [`PRIVACY.md`](PRIVACY.md).)
 
+### Backups and restoring
+
+Nox backs up its database (what it knows about you, conversations, reminders, the audit log,
+pairings) by itself: once a day and before an update changes the database format. By default seven
+copies are kept and none longer than 14 days, in the `backups` folder of the data folder (`backup:`
+in `user.yaml` changes this). The vault, your settings files, clips and secrets are **not** in
+these backups - copy the vault and `user.yaml` yourself.
+
+| Command | What it does |
+| --- | --- |
+| `nox backup` | make a backup now (safe while Nox runs) |
+| `nox backup list` | list the backups, newest first |
+| `nox backup status` | folder, rules, and what happened at the last recovery |
+| `nox backup restore <name>` (or `latest`) | put a backup back; stop Nox first, it asks before it changes anything |
+| `nox backup acknowledge` | mark the notice about a recovered database as read |
+| `nox backup purge` | delete all backups (`--damaged` also the set-aside damaged files) |
+
+`nox restore <name>` is the same on Windows; on a Linux server it restores an update snapshot
+instead, so use `nox backup restore` there. If the database is ever damaged, Nox sets it aside in
+the `damaged` folder next to it (it never deletes it), puts the newest good backup back and tells
+you. Without a usable backup it starts in safe mode with an empty memory instead of pretending
+nothing happened. Until you restore a backup or leave safe mode, no new backups are made and
+none are deleted. If the disk is full or a file is locked, Nox changes nothing and does not
+start rather than starting empty. After any restore, pair your devices again and record consents again.
+
+### How long conversations are kept
+
+`privacy.retention.raw_transcripts_days` (Settings > Privacy, "Keep conversation text") is the
+number of days the text of a conversation is kept - 7 by default. `0` keeps none: nothing is
+written, Nox only follows the conversation while it runs. "Forever" (`null` in `user.yaml`) keeps
+everything. With `0`, turns stored earlier stay - even those whose days have run out - until you
+remove them on purpose:
+
+| Command | What it does |
+| --- | --- |
+| `nox transcripts status` | the setting, and how many turns are stored |
+| `nox transcripts forget-older` | with `0`: remove those older turns; it asks first |
+
+If Nox cannot use a line in `user.yaml` (a typo, a wrong value), only that line is left out and the
+health page names it; a setting that protects you falls back to its strictest value, so a typo in
+`privacy.mode` means *offline* until you fix it. `nox doctor` shows each problem. Before Nox
+changes `user.yaml` it keeps a copy in `config-backups` beside it.
+
 ## 8. Support
 
 See the support policy in `README.md` / `RELEASE_CHECKLIST.md` — GitHub Issues is the support

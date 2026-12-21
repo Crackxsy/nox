@@ -31,21 +31,24 @@ __all__ = [
 class ConfigError(Exception):
     """The defaults layer or a runtime override is invalid.
 
-    User and profile layers never raise: they are rejected with a `ConfigWarning` and the previous
-    layers keep applying.
+    User and profile layers never raise: what is wrong in them is left out with a `ConfigWarning`.
     """
 
 
 class ConfigWarning(BaseModel):
     """A non-fatal problem with one configuration layer.
 
-    `layer` is one of `defaults`, `user`, `profile`, `override`.
+    `layer` is one of `defaults`, `user`, `profile`, `override`. `key` is the dotted path of the
+    setting, when the problem is about one; `kind` is `unknown_key`, `invalid_value`,
+    `strict_value`, `unreadable` or empty.
     """
 
     model_config = ConfigDict(frozen=True)
     layer: str
     source: str
     message: str
+    key: str = ""
+    kind: str = ""
 
     def __str__(self) -> str:
         return f"[{self.layer}] {self.source}: {self.message}"

@@ -899,6 +899,7 @@ export const enMore: Record<MoreKey, string> = {
   ux_set_privacy_lede: 'What Nox may do, what it may perceive and who can reach it.',
   ux_set_privacy_perceive: 'What Nox may perceive',
   ux_set_privacy_control: 'Mouse and keyboard',
+  ux_set_privacy_keep: 'What Nox keeps',
   ux_set_telegram: 'Telegram',
   ux_set_voice: 'Voice',
   ux_set_voice_lede: 'How Nox sounds, where it can be heard and when it listens.',

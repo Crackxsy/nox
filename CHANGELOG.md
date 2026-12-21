@@ -347,6 +347,38 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   install commands that point at release downloads say that no release carries them yet; secrets
   are described as the OS keyring or, on a Linux server without one, an owner-only file.
 
+### Data safety
+- A broken `user.yaml` no longer switches watching, sensors, the day overview, proactive
+  remarks or automatic stream sessions back on, keeps chat and transcript retention at 0, and
+  does not undo a stricter profile; a file that is not UTF-8 no longer stops the start.
+- **Changed behaviour: `privacy.retention.raw_transcripts_days: 0` now keeps no conversation text**
+  (it used to mean no expiry). The text of a turn is not written at all; Nox follows the
+  conversation in memory until it stops. **To keep everything, set it to `null`** ("forever" in the
+  dashboard's privacy settings). Nothing stored before is removed by this - not turns without an
+  expiry, and not turns whose earlier days run out: with `0`, the hourly cleanup leaves every stored
+  turn alone until you decide. Nox says once what changed, the health page counts the older turns,
+  and only `nox transcripts forget-older` (asks first) removes them.
+- **The database is backed up.** A verified copy before every schema migration and once a day,
+  rotated (`backup:` - 7 copies, none older than 14 days), with deleted rows removed from each copy.
+  Copies and the files of a damaged database are kept owner-only - on Windows through their access
+  list - and no copy passes through the system's temporary folder. An update applies all its
+  database changes or none. When the backup before an update cannot be made, Nox does not start
+  and says why in one sentence (for example: not enough space).
+- **A secret file is written protected or not at all.** Tokens, keys and the MCP configuration are
+  written to a new file (a link or an existing file at the path is not reused), restricted to your
+  account while still empty, and removed again without content if that fails. A user or folder
+  name with an umlaut no longer breaks the Windows permission step.
+  New: `nox backup`, `nox backup list|status|restore|acknowledge|purge` and `nox restore`.
+- **A damaged database no longer disappears behind an empty one.** It is set aside (never deleted),
+  the newest good backup takes its place and you are told; without one Nox starts in safe mode. An
+  empty file (which SQLite calls healthy) and a database that is gone although backups exist count
+  too, and a database that merely cannot be read now is left alone. A restore revokes device
+  pairings, node certificates, recording consents and remembered grants.
+- **One wrong line in `user.yaml` no longer discards the whole file.** Unknown keys are ignored (and
+  kept), invalid values fall back one by one, settings that protect you fall back to their strictest
+  value (a file that cannot be read makes all of them strict), and the health page names them.
+  Nox keeps a copy of `user.yaml` before changing it, and the configuration has migration steps.
+
 ### Added
 - **Twitch chat, every interaction (Stream Bot):** `!befehle` (English `!commands`) lists all chat
   commands from one table, so the list cannot drift from what the bot answers; `!streamplan`
@@ -685,8 +717,8 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   preloaded, requests run on the CPU and the loaded chat model is unloaded.
 - **Expired text is now really deleted.** Conversation turns and Twitch chat text past their
   retention window (7 days by default) are removed when Nox starts and every hour; until now
-  nothing called the cleanup. With `privacy.retention.raw_transcripts_days: 0` no turn is
-  deleted.
+  nothing called the cleanup. `privacy.retention.raw_transcripts_days: 0` keeps no turn and
+  `null` keeps all of them (see "Data safety").
 - **A late barge-in report cannot cancel the next turn.** `tts.interrupted` is matched to the turn
   by the sentence it names (the utterance id starts with the turn's request id); an interruption of
   an earlier turn's sentence, of a notice or of nothing is ignored, and a cancellation decided for

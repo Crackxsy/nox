@@ -25,6 +25,8 @@ from typing import Any
 from pydantic import ValidationError
 
 from nox.core.config import NoxConfig, read_yaml_layer
+from nox.core.config.migrations import migrate_layer
+from nox.core.config.tolerant import repair_layer
 from nox.core.events import E, Event, EventBus
 from nox.core.logging import get_logger
 from nox.security.gate import SECURITY_SETTING_PREFIXES, PinRequiredError, SecurityChangeGate
@@ -56,6 +58,12 @@ def _error_for(path: str, exc: ValidationError) -> str:
             return str(err["msg"])
         messages.append(f"{loc}: {err['msg']}")
     return "; ".join(messages) or "invalid value"
+
+
+def usable_user_layer(defaults: dict[str, Any], existing: dict[str, Any]) -> dict[str, Any]:
+    """The part of the user's file that applies (`nox.core.config.tolerant`)."""
+    migrate_layer(existing)
+    return repair_layer(defaults, existing, NoxConfig.model_validate).data
 
 
 def preset_paths(values: Mapping[str, Any] | Sequence[str]) -> list[str]:
@@ -121,6 +129,8 @@ class ConfigEditor:
         """
         await self._authorize(values, by=by, pin=pin)
         defaults, existing = await asyncio.to_thread(self._read_layers)
+        # What the boot leaves out of the file must not make every later setting fail here.
+        existing = usable_user_layer(defaults, existing)
 
         patch: dict[str, Any] = {}
         accepted: dict[str, Any] = {}

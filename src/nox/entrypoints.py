@@ -31,6 +31,7 @@ from nox.core.config import ConfigError, NoxConfig, load_config
 from nox.core.events import HealthStatus
 from nox.core.logging import get_logger
 from nox.core.state import PrivacyMode
+from nox.data.backup import startup_hint
 from nox.noxos.protect import protect_on_nox_os
 from nox.paths import PROFILES_DIR, REPO_ROOT, resolve_config_paths
 from nox.security.egress import EgressGuard
@@ -80,6 +81,10 @@ async def _run(core: NoxCore) -> int:
         await core.start()
     except Exception as exc:
         log.error("core.boot_failed", error=str(exc), type=type(exc).__name__)
+        hint = startup_hint(exc, core.config.identity.ui_language)
+        if hint:
+            # The log is where the details are; the console gets one plain sentence.
+            print(hint, file=sys.stderr)  # noqa: T201
         try:
             await core.stop()
         except Exception as stop_exc:  # noqa: BLE001 - a failed boot still releases what it built

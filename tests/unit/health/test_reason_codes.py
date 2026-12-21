@@ -214,7 +214,7 @@ async def test_the_audit_checks() -> None:
 async def test_the_pin_and_config_checks() -> None:
     assert await reason_of(make_pin_check(SimpleNamespace(weak_pin_seen=True))) == "pin_weak"
     rejected = make_config_check(lambda: [f"{POSIX_PATH}/user.yaml: {LEAK}"])
-    assert await reason_of(rejected) == "config_rejected"
+    assert await reason_of(rejected) == "config_settings_ignored"
 
 
 # ---- the core's own checks ----------------------------------------------------------------------

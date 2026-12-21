@@ -127,7 +127,11 @@ class ReceiptSigner:
                 serialization.NoEncryption(),
             )
             directory.mkdir(parents=True, exist_ok=True)
-            if not write_secret_file(path, pem.decode("ascii")):
+            try:
+                protected = write_secret_file(path, pem.decode("ascii"))
+            except PermissionError:
+                protected = False
+            if not protected:
                 path.unlink(missing_ok=True)
                 raise PermissionError("receipt.key could not be made readable by this user only")
 

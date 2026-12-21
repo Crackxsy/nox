@@ -15,7 +15,10 @@ from __future__ import annotations
 
 import io
 import os
+import re
+import shutil
 from collections.abc import Mapping, MutableMapping
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
 
@@ -24,8 +27,12 @@ from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
 
 from nox import paths
-from nox.core.config import NoxConfig, load_config
+from nox.core.config import NoxConfig, load_config, migrations
 from nox.paths import user_config_path
+
+#: Where copies of `user.yaml` are kept before Nox changes it, and how many.
+BACKUP_FOLDER = "config-backups"
+KEPT_COPIES = 10
 
 #: `<repo>/config/defaults.yaml` - from `nox.paths`, not from the working directory or this file's
 #: depth, so a plugin worker, a test and an installed copy all find the file the core uses.
@@ -150,11 +157,45 @@ def _merge_into(target: MutableMapping[str, Any], overlay: Mapping[str, Any]) ->
             target[key] = value
 
 
+def keep_copy(path: Path, *, now: datetime | None = None) -> Path:
+    """Copy `path` into `config-backups/` beside it, keeping the newest `KEPT_COPIES`."""
+    folder = path.parent / BACKUP_FOLDER
+    folder.mkdir(parents=True, exist_ok=True)
+    stamp = (now or datetime.now(UTC)).strftime("%Y%m%dT%H%M%S%fZ")
+    copy = folder / f"{path.stem}-{stamp}{path.suffix}"
+    counter = 1
+    while copy.exists():
+        copy = folder / f"{path.stem}-{stamp}-{counter}{path.suffix}"
+        counter += 1
+    shutil.copy2(path, copy)  # keeps the file mode: owner-only stays owner-only
+    ours = re.compile(rf"{re.escape(path.stem)}-\d{{8}}T\d{{12}}Z(-\d+)?{re.escape(path.suffix)}")
+    copies = sorted((f for f in folder.iterdir() if ours.fullmatch(f.name)), reverse=True)
+    for old in copies[KEPT_COPIES:]:
+        old.unlink()
+    return copy
+
+
+def _replace_file(path: Path, text: str) -> None:
+    """Write `text` to `path` in one step, so an interrupted write cannot leave half a file."""
+    target = path.resolve() if path.is_symlink() else path
+    temporary = target.with_name(f"{target.name}.tmp-{os.getpid()}")
+    try:
+        temporary.write_text(text, encoding="utf-8")
+        if target.exists():
+            shutil.copymode(target, temporary)
+        os.replace(temporary, target)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def write_user_config(path: Path, patch: Mapping[str, Any]) -> dict[str, Any]:
     """Deep-merge `patch` into whatever `user.yaml` already has and write it back.
 
-    Comments, key order and quoting survive (#22); an absent or empty file is created with the
-    header above. Never touches `config/defaults.yaml`. Returns the merged document written.
+    Comments, key order, quoting and keys Nox does not know survive (#22); an absent or empty file
+    is created with the header above. Before an existing file is changed, a copy of it is kept in
+    `config-backups/` (the newest `KEPT_COPIES`); if that copy cannot be made, nothing is written.
+    A file of an older configuration version is migrated on the way. Never touches
+    `config/defaults.yaml`. Returns the merged document written.
 
     Raises `UserConfigError` - leaving the file untouched - when it does not parse as YAML.
     """
@@ -165,14 +206,22 @@ def write_user_config(path: Path, patch: Mapping[str, Any]) -> dict[str, Any]:
         # is written verbatim in front of a fresh block mapping. From the next write on it is the
         # document's leading comment and ruamel carries it along by itself.
         document = editor.map()
+    version = document.get(migrations.VERSION_KEY, 1)
+    if isinstance(version, int) and 1 <= version < migrations.CONFIG_SCHEMA_VERSION:
+        migrations.migrate_layer(document)
     _merge_into(document, patch)
     if header and not header.endswith("\n"):
         header += "\n"
 
     buffer = io.StringIO()
     editor.dump(document, buffer)
+    text = header + buffer.getvalue()
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(header + buffer.getvalue(), encoding="utf-8")
+    if path.is_file():
+        if path.read_text(encoding="utf-8") == text:
+            return cast(dict[str, Any], document)
+        keep_copy(path)
+    _replace_file(path, text)
     return cast(dict[str, Any], document)
 
 

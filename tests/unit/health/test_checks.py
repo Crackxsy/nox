@@ -7,8 +7,11 @@ from pathlib import Path
 
 import pytest
 
+from nox.core.config import ConfigWarning
 from nox.core.events import HealthStatus
 from nox.health.checks import (
+    config_code,
+    config_summary,
     make_audit_chain_check,
     make_config_check,
     make_disk_full_check,
@@ -77,10 +80,66 @@ async def test_config_check_no_warnings() -> None:
 
 
 async def test_config_check_with_warnings() -> None:
-    check = make_config_check(lambda: ["bad profile layer"])
+    found: list[object] = [
+        ConfigWarning(
+            layer="user",
+            source="C:/somewhere/user.yaml",
+            message="ipc.bogus: unknown setting, ignored",
+            key="ipc.bogus",
+            kind="unknown_key",
+        ),
+        ConfigWarning(
+            layer="user",
+            source="C:/somewhere/user.yaml",
+            message="privacy.mode: secret-value",
+            key="privacy.mode",
+            kind="strict_value",
+        ),
+    ]
+    check = make_config_check(lambda: found)
     status, reason = await check.probe()
     assert status is HealthStatus.LIMITED
-    assert reason == "config_rejected"
+    assert reason == "config_strict_values"
+
+
+def test_config_summary_names_settings_but_no_paths_or_values() -> None:
+    found: list[object] = [
+        ConfigWarning(
+            layer="user",
+            source="C:/somewhere/user.yaml",
+            message="ipc.bogus: unknown setting, ignored",
+            key="ipc.bogus",
+            kind="unknown_key",
+        ),
+        ConfigWarning(
+            layer="user",
+            source="C:/somewhere/user.yaml",
+            message="privacy.mode: secret-value",
+            key="privacy.mode",
+            kind="strict_value",
+        ),
+    ]
+    summary = config_summary(found)
+    assert "not used: ipc.bogus" in summary
+    assert "strictest value in force: privacy.mode" in summary
+    assert "somewhere" not in summary
+    assert "secret-value" not in summary
+    assert config_code(found[:1]) == "config_settings_ignored"
+    unreadable = ConfigWarning(layer="user", source="x", message="m", key="", kind="unreadable")
+    assert config_code([*found, unreadable]) == "config_unreadable"
+
+
+def test_config_check_does_not_repeat_odd_keys() -> None:
+    odd = ConfigWarning(
+        layer="user",
+        source="x",
+        message="m",
+        key="sk-live-ABC123 not a setting",
+        kind="unknown_key",
+    )
+    summary = config_summary([odd])
+    assert "sk-live" not in summary
+    assert "(another key)" in summary
 
 
 async def test_audit_chain_walk_runs_off_the_event_loop_with_room_for_a_cold_drive() -> None:

@@ -330,6 +330,8 @@ class ConfigFieldSchema(BaseModel):
     options: list[str] | None = None
     #: `multi` only: the order of the chosen values matters (a fallback chain).
     ordered: bool = False
+    #: `null` is a value of its own (retention: "forever"), offered next to the input.
+    nullable: bool = False
     min: float | None = None
     max: float | None = None
     restart_required: bool
