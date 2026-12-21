@@ -3,7 +3,9 @@
 The worker side of the process model: `worker.register`, a heartbeat every two seconds (which also
 says whether the microphone works), the inbound requests `tts.speak`, `tts.stop`,
 `stt.transcribe`, `voice.ptt`, `voice.mute` and `voice.latency`, and a subscription to
-`security.*` and `privacy.*` so capture stops or re-gates when the core says so.
+`security.*` and `privacy.*` so capture stops or re-gates when the core says so. The microphone
+stays closed until the core has said it is allowed: the `worker.register` reply carries the
+capture state in force, on the first connection and after every reconnect.
 `--service stt|tts|voice` selects which engines are loaded; the shipped configuration runs
 everything in one `voice` worker. The worker token comes from the environment (`NOX_WORKER_TOKEN`),
 never from the command line, and is never logged.
@@ -85,7 +87,9 @@ ComponentLoader = Callable[[VoiceConfig], Awaitable[tuple[Any, Any]]]
 class WorkerStatus(BaseModel):
     service: str
     status: str = "starting"  # starting | running | safe_mode | stopping
-    microphone_allowed: bool = True
+    #: Off until the core said otherwise: the `capture` state in the `worker.register` reply (on
+    #: every connection) or a later `privacy.capture_changed`. Off again while disconnected.
+    microphone_allowed: bool = False
     killed: bool = False
 
 
@@ -373,7 +377,18 @@ class VoiceWorker:
             "pid": os.getpid(),
         }
         self.register_response = await self.client.request("worker.register", payload)
+        # Applied before anything else can run: the core read this state last, so it is newer
+        # than any `privacy.capture_changed` that arrived before the reply.
+        self._apply_capture(self.register_response.get("capture"))
         return self.register_response
+
+    def _apply_capture(self, capture: Any) -> None:
+        """The core's capture state from `worker.register`. Only an explicit `true` allows the
+        microphone; a missing or malformed answer keeps it off."""
+        allowed = isinstance(capture, Mapping) and capture.get("microphone") is True
+        self.status.microphone_allowed = allowed
+        if not allowed:
+            log.info("worker.microphone_not_allowed", answered=isinstance(capture, Mapping))
 
     def _resolve_config(self, raw: Any) -> VoiceConfig:
         """Validate the `config` the core returned from `worker.register` into a `VoiceConfig`.
@@ -450,8 +465,15 @@ class VoiceWorker:
     def on_connection_change(self, connected: bool) -> None:
         """IpcClient reconnect hook (sync, called from the client's loop). After the core dropped
         us (restart, stalled hub) the new session knows nothing about this worker: register again
-        and, if the pipeline already runs, report ready again."""
-        if not connected or not self._ran_once:
+        and, if the pipeline already runs, report ready again.
+
+        Without a core nobody can say whether the microphone is still allowed (the user may have
+        switched it off while the core restarted), so a lost connection closes it until the new
+        registration answers."""
+        if not connected:
+            self._close_capture_while_disconnected()
+            return
+        if not self._ran_once:
             return
         pending = self._reregister_task
         if pending is not None and not pending.done():
@@ -462,6 +484,18 @@ class VoiceWorker:
             self._reregister(), name="worker-reregister"
         )
 
+    def _close_capture_while_disconnected(self) -> None:
+        self.status.microphone_allowed = False
+        pipeline = self.pipeline
+        if pipeline is None:
+            return
+        # The hook is synchronous; the task is tracked with the emit tasks so shutdown awaits it.
+        task = asyncio.get_running_loop().create_task(
+            pipeline.refresh_gate(), name="worker-gate-close"
+        )
+        self._emit_tasks.add(task)
+        task.add_done_callback(self._emit_tasks.discard)
+
     async def _report_ready(self) -> None:
         await self.client.request("worker.ready", {"service": self.service, **self.engine_report})
 
@@ -471,6 +505,8 @@ class VoiceWorker:
                 ["security.*", "privacy.*", "system.stopping", "system.mode_changed"]
             )
             await self.register()
+            if self.pipeline is not None:
+                await self.pipeline.refresh_gate()  # the capture state the new session sent
             if self.status.status == "running":
                 await self._report_ready()
             log.info("worker.reregistered", service=self.service)

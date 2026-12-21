@@ -55,6 +55,13 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   recorded hash (`medium`, `large-v3-turbo`) is never downloaded or loaded, also not from files
   placed by hand; the voice health line says "no recorded SHA-256" or "do not match" in fixed words,
   without a path. The dashboard shows a damaged model as missing, so the download is offered again.
+- **The voice worker no longer listens before the core has allowed it.** It started with the
+  microphone allowed and only learned otherwise from the next privacy change, so a microphone
+  switched off in the configuration (or panic, safe mode, a privacy zone already in force when it
+  connected) did not stop it from listening. The core now sends the capture state in force with
+  the registration reply, on the first connection and after every reconnect; the worker stays deaf
+  until then, closes the microphone while the connection is lost, and takes a missing or unclear
+  answer as "off".
 
 ### Fixed
 - **`/health` no longer repeats the speech detector's exception texts.** The energy-fallback note
