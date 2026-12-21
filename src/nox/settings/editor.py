@@ -214,6 +214,9 @@ class ConfigEditor:
         """Reject a non-editable path early; the value itself is validated by `NoxConfig`."""
         spec = describe(path, self._config)  # raises UnknownSettingError if not on the allow-list
         check_choice(spec, value)
+        if spec.type == "bool" and not isinstance(value, bool):
+            # "false" and 0 are truthy or coerced differently by each reader; a switch is a switch.
+            raise InvalidChoiceError("must be true or false")
         return value
 
     def _audit_change(self, paths: list[str], *, by: str) -> None:

@@ -81,6 +81,7 @@ from nox.data.stream_repos import (
     StreamSessionRepository,
     ViewerRepository,
 )
+from nox.desktop.game_guard import GameGuard
 from nox.ipc.dispatch import RequestRegistry
 from nox.ipc.handlers.core import register_core_handlers
 from nox.ipc.http import HttpServer, HttpSettings, create_app
@@ -97,6 +98,7 @@ from nox.paths import (
     nox_home,
 )
 from nox.pet.service import PetService
+from nox.pet.subtitles import Subtitles
 from nox.plugins.manager import (
     ORIGIN_SELF_BUILT,
     PluginManager,
@@ -201,6 +203,7 @@ class NoxCore:
         self.provider_card: ProviderCard | None = None
         self.health: HealthService | None = None
         self.pet: PetService | None = None
+        self.subtitles: Subtitles | None = None
         self.speech_policy: SpeechPolicy | None = None
         self.sessions: SessionRepository | None = None
         self.speaker: WorkerSpeaker | None = None
@@ -510,6 +513,21 @@ class NoxCore:
             microphone_allowed=lambda: privacy.allows_capture("microphone"),
         )
         await self.pet.start()
+        # Captions under the pet: off unless `pet.subtitles` is on, and the gate is in the service.
+        # The game guard is the one the input modules use: processes, anti-cheat, the program in
+        # front and the shell's full-screen state, read fresh and fail closed.
+        game_guard = GameGuard(watched=lambda: config.sensors.game.process_names)
+        self.subtitles = Subtitles(
+            self.bus,
+            config,
+            self.state,
+            privacy_mode=self._privacy_mode,
+            stream_live=lambda: (
+                self.stream_sessions.is_active() if self.stream_sessions is not None else True
+            ),
+            game_locked=lambda: game_guard.lock() is not None,
+        )
+        self.subtitles.start()
         self.speech_policy = SpeechPolicy(
             state=self.state,
             config=config,
@@ -791,6 +809,7 @@ class NoxCore:
             ("stream_responder", self.stream_responder),
             ("funken_booking", self.funken_booking),
             ("stream_sessions", self.stream_sessions),
+            ("subtitles", self.subtitles),
             ("pet", self.pet),
             ("health", self.health),
             ("plugins", self.plugins),

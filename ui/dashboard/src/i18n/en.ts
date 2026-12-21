@@ -53,6 +53,9 @@ export const en: Record<CoreKey, string> = {
   setting_ai_router_fallback_chain: 'AI backend order',
   setting_pet_variant: 'How Nox looks',
   setting_pet_greeting_enabled: 'Greeting on start',
+  setting_pet_subtitles: 'Captions under the figure',
+  setting_pet_subtitles_hint:
+    'Shows what Nox says for a moment under the figure. On this computer only: not on the stream overlay, not in private mode, and not while a game runs.',
   setting_memory_full_scan_on_boot: 'Index all notes on start',
   setting_plugins_enabled: 'Enabled plugins',
   setting_remote_enabled: 'Remote access (Telegram) enabled',
