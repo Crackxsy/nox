@@ -19,11 +19,14 @@ from dataclasses import dataclass
 
 from nox.core.events import E, Event, EventBus, HealthChanged, HealthReport, HealthStatus
 from nox.core.health_reasons import (
-    DETAIL_IN_LOG,
     PROBE_ERROR,
     PROBE_TIMEOUT,
+    forget_detail,
+    gate_reason,
+    is_public_component,
     is_reason_code,
     note_detail,
+    unnamed_component,
 )
 from nox.core.logging import get_logger
 from nox.core.state import StateManager
@@ -52,6 +55,8 @@ class HealthService:
         self._bus = bus
         self._repo = repo
         self._checks: dict[str, Check] = {}
+        #: check name -> the name `/health` and the health events show (`_public_name`).
+        self._public: dict[str, str] = {}
         for check in checks:
             self.add_check(check)
         self._interval = interval_s
@@ -67,13 +72,37 @@ class HealthService:
         if check.name in self._checks:
             raise ValueError(f"duplicate health check {check.name!r}")
         self._checks[check.name] = check
+        if check.name not in self._public:
+            self._public[check.name] = self._public_name(check.name)
 
     def remove_check(self, name: str) -> None:
         self._checks.pop(name, None)
         self._current.pop(name, None)
 
+    def _public_name(self, name: str) -> str:
+        """The name `/health` shows for the check `name`: itself, or a numbered placeholder.
+
+        A plugin's check is named after its folder (`plugin.<id>`), and a self-built plugin's folder
+        can be called anything - a path, a line break, a person's name. `/health` needs no
+        authentication, so such a name is replaced (`plugin.unnamed_1`) and written to the local log
+        only. The placeholder stays the same for as long as this service runs.
+        """
+        if is_public_component(name):
+            return name
+        taken = set(self._public.values())
+        number = 1
+        while (public := unnamed_component(name, number)) in taken or public in self._public:
+            number += 1
+        note_detail(public, "detail_in_log", f"component name withheld: {name!r}")
+        return public
+
     def current(self) -> dict[str, HealthChanged]:
+        """The last result of every check, by check name (`result.component` is the shown name)."""
         return dict(self._current)
+
+    def public(self) -> dict[str, HealthChanged]:
+        """The last result of every check, by the name `/health` shows."""
+        return {entry.component: entry for entry in self._current.values()}
 
     @property
     def runs(self) -> int:
@@ -92,22 +121,25 @@ class HealthService:
         except Exception as exc:  # noqa: BLE001 - a broken probe is a health finding, not a crash
             status = HealthStatus.UNAVAILABLE
             reason = note_detail(check.name, PROBE_ERROR, f"{type(exc).__name__}: {exc}")
-        if not isinstance(reason, str) or not is_reason_code(reason):
-            # The last line of defence for `/health`, which needs no authentication: a probe that
-            # answers in its own words (a path, an exception text) is reported by a fixed code,
-            # and its words go to the local log.
-            reason = note_detail(check.name, DETAIL_IN_LOG, reason)
-        return HealthChanged(component=check.name, status=status, reason=reason)
+        # The last line of defence for `/health`, which needs no authentication: a probe that
+        # answers in its own words (a path, an exception text) is reported by a fixed code, and its
+        # words go to the local log.
+        if status is HealthStatus.AVAILABLE and isinstance(reason, str) and is_reason_code(reason):
+            # Recovered: the same failure coming back later is logged again.
+            forget_detail(check.name)
+        reason = gate_reason(check.name, reason)
+        public = self._public.get(check.name) or self._public_name(check.name)
+        return HealthChanged(component=public, status=status, reason=reason)
 
     async def run_once(self) -> HealthReport:
         checks = list(self._checks.values())
         results = await asyncio.gather(*(self._probe(c) for c in checks))
         changed: list[HealthChanged] = []
-        for result in results:
-            previous = self._current.get(result.component)
+        for check, result in zip(checks, results, strict=True):
+            previous = self._current.get(check.name)
             if previous is None or previous.status != result.status:
                 changed.append(result)
-            self._current[result.component] = result
+            self._current[check.name] = result
         self._runs += 1
 
         for entry in changed:
@@ -133,11 +165,11 @@ class HealthService:
         if changed and self._state_manager is not None:
             await self._state_manager.update(
                 "system.health",
-                {k: v.status.value for k, v in self._current.items()},
+                {k: v.status.value for k, v in self.public().items()},
                 reason="health",
             )
 
-        report = HealthReport(components=dict(self._current))
+        report = HealthReport(components=self.public())
         await self._bus.publish(
             Event(name=E.HEALTH_REPORT, payload=report.model_dump(mode="json"), source="health")
         )

@@ -18,7 +18,8 @@ Adding a code: add it to `REASON_CODES` with a one-line description, and its two
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+import time
+from collections.abc import Callable, Mapping
 from typing import Any, Final
 
 from nox.core.events import HealthStatus
@@ -30,9 +31,14 @@ __all__ = [
     "PROBE_ERROR",
     "PROBE_TIMEOUT",
     "REASON_CODES",
+    "forget_detail",
+    "gate_reason",
+    "is_public_component",
     "is_reason_code",
+    "mask_paths",
     "note_detail",
     "provider_reason_code",
+    "unnamed_component",
 ]
 
 log = get_logger(__name__)
@@ -115,6 +121,8 @@ REASON_CODES: Final[Mapping[str, str]] = {
     "pin_weak": "the PIN is shorter than today's minimum; it still works",
     # -- system.config
     "config_rejected": "a config file was rejected; defaults are used",
+    # -- system.level (nox.health.degraded)
+    "critical_degraded": "a critical component does not work; the components say which",
     # -- day
     "reminders_failing": "the reminder loop keeps failing",
     "calendar_failing": "a calendar cannot be fetched",
@@ -157,18 +165,118 @@ def is_reason_code(reason: str) -> bool:
     return reason == "" or reason in REASON_CODES
 
 
-class _DetailNotes:
-    """Logs the detail behind a code once per change and component, not once per health round."""
+def gate_reason(component: str, reason: object) -> str:
+    """`reason` if it may be shown to anyone, else `detail_in_log` (and its text in the local log).
 
-    def __init__(self) -> None:
-        self._last: dict[str, tuple[str, str]] = {}
+    The one gate every `system.health_changed` and every `/health` reason passes through:
+    `HealthService` for the checks, `nox.health.degraded` for the system level.
+    """
+    if isinstance(reason, str) and is_reason_code(reason):
+        return reason
+    return note_detail(component, DETAIL_IN_LOG, reason)
+
+
+# -- component names -----------------------------------------------------------------------------
+
+#: A component name `/health` may show as it is: dotted lower-case words, as the core names its own
+#: checks (`system.disk`, `ai.claude_code`, `plugin.obs`). A plugin's id is its folder name, which
+#: anyone can choose (a self-built plugin); a name outside this shape never reaches `/health`.
+COMPONENT_PATTERN: Final = re.compile(r"[a-z][a-z0-9_]{0,31}(?:\.[a-z0-9][a-z0-9_-]{0,31}){0,3}")
+#: The longest component name shown as it is.
+COMPONENT_MAX: Final = 64
+#: The first part of a name that is not shown, when that part itself may not be shown either.
+_UNNAMED_PREFIX: Final = "component"
+
+
+def is_public_component(name: str) -> bool:
+    """Whether `name` may appear in `/health` and the health events as it is."""
+    return len(name) <= COMPONENT_MAX and COMPONENT_PATTERN.fullmatch(name) is not None
+
+
+def unnamed_component(name: str, number: int = 1) -> str:
+    """The placeholder for a component whose own name may not be shown: `plugin.unnamed_2`.
+
+    Only the first part survives (`plugin`), and only when it is a plain word; the rest - a path, a
+    line break, a person's name in a folder - is replaced by a number.
+    """
+    head = name.split(".", 1)[0]
+    if not re.fullmatch(r"[a-z][a-z0-9_]{0,31}", head):
+        head = _UNNAMED_PREFIX
+    return f"{head}.unnamed_{number}"
+
+
+#: How an absolute path starts: a Windows drive or share (`C:\`, `\\server\share`), a POSIX root or
+#: a home (`/`, `~/`).
+_PATH_START = r"(?:[A-Za-z]:[\\/]|\\\\[^\\/\s\"']+[\\/]|~?/(?=[^\s/]))"
+#: A quoted path runs to its closing quote, spaces included (`'C:\Program Files\x'`, as Python
+#: prints a path in an exception).
+_QUOTED_PATH = re.compile(rf"(?<![\w])(['\"])({_PATH_START}[^'\"\r\n]*)\1")
+#: An unquoted one runs until whitespace or a quote.
+_BARE_PATH = re.compile(rf"(?<![\w:./~\\\]-]){_PATH_START}[^\s\"'<>|]*")
+
+
+def _last_part(path: str) -> str:
+    """`[path]/<last part of path>`, or `[path]` for a bare root."""
+    parts = [p for p in re.split(r"[\\/]+", path) if p and not re.fullmatch(r"[A-Za-z]:", p)]
+    return f"[path]/{parts[-1]}" if len(parts) > 1 else "[path]"
+
+
+def mask_paths(text: str) -> str:
+    """`text` with every absolute path reduced to its last part: `[path]/vault.db`.
+
+    The local log keeps which file (its role) failed, not where it lives: the folders above it name
+    the user, their drive layout and what else they keep. The logging filter masks only the user
+    name in a path (`nox.core.redact`); a health detail is written whenever a component changes, so
+    it hides the whole path.
+    """
+    text = _QUOTED_PATH.sub(lambda m: f"{m.group(1)}{_last_part(m.group(2))}{m.group(1)}", text)
+
+    def bare(match: re.Match[str]) -> str:
+        path = match.group(0).rstrip(".,;:)]}")
+        return _last_part(path) + match.group(0)[len(path) :]
+
+    return _BARE_PATH.sub(bare, text)
+
+
+#: How long the same code for the same component stays quiet in the log when only its text moved.
+DETAIL_REPEAT_S: Final = 600.0
+_DIGITS = re.compile(r"\d+")
+
+
+class _DetailNotes:
+    """Logs the detail behind a code once per change and component, not once per health round.
+
+    A detail with a number in it (free megabytes, a failure count, a p95 in milliseconds, lost audit
+    entries) changes every round; the numbers are not part of what counts as a change. A new text
+    under the same code is logged at most once per `repeat_s`; a new code at once. `forget` (the
+    component recovered) clears the memory, so the same failure coming back is logged again.
+    """
+
+    def __init__(
+        self,
+        *,
+        clock: Callable[[], float] = time.monotonic,
+        repeat_s: float = DETAIL_REPEAT_S,
+    ) -> None:
+        self._clock = clock
+        self._repeat_s = repeat_s
+        #: component -> (code, text with its numbers replaced, when it was logged)
+        self._last: dict[str, tuple[str, str, float]] = {}
 
     def note(self, component: str, code: str, detail: Any) -> str:
-        text = str(detail)
-        if self._last.get(component) != (code, text):
-            self._last[component] = (code, text)
-            log.warning("health.detail", component=component, reason=code, detail=text)
+        text = mask_paths(str(detail))
+        key = _DIGITS.sub("#", text)
+        now = self._clock()
+        last = self._last.get(component)
+        if last is not None and last[0] == code:
+            if last[1] == key or now - last[2] < self._repeat_s:
+                return code
+        self._last[component] = (code, key, now)
+        log.warning("health.detail", component=component, reason=code, detail=text)
         return code
+
+    def forget(self, component: str) -> None:
+        self._last.pop(component, None)
 
 
 _notes = _DetailNotes()
@@ -178,28 +286,59 @@ def note_detail(component: str, code: str, detail: Any) -> str:
     """Log what lies behind `code` for `component` (to the local log only) and return `code`.
 
     `return HealthStatus.UNAVAILABLE, note_detail(name, "vault_unreadable", exc)`: the code goes to
-    `/health`, the exception text to the log.
+    `/health`, the exception text to the log - with every path in it cut to its last part.
     """
     return _notes.note(component, code, detail)
 
 
+def forget_detail(component: str) -> None:
+    """`component` works again: the next detail it reports is logged even if it is the old one."""
+    _notes.forget(component)
+
+
 # -- AI providers --------------------------------------------------------------------------------
 
-#: A provider's own words -> the code. First match wins; matched case-insensitively. The order
-#: matters: "login not verified" is not "login required", and a limit is not a failed login.
-_PROVIDER_PATTERNS: tuple[tuple[tuple[str, ...], str], ...] = (
-    (("not probed yet",), "not_probed"),
-    (("disabled in config",), "disabled"),
-    (("usage limit",), "usage_limit"),
-    (("login not verified",), "login_unverified"),
+
+def _words(*phrases: str) -> re.Pattern[str]:
+    """Whole words or phrases, never part of a longer word: `connect` is not in `disconnected`."""
+    return re.compile(r"\b(?:" + "|".join(phrases) + r")\b", re.IGNORECASE)
+
+
+#: A provider's own words -> the code. First match wins. Each needle is a whole word or phrase, so
+#: "disconnected" is not a connection failure and "login" inside another word is not a login. The
+#: order matters: "login not verified" is not "login required", and a limit is not a failed login.
+_PROVIDER_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (_words("not probed yet"), "not_probed"),
+    (_words("disabled in config"), "disabled"),
+    (_words("usage limit"), "usage_limit"),
+    (_words("login not verified"), "login_unverified"),
     (
-        ("not signed in", "not logged in", "authenticate", "oauth", "log in", "login"),
+        _words(
+            "not signed in",
+            "not logged in",
+            "authenticate",
+            "authentication",
+            "oauth",
+            "log in",
+            "login",
+        ),
         "login_required",
     ),
-    (("command not found", "not installed", "no such file", "cannot start"), "not_installed"),
-    (("not pulled",), "model_not_pulled"),
-    (("timeout", "timed out", "unreachable", "connect"), "unreachable"),
-    (("last request failed",), "last_request_failed"),
+    (_words("command not found", "not installed", "no such file", "cannot start"), "not_installed"),
+    (_words("not pulled"), "model_not_pulled"),
+    (
+        _words(
+            "timeout",
+            "timed out",
+            "unreachable",
+            "connect",
+            "connection",
+            "connecterror",
+            "connecttimeout",
+        ),
+        "unreachable",
+    ),
+    (_words("last request failed"), "last_request_failed"),
 )
 
 
@@ -207,14 +346,13 @@ def provider_reason_code(status: HealthStatus, reason: str) -> str:
     """The code for what an AI provider said about itself (`AiProvider.health`).
 
     A provider's reason is written for the authenticated provider card and can carry a version, a
-    model name or an exception text; `/health` gets the code instead.
+    model name or an exception text; `/health` - and a paired device - gets the code instead.
     """
     if is_reason_code(reason):
         return reason
     if status is HealthStatus.AVAILABLE:
         return OK
-    lowered = reason.lower()
-    for needles, code in _PROVIDER_PATTERNS:
-        if any(needle in lowered for needle in needles):
+    for pattern, code in _PROVIDER_PATTERNS:
+        if pattern.search(reason):
             return code
     return "provider_limited" if status is HealthStatus.LIMITED else "provider_unavailable"

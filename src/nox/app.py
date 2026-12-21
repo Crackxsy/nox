@@ -871,7 +871,8 @@ class NoxCore:
         the browser clients fall back to the default port when it is missing, which leaves the pet
         window silently offline on any non-default port.
         """
-        components = self.health.current().items() if self.health is not None else ()
+        # By the name `/health` may show: a self-built plugin's folder name is not one of them.
+        components = self.health.public().items() if self.health is not None else ()
         payload: dict[str, Any] = {
             "version": nox.__version__,
             "commit": buildinfo.short_commit(),

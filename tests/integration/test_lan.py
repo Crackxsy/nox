@@ -13,6 +13,7 @@ import json
 import ssl
 from collections.abc import AsyncIterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -22,11 +23,14 @@ from websockets.exceptions import ConnectionClosed, InvalidStatus
 
 from nox.app import DEFAULTS_PATH, PROFILES_DIR, NoxCore
 from nox.core.config import load_config
+from nox.core.events import HealthStatus
+from nox.data.repos import HealthHistoryRepository
 from nox.ipc.dispatch import RequestContext
 from nox.ipc.errors import ERR_PERMISSION, IpcError
 from nox.ipc.protocol import NAME_AUTH, Envelope, Kind, Source
 from nox.ipc.server import LAN_BRIDGE_HEADER
 from nox.lan.install import LanRuntime
+from nox.plugins.manager import PluginState, PluginStatus
 from tests._ports import free_port_base
 
 #: What a paired device may call - the whole list. A request that appears here by accident (a new
@@ -690,6 +694,78 @@ async def test_a_device_sees_whether_a_pin_is_set_but_no_local_detail(core: NoxC
         assert status.payload["error"] == "unavailable"
     local = await _local(core, "dashboard", "lan.status", {})
     assert local["error"].startswith("certificates:")
+
+
+#: What a provider, a plugin or an old history row may say in its own words on this computer: a
+#: (made-up) folder, a model name and an exception text.
+_OWN_WORDS = (
+    "PermissionError: [Errno 13] 'C:\\Users\\example\\Unterlagen\\vault.db' model example-model:3b"
+)
+
+
+async def test_a_device_sees_codes_where_this_computer_sees_the_detail(
+    core: NoxCore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def providers() -> list[dict[str, Any]]:
+        return [
+            {
+                "id": "ollama",
+                "display_name": "Ollama",
+                "local": True,
+                "roles": ["chat"],
+                "status": "unavailable",
+                "reason": f"httpx.ConnectError: {_OWN_WORDS}",
+            }
+        ]
+
+    failed = PluginStatus(plugin_id="notizen", state=PluginState.FAILED, reason=_OWN_WORDS)
+    plugins = SimpleNamespace(
+        status=lambda: [failed],
+        health_of=lambda _id: (HealthStatus.UNAVAILABLE, "plugin_failed"),
+    )
+    monkeypatch.setattr(core, "providers_json", providers)
+    monkeypatch.setattr(core, "plugins", plugins)
+    assert core.db is not None
+    # A row from before the fixed codes, under a self-built plugin's folder name.
+    HealthHistoryRepository(core.db).add(
+        "plugin.C:\\Users\\example\\mein plugin", HealthStatus.UNAVAILABLE, _OWN_WORDS
+    )
+
+    paired = await _pair(core)
+    async with await _connect(core) as ws:
+        await _auth(ws, token=paired["token"], role="device", client_id=paired["client_id"])
+        seen = {
+            name: (await _request(ws, paired["client_id"], name, payload)).payload
+            for name, payload in (
+                ("ai.providers", {}),
+                ("plugin.status", {}),
+                ("health.history", {"limit": 200}),
+            )
+        }
+
+    assert seen["ai.providers"]["providers"][0]["reason"] == "unreachable"
+    assert seen["plugin.status"]["plugins"] == [
+        {"id": "notizen", "state": "failed", "reason": "plugin_failed"}
+    ]
+    rows = {(e["component"], e["reason"]) for e in seen["health.history"]["entries"]}
+    assert ("plugin.unnamed_1", "detail_in_log") in rows
+    for name, payload in seen.items():
+        text = json.dumps(payload)
+        for leak in ("example", "Unterlagen", "Errno", "PermissionError", "vault.db"):
+            assert leak not in text, (name, leak)
+
+    # The computer Nox runs on keeps the detail: that is where it can be acted on.
+    local = {
+        name: await _local(core, "dashboard", name, payload)
+        for name, payload in (
+            ("ai.providers", {}),
+            ("plugin.status", {}),
+            ("health.history", {"limit": 200}),
+        )
+    }
+    assert "example-model" in local["ai.providers"]["providers"][0]["reason"]
+    assert local["plugin.status"]["plugins"][0]["reason"] == _OWN_WORDS
+    assert any(e["reason"] == _OWN_WORDS for e in local["health.history"]["entries"])
 
 
 #: Every registered request the calm rule lets through while Nox controls mouse and keyboard
