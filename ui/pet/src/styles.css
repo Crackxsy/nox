@@ -345,3 +345,51 @@ body {
     transition: none;
   }
 }
+
+/* -- captions ----------------------------------------------------------------------------------- */
+
+/**
+ * The caption sits in the strip under the figure (the window is 40 px taller than the figure), so
+ * it never covers the face. Solid page colour behind ink, the pair the token set measures at 17:1
+ * or more, because the window floats over any desktop and a translucent plate cannot promise
+ * that. At most two lines; it takes no click, so the window can still be dragged by it.
+ */
+.pet-subtitle {
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  bottom: 0;
+  box-sizing: border-box;
+  max-height: 40px;
+  margin: 0;
+  padding: 2px 8px;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  border: 1px solid var(--hairline);
+  border-radius: var(--pet-chip-radius);
+  background: var(--page);
+  color: var(--ink);
+  font-size: var(--text-sm);
+  line-height: 1.2;
+  text-align: center;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  animation: pet-subtitle-in var(--dur-fast) var(--ease);
+}
+
+@keyframes pet-subtitle-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pet-subtitle {
+    animation: none;
+  }
+}

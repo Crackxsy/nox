@@ -76,3 +76,12 @@ def test_the_microphone_notice_stays_off_stream_pages_phones_and_plugins(role: s
 @pytest.mark.parametrize("role", ["dashboard", "shell", "device", "core"])
 def test_the_microphone_notice_reaches_the_users_own_dashboard_and_the_core(role: str) -> None:
     assert role_may_see(role, "voice.capture_notice") is True
+
+
+@pytest.mark.parametrize("name", ["subtitle.shown", "subtitle.cleared"])
+@pytest.mark.parametrize("role", [r for r in ROLES if r not in ("pet", "mcp", "node", "intruder")])
+def test_captions_reach_the_desktop_pet_and_no_other_role(role: str, name: str) -> None:
+    """The words of a caption are for the user's own pet: not the stream overlay, a plugin, a
+    phone, a dashboard or a paired device."""
+    assert role_may_see(role, name) is False
+    assert role_may_see("pet", name) is True
