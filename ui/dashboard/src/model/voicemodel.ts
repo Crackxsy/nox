@@ -28,6 +28,10 @@ export interface VoiceModelStatus {
   sizeBytes: number;
   missingBytes: number;
   license: string;
+  /** The files have the right sizes and the core is checking them (off its event loop). */
+  checking: boolean;
+  /** The core could not read the files to check them and gave up: download again or restart. */
+  checkFailed: boolean;
   running: boolean;
   /** `done` | `already_present` | `privacy_blocked` | `failed`, or `null` before any run. */
   outcome: string | null;
@@ -48,6 +52,8 @@ export const IDLE_VOICE_MODEL: VoiceModelStatus = {
   sizeBytes: 0,
   missingBytes: 0,
   license: '',
+  checking: false,
+  checkFailed: false,
   running: false,
   outcome: null,
   detail: '',
@@ -81,6 +87,8 @@ export function parseVoiceModelStatus(payload: unknown): VoiceModelStatus {
     sizeBytes: numOrNull(payload.size_bytes) ?? 0,
     missingBytes: numOrNull(payload.missing_bytes) ?? 0,
     license: str(payload.license),
+    checking: bool(payload.checking),
+    checkFailed: bool(payload.check_failed),
     running: bool(payload.running),
     outcome: str(payload.outcome) || null,
     detail: str(payload.detail),
@@ -99,5 +107,11 @@ export function voiceModelFraction(progress: VoiceModelProgress | null): number 
 
 /** Whether "Herunterladen" can do something: files missing, nothing running, downloads allowed. */
 export function canDownloadVoiceModel(status: VoiceModelStatus): boolean {
-  return !status.running && !status.present && status.files > 0 && !status.downloadBlocked;
+  return (
+    !status.running &&
+    !status.checking &&
+    !status.present &&
+    status.files > 0 &&
+    !status.downloadBlocked
+  );
 }
