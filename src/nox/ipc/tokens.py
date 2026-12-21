@@ -78,15 +78,16 @@ def constant_time_equals(a: str, b: str) -> bool:
     return hmac.compare_digest(a.encode("utf-8"), b.encode("utf-8"))
 
 
-def restrict_to_owner(path: Path) -> bool:
+def restrict_to_owner(path: Path, *, directory: bool = False) -> bool:
     """Make `path` readable/writable by the current user only.
 
-    Windows: `icacls <path> /inheritance:r /grant:r <DOMAIN\\user>:F` (pywin32 is not a dependency).
-    POSIX: chmod 600. Returns True when the restriction was applied, False when it could not be
-    (logged as a warning; the caller reports the token file as degraded in that case).
+    Windows: `icacls <path> /inheritance:r /grant:r <DOMAIN\\user>:F` (pywin32 is not a dependency);
+    for a `directory` the grant is inherited by what is created in it (`(OI)(CI)F`).
+    POSIX: chmod 600 (700 for a directory). Returns True when the restriction was applied, False
+    when it could not be (logged as a warning; the caller decides whether that is fatal).
     """
     if sys.platform != "win32":
-        os.chmod(path, 0o600)
+        os.chmod(path, 0o700 if directory else 0o600)
         return True
     user = os.environ.get("USERNAME")
     if not user:
@@ -94,7 +95,8 @@ def restrict_to_owner(path: Path) -> bool:
         return False
     domain = os.environ.get("USERDOMAIN")
     principal = f"{domain}\\{user}" if domain else user
-    cmd = ["icacls", str(path), "/inheritance:r", "/grant:r", f"{principal}:F"]
+    grant = f"{principal}:(OI)(CI)F" if directory else f"{principal}:F"
+    cmd = ["icacls", str(path), "/inheritance:r", "/grant:r", grant]
     try:
         result = subprocess.run(  # noqa: S603 - fixed argv, no shell
             cmd, capture_output=True, text=True, check=False, creationflags=_CREATE_NO_WINDOW

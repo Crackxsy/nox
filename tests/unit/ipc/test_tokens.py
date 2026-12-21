@@ -126,3 +126,29 @@ def test_unknown_roles_never_authenticate() -> None:
     store = TokenStore()
     for role in ("core", "supervisor", "remote", "bogus"):
         assert not store.authenticate(store.session_token, role, "x").ok
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="icacls ACL check is Windows-only")
+def test_a_restricted_folder_passes_only_the_owner_on_to_new_files(tmp_path: Path) -> None:
+    from nox.ipc.tokens import restrict_to_owner  # noqa: PLC0415
+
+    folder = tmp_path / "private"
+    folder.mkdir()
+    assert restrict_to_owner(folder, directory=True) is True
+    (folder / "inside.db").write_bytes(b"x")
+    out = subprocess.run(
+        ["icacls", str(folder / "inside.db")], capture_output=True, text=True, check=True
+    ).stdout
+    assert "BUILTIN\\Users" not in out
+    assert "Everyone" not in out
+    assert "Authenticated Users" not in out
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX mode bits")
+def test_a_restricted_folder_is_0700_on_posix(tmp_path: Path) -> None:
+    from nox.ipc.tokens import restrict_to_owner  # noqa: PLC0415
+
+    folder = tmp_path / "private"
+    folder.mkdir(mode=0o755)
+    assert restrict_to_owner(folder, directory=True) is True
+    assert folder.stat().st_mode & 0o777 == 0o700

@@ -13,7 +13,13 @@ from nox.core.boot.persistence import open_database
 from nox.core.config import BackupConfig
 from nox.core.events import HealthStatus
 from nox.data import db as db_module
-from nox.data.backup import BackupError, list_backups
+from nox.data.backup import (
+    BackupError,
+    BackupProblem,
+    PreMigrationBackupError,
+    list_backups,
+    startup_hint,
+)
 from nox.data.backup_service import BackupManager, BackupScheduler
 from nox.data.db import Database
 from nox.data.recovery import RecoveryNotice, save_notice
@@ -269,3 +275,66 @@ def test_switched_off_backups_do_not_block_a_migration(
     point_at(monkeypatch, migrations_with_one_more(tmp_path, "CREATE TABLE extra (a);"))
     open_database(backups.db_path, backups).close()
     assert backups.backups() == []
+
+
+# ---- a start that fails over its backup says why, plainly ---------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("problem", "german", "english"),
+    [
+        ("no_space", "nicht genug Platz", "not enough space"),
+        ("not_private", "nur für dein Konto", "your account only"),
+        ("failed", "fehlgeschlagen", "failed"),
+    ],
+)
+def test_a_failed_backup_before_an_update_gives_a_plain_start_message(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    problem: BackupProblem,
+    german: str,
+    english: str,
+) -> None:
+    backups = manager(tmp_path)
+    open_database(backups.db_path, backups).close()
+    point_at(monkeypatch, migrations_with_one_more(tmp_path, "CREATE TABLE extra (a);"))
+
+    def fail(*_args: object, **_kwargs: object) -> None:
+        raise BackupError(f"backup failed at {tmp_path}", problem)
+
+    monkeypatch.setattr("nox.data.backup_service.create_backup", fail)
+    with pytest.raises(PreMigrationBackupError) as caught:
+        open_database(backups.db_path, backups)
+    for language, words in (("de", german), ("en", english)):
+        hint = startup_hint(RuntimeError("boot"), language)
+        assert hint == ""
+        hint = startup_hint(caught.value, language)
+        assert words in hint
+        assert str(tmp_path) not in hint and "backup failed at" not in hint
+    status, reason = backups.status()
+    assert status is HealthStatus.LIMITED
+    assert str(tmp_path) not in reason
+
+
+def test_the_start_message_reaches_the_console(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from nox import entrypoints  # noqa: PLC0415
+
+    class _Core:
+        class config:  # noqa: N801 - mirrors the attribute path the entry point reads
+            class identity:  # noqa: N801
+                ui_language = "de"
+
+        shutdown_requested = asyncio.Event()
+
+        async def start(self) -> None:
+            raise PreMigrationBackupError(f"disk full at {tmp_path}", "no_space")
+
+        async def stop(self) -> None:
+            return None
+
+    assert asyncio.run(entrypoints._run(_Core())) == 1  # type: ignore[arg-type]
+    err = capsys.readouterr().err
+    assert "nicht genug Platz für die Sicherung vor dem Update" in err
+    assert str(tmp_path) not in err

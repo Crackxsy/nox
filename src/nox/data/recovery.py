@@ -47,6 +47,7 @@ from nox.data.backup import (
     list_backups,
     private_dir,
 )
+from nox.ipc.tokens import restrict_to_owner
 
 __all__ = [
     "DAMAGED_DIR",
@@ -238,7 +239,9 @@ def _stage(db_path: Path, backup: Path, now: datetime) -> Path:
     staged = db_path.with_name(db_path.name + _STAGING_SUFFIX)
     discard_staging(db_path)
     try:
-        copy_database(backup, staged)
+        # Restricted to the owner where possible; a drive without permissions must not keep the
+        # database from coming back (the database it replaces lived there just the same).
+        copy_database(backup, staged, strict=False)
         revoke_restored_trust(staged, now=now)
         if not is_valid_backup(staged):
             raise BackupError(f"{backup.name} did not survive the copy")
@@ -267,25 +270,61 @@ def _set_aside_folder(db_path: Path, parent: str, now: datetime) -> Path:
     return folder
 
 
-def _move_aside(db_path: Path, folder: Path) -> bool:
-    """Move the database and its side files into `folder`. False when there was nothing.
+def _resumed_folder(db_path: Path) -> Path | None:
+    """The set-aside folder of a recovery that was cut off, so what is left joins what went."""
+    notice = load_notice(db_path.parent)
+    if notice is None or notice.outcome != "in_progress" or not notice.set_aside:
+        return None
+    folder = Path(notice.set_aside)
+    damaged = db_path.parent / DAMAGED_DIR
+    return folder if folder.parent == damaged and folder.is_dir() else None
 
-    Names are kept, so the set can be opened where it lands. The database goes first: a start that
-    finds it gone finishes the job before it creates anything next to a leftover log. The folder and
-    what lands in it are the owner's alone, where the system has file modes.
+
+def _move_aside(db_path: Path, folder: Path) -> bool:
+    """Move the database and its side files together into `folder`. False when there was nothing.
+
+    Names are kept, so the set can be opened where it lands. The folder exists before anything
+    moves, and the files go all or none: if one cannot be moved, those already moved go back, so
+    a database is never separated from its write-ahead log. If even that fails, what is where is
+    logged (names only) and the recovery notice - written before - lets the next start put the rest
+    into the same folder. The folder and the files are made the owner's alone (file mode, or the
+    ACL on Windows); where that is not possible it is logged - they had the database folder's
+    protection before and keep it.
     """
-    moved = False
-    for suffix in ("", *SIDE_FILES):
-        source = db_path.with_name(db_path.name + suffix)
-        if source.exists():
-            private_dir(folder)
-            target = folder / source.name
-            os.replace(source, target)
-            if os.name == "posix":
-                with contextlib.suppress(OSError):
-                    os.chmod(target, 0o600)
-            moved = True
-    return moved
+    sources = [
+        db_path.with_name(db_path.name + suffix)
+        for suffix in ("", *SIDE_FILES)
+        if db_path.with_name(db_path.name + suffix).exists()
+    ]
+    if not sources:
+        return False
+    private_dir(folder, strict=False)
+    moved: list[Path] = []
+    try:
+        for source in sources:
+            os.replace(source, folder / source.name)
+            moved.append(source)
+    except OSError:
+        back: list[Path] = []
+        try:
+            # Side files first, the database last: it never reappears without its log.
+            for source in sorted(moved, key=lambda p: p == db_path):
+                os.replace(folder / source.name, source)
+                back.append(source)
+        except OSError:
+            log.error(
+                "db.set_aside_incomplete",
+                moved=[p.name for p in moved if p not in back],
+                left=[p.name for p in sources if p not in moved or p in back],
+            )
+        else:
+            log.error("db.set_aside_failed", files=[p.name for p in sources])
+        raise
+    for source in moved:
+        with contextlib.suppress(OSError):
+            if not restrict_to_owner(folder / source.name):
+                log.error("db.set_aside_not_restricted", file=source.name)
+    return True
 
 
 def _loss_began(directory: Path, moment: datetime) -> datetime:
@@ -327,7 +366,7 @@ def _recover(
             raise DatabaseUnavailableError(
                 f"the database could not be recovered ({exc}); nothing was changed"
             ) from exc
-        folder = _set_aside_folder(db_path, DAMAGED_DIR, now)
+        folder = _resumed_folder(db_path) or _set_aside_folder(db_path, DAMAGED_DIR, now)
         notice = RecoveryNotice(
             at=now,
             cause=cause,
@@ -355,7 +394,7 @@ def _recover(
             set_aside=notice.set_aside,
         )
         return notice
-    folder = _set_aside_folder(db_path, DAMAGED_DIR, now)
+    folder = _resumed_folder(db_path) or _set_aside_folder(db_path, DAMAGED_DIR, now)
     notice = RecoveryNotice(
         at=_loss_began(directory, now),
         cause=cause,

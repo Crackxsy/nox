@@ -11,7 +11,9 @@ is written outside the backup folder on the way: SQLite's temporary files would 
 system's temporary folder, so sorting happens in memory and the compacted copy is written
 straight into its place.
 
-The backup folder and every copy in it are for the owner only, where the system has file modes.
+Every copy is the current account's alone - file mode 0600 on POSIX, an access list naming only
+this account on Windows (`nox.ipc.tokens.restrict_to_owner`) - and so is a backup folder Nox
+creates. A copy that cannot be restricted is not made.
 
 Only files named by `BACKUP_NAME` are ever listed or deleted - nothing else in the folder is
 touched.
@@ -20,6 +22,7 @@ touched.
 from __future__ import annotations
 
 import contextlib
+import errno
 import os
 import re
 import sqlite3
@@ -30,13 +33,18 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Literal, get_args
 
+from nox.core.logging import get_logger
+from nox.ipc.tokens import restrict_to_owner
+
 __all__ = [
     "BACKUP_NAME",
     "SIDE_FILES",
     "BackupError",
     "BackupInfo",
     "BackupKind",
+    "BackupProblem",
     "DbCheck",
+    "PreMigrationBackupError",
     "PRIVATE_DIR_MODE",
     "check_database_file",
     "copy_database",
@@ -47,6 +55,7 @@ __all__ = [
     "private_dir",
     "prune_backups",
     "purge_backups",
+    "startup_hint",
 ]
 
 BackupKind = Literal["auto", "manual", "pre-migration", "pre-restore"]
@@ -71,8 +80,67 @@ _NEEDS_WRITABLE = frozenset({8, 14})  # SQLITE_READONLY, SQLITE_CANTOPEN
 _BUSY = frozenset({5, 6})  # SQLITE_BUSY, SQLITE_LOCKED
 
 
+log = get_logger(__name__)
+
+#: Why a backup could not be made, as fixed words a user may be shown (no paths, no exception
+#: texts): no room on the disk, the copy could not be made the owner's alone, anything else.
+BackupProblem = Literal["no_space", "not_private", "failed"]
+_SQLITE_FULL = 13
+
+
 class BackupError(RuntimeError):
-    """A backup could not be made or used."""
+    """A backup could not be made or used. `problem` says why, in words fit for the user."""
+
+    def __init__(self, message: str, problem: BackupProblem = "failed") -> None:
+        super().__init__(message)
+        self.problem: BackupProblem = problem
+
+
+class PreMigrationBackupError(BackupError):
+    """The backup before a schema migration could not be made, so the migration - and the start -
+    did not happen. `startup_hint` turns it into a sentence for the user."""
+
+
+_STARTUP_HINTS: dict[BackupProblem, tuple[str, str]] = {
+    "no_space": (
+        "Nox startet nicht: Es ist nicht genug Platz für die Sicherung vor dem Update. Mach Platz "
+        "frei und starte Nox dann neu.",
+        "Nox did not start: there is not enough space for the backup before the update. Free "
+        "some space, then start Nox again.",
+    ),
+    "not_private": (
+        "Nox startet nicht: Die Sicherung vor dem Update ließ sich nicht nur für dein Konto lesbar "
+        "machen, deshalb ändert Nox die Datenbank nicht. Einzelheiten stehen im Log.",
+        "Nox did not start: the backup before the update could not be made readable by your "
+        "account only, so Nox does not change the database. The log has the details.",
+    ),
+    "failed": (
+        "Nox startet nicht: Die Sicherung vor dem Update ist fehlgeschlagen, und ohne sie ändert "
+        "Nox die Datenbank nicht. Einzelheiten stehen im Log.",
+        "Nox did not start: the backup before the update failed, and without it Nox does not "
+        "change the database. The log has the details.",
+    ),
+}
+
+
+def startup_hint(exc: BaseException, language: str) -> str:
+    """A short, fixed sentence for a start that failed over the backup before an update - no
+    folder, no exception text - or '' for any other failure."""
+    current: BaseException | None = exc
+    while current is not None:
+        if isinstance(current, PreMigrationBackupError):
+            german, english = _STARTUP_HINTS[current.problem]
+            return german if language.startswith("de") else english
+        current = current.__cause__ or current.__context__
+    return ""
+
+
+def _problem_of(exc: BaseException) -> BackupProblem:
+    if isinstance(exc, OSError) and exc.errno == errno.ENOSPC:
+        return "no_space"
+    if isinstance(exc, sqlite3.Error) and _primary_code(exc) == _SQLITE_FULL:
+        return "no_space"
+    return "failed"
 
 
 @dataclass(frozen=True, slots=True)
@@ -170,13 +238,29 @@ def database_in_use(path: Path, *, timeout_s: float = 1.0) -> bool:
     return False
 
 
-def copy_database(source: Path, destination: Path) -> None:
+def _owner_only(path: Path, *, directory: bool = False, strict: bool = True) -> bool:
+    """Make `path` the current account's alone - file mode on POSIX, the ACL on Windows - before
+    anything of the database is written into it.
+
+    `strict`: a copy that cannot be restricted is not made at all (`BackupError`), like a secret.
+    Otherwise the failure is logged and reported back.
+    """
+    if restrict_to_owner(path, directory=directory):
+        return True
+    if strict:
+        raise BackupError("the copy could not be made readable by this account only", "not_private")
+    log.error("backup.not_restricted", kind="folder" if directory else "file")
+    return False
+
+
+def copy_database(source: Path, destination: Path, *, strict: bool = True) -> None:
     """A consistent copy of `source` at `destination`, which must not exist yet.
 
     The result is one self-contained file (no write-ahead log next to it), readable by the owner
-    only where the system has file modes.
+    only: the file is restricted (`_owner_only`) while it is still empty.
     """
     os.close(os.open(destination, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+    _owner_only(destination, strict=strict)
     with (
         closing(sqlite3.connect(str(source), timeout=30.0)) as src,
         closing(sqlite3.connect(str(destination), isolation_level=None)) as dst,
@@ -186,13 +270,17 @@ def copy_database(source: Path, destination: Path) -> None:
         dst.execute("PRAGMA journal_mode = DELETE")
 
 
-def private_dir(folder: Path) -> None:
-    """Create `folder` (and its parents) for the owner alone, where the system has file modes.
+def private_dir(folder: Path, *, strict: bool = True) -> bool:
+    """Create `folder` (and its parents) for the current account alone: mode 0700 on POSIX, an
+    ACL that only this account inherits on Windows. Returns whether it is restricted.
 
     A folder that exists already is left as it is - it may be one the user chose and shares with
-    other things; every copy in it is owner-only anyway.
+    other things; every copy in it is restricted on its own.
     """
+    if folder.is_dir():
+        return True
     folder.mkdir(parents=True, exist_ok=True, mode=PRIVATE_DIR_MODE)
+    return _owner_only(folder, directory=True, strict=strict)
 
 
 def _drop_deleted_content(raw: Path, destination: Path) -> None:
@@ -204,6 +292,7 @@ def _drop_deleted_content(raw: Path, destination: Path) -> None:
     temporary folder: a plain `VACUUM` builds the whole database there first.
     """
     os.close(os.open(destination, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+    _owner_only(destination)
     with closing(sqlite3.connect(str(raw), isolation_level=None)) as conn:
         conn.execute("PRAGMA temp_store = MEMORY")
         names = [
@@ -265,7 +354,7 @@ def create_backup(
         os.replace(partial, final)
         size = final.stat().st_size
     except (sqlite3.Error, OSError) as exc:
-        raise BackupError(f"backup failed: {type(exc).__name__}: {exc}") from exc
+        raise BackupError(f"backup failed: {type(exc).__name__}: {exc}", _problem_of(exc)) from exc
     finally:
         with contextlib.suppress(OSError):
             _unlink_with_side_files(raw)

@@ -42,7 +42,12 @@ cannot be hidden or disabled by configuration.
   turns, the facts Nox has learned about you, reminders, the audit log, paired devices and the
   data of the integrations you use (Twitch viewers and chat events, Rocket League matches, clips).
   The raw text of conversation turns is kept 7 days by default (`privacy.retention.raw_transcripts_days`),
-  Twitch chat text likewise (`stream.chat.retain_raw_text_days`).
+  Twitch chat text likewise (`stream.chat.retain_raw_text_days`). `0` keeps none: the text of a turn
+  is not written at all, and Nox follows the conversation in memory until it stops. `null`
+  ("forever" in the dashboard) keeps it without a time limit. Turns that were stored without an
+  expiry - under `null`, or under `0` in earlier versions, when it still meant "no expiry" - are never
+  removed by the setting alone: Nox says once that they are there, the health page lists them while
+  `0` is set, and only `nox transcripts forget-older` removes them.
 - **Raw audio is never persisted**, in any mode, at any privacy level. Only the transcript (if
   transcription is enabled) is kept, under the retention window above.
 - **Secrets** (API keys, OAuth tokens, passwords for Twitch/OBS/Telegram, calendar addresses) — the
@@ -63,9 +68,15 @@ Nox copies its database into the `backups` folder of the data folder (`paths.bac
 day and before an update changes the database format. A backup holds what the database holds -
 conversations, learned facts, reminders, the audit log, pairings, integration data - and is just as
 unencrypted. It does not hold the vault, your settings, clips or secrets. Each copy is readable by
-your account only (on Linux and macOS: file mode 0600, and a backup folder Nox creates is 0700), and
-while it is made nothing of the database is written outside that folder - not even to the system's
-temporary folder.
+your account only: on Windows its access list names only your account (inheritance removed), on
+Linux and macOS its file mode is 0600; a backup folder Nox creates gets the same treatment (0700).
+If that cannot be set - a `paths.backups_dir` on a drive without permissions, such as a FAT32 or
+exFAT USB stick - no backup is made and the health page says why; set `backup.enabled: false` to
+update without one there. A folder you created yourself keeps its own permissions; only the copies
+in it are restricted. Damaged databases Nox sets aside are restricted the same way where the drive
+allows it (otherwise they keep the database folder's protection, which they had before). While a
+copy is made nothing of the database is written outside the backup folder - not even to the
+system's temporary folder.
 
 - **What you delete does not live on in backups.** A backup made after a deletion does not contain
   the deleted rows (its search indexes are rebuilt and the file is compacted). Backups made before

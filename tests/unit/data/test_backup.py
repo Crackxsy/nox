@@ -299,3 +299,73 @@ def test_stale_half_written_copies_are_cleared(tmp_path: Path) -> None:
         os.utime(file, (moment, moment))
     prune_backups(folder, keep_count=3, max_age=timedelta(days=14), now=NOW)
     assert list(folder.iterdir()) == [fresh]
+
+
+# ---- owner-only on every system ------------------------------------------------------------------
+
+
+class Restrictions:
+    """Stands in for `restrict_to_owner`: records what was restricted, succeeds or not."""
+
+    def __init__(self, works: bool = True) -> None:
+        self.works = works
+        self.calls: list[tuple[str, bool, int]] = []
+
+    def __call__(self, path: Path, *, directory: bool = False) -> bool:
+        size = path.stat().st_size if path.is_file() else -1
+        self.calls.append((path.name, directory, size))
+        return self.works
+
+
+def test_the_folder_and_every_copy_are_restricted_before_anything_is_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "nox.db"
+    make_database(path, "x").close()
+    restricted = Restrictions()
+    monkeypatch.setattr("nox.data.backup.restrict_to_owner", restricted)
+    info = create_backup(path, tmp_path / "backups", "auto", now=NOW)
+    names = [(name, directory) for name, directory, _size in restricted.calls]
+    assert names[0] == ("backups", True)
+    assert (info.name + ".partial.raw", False) in names
+    assert (info.name + ".partial", False) in names
+    # Each file was restricted while it was still empty.
+    assert all(size == 0 for _name, directory, size in restricted.calls if not directory)
+
+
+def test_a_folder_that_exists_already_is_left_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "nox.db"
+    make_database(path, "x").close()
+    (tmp_path / "shared").mkdir()
+    restricted = Restrictions()
+    monkeypatch.setattr("nox.data.backup.restrict_to_owner", restricted)
+    create_backup(path, tmp_path / "shared", "auto", now=NOW)
+    assert not any(directory for _name, directory, _size in restricted.calls)
+
+
+def test_a_copy_that_cannot_be_restricted_is_not_made(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "nox.db"
+    make_database(path, "x").close()
+    (tmp_path / "backups").mkdir()
+    monkeypatch.setattr("nox.data.backup.restrict_to_owner", Restrictions(works=False))
+    with pytest.raises(BackupError) as caught:
+        create_backup(path, tmp_path / "backups", "auto", now=NOW)
+    assert caught.value.problem == "not_private"
+    assert list((tmp_path / "backups").iterdir()) == []
+
+
+def test_a_full_disk_is_named_as_such(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = tmp_path / "nox.db"
+    make_database(path, "x").close()
+
+    def full(_raw: Path, _destination: Path) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr("nox.data.backup._drop_deleted_content", full)
+    with pytest.raises(BackupError) as caught:
+        create_backup(path, tmp_path / "backups", "auto", now=NOW)
+    assert caught.value.problem == "no_space"

@@ -26,6 +26,7 @@ from nox.data.backup import (
     BackupError,
     BackupInfo,
     BackupKind,
+    BackupProblem,
     create_backup,
     list_backups,
     prune_backups,
@@ -43,6 +44,12 @@ INITIAL_DELAY_S = 60.0
 CHECK_EVERY_S = 900.0
 
 Clock = Callable[[], datetime]
+
+_FAILED_REASONS: dict[BackupProblem, str] = {
+    "no_space": "the last backup failed: not enough space; see the log",
+    "not_private": "the last backup failed: it could not be made readable by this account only",
+    "failed": "the last backup failed; see the log",
+}
 
 
 def _utcnow() -> datetime:
@@ -64,8 +71,10 @@ class BackupManager:
         self._clock = clock
         #: One backup or rotation at a time, whoever asks.
         self._lock = threading.Lock()
-        #: Empty, or why the last attempt failed.
+        #: Empty, or why the last attempt failed (for the log).
         self.last_error = ""
+        #: Why the last attempt failed, in words fit for the health page.
+        self.last_problem: BackupProblem | None = None
 
     def notice(self) -> RecoveryNotice | None:
         return load_notice(self.db_path.parent)
@@ -90,9 +99,11 @@ class BackupManager:
                 info = create_backup(self.db_path, self.backups_dir, kind, now=self._clock())
             except BackupError as exc:
                 self.last_error = str(exc)
-                log.error("backup.failed", kind=kind, error=str(exc))
+                self.last_problem = exc.problem
+                log.error("backup.failed", kind=kind, problem=exc.problem, error=str(exc))
                 raise
             self.last_error = ""
+            self.last_problem = None
             log.info("backup.created", kind=kind, backup=info.name, bytes=info.size)
             self._rotate()
             return info
@@ -157,7 +168,7 @@ class BackupManager:
                 f"database {notice.cause} on {notice.at:%Y-%m-%d}: {kind}; see nox backup status",
             )
         if self.last_error:
-            return HealthStatus.LIMITED, "the last backup failed; see the log"
+            return HealthStatus.LIMITED, _FAILED_REASONS[self.last_problem or "failed"]
         if not self.policy.enabled:
             return HealthStatus.LIMITED, "automatic backups are off"
         backups = self.backups()

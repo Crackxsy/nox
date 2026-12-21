@@ -58,7 +58,7 @@ def test_an_operational_error_never_ends_in_an_empty_database(
     manager = with_backups(tmp_path)
     content = damage(manager)
 
-    def fail(_source: Path, destination: Path) -> None:
+    def fail(_source: Path, destination: Path, **_options: object) -> None:
         destination.write_bytes(b"half")
         raise sqlite3.OperationalError(message)
 

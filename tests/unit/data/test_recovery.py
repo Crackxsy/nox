@@ -229,7 +229,7 @@ def test_a_recovery_that_cannot_write_leaves_the_damaged_file_where_it_is(
     install.backup()
     raw = install.corrupt()
 
-    def disk_full(_source: Path, _destination: Path) -> None:
+    def disk_full(_source: Path, _destination: Path, **_options: object) -> None:
         raise OSError(28, "No space left on device")
 
     monkeypatch.setattr(recovery, "copy_database", disk_full)
@@ -441,3 +441,93 @@ def test_check_is_ok_after_every_recovery(install: Install) -> None:
     install.corrupt()
     install.prepare()
     assert check_database_file(install.db_path).status == "ok"
+
+
+# ---- setting aside: together, and owner-only -----------------------------------------------------
+
+
+def test_set_aside_files_are_restricted_and_a_failure_is_not_silent(
+    install: Install, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    install.create("a").close()
+    install.corrupt()
+    install.db_path.with_name("nox.db-wal").write_bytes(b"the last words")
+    calls: list[tuple[str, bool]] = []
+
+    def refuse(path: Path, *, directory: bool = False) -> bool:
+        calls.append((path.name, directory))
+        return False
+
+    monkeypatch.setattr("nox.data.recovery.restrict_to_owner", refuse)
+    monkeypatch.setattr("nox.data.backup.restrict_to_owner", refuse)
+    events: list[str] = []
+    monkeypatch.setattr(
+        recovery.log, "error", lambda event, **_kw: events.append(event), raising=False
+    )
+    notice = install.prepare()
+    assert notice is not None and notice.outcome == "started_empty"
+    assert ("nox.db", False) in calls and ("nox.db-wal", False) in calls
+    assert any(directory for _name, directory in calls)
+    # Not restricted, but still set aside - and said in the log.
+    assert {"nox.db", "nox.db-wal"} <= {p.name for p in damaged_files(install)}
+    assert events.count("db.set_aside_not_restricted") >= 2
+
+
+def test_the_database_and_its_log_are_set_aside_together_or_not_at_all(
+    install: Install, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    install.create("a").close()
+    raw = install.corrupt()
+    wal = install.db_path.with_name("nox.db-wal")
+    wal.write_bytes(b"the last words")
+    real_replace = os.replace
+    fail = {"on": True}
+
+    def flaky(source: object, target: object) -> None:
+        if fail["on"] and str(source).endswith("nox.db-wal"):
+            raise PermissionError("the log is held open")
+        real_replace(source, target)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(recovery.os, "replace", flaky)
+    with pytest.raises(DatabaseUnavailableError):
+        install.prepare()
+    # The database went back next to its log: neither is split off.
+    assert install.db_path.read_bytes() == raw
+    assert wal.read_bytes() == b"the last words"
+    assert damaged_files(install) == []
+
+    fail["on"] = False
+    install.prepare()
+    files = damaged_files(install)
+    assert {"nox.db", "nox.db-wal"} <= {p.name for p in files}
+    assert len({p.parent for p in files}) == 1
+
+
+def test_a_cut_off_set_aside_is_finished_in_the_same_folder(
+    install: Install, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    install.create("a").close()
+    install.corrupt()
+    wal = install.db_path.with_name("nox.db-wal")
+    wal.write_bytes(b"the last words")
+    real_replace = os.replace
+
+    def stuck(source: object, target: object) -> None:
+        name = str(source)
+        if name.endswith("nox.db-wal"):
+            raise PermissionError("the log is held open")
+        if "damaged" in name:  # moving the database back fails as well
+            raise PermissionError("no way back")
+        real_replace(source, target)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(recovery.os, "replace", stuck)
+    with pytest.raises(DatabaseUnavailableError):
+        install.prepare()
+    [moved] = damaged_files(install)
+    assert moved.name == "nox.db" and wal.exists()
+
+    monkeypatch.setattr(recovery.os, "replace", real_replace)
+    install.prepare()
+    files = damaged_files(install)
+    assert {"nox.db", "nox.db-wal"} <= {p.name for p in files}
+    assert {p.parent for p in files} == {moved.parent}
