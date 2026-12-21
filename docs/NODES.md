@@ -384,7 +384,8 @@ in the node folder (preferences only, nothing secret, never *whether*).
   voice models once with `nox-node voice setup` (it asks first and writes into the node's
   folder); the node loads them from there only - speech recognition runs with
   `local_files_only`, so nothing is downloaded by itself, ever. The Whisper files are fetched at a pinned revision (a commit, like
-  Supertonic's), into `models/faster-whisper/whisper-<size>`.
+  Supertonic's) and checked against their SHA-256, into `models/faster-whisper/whisper-<size>`;
+  the node loads a model only when its files still match.
 - **A refused question is not silent.** When Nox refuses what you said (the device is not switched
   on in the dashboard, the microphone is off at Nox, ...), a low two-tone "no" plays (at most every
   20 seconds; `earcon: false` silences it) and `nox-node voice status` says why in words.
