@@ -29,7 +29,7 @@ def pin_fake_model(monkeypatch: pytest.MonkeyPatch, model: str = "small") -> dic
     }
     monkeypatch.setitem(models.WHISPER_FILES, model, files)
     monkeypatch.setitem(models.WHISPER_REVISIONS, model, "0" * 40)
-    models._verified_stamps.clear()  # noqa: SLF001 - a clean memo for every test
+    models._verdicts.clear()  # noqa: SLF001 - a clean memo for every test
     return files
 
 

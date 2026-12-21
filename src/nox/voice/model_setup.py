@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from nox.voice.engine_status import loggable_error
 from nox.voice.models import (
     DOWNLOADABLE_ENGINES,
     WHISPER_REVISIONS,
@@ -42,6 +43,7 @@ from nox.voice.models import (
     models_root,
     whisper_folder,
     whisper_installed,
+    whisper_state,
     whisper_verified,
 )
 
@@ -112,6 +114,9 @@ class ModelStatus:
     size_bytes: int
     missing_bytes: int
     license: str
+    #: The files have the pinned sizes and are being hashed right now (off the event loop): not
+    #: present yet, and not missing either. Only the speech model has this state.
+    checking: bool = False
 
     @property
     def present(self) -> bool:
@@ -128,6 +133,7 @@ class ModelStatus:
             "size_bytes": self.size_bytes,
             "missing_bytes": self.missing_bytes,
             "license": self.license,
+            "checking": self.checking,
         }
 
 
@@ -152,13 +158,26 @@ def model_status(configured_engine: str, root: Path) -> ModelStatus:
     )
 
 
-def hearing_status(stt_model: str, root: Path) -> ModelStatus:
+def hearing_status(
+    stt_model: str, root: Path, *, verify: bool = True, fresh: bool = False
+) -> ModelStatus:
     """The speech-recognition model, as `voice.hearing.status` shows it. It counts as present only
     when its files are the pinned ones (SHA-256): a damaged or swapped copy is shown as missing, so
     the dashboard offers the download again. A size without a pinned revision cannot be
-    downloaded (or loaded): it has no files to offer (`files` 0)."""
+    downloaded (or loaded): it has no files to offer (`files` 0).
+
+    `verify=True` hashes what has not been judged yet and so blocks for seconds on a large model:
+    a thread or a process only. `verify=False` never reads a file's content; a folder that would
+    need hashing is reported as `checking` (not present, not offered for download) and the caller
+    starts `verify=True` elsewhere - its verdict is remembered, so the next ask is answered."""
     directory = root / "faster-whisper"
-    present = whisper_verified(directory, stt_model)
+    if verify:
+        present = whisper_verified(directory, stt_model, fresh=fresh)
+        checking = False
+    else:
+        state = whisper_state(directory, stt_model)
+        present = state == "verified"
+        checking = state == "unchecked"
     size = WHISPER_SIZES_MB.get(stt_model, 0) * 1_000_000
     return ModelStatus(
         engine=stt_model,
@@ -169,6 +188,7 @@ def hearing_status(stt_model: str, root: Path) -> ModelStatus:
         size_bytes=size,
         missing_bytes=0 if present else size,
         license="MIT",
+        checking=checking,
     )
 
 
@@ -231,7 +251,7 @@ def download_whisper_with_json_progress(
     try:
         download(model, directory)
     except Exception as exc:  # noqa: BLE001 - the tile shows the reason
-        out.log(f"failed {type(exc).__name__}: {str(exc)[:200]}")
+        out.log(f"failed {loggable_error(exc)}")
         out.result(1)
         return 1
     out.result(0)
@@ -493,7 +513,7 @@ def run_whisper_setup(
     try:
         download(model, directory)
     except Exception as exc:  # noqa: BLE001 - reported, nothing half-claimed
-        echo(t["whisper_failed"].format(error=f"{type(exc).__name__}: {str(exc)[:200]}"))
+        echo(t["whisper_failed"].format(error=loggable_error(exc)))
         return 1
     echo(t["whisper_done"])
     return 0
