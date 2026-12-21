@@ -19,6 +19,7 @@ import psutil
 
 from nox.core.events import EventBus, HealthStatus
 from nox.core.health import Check
+from nox.core.health_reasons import OK, note_detail
 from nox.core.logging import get_logger
 from nox.core.state import StateManager
 from nox.sensors.foreground import ForegroundSensor
@@ -84,13 +85,16 @@ class SensorsRuntime:
             await sensor.stop()
 
     async def health(self) -> tuple[HealthStatus, str]:
+        # A code (`nox.core.health_reasons`); the sensors' error texts go to the local log.
         running = self.sensors()
         if not running:
-            return HealthStatus.UNAVAILABLE, "no sensor runs on this host"
+            return HealthStatus.UNAVAILABLE, "no_sensors"
         failing = [f"{name}: {sensor.last_error}" for name, sensor in running if sensor.last_error]
         if failing:
-            return HealthStatus.LIMITED, "; ".join(failing)
-        return HealthStatus.AVAILABLE, f"{len(running)} sensors polling"
+            return HealthStatus.LIMITED, note_detail(
+                "sensors", "sensor_failing", "; ".join(failing)
+            )
+        return HealthStatus.AVAILABLE, OK
 
 
 #: Former name of `SensorsRuntime`, kept so existing callers keep working.

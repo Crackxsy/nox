@@ -61,3 +61,18 @@ def test_english_follows_the_language() -> None:
         "Hi, I am Nox. Claude is not available right now, so the local model is answering for "
         "now - it may sound simpler. It cannot be reached right now."
     )
+
+
+def test_the_health_codes_still_say_what_fixes_it() -> None:
+    # `/health` carries codes (`nox.core.health_reasons`), and the greeting reads the same entries.
+    for code, words in (
+        ("login_required", "slash login"),
+        ("not_installed", "nicht installiert"),
+        ("unreachable", "keine Verbindung"),
+        ("probe_timeout", "keine Verbindung"),
+    ):
+        health = {
+            "ai.claude_code": _H(HealthStatus.UNAVAILABLE, code),
+            "ai.ollama": _H(HealthStatus.AVAILABLE),
+        }
+        assert words in greeting_text("de", health, CHAIN), code

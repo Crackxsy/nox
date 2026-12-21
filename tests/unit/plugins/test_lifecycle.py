@@ -422,14 +422,15 @@ async def test_health_is_honest_per_state(plugins_dir: Path) -> None:
     manager = built.manager
     try:
         await manager.start()
-        assert manager.health_of("demo")[0] is HealthStatus.LIMITED  # spawned, not registered
-        assert manager.health_of("broken")[0] is HealthStatus.UNAVAILABLE
-        assert manager.health_of("nothing_here") == (HealthStatus.UNAVAILABLE, "unknown plugin")
+        # spawned, not registered
+        assert manager.health_of("demo") == (HealthStatus.LIMITED, "plugin_starting")
+        # The plugin's own failure text stays in `plugin.status`; health gets a code.
+        assert manager.health_of("broken") == (HealthStatus.UNAVAILABLE, "plugin_failed")
+        assert manager.health_of("nothing_here") == (HealthStatus.UNAVAILABLE, "plugin_unknown")
         await built.register()
-        status, reason = manager.health_of("demo")
-        assert status is HealthStatus.AVAILABLE and "1 tools" in reason
+        assert manager.health_of("demo") == (HealthStatus.AVAILABLE, "ok")
         built.processes[0].exit(0)
-        assert manager.health_of("demo") == (HealthStatus.UNAVAILABLE, "worker process gone")
+        assert manager.health_of("demo") == (HealthStatus.UNAVAILABLE, "plugin_worker_gone")
         assert {c.name for c in manager.health_checks()} == {"plugin.demo", "plugin.broken"}
     finally:
         await manager.stop("test")

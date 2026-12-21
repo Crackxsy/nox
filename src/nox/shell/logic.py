@@ -193,11 +193,12 @@ def tray_tooltip(model: ShellModel, language: str = "de") -> str:
     return " | ".join(parts)
 
 
-#: The beginnings of the core's `voice` health reasons the shell reacts to.
-CANNOT_SPEAK = "cannot speak"
-CANNOT_HEAR = "cannot hear"
-CANNOT_BOTH = "cannot speak and cannot hear"
-WORKER_DOWN = "worker not running"
+#: The core's `voice` health codes the shell reacts to (`nox.voice.engine_status`; the shell does
+#: not import the voice package).
+WORKER_DOWN = "worker_not_running"
+_CANNOT_BOTH = frozenset({"cannot_speak_or_hear", WORKER_DOWN})
+_CANNOT_SPEAK = frozenset({"cannot_speak"})
+_CANNOT_HEAR = frozenset({"cannot_hear", "speech_model_missing", "speech_model_unsupported"})
 
 _VOICE_PROBLEM_SHORT = {
     "speak": ("kann nicht sprechen", "cannot speak"),
@@ -228,12 +229,12 @@ _VOICE_PROBLEM_TEXT = {
 
 
 def voice_problem(reason: str) -> str:
-    """The `voice` health reason -> "speak", "hear", "both" or "" (nothing to tell the user)."""
-    if reason.startswith(CANNOT_BOTH) or reason == WORKER_DOWN:
+    """The `voice` health code -> "speak", "hear", "both" or "" (nothing to tell the user)."""
+    if reason in _CANNOT_BOTH:
         return "both"
-    if reason.startswith(CANNOT_SPEAK):
+    if reason in _CANNOT_SPEAK:
         return "speak"
-    if reason.startswith(CANNOT_HEAR):
+    if reason in _CANNOT_HEAR:
         return "hear"
     return ""
 

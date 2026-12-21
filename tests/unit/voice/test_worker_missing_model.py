@@ -15,10 +15,19 @@ from nox.core.boot.health import core_health_checks
 from nox.core.boot.workers import WorkerSupervisor
 from nox.core.config import VoiceConfig
 from nox.core.events import HealthStatus
+from nox.core.health_reasons import is_reason_code
 from nox.ipc.dispatch import RequestContext
 from nox.ipc.handlers.core import CoreHandlers, WorkerReady
 from nox.voice.echo import OutputKind
-from nox.voice.engine_status import CANNOT_BOTH, CANNOT_HEAR, CANNOT_SPEAK, engine_health
+from nox.voice.engine_status import (
+    CANNOT_BOTH,
+    CANNOT_HEAR,
+    CANNOT_SPEAK,
+    FALLBACK_VOICE,
+    SPEECH_MODEL_MISSING,
+    SPEECH_MODEL_UNSUPPORTED,
+    engine_health,
+)
 from nox.voice.stt.faster_whisper_engine import FasterWhisperStt
 from nox.worker import main as worker_main
 from tests.unit.voice.conftest import (
@@ -132,28 +141,27 @@ async def test_no_voice_at_all_leaves_the_hearing_working(
 
 
 @pytest.mark.parametrize(
-    ("speech", "hearing", "status", "start"),
+    ("speech", "hearing", "status", "code"),
     [
-        ("none", "ok", HealthStatus.LIMITED, CANNOT_SPEAK + ":"),
-        ("ok", "none", HealthStatus.LIMITED, CANNOT_HEAR + ":"),
-        ("none", "missing", HealthStatus.UNAVAILABLE, CANNOT_BOTH + ":"),
-        ("fallback", "ok", HealthStatus.LIMITED, "speaking with the fallback voice"),
+        ("none", "ok", HealthStatus.LIMITED, CANNOT_SPEAK),
+        ("ok", "none", HealthStatus.LIMITED, CANNOT_HEAR),
+        ("none", "missing", HealthStatus.UNAVAILABLE, CANNOT_BOTH),
+        ("fallback", "ok", HealthStatus.LIMITED, FALLBACK_VOICE),
     ],
 )
-def test_the_health_line(speech: str, hearing: str, status: HealthStatus, start: str) -> None:
+def test_the_health_line(speech: str, hearing: str, status: HealthStatus, code: str) -> None:
     result = engine_health(speech, hearing, "small")
 
-    assert result is not None
-    assert result[0] is status
-    assert result[1].startswith(start)
+    assert result == (status, code)
+    assert is_reason_code(code)
 
 
 def test_a_model_nox_cannot_download_is_said_so() -> None:
     pinned = engine_health("ok", "missing", "small")
     unpinned = engine_health("ok", "missing", "medium")
 
-    assert pinned is not None and "download it in the dashboard" in pinned[1]
-    assert unpinned is not None and "tiny, base or small" in unpinned[1]
+    assert pinned == (HealthStatus.LIMITED, SPEECH_MODEL_MISSING)
+    assert unpinned == (HealthStatus.LIMITED, SPEECH_MODEL_UNSUPPORTED)
 
 
 def test_nothing_to_say_when_both_work() -> None:
@@ -200,5 +208,4 @@ async def test_what_the_worker_reports_when_ready_reaches_the_health_line() -> N
     )
     status, reason = await next(c for c in checks if c.name == "voice").probe()
     assert status is HealthStatus.LIMITED
-    assert reason.startswith(CANNOT_HEAR)
-    assert "download it in the dashboard" in reason
+    assert reason == SPEECH_MODEL_MISSING

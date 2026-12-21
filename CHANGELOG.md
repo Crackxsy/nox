@@ -28,6 +28,13 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 - **`/health` no longer repeats the speech detector's exception texts.** The energy-fallback note
   says `model_missing`, `hash_unknown`, `load_failed`, `run_failed` or `too_slow`; the text, which
   can name folders on this machine, goes to the worker's log only. `/health` needs no sign-in.
+- **Every `/health` reason is now a fixed code.** The notes folder, disk and audit-log checks, the
+  microphone, the AI providers, plugins, calendars, sensors and the stream sign-ins answer with
+  short documented codes (`vault_unreadable`, `mic_no_input`, `probe_error`, ...) instead of text
+  that could carry a folder, a device name or an exception. What went wrong is in the local log
+  (`health.detail`, with the usual masking), and a check that answers in its own words is reported
+  as `detail_in_log`. The dashboard words every code in German and English; the codes and what they
+  mean are listed in `src/nox/core/health_reasons.py`.
 - **A left click on the tray icon opens the dashboard.** It used to hide the figure; showing
   and hiding Nox is in the tray menu.
 - **A first start that speaks, or says why not.** `scripts/setup.ps1` installs the

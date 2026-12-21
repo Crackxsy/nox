@@ -326,13 +326,13 @@ class DefaultVoicePipeline:
         return self._gate.health()
 
     def capture_health(self) -> tuple[HealthStatus, str]:
-        """Whether the capture path works: `unavailable`, with the reason, from the moment the
-        microphone fails until audio flows again."""
+        """Whether the capture path works: `unavailable`, with a code (`nox.core.health_reasons`),
+        from the moment the microphone fails until audio flows again."""
         if self._capture.failing:
             return self._capture.health()
         if not self._started:
-            return HealthStatus.UNAVAILABLE, "capture not started"
-        return HealthStatus.AVAILABLE, "capturing"
+            return HealthStatus.UNAVAILABLE, "mic_not_started"
+        return HealthStatus.AVAILABLE, "ok"
 
     def latency_summary(self) -> LatencySummary:
         """P50/P95 of the last turns, from the end of the utterance to the first audio chunk."""
