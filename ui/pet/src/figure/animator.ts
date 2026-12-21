@@ -23,6 +23,10 @@ const SWAY_RAD = 0.035;
 const SWAY_HZ = 0.55;
 /** How long a play-once clip (the farewell) counts as movement. */
 const FAREWELL_MS = 2500;
+/** Waking up: the figure stretches once - up and a little back, then settles. */
+export const STRETCH_MS = 1500;
+const STRETCH_LIFT = 0.05;
+const STRETCH_LEAN = -0.1;
 /** Highest rates while nothing but idling happens: calm breathing needs no more. */
 export const IDLE_FPS = 24;
 export const ASLEEP_FPS = 12;
@@ -46,6 +50,8 @@ export class FigureAnimator {
   private feeds: number | null = null;
   private fedUntil = 0;
   private onceSince: number | null = null;
+  private wasAsleep: boolean | null = null;
+  private stretchSince: number | null = null;
   /** Something is visibly moving beyond calm idling. */
   busy = true;
 
@@ -94,9 +100,26 @@ export class FigureAnimator {
     else this.onceSince ??= nowMs;
     const farewell = this.onceSince !== null && nowMs - this.onceSince < FAREWELL_MS;
 
-    this.busy = moving || fed || bounce > 0 || mouth > 0.01 || d.talking || farewell;
+    // Waking from sleep is one short stretch, drawn alongside whatever wakes the figure: it
+    // adds to the pose and waits for nothing, so an answer is never held back by it. Not on the
+    // first frame (a figure that starts awake did not wake up) and not under reduced motion.
+    if (this.wasAsleep === true && !d.asleep && !o.reduced && !o.snap) this.stretchSince = nowMs;
+    this.wasAsleep = d.asleep;
+    let stretch = 0;
+    if (this.stretchSince !== null) {
+      const s = (nowMs - this.stretchSince) / STRETCH_MS;
+      if (s >= 1 || o.reduced || d.asleep) this.stretchSince = null;
+      else stretch = Math.sin(Math.PI * s) ** 2;
+    }
 
-    const voiced = d.badge === null || d.badge === 'offline_mode' ? clamp(mouth * MOUTH_GAIN) : 0;
+    this.busy = moving || fed || bounce > 0 || mouth > 0.01 || d.talking || farewell || stretch > 0;
+
+    // The mouth follows the voice unless the state says Nox is not speaking: a posture (unsure,
+    // asking back) and the offline mode are only words next to a figure that does speak.
+    const voiced =
+      d.badge === null || d.badge === 'offline_mode' || d.badge === 'unsure' || d.badge === 'asking'
+        ? clamp(mouth * MOUTH_GAIN)
+        : 0;
     const morphs = { ...this.morphs, reden: voiced };
     morphs.zu = Math.max(morphs.zu, blink);
     const sway = d.talking && !o.reduced ? SWAY_RAD * voiced * Math.sin(2 * Math.PI * SWAY_HZ * t) : 0;
@@ -106,8 +129,8 @@ export class FigureAnimator {
       // reduced motion: the clips hold one pose; face and mouth still tell the state
       speed: o.reduced ? 0 : d.speed,
       morphs,
-      tilt: this.tilt + sway,
-      lift: this.lift + hop + (o.reduced ? 0 : VOICE_LIFT * voiced),
+      tilt: this.tilt + sway + STRETCH_LEAN * stretch,
+      lift: this.lift + hop + (o.reduced ? 0 : VOICE_LIFT * voiced) + STRETCH_LIFT * stretch,
       // the figure's light breathes with the voice
       glow: this.glow * (1 + 0.35 * morphs.reden),
     };
@@ -119,9 +142,11 @@ export function fpsCap(fps: number, d: Directive, busy: boolean, reduced: boolea
   if (busy) return fps;
   if (reduced) return Math.min(fps, REDUCED_FPS);
   // asleep, or a state that holds still (offline, privacy, muted, stopped)
-  // a posture (unsure, asking) is an awake figure with a word next to it, not a still one
+  // asleep rests whatever else is written next to it (offline mode, say); a posture (unsure,
+  // asking) is an awake figure with a word next to it, not a still one
   const awake = d.badge === null || d.badge === 'unsure' || d.badge === 'asking';
-  const resting = awake ? !d.blink : d.badge !== 'error' && d.badge !== 'offline_mode';
+  const resting =
+    d.asleep || (awake ? !d.blink : d.badge !== 'error' && d.badge !== 'offline_mode');
   if (resting) return Math.min(fps, ASLEEP_FPS);
   return Math.min(fps, d.clip === 'ruhe' ? IDLE_FPS : 30);
 }

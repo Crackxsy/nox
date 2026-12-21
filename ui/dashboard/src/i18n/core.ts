@@ -18,7 +18,16 @@ export type T = (key: Key) => string;
  * UX-Neubau §12). The test setup loads everything.
  */
 const tables: Record<Lang, Partial<Record<Key, string>>> = { de: {}, en: {} };
-const loaded = { de: false, en: false, deMore: false, enMore: false, deNodes: false, enNodes: false };
+const loaded = {
+  de: false,
+  en: false,
+  deMore: false,
+  enMore: false,
+  deNodes: false,
+  enNodes: false,
+  deHealth: false,
+  enHealth: false,
+};
 /** The page's language, as `loadLang` was last asked for it. */
 let active: Lang = 'de';
 
@@ -63,6 +72,23 @@ export async function loadNodes(lang: Lang): Promise<void> {
     Object.assign(tables.en, (await import('./en.nodes')).enNodes);
     loaded.enNodes = true;
   }
+}
+
+/** The health codes' sentences, for `lang` (the health report, its history, the AI providers). */
+export async function loadHealth(lang: Lang): Promise<void> {
+  if (lang === 'de' && !loaded.deHealth) {
+    Object.assign(tables.de, (await import('./de.health')).deHealth);
+    loaded.deHealth = true;
+  }
+  if (lang === 'en' && !loaded.enHealth) {
+    Object.assign(tables.en, (await import('./en.health')).enHealth);
+    loaded.enHealth = true;
+  }
+}
+
+/** A lazily loaded module together with the health copy of the page's language. */
+export function withHealthCopy<M>(load: () => Promise<M>): Promise<M> {
+  return Promise.all([load(), loadHealth(active)]).then(([module]) => module);
 }
 
 /** A lazily loaded module together with the computer copy of the page's language. */

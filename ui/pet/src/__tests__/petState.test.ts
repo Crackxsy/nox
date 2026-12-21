@@ -15,6 +15,7 @@ import {
   fpsFor,
   isStillExpressionName,
   reduceEvent,
+  restFromSnapshot,
   stillState,
   toInput,
 } from '../petState';
@@ -218,11 +219,79 @@ describe('posture (unsure, asking back)', () => {
     expect(deriveAnim({ ...base, functional: 'error', posture: 'asking' }).label).toBe('error');
     expect(deriveAnim({ ...base, functional: 'privacy', posture: 'unsure' }).label).toBe('privacy');
     expect(deriveAnim({ ...base, posture: 'unsure', connected: false }).label).toBe('offline');
+    // the offline mode keeps its word next to the posture's, and an open question beats sleep
+    expect(deriveAnim({ ...base, posture: 'asking', sleep: 'offline' }).label).toBe('asking · offline mode');
+    const awake = deriveAnim({ ...base, posture: 'asking', rest: 'microphone_off' });
+    expect(awake.label).toBe('asking');
+    expect(awake.eyeOpen).toBeGreaterThan(0.5);
   });
 
   it('can be previewed by name', () => {
     expect(stillState('unsure')).toMatchObject({ functional: 'idle', posture: 'unsure' });
     expect(stillState('asking').posture).toBe('asking');
     expect(stillState('normal').posture).toBe('');
+  });
+});
+
+describe('rest (a sleeping figure)', () => {
+  const asleep = (over: Partial<PetInput> = {}): PetInput => ({ ...base, rest: 'microphone_off', ...over });
+
+  it('starts awake and takes the reason from pet.state_changed, and only a known one', () => {
+    expect(INITIAL_STATE.rest).toBe('');
+    expect(INITIAL_STATE.quiet).toBe(false);
+    let s = reduceEvent(INITIAL_STATE, 'pet.state_changed', { functional: 'idle', rest: 'quiet_hours', quiet: true });
+    expect([s.rest, s.quiet]).toEqual(['quiet_hours', true]);
+    expect(toInput(s)).toMatchObject({ rest: 'quiet_hours', quiet: true });
+    s = reduceEvent(s, 'pet.state_changed', { functional: 'idle', rest: 'microphone_off' });
+    expect([s.rest, s.quiet]).toEqual(['microphone_off', false]);
+    // a core that says nothing about it (older), or something unknown, means awake
+    expect(reduceEvent(s, 'pet.state_changed', { functional: 'idle' }).rest).toBe('');
+    expect(reduceEvent(s, 'pet.state_changed', { functional: 'idle', rest: 'dreaming' }).rest).toBe('');
+    expect(reduceEvent(s, 'pet.state_changed', { functional: 'idle', rest: 7, quiet: 'yes' })).toMatchObject({
+      rest: '',
+      quiet: false,
+    });
+  });
+
+  it('closes the 2D creatures eyes and slows them, and says why in the label', () => {
+    const awake = deriveAnim(base);
+    const mic = deriveAnim(asleep());
+    expect(mic.eyeOpen).toBeLessThan(0.1);
+    expect(mic.breathRate).toBeLessThan(awake.breathRate);
+    expect(mic.label).toBe('microphone off');
+    expect(deriveAnim(asleep({ rest: 'quiet_hours' })).label).toBe('quiet time');
+    // anything Nox is doing wakes it
+    expect(deriveAnim(asleep({ functional: 'listening' })).eyeOpen).toBeGreaterThan(0.5);
+  });
+
+  it('can be previewed by name', () => {
+    expect(stillState('microphone_off')).toMatchObject({ functional: 'idle', rest: 'microphone_off' });
+    expect(stillState('quiet_hours').rest).toBe('quiet_hours');
+    expect(stillState('normal').rest).toBe('');
+  });
+});
+
+describe('rest from the state.get snapshot (a page that loads late)', () => {
+  it('reads why the figure rests, so it is right at once', () => {
+    expect(restFromSnapshot({ pet_rest: { rest: 'microphone_off', quiet: false } })).toEqual({
+      rest: 'microphone_off',
+      quiet: false,
+    });
+    expect(restFromSnapshot({ pet_rest: { rest: 'quiet_hours', quiet: true } })).toEqual({
+      rest: 'quiet_hours',
+      quiet: true,
+    });
+    expect(restFromSnapshot({ pet_rest: { rest: '', quiet: false } })).toEqual({ rest: '', quiet: false });
+  });
+
+  it('knows nothing of an older core, nonsense or an unknown reason', () => {
+    expect(restFromSnapshot({ assistant: {} })).toBeNull();
+    expect(restFromSnapshot('nonsense')).toBeNull();
+    expect(restFromSnapshot(null)).toBeNull();
+    expect(restFromSnapshot({ pet_rest: 'x' })).toBeNull();
+    expect(restFromSnapshot({ pet_rest: { rest: 'dreaming', quiet: 'yes' } })).toEqual({
+      rest: '',
+      quiet: false,
+    });
   });
 });

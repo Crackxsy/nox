@@ -15,11 +15,30 @@ from nox.core.boot.health import core_health_checks
 from nox.core.boot.workers import WorkerSupervisor
 from nox.core.config import VoiceConfig
 from nox.core.events import HealthStatus
+from nox.core.health_reasons import is_reason_code
 from nox.ipc.dispatch import RequestContext
 from nox.ipc.handlers.core import CoreHandlers, WorkerReady
 from nox.voice.echo import OutputKind
-from nox.voice.engine_status import CANNOT_BOTH, CANNOT_HEAR, CANNOT_SPEAK, engine_health
-from nox.voice.stt.faster_whisper_engine import FasterWhisperStt
+from nox.voice.engine_status import (
+    CANNOT_BOTH,
+    CANNOT_HEAR,
+    CANNOT_SPEAK,
+    FALLBACK_VOICE,
+    SPEECH_MODEL_CORRUPT,
+    SPEECH_MODEL_MISSING,
+    SPEECH_MODEL_UNSUPPORTED,
+    SPEECH_MODEL_UNVERIFIED,
+    engine_health,
+    hearing_state_for,
+)
+from nox.voice.models import (
+    WHISPER_HASH_MISMATCH,
+    WHISPER_INCOMPLETE,
+    WHISPER_UNPINNED,
+    WhisperModelError,
+    whisper_folder,
+)
+from nox.voice.stt.faster_whisper_engine import FasterWhisperStt, WhisperModelMissingError
 from nox.worker import main as worker_main
 from tests.unit.voice.conftest import (
     FakeAudioInput,
@@ -27,6 +46,7 @@ from tests.unit.voice.conftest import (
     FakeIpcClient,
     FakeTts,
 )
+from tests.unit.voice.whisper_fixtures import pin_fake_model, write_fake_model
 
 
 @pytest.fixture
@@ -132,28 +152,80 @@ async def test_no_voice_at_all_leaves_the_hearing_working(
 
 
 @pytest.mark.parametrize(
-    ("speech", "hearing", "status", "start"),
+    ("speech", "hearing", "status", "code"),
     [
-        ("none", "ok", HealthStatus.LIMITED, CANNOT_SPEAK + ":"),
-        ("ok", "none", HealthStatus.LIMITED, CANNOT_HEAR + ":"),
-        ("none", "missing", HealthStatus.UNAVAILABLE, CANNOT_BOTH + ":"),
-        ("fallback", "ok", HealthStatus.LIMITED, "speaking with the fallback voice"),
+        ("none", "ok", HealthStatus.LIMITED, CANNOT_SPEAK),
+        ("ok", "none", HealthStatus.LIMITED, CANNOT_HEAR),
+        ("none", "missing", HealthStatus.UNAVAILABLE, CANNOT_BOTH),
+        ("fallback", "ok", HealthStatus.LIMITED, FALLBACK_VOICE),
     ],
 )
-def test_the_health_line(speech: str, hearing: str, status: HealthStatus, start: str) -> None:
+def test_the_health_line(speech: str, hearing: str, status: HealthStatus, code: str) -> None:
     result = engine_health(speech, hearing, "small")
 
-    assert result is not None
-    assert result[0] is status
-    assert result[1].startswith(start)
+    assert result == (status, code)
+    assert is_reason_code(code)
 
 
 def test_a_model_nox_cannot_download_is_said_so() -> None:
     pinned = engine_health("ok", "missing", "small")
     unpinned = engine_health("ok", "missing", "medium")
 
-    assert pinned is not None and "download it in the dashboard" in pinned[1]
-    assert unpinned is not None and "tiny, base or small" in unpinned[1]
+    assert pinned == (HealthStatus.LIMITED, SPEECH_MODEL_MISSING)
+    assert unpinned == (HealthStatus.LIMITED, SPEECH_MODEL_UNSUPPORTED)
+
+
+def test_a_model_without_a_hash_or_with_wrong_files_is_said_so_in_fixed_words() -> None:
+    assert engine_health("ok", "unverified", "medium") == (
+        HealthStatus.LIMITED,
+        SPEECH_MODEL_UNVERIFIED,
+    )
+    assert engine_health("ok", "corrupt", "small") == (HealthStatus.LIMITED, SPEECH_MODEL_CORRUPT)
+
+
+@pytest.mark.parametrize(
+    ("error", "word"),
+    [
+        (WhisperModelMissingError("not installed"), "missing"),
+        (WhisperModelError(WHISPER_UNPINNED), "unverified"),
+        (WhisperModelError(WHISPER_HASH_MISMATCH), "corrupt"),
+        (WhisperModelError(WHISPER_INCOMPLETE), "corrupt"),
+        (RuntimeError("anything else"), "none"),
+    ],
+)
+def test_what_the_worker_reports_for_each_way_the_speech_model_fails(
+    error: Exception, word: str
+) -> None:
+    assert hearing_state_for(error) == word
+
+
+async def test_a_swapped_speech_model_is_never_loaded_and_is_reported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pin_fake_model(monkeypatch, "small")
+    write_fake_model(whisper_folder(tmp_path, "small"))
+    (whisper_folder(tmp_path, "small") / "model.bin").write_bytes(b"swapped")
+    loaded: list[str] = []
+
+    class Spy:
+        def __init__(self, source: str, **_kwargs: Any) -> None:
+            loaded.append(source)
+
+    module = types.ModuleType("faster_whisper")
+    module.WhisperModel = Spy  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "faster_whisper", module)
+
+    class Silent:
+        id = "silent"
+
+        async def load(self) -> None:
+            return None
+
+    stt = FasterWhisperStt(model_size="small", models_dir=str(tmp_path))
+    _, _, report = await worker_main.load_engines(stt, Silent(), VoiceConfig())
+
+    assert loaded == []
+    assert report == {"speech": "ok", "hearing": "corrupt", "stt_model": "small"}
 
 
 def test_nothing_to_say_when_both_work() -> None:
@@ -200,5 +272,4 @@ async def test_what_the_worker_reports_when_ready_reaches_the_health_line() -> N
     )
     status, reason = await next(c for c in checks if c.name == "voice").probe()
     assert status is HealthStatus.LIMITED
-    assert reason.startswith(CANNOT_HEAR)
-    assert "download it in the dashboard" in reason
+    assert reason == SPEECH_MODEL_MISSING

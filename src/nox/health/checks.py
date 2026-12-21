@@ -3,7 +3,9 @@ full,
 vault unreachable, audit chain broken, config invalid (Health & Recovery).
 
 Each factory returns a `nox.core.health.Check` - a named async probe - so it plugs straight into
-the existing `HealthService.add_check` without changing that module.
+the existing `HealthService.add_check` without changing that module. Every reason is a fixed code
+from `nox.core.health_reasons`: `/health` needs no authentication, so a path, a number of megabytes
+or an exception text goes to the local log (`note_detail`), never into the reason.
 """
 
 from __future__ import annotations
@@ -17,6 +19,7 @@ from typing import Protocol
 
 from nox.core.events import HealthStatus
 from nox.core.health import Check
+from nox.core.health_reasons import OK, note_detail
 from nox.core.logging import get_logger
 
 log = get_logger(__name__)
@@ -59,19 +62,15 @@ def make_disk_full_check(
         try:
             usage = shutil.disk_usage(probe_path)
         except OSError as exc:
-            return HealthStatus.UNAVAILABLE, f"disk usage probe failed: {exc}"
+            return HealthStatus.UNAVAILABLE, note_detail(name, "disk_probe_failed", exc)
         free_mb = usage.free / (1024 * 1024)
         if free_mb < critical_free_mb:
-            return (
-                HealthStatus.UNAVAILABLE,
-                f"disk free {free_mb:.0f} MB < critical {critical_free_mb:.0f} MB",
-            )
+            detail = f"{free_mb:.0f} MB free, critical below {critical_free_mb:.0f} MB"
+            return HealthStatus.UNAVAILABLE, note_detail(name, "disk_critical", detail)
         if free_mb < warn_free_mb:
-            return (
-                HealthStatus.LIMITED,
-                f"disk free {free_mb:.0f} MB < warning {warn_free_mb:.0f} MB",
-            )
-        return HealthStatus.AVAILABLE, f"disk free {free_mb:.0f} MB"
+            detail = f"{free_mb:.0f} MB free, warning below {warn_free_mb:.0f} MB"
+            return HealthStatus.LIMITED, note_detail(name, "disk_low", detail)
+        return HealthStatus.AVAILABLE, OK
 
     return Check(name=name, probe=probe)
 
@@ -82,14 +81,15 @@ def make_vault_unreachable_check(vault_dir: Path, *, name: str = VAULT_COMPONENT
 
     async def probe() -> tuple[HealthStatus, str]:
         # Deliberately synchronous (ASYNC240): see the disk-full check above for the rationale.
+        # Where the notes live is not for an unauthenticated caller: the path goes to the log.
         if not vault_dir.exists():  # noqa: ASYNC240
-            return HealthStatus.UNAVAILABLE, f"vault_dir missing: {vault_dir}"
+            return HealthStatus.UNAVAILABLE, note_detail(name, "vault_missing", vault_dir)
         if not vault_dir.is_dir():  # noqa: ASYNC240
-            return HealthStatus.UNAVAILABLE, f"vault_dir is not a directory: {vault_dir}"
+            return HealthStatus.UNAVAILABLE, note_detail(name, "vault_not_a_directory", vault_dir)
         try:
             next(vault_dir.iterdir(), None)  # noqa: ASYNC240
         except OSError as exc:
-            return HealthStatus.UNAVAILABLE, f"vault_dir unreadable: {exc}"
+            return HealthStatus.UNAVAILABLE, note_detail(name, "vault_unreadable", exc)
         return HealthStatus.AVAILABLE, ""
 
     return Check(name=name, probe=probe)
@@ -102,12 +102,10 @@ def make_audit_write_check(audit: object, *, name: str = "security.audit_write")
     async def probe() -> tuple[HealthStatus, str]:
         lost = int(getattr(audit, "failed_writes", 0))
         if getattr(audit, "failing", False):
-            return (
-                HealthStatus.UNAVAILABLE,
-                "the audit log cannot be written; actions that change things are refused",
-            )
+            # Actions that change things are refused while this lasts.
+            return HealthStatus.UNAVAILABLE, "audit_write_failing"
         if lost:
-            return HealthStatus.LIMITED, f"{lost} audit entries could not be written"
+            return HealthStatus.LIMITED, note_detail(name, "audit_entries_lost", f"{lost} lost")
         return HealthStatus.AVAILABLE, ""
 
     return Check(name=name, probe=probe)
@@ -118,10 +116,8 @@ def make_pin_check(pin: object, *, name: str = "security.pin") -> Check:
 
     async def probe() -> tuple[HealthStatus, str]:
         if getattr(pin, "weak_pin_seen", False):
-            return (
-                HealthStatus.LIMITED,
-                "your PIN is shorter than 6 characters; it still works, set a longer one",
-            )
+            # Shorter than 6 characters: it still works, and a longer one should be set.
+            return HealthStatus.LIMITED, "pin_weak"
         return HealthStatus.AVAILABLE, ""
 
     return Check(name=name, probe=probe)
@@ -159,12 +155,12 @@ def make_audit_chain_check(
         try:
             ok = finished.result()
         except Exception as exc:  # noqa: BLE001 - a broken verifier is itself UNAVAILABLE, not a crash
-            last = (HealthStatus.UNAVAILABLE, f"audit chain verify error: {exc}")
+            last = (HealthStatus.UNAVAILABLE, note_detail(name, "audit_chain_error", exc))
         else:
             last = (
                 (HealthStatus.AVAILABLE, "")
                 if ok
-                else (HealthStatus.UNAVAILABLE, "audit hash chain broken")
+                else (HealthStatus.UNAVAILABLE, "audit_chain_broken")
             )
         return last
 
@@ -187,11 +183,11 @@ def make_audit_chain_check(
             return collect(current)
         age = clock() - started
         if not current.done() and age >= stall_s:
-            last = (HealthStatus.UNAVAILABLE, "audit chain could not be verified in time")
+            last = (HealthStatus.UNAVAILABLE, "audit_chain_stalled")
         if last is None:
-            return HealthStatus.LIMITED, "audit chain not verified yet"
+            return HealthStatus.LIMITED, "audit_chain_pending"
         if last[0] is HealthStatus.AVAILABLE and not current.done() and age >= fresh_s:
-            return HealthStatus.LIMITED, "audit chain check is taking long"
+            return HealthStatus.LIMITED, "audit_chain_slow"
         return last
 
     return Check(name=name, probe=probe, timeout_s=AUDIT_CHAIN_TIMEOUT_S)
@@ -206,7 +202,8 @@ def make_config_check(
     async def probe() -> tuple[HealthStatus, str]:
         found = warnings()
         if found:
-            return HealthStatus.LIMITED, f"{len(found)} config layer(s) rejected, using defaults"
+            detail = f"{len(found)} config layer(s) rejected"
+            return HealthStatus.LIMITED, note_detail(name, "config_rejected", detail)
         return HealthStatus.AVAILABLE, ""
 
     return Check(name=name, probe=probe)

@@ -366,6 +366,8 @@ export interface PetStateChanged {
   expression?: string;
   intensity?: number;
   posture?: "" | "unsure" | "asking";
+  rest?: "" | "microphone_off" | "quiet_hours";
+  quiet?: boolean;
 }
 
 export interface PrivacyModeChanged {

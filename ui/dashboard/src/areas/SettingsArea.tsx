@@ -12,12 +12,11 @@
 
 import { Suspense, lazy } from 'react';
 
-import { type Key, type Lang, type T, fill, modeHeadline, privacyLabel} from '../i18n';
+import { type Key, type Lang, type T, fill, modeHeadline, privacyLabel, withHealthCopy } from '../i18n';
 import type { IpcClient } from '../ipc';
 import type { DashboardState } from '../model';
 import { ConfigForm } from '../pages/settings/ConfigForm';
 import { ConsentTile } from '../pages/settings/ConsentTile';
-import { HealthHistoryTable } from '../pages/settings/HealthHistoryTable';
 import { IntegrationsSection } from '../pages/settings/IntegrationsSection';
 import { LocalAiTile } from '../pages/settings/LocalAiTile';
 import { PersonalityTile } from '../pages/settings/PersonalityTile';
@@ -35,7 +34,21 @@ import { troublesOf } from '../shell/presence';
 import type { Route, SettingsPageId } from '../shell/routes';
 import { type ThemePref, THEME_PREFS } from '../theme';
 import { SETTINGS_LAYOUT, layoutOf, unplacedPaths } from './settings/layout';
-import { HealthTable, ProvidersList, VoiceFacts } from './settings/SystemParts';
+import { VoiceFacts } from './settings/SystemParts';
+
+// The health reasons are codes worded by their own copy (`de.health`): the views that show them
+// are fetched together with it, when the KI or System page opens.
+const HealthTable = lazy(() =>
+  withHealthCopy(() => import('./settings/HealthParts')).then((m) => ({ default: m.HealthTable })),
+);
+const ProvidersList = lazy(() =>
+  withHealthCopy(() => import('./settings/HealthParts')).then((m) => ({ default: m.ProvidersList })),
+);
+const HealthHistoryTable = lazy(() =>
+  withHealthCopy(() => import('../pages/settings/HealthHistoryTable')).then((m) => ({
+    default: m.HealthHistoryTable,
+  })),
+);
 
 // Nox-OS only, and the area's budget is tight: its own chunk, fetched when the System page opens.
 const RemoteMaintenance = lazy(() =>
@@ -275,14 +288,16 @@ export default function SettingsArea(props: SettingsAreaProps) {
     case 'ai':
       body = (
         <>
-          <ProvidersList
-            t={t}
-            lang={lang}
-            state={state}
-            failed={props.providersFailed}
-            onRetry={props.onRefreshProviders}
-            disabled={client === null}
-          />
+          <Suspense fallback={null}>
+            <ProvidersList
+              t={t}
+              lang={lang}
+              state={state}
+              failed={props.providersFailed}
+              onRetry={props.onRefreshProviders}
+              disabled={client === null}
+            />
+          </Suspense>
           {forms}
           <LocalAiTile t={t} lang={lang} client={client} />
         </>
@@ -294,7 +309,9 @@ export default function SettingsArea(props: SettingsAreaProps) {
         : [];
       body = (
         <>
-          <HealthTable t={t} lang={lang} state={state} />
+          <Suspense fallback={null}>
+            <HealthTable t={t} lang={lang} state={state} />
+          </Suspense>
           <Suspense fallback={null}>
             <RemoteMaintenance t={t} lang={lang} client={client} />
           </Suspense>
@@ -311,7 +328,9 @@ export default function SettingsArea(props: SettingsAreaProps) {
           )}
           <details className="more">
             <summary>{t('ux_set_system_history')}</summary>
-            <HealthHistoryTable t={t} lang={lang} history={data.history} />
+            <Suspense fallback={null}>
+              <HealthHistoryTable t={t} lang={lang} history={data.history} />
+            </Suspense>
           </details>
           <p className="hint">{t('settings_file')}</p>
           <button type="button" className="btn btn--sm btn--plain" disabled={client === null} onClick={data.reload}>

@@ -4,16 +4,17 @@ headphone-only speech and nothing at all while privacy is PRIVATE or OFFLINE."""
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable
 
 import pytest
 
 from nox.core.events import Event
 from nox.ipc.overlay_tokens import OverlayTokenStore
-from nox.ipc.pet_view import public_snapshot, view
-from nox.ipc.protocol import Kind
-from nox.ipc.server import IpcHub
-from nox.ipc.tokens import TokenStore
+from nox.ipc.pet_view import public_snapshot, view, without_pet_only
+from nox.ipc.protocol import Envelope, Kind, Source
+from nox.ipc.server import ClientSession, IpcHub, TokenBucket
+from nox.ipc.tokens import WORKER_TOKEN_ENV, TokenStore
 from tests.unit.ipc.conftest import RawClient, SimpleBus
 
 ROLES = ("pet", "overlay")
@@ -257,3 +258,136 @@ def test_a_posture_is_for_the_desktop_pet_not_the_overlay() -> None:
     assert view("pet", "pet.state_changed", state) == state
     shown = view("overlay", "pet.state_changed", state)
     assert shown == {"functional": "thinking", "expression": "thinking", "intensity": 0.6}
+
+
+def test_why_the_figure_rests_is_for_the_desktop_pet_not_the_overlay() -> None:
+    state = {
+        "functional": "idle",
+        "expression": "normal",
+        "intensity": 0.5,
+        "rest": "quiet_hours",
+        "quiet": True,
+    }
+    assert view("pet", "pet.state_changed", state) == state
+    shown = view("overlay", "pet.state_changed", state)
+    assert shown == {"functional": "idle", "expression": "normal", "intensity": 0.5}
+
+
+def test_the_overlay_sees_pet_events_through_an_allow_list_only() -> None:
+    """A field added to a pet event later does not reach the overlay until it is named: this one
+    stands for any such field."""
+    state = {
+        "functional": "idle",
+        "expression": "normal",
+        "intensity": 0.5,
+        "mood": {"mood": 0.5},
+        "rest": "microphone_off",
+        "quiet": True,
+        "some_future_field": "x",
+    }
+    assert view("overlay", "pet.state_changed", state) == {
+        "functional": "idle",
+        "expression": "normal",
+        "intensity": 0.5,
+        "mood": {"mood": 0.5},
+    }
+    assert view("overlay", "pet.interaction", {"type": "feed", "x": 1, "y": 2}) == {"type": "feed"}
+    assert view("overlay", "pet.something_new", {"a": 1}) is None
+    # the desktop pet keeps the whole payload
+    assert view("pet", "pet.state_changed", state) == state
+
+
+def test_every_other_role_is_sent_a_pet_event_without_the_rest_fields() -> None:
+    state = {
+        "functional": "idle",
+        "rest": "quiet_hours",
+        "quiet": True,
+        "posture": "unsure",
+        "expression": "normal",
+    }
+    assert without_pet_only("pet.state_changed", state) == {
+        "functional": "idle",
+        "expression": "normal",
+    }
+    other = {"type": "feed", "rest": "kept: not this event's business"}
+    assert without_pet_only("pet.interaction", other) == other
+
+
+async def test_hub_tells_only_the_desktop_pet_why_the_figure_rests_or_what_it_holds(
+    hub: IpcHub, raw: Raw, store: OverlayTokenStore, tokens: TokenStore, bus: SimpleBus
+) -> None:
+    """`rest`, `quiet` and `posture` reach the desktop pet and no other role: the stream overlay,
+    the dashboard, the shell, a plugin, a phone (`remote`) and a paired device get the event
+    without them. Remote and device cannot connect to this hub in a test (the first has no hub
+    login, the second comes through the network listener), so their sessions are put straight into
+    the hub: the fan-out they take is the same code."""
+    _, overlay_token = store.issue()
+    plugin_token = tokens.worker_env("plugin:probe")[WORKER_TOKEN_ENV]
+    listeners: dict[str, RawClient] = {}
+    for role, ident, token in (
+        ("pet", "pet:1", tokens.session_token),
+        ("dashboard", "dashboard:1", tokens.session_token),
+        ("shell", "shell:1", tokens.session_token),
+        ("plugin", "plugin:probe", plugin_token),
+        ("overlay", "overlay:1", overlay_token),
+    ):
+        client = await raw(role, ident)
+        assert (await client.auth(token)).kind is Kind.RESPONSE, role
+        listeners[role] = client
+    hub.plugin_subscriptions = lambda _plugin: ["pet.state_changed"]  # a plugin names what it wants
+    for role, client in listeners.items():
+        patterns = ["pet.state_changed"] if role == "plugin" else ["**"]
+        await client.request("ipc.subscribe", {"patterns": patterns})
+    injected: dict[str, asyncio.Queue[str | None]] = {}
+    for role in ("remote", "device"):
+        queue: asyncio.Queue[str | None] = asyncio.Queue()
+        injected[role] = queue
+        hub._clients[f"{role}:1"] = ClientSession(
+            session_id=f"s-{role}",
+            source=Source(role=role, id=f"{role}:1"),  # type: ignore[arg-type]
+            conn=None,  # type: ignore[arg-type]
+            bucket=TokenBucket(100, 100),
+            queue=queue,
+            subscriptions=["**"],
+        )
+
+    hub.privacy_mode = lambda: "balanced"
+    sent = {
+        "functional": "idle",
+        "expression": "normal",
+        "intensity": 0.5,
+        "rest": "microphone_off",
+        "quiet": True,
+        "posture": "asking",
+    }
+    try:
+        await bus.publish(Event(name="pet.state_changed", payload=sent))
+        seen: dict[str, dict[str, object]] = {}
+        for role, client in listeners.items():
+            seen[role] = (await client.recv_named("pet.state_changed")).payload
+        for role, queue in injected.items():
+            seen[role] = Envelope.model_validate_json(
+                await asyncio.wait_for(queue.get(), 2)
+            ).payload
+        private = {"rest", "quiet", "posture"}
+        assert set(seen) == {"pet", "dashboard", "shell", "plugin", "overlay", "remote", "device"}
+        for role, payload in seen.items():
+            assert (private & set(payload)) == (private if role == "pet" else set()), (
+                role,
+                payload,
+            )
+        assert seen["pet"] == sent
+        assert seen["overlay"] == {"functional": "idle", "expression": "normal", "intensity": 0.5}
+        assert (
+            seen["remote"]
+            == seen["device"]
+            == seen["dashboard"]
+            == {
+                "functional": "idle",
+                "expression": "normal",
+                "intensity": 0.5,
+            }
+        )
+    finally:
+        for role in injected:  # the hub would close their (absent) sockets when it stops
+            hub._clients.pop(f"{role}:1", None)

@@ -297,3 +297,28 @@ def make_orchestrator(
         config=OrchestratorConfig(**kw),
     )
     return orch, bus, router, speaker, turns
+
+
+class HealthDetails:
+    """What `nox.core.health_reasons.note_detail` sent to the local log, recorded for a test.
+
+    `record_health_details(monkeypatch)` installs it with a fresh once-per-change memory, so a
+    detail another test already logged is not swallowed here."""
+
+    def __init__(self) -> None:
+        self.entries: list[dict[str, Any]] = []
+
+    def warning(self, event: str, **fields: Any) -> None:
+        self.entries.append({"event": event, **fields})
+
+    def text(self) -> str:
+        return " ".join(str(entry.get("detail", "")) for entry in self.entries)
+
+
+def record_health_details(monkeypatch: Any) -> HealthDetails:
+    from nox.core import health_reasons
+
+    recorder = HealthDetails()
+    monkeypatch.setattr(health_reasons, "log", recorder)
+    monkeypatch.setattr(health_reasons, "_notes", health_reasons._DetailNotes())
+    return recorder

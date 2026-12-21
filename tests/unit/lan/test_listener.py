@@ -198,12 +198,11 @@ async def probe(runtime: LanRuntime) -> tuple[HealthStatus, str]:
 async def test_health_follows_the_listener(runtime: LanRuntime) -> None:
     assert (await probe(runtime))[0] is HealthStatus.LIMITED  # starting
     runtime.error = "certificates: OSError: x"
-    assert (await probe(runtime)) == (HealthStatus.UNAVAILABLE, "certificates: OSError: x")
+    assert (await probe(runtime)) == (HealthStatus.UNAVAILABLE, "lan_failed")
     runtime.server, runtime.error = FakeServer(1), ""
-    assert (await probe(runtime))[0] is HealthStatus.AVAILABLE
+    assert (await probe(runtime)) == (HealthStatus.AVAILABLE, "ok")
     runtime.warning = "certificates: OSError: resolver down"
-    status, detail = await probe(runtime)
-    assert status is HealthStatus.LIMITED and "resolver down" in detail
+    assert (await probe(runtime)) == (HealthStatus.LIMITED, "lan_cert_check_failed")
 
 
 # ---- what must hold over time -----------------------------------------------------------------

@@ -257,7 +257,15 @@ class CoreHandlers:
         if ctx.role in pet_view.ROLES:
             # The pet and the overlay: the public roots without the paths that carry words.
             mode = core.security.privacy.mode.value if core.security is not None else ""
-            return pet_view.public_snapshot(snapshot, ctx.role, mode)
+            shown = pet_view.public_snapshot(snapshot, ctx.role, mode)
+            if ctx.role == "pet":
+                # A page that loads (or reloads) must know at once why the figure rests, not at
+                # the next 30 s tick. Only the desktop pet is told (`pet_view.PET_ONLY_FIELDS`).
+                pet = getattr(core, "pet", None)
+                if pet is not None:
+                    now = pet.snapshot()
+                    shown["pet_rest"] = {"rest": now.rest, "quiet": now.quiet}
+            return shown
         public = {root: snapshot[root] for root in PUBLIC_STATE_ROOTS}
         if ctx.role == "plugin" and p.path:
             if p.path.split(".", 1)[0] not in PUBLIC_STATE_ROOTS:

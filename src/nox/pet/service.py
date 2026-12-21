@@ -5,11 +5,13 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, time, timedelta
 from typing import Any, Literal
 
+from nox.core.config import QuietHoursConfig
 from nox.core.events import E, Event, EventBus, PetStateChanged
 from nox.core.logging import get_logger
+from nox.core.speech_policy import in_quiet_hours
 from nox.core.state import EXPRESSIONS, Mood, PetFunctional, StateManager
 
 log = get_logger(__name__)
@@ -27,6 +29,11 @@ UNSURE_FOR_S = 6.0
 ASKING_MAX_S = 600.0
 
 Posture = Literal["", "unsure", "asking"]
+#: How long Nox must have done nothing before the quiet hours put the figure to sleep: it does not
+#: nod off between two sentences of a conversation at night.
+QUIET_REST_AFTER = timedelta(minutes=3)
+
+Rest = Literal["", "microphone_off", "quiet_hours"]
 
 
 def expression_for(functional: PetFunctional, mood: Mood, mode: str) -> tuple[str, float]:
@@ -75,9 +82,16 @@ class PetService:
         tick_seconds: float = 30.0,
         clock: Callable[[], datetime] | None = None,
         unsure_for_s: float = UNSURE_FOR_S,
+        quiet_hours: QuietHoursConfig | None = None,
+        microphone_allowed: Callable[[], bool] | None = None,
     ) -> None:
         self._bus = bus
         self._state = state
+        #: The user's quiet hours and whether capture is allowed - read, never changed here. Both
+        #: are states that already exist; the figure only shows them.
+        self._quiet_hours = quiet_hours
+        self._microphone_allowed = microphone_allowed
+        self._active_at: datetime | None = None
         self._baseline = baseline or DEFAULT_BASELINE
         self._tick = tick_seconds
         self._clock = clock or (lambda: datetime.now(UTC))
@@ -99,11 +113,13 @@ class PetService:
         self._unsure = False
         self._unsure_task: asyncio.Task[None] | None = None
         self._asking: dict[str, asyncio.Task[None]] = {}
+        self._last_rest: str = ""
 
     # -- lifecycle ---------------------------------------------------------------------------------
     async def start(self) -> None:
         sub = self._bus.subscribe
         self._unsubs = [
+            sub(E.VOICE_PTT_PRESSED, self._on_ptt_pressed),
             sub(E.VOICE_INPUT_STARTED, self._on_input_started),
             sub(E.VOICE_INPUT_STOPPED, self._on_input_stopped),
             sub(E.VOICE_MUTED, self._on_muted),
@@ -121,6 +137,7 @@ class PetService:
             sub(E.VOICE_TRANSCRIPT_READY, self._on_transcript),
             sub(E.SECURITY_PERMISSION_REQUESTED, self._on_question),
             sub(E.SECURITY_PERMISSION_DECIDED, self._on_answer),
+            sub(E.PRIVACY_CAPTURE_CHANGED, self._on_capture),
         ]
         self._task = asyncio.create_task(self._mood_loop(), name="pet-mood")
         await self._emit(reason="start")
@@ -157,7 +174,39 @@ class PetService:
             expression=expression,
             intensity=intensity,
             posture=self.posture(),
+            rest=self.rest(),
+            quiet=self._in_quiet_hours(),
         )
+
+    def rest(self) -> Rest:
+        """Why the figure sleeps while Nox is idle, or "".
+
+        Only an idle Nox rests: anything it is doing wakes the figure at once, and nothing here
+        waits for the figure. A flash (a nod for a moment) is movement, so it is not a rest either.
+        The reason is a word the page also writes out; sleeping is never the only sign.
+        """
+        if self._functional is not PetFunctional.IDLE or self._flash is not None:
+            return ""
+        if self.posture():
+            # A question waiting for an answer (or something Nox is unsure of) outranks sleep: the
+            # figure is awake and says so in words. When it is answered, the rest comes back.
+            return ""
+        if self._microphone_allowed is not None and not self._microphone_allowed():
+            return "microphone_off"
+        if self._in_quiet_hours() and self._idle_for() >= QUIET_REST_AFTER:
+            return "quiet_hours"
+        return ""
+
+    def _in_quiet_hours(self) -> bool:
+        if self._quiet_hours is None:
+            return False
+        local: time = self._clock().astimezone().time()
+        return in_quiet_hours(self._quiet_hours, local)
+
+    def _idle_for(self) -> timedelta:
+        if self._active_at is None:
+            return QUIET_REST_AFTER  # nothing has happened since the core started
+        return self._clock() - self._active_at
 
     def posture(self) -> Posture:
         """A posture held on top of the state, or "".
@@ -212,9 +261,18 @@ class PetService:
         if functional is self._functional:
             return
         self._functional = functional
+        self._active_at = self._clock()
         await self._emit(reason=reason)
 
     # -- handlers ----------------------------------------------------------------------------------
+    async def _on_ptt_pressed(self, _: Event) -> None:
+        """The push-to-talk key is somebody asking for Nox: the quiet-hours sleep ends now, not
+        when the microphone has opened. A microphone that is not allowed keeps the figure asleep -
+        its word ("microphone off") is true until it is."""
+        self._active_at = self._clock()
+        if self.snapshot().rest != self._last_rest:
+            await self._emit(reason="voice.ptt_pressed")
+
     async def _on_input_started(self, _: Event) -> None:
         self._drop_unsure()  # something new is being said: the last doubt is over
         if self._blocked():
@@ -279,6 +337,7 @@ class PetService:
 
     async def _on_interaction(self, ev: Event) -> None:
         kind = ev.payload.get("type", "click")
+        self._active_at = self._clock()
         if kind == "click":
             self._nudge(affection=+0.05, attention=+0.1, mood=+0.02)
         elif kind == "drag":
@@ -341,6 +400,12 @@ class PetService:
             task.cancel()
             await self._emit(reason="security.permission_decided")
 
+    async def _on_capture(self, _: Event) -> None:
+        # The microphone was switched, or something took capture away: show it at once rather
+        # than at the next mood tick.
+        if self.snapshot().rest != self._last_rest:
+            await self._emit(reason="privacy.capture_changed")
+
     async def _on_zone(self, ev: Event) -> None:
         self._privacy_zone = bool(ev.payload.get("active", False))
         await self._recompute("privacy.zone_changed")
@@ -398,6 +463,7 @@ class PetService:
 
     async def _emit(self, *, reason: str) -> None:
         snap = self.snapshot()
+        self._last_rest = snap.rest
         assert snap.expression in EXPRESSIONS
         try:
             await self._state.update("assistant.pet_functional", snap.functional, reason=reason)

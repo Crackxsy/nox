@@ -387,10 +387,13 @@ the memory or the language model saw them).
 Face on first use, without asking, without a pin, also in the privacy modes `offline` and
 `private`. Now the engine only reads from disk. `nox voice setup` fetches it - pinned to one
 commit of the model repository, only after a yes, and never in `offline`/`private` - and a missing
-model is reported with that command. Models of an older install (faster-whisper's own cache layout
-under the models folder) keep working. `base`, `small` and `tiny` have pins; for `medium` and
-`large-v3-turbo` place the files in `<models_dir>/faster-whisper/whisper-<size>/` yourself. The
-dashboard tile and the onboarding step still cover the voice (TTS) files only.
+model is reported with that command. Every file of `tiny`, `base` and `small` is pinned to its
+size and SHA-256: the download discards a file that differs, and the engine loads a model only when
+its files still match (an older install's faster-whisper cache layout is checked the same way; if it
+does not match, `nox voice setup` fetches the pinned files). A size without a recorded SHA-256
+(`medium`, `large-v3-turbo`) is neither downloaded nor loaded, also not from files placed by hand;
+the voice health line says so. The dashboard tile and the onboarding step still cover the voice
+(TTS) files only.
 
 **Quiet next to a game.** The voice worker runs at normal priority (it used to run above normal)
 and at `below_normal` while a game is in the foreground (`voice.performance.priority` and

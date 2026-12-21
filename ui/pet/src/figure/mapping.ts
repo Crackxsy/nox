@@ -60,7 +60,9 @@ export type Badge =
   | 'muted'
   | 'privacy'
   | 'unsure'
-  | 'asking';
+  | 'asking'
+  | 'mic_off'
+  | 'quiet_hours';
 
 export interface Directive {
   clip: ClipName;
@@ -74,9 +76,23 @@ export interface Directive {
   talking: boolean;
   blink: boolean;
   badge: Badge | null;
+  /** A second word next to the badge, when two things must both stay readable (offline mode and
+   * a microphone that is off); null otherwise. */
+  extra: Badge | null;
+  /** Asleep: eyes shut, slow breath. Waking from it is the stretch (`animator.ts`). */
+  asleep: boolean;
   /** 0..1 how much colour is taken out of the picture. */
   dim: number;
   glow: number;
+}
+
+const SLEEPING = EXPRESSION_LOOKS.sleeping;
+
+/** The user's quiet hours, awake: the same figure, less movement and a little less light. */
+function calm(d: Directive): void {
+  d.bounce = 0;
+  d.speed *= 0.85;
+  d.glow *= 0.85;
 }
 
 function faceFrom(look: Look['face'], k: number): Morphs {
@@ -109,6 +125,8 @@ export function directiveFor(input: PetInput): Directive {
     talking: false,
     blink: expression !== 'sleeping',
     badge: null,
+    extra: null,
+    asleep: expression === 'sleeping' && input.functional === 'idle',
     dim: 0,
     glow: expression === 'sleeping' ? 0.35 : 1,
   };
@@ -123,6 +141,17 @@ export function directiveFor(input: PetInput): Directive {
     d.bounce = 0;
   };
 
+  /** Asleep, however lively the expression: the one resting pose, the same for every reason. */
+  const sleep = (): void => {
+    plain(IDLE_CLIP, SLEEPING.face);
+    d.speed = SLEEPING.speed ?? 1;
+    d.tilt = SLEEPING.tilt ?? 0;
+    d.lift = SLEEPING.lift ?? 0;
+    d.blink = false;
+    d.asleep = true;
+    d.glow = 0.35;
+  };
+
   if (!input.connected) {
     plain(IDLE_CLIP, { schlaefrig: 0.6, zu: 0.85 });
     d.speed = 0.35;
@@ -133,9 +162,21 @@ export function directiveFor(input: PetInput): Directive {
     return d;
   }
 
+  if (input.quiet && input.functional !== 'idle') calm(d);
+
   switch (input.functional) {
     case 'idle':
       if (input.sleep === 'offline') d.badge = 'offline_mode';
+      if (input.rest && !input.posture) {
+        // Nothing to hear with, or the user's quiet hours: asleep, and the reason in words. The
+        // offline mode keeps its word: both are written, neither hides the other.
+        sleep();
+        const reason: Badge = input.rest === 'microphone_off' ? 'mic_off' : 'quiet_hours';
+        if (d.badge === null) d.badge = reason;
+        else d.extra = reason;
+      } else if (input.quiet) {
+        calm(d);
+      }
       break;
     case 'listening':
       d.clip = 'zuhoeren';
@@ -160,11 +201,10 @@ export function directiveFor(input: PetInput): Directive {
       d.glow = 0.55;
       break;
     case 'muted':
-      // open eyes, shut mouth: half-lowered lids read as sulking; the badge says it
-      plain(IDLE_CLIP, {});
+      // a muted Nox sleeps: it neither speaks nor wants to be spoken to; the badge says it
+      sleep();
       d.badge = 'muted';
-      d.dim = 0.45;
-      d.glow = 0.4;
+      d.dim = 0.3;
       break;
     case 'privacy':
       plain(IDLE_CLIP, { zu: 1 });
@@ -193,7 +233,16 @@ export function directiveFor(input: PetInput): Directive {
     d.lift = look.lift;
     d.speed = Math.min(d.speed, look.speed);
     d.bounce = 0;
-    d.badge ??= input.posture;
+    // An open question (or doubt) outranks sleep: awake, eyes open, and the word says why.
+    d.asleep = false;
+    d.blink = true;
+    d.face.zu = 0;
+    d.face.schlaefrig = 0;
+    d.glow = Math.max(d.glow, 0.9);
+    // The posture's word comes first and is never hidden; a word that was already there (the
+    // offline mode) stays next to it.
+    if (d.badge !== null && d.badge !== input.posture) d.extra = d.extra ?? d.badge;
+    d.badge = input.posture;
   }
   return d;
 }

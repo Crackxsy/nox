@@ -321,6 +321,19 @@ _LIVE_STATES = frozenset(
 )
 
 
+def _unavailable_code(rec: PluginRecord) -> str:
+    """Why a plugin that is not running is not running, as a health code."""
+    if rec.state is PluginState.FAILED:
+        return "plugin_failed"
+    if rec.reason.startswith("profile "):
+        return "plugin_profile_blocked"
+    if rec.state is PluginState.STOPPED and not rec.enabled:
+        return "plugin_not_enabled"
+    if rec.state is PluginState.STOPPED:
+        return "plugin_stopped"
+    return "plugin_not_enabled"
+
+
 #: Where a plugin came from. `bundled` ships with Nox (`plugins.dir`); `self_built` is a skill Nox
 #: built for itself, activated by the user, and living under `<nox home>/plugins`.
 ORIGIN_BUNDLED = "bundled"
@@ -725,19 +738,23 @@ class PluginManager:
 
     def health_of(self, plugin_id: str) -> tuple[HealthStatus, str]:
         """Honest per-plugin health: running = available, starting = limited, anything else
-        unavailable."""
+        unavailable. The reason is a code (`nox.core.health_reasons`): a plugin's own failure text
+        stays in `plugin.status` (authenticated) and the log, because `/health` needs no
+        authentication."""
         rec = self._records.get(plugin_id)
         if rec is None:
-            return HealthStatus.UNAVAILABLE, "unknown plugin"
+            return HealthStatus.UNAVAILABLE, "plugin_unknown"
         if rec.state is PluginState.RUNNING:
             if rec.process is not None and rec.process.poll() is not None:
-                return HealthStatus.UNAVAILABLE, "worker process gone"
-            return HealthStatus.AVAILABLE, f"running ({len(rec.tools)} tools)"
-        if rec.state in (PluginState.SPAWNED, PluginState.REGISTERED, PluginState.STOPPING):
-            return HealthStatus.LIMITED, rec.state.value
+                return HealthStatus.UNAVAILABLE, "plugin_worker_gone"
+            return HealthStatus.AVAILABLE, "ok"
+        if rec.state is PluginState.STOPPING:
+            return HealthStatus.LIMITED, "plugin_stopping"
+        if rec.state in (PluginState.SPAWNED, PluginState.REGISTERED):
+            return HealthStatus.LIMITED, "plugin_starting"
         if rec.state is PluginState.ENABLED:
-            return HealthStatus.LIMITED, "enabled, not spawned yet"
-        return HealthStatus.UNAVAILABLE, rec.reason or rec.state.value
+            return HealthStatus.LIMITED, "plugin_not_spawned"
+        return HealthStatus.UNAVAILABLE, _unavailable_code(rec)
 
     def health_checks(self) -> list[Check]:
         return [self._check_for(plugin_id) for plugin_id in sorted(self._records)]

@@ -134,6 +134,11 @@ class PetStateChanged(BaseModel):
     #: "unsure" (the last thing heard was recognised with low confidence) or "asking" (a question
     #: waits for the user's answer). Always shown with a word next to it; "" when neither.
     posture: Literal["", "unsure", "asking"] = ""
+    #: Why the figure rests while Nox is otherwise idle: "microphone_off" (no capture allowed) or
+    #: "quiet_hours"; "" when it is awake. A muted Nox is the functional state `muted`.
+    rest: Literal["", "microphone_off", "quiet_hours"] = ""
+    #: The user's quiet hours are on (awake or not): the figure moves less.
+    quiet: bool = False
 
 
 class PrivacyModeChanged(BaseModel):

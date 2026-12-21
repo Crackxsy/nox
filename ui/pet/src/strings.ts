@@ -31,6 +31,8 @@ const DE = {
   badge_error: 'Fehler',
   badge_unsure: 'unsicher',
   badge_asking: 'wartet auf Antwort',
+  badge_mic_off: 'Mikrofon aus',
+  badge_quiet_hours: 'Ruhezeit',
 } as const;
 
 export type PetKey = keyof typeof DE;
@@ -54,6 +56,8 @@ const EN: Record<PetKey, string> = {
   badge_error: 'error',
   badge_unsure: 'unsure',
   badge_asking: 'waiting for an answer',
+  badge_mic_off: 'microphone off',
+  badge_quiet_hours: 'quiet time',
 };
 
 export type PetT = (key: PetKey) => string;

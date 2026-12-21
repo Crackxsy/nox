@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timedelta
 
 import pytest
 
+from nox.core.config import QuietHoursConfig
 from nox.core.events import E, Event
 from nox.core.state import EXPRESSIONS, Mood, PetFunctional
 from nox.pet.service import PetService, expression_for
@@ -271,3 +273,207 @@ async def test_the_posture_never_carries_words(pet):
     _, bus, _ = pet
     await _transcript(bus, 0.1, text="the secret plan")
     assert "secret" not in str(bus.of(E.PET_STATE_CHANGED)[-1].payload)
+
+
+# ---- rest: a sleeping figure for a microphone that is off and for quiet hours --------------------
+
+
+class _Wall:
+    """The wall clock the pet reads, wound by hand (aware, local)."""
+
+    def __init__(self, hour: int, minute: int = 0) -> None:
+        self.now = datetime(2026, 1, 1, hour, minute).astimezone()
+
+    def __call__(self) -> datetime:
+        return self.now
+
+    def advance(self, minutes: float) -> None:
+        self.now += timedelta(minutes=minutes)
+
+
+def _resting_pet(
+    *, hour: int = 14, mic: list[bool] | None = None, quiet: bool = True
+) -> tuple[PetService, FakeBus, _Wall, list[bool]]:
+    bus, wall = FakeBus(), _Wall(hour)
+    allowed = mic if mic is not None else [True]
+    svc = PetService(
+        bus,
+        FakeState(),
+        tick_seconds=1000,
+        clock=wall,
+        quiet_hours=QuietHoursConfig(start="23:00", end="08:00") if quiet else None,
+        microphone_allowed=lambda: allowed[0],
+    )
+    return svc, bus, wall, allowed
+
+
+async def test_an_awake_idle_nox_does_not_rest():
+    svc, bus, _, _ = _resting_pet()
+    await svc.start()
+    assert svc.snapshot().rest == ""
+    assert bus.of(E.PET_STATE_CHANGED)[-1].payload["rest"] == ""
+    await svc.stop()
+
+
+async def test_the_figure_is_told_when_quiet_hours_are_on_even_while_it_is_busy():
+    svc, bus, wall, _ = _resting_pet(hour=23)
+    await svc.start()
+    await bus.publish(Event(name=E.VOICE_INPUT_STARTED))
+    snap = svc.snapshot()
+    assert (snap.rest, snap.quiet) == ("", True)
+    wall.now = datetime(2026, 1, 2, 9, 0).astimezone()
+    assert svc.snapshot().quiet is False
+    await svc.stop()
+
+
+async def test_the_figure_rests_while_the_microphone_is_off_and_wakes_when_it_is_back():
+    svc, bus, _, mic = _resting_pet()
+    await svc.start()
+    mic[0] = False
+    await bus.publish(Event(name=E.PRIVACY_CAPTURE_CHANGED, payload={"microphone": False}))
+    assert bus.of(E.PET_STATE_CHANGED)[-1].payload["rest"] == "microphone_off"
+    mic[0] = True
+    await bus.publish(Event(name=E.PRIVACY_CAPTURE_CHANGED, payload={"microphone": True}))
+    assert bus.of(E.PET_STATE_CHANGED)[-1].payload["rest"] == ""
+    await svc.stop()
+
+
+async def test_a_microphone_that_is_off_at_start_is_known_at_start():
+    """The page connects after the core started and gets no past event: the state must say it."""
+    svc, bus, _, _ = _resting_pet(mic=[False])
+    await svc.start()
+    assert bus.of(E.PET_STATE_CHANGED)[-1].payload["rest"] == "microphone_off"
+    await svc.stop()
+
+
+async def test_a_capture_event_that_changes_nothing_says_nothing():
+    svc, bus, _, _ = _resting_pet()
+    await svc.start()
+    before = len(bus.of(E.PET_STATE_CHANGED))
+    await bus.publish(Event(name=E.PRIVACY_CAPTURE_CHANGED, payload={"microphone": True}))
+    assert len(bus.of(E.PET_STATE_CHANGED)) == before
+    await svc.stop()
+
+
+async def test_quiet_hours_put_an_idle_figure_to_sleep_but_not_in_the_middle_of_a_talk():
+    svc, bus, wall, _ = _resting_pet(hour=23, quiet=True)
+    await svc.start()
+    # nothing has happened since the core started: it may sleep
+    assert svc.snapshot().rest == "quiet_hours"
+    await bus.publish(Event(name=E.VOICE_INPUT_STARTED))
+    assert svc.snapshot().rest == ""  # busy
+    await bus.publish(Event(name=E.VOICE_INPUT_STOPPED))
+    assert svc.functional is PetFunctional.IDLE
+    assert svc.snapshot().rest == ""  # idle, but a moment ago it was listening
+    wall.advance(2)
+    assert svc.snapshot().rest == ""
+    wall.advance(1.5)
+    assert svc.snapshot().rest == "quiet_hours"
+    await svc.stop()
+
+
+async def test_a_pat_wakes_a_figure_in_quiet_hours_for_a_while():
+    svc, bus, wall, _ = _resting_pet(hour=23, quiet=True)
+    await svc.start()
+    assert svc.snapshot().rest == "quiet_hours"
+    await bus.publish(Event(name=E.PET_INTERACTION, payload={"type": "click"}))
+    assert svc.snapshot().rest == ""
+    wall.advance(4)
+    assert svc.snapshot().rest == "quiet_hours"
+    await svc.stop()
+
+
+async def test_no_quiet_hours_during_the_day_and_after_they_end():
+    svc, _, wall, _ = _resting_pet(hour=14)
+    await svc.start()
+    assert svc.snapshot().rest == ""
+    wall.now = datetime(2026, 1, 2, 8, 0).astimezone()
+    assert svc.snapshot().rest == ""
+    wall.now = datetime(2026, 1, 2, 7, 59).astimezone()
+    assert svc.snapshot().rest == "quiet_hours"
+    await svc.stop()
+
+
+async def test_nothing_rests_without_quiet_hours_configured():
+    svc, _, _, _ = _resting_pet(hour=3, quiet=False)
+    await svc.start()
+    assert svc.snapshot().rest == ""
+    await svc.stop()
+
+
+async def test_only_an_idle_nox_rests():
+    svc, bus, _, mic = _resting_pet(mic=[False])
+    await svc.start()
+    assert svc.snapshot().rest == "microphone_off"
+    await bus.publish(
+        Event(
+            name=E.AI_REQUEST_STARTED,
+            payload={"request_id": "r", "provider": "p", "role": "chat", "mode": "companion"},
+        )
+    )
+    assert svc.functional is PetFunctional.THINKING
+    assert svc.snapshot().rest == ""
+    await bus.publish(
+        Event(
+            name=E.AI_RESPONSE_READY,
+            payload={"request_id": "r", "provider": "p", "text": "x", "latency_ms": 1},
+        )
+    )
+    assert svc.snapshot().rest == "microphone_off"
+    await svc.stop()
+
+
+async def test_a_nod_is_movement_not_rest():
+    svc, _, _, _ = _resting_pet(mic=[False])
+    await svc.start()
+    assert svc.snapshot().rest == "microphone_off"
+    assert await svc.flash("happy", 0.9, 0.01)
+    assert svc.snapshot().rest == ""
+    await svc.stop()
+
+
+async def test_the_push_to_talk_key_wakes_a_quiet_hours_sleep_before_the_microphone_opens():
+    svc, bus, _, _ = _resting_pet(hour=23, quiet=True)
+    await svc.start()
+    assert svc.snapshot().rest == "quiet_hours"
+    await bus.publish(Event(name=E.VOICE_PTT_PRESSED, payload={}))  # no voice.input_started yet
+    assert svc.snapshot().rest == ""
+    assert bus.of(E.PET_STATE_CHANGED)[-1].payload["rest"] == ""
+    await svc.stop()
+
+
+async def test_the_push_to_talk_key_does_not_pretend_a_microphone_that_is_off_is_on():
+    svc, bus, _, _ = _resting_pet(hour=14, mic=[False], quiet=False)
+    await svc.start()
+    await bus.publish(Event(name=E.VOICE_PTT_PRESSED, payload={}))
+    assert svc.snapshot().rest == "microphone_off"
+    await svc.stop()
+
+
+async def test_an_open_question_outranks_sleep_and_the_rest_comes_back_when_it_is_answered():
+    svc, bus, _, _ = _resting_pet(hour=14, mic=[False], quiet=False)
+    await svc.start()
+    assert svc.snapshot().rest == "microphone_off"
+    await bus.publish(
+        Event(name=E.SECURITY_PERMISSION_REQUESTED, payload={"request_id": "q1", "tool": "t"})
+    )
+    shown = bus.of(E.PET_STATE_CHANGED)[-1].payload
+    assert (shown["posture"], shown["rest"]) == ("asking", "")  # awake, with the word "asking"
+    await bus.publish(
+        Event(name=E.SECURITY_PERMISSION_DECIDED, payload={"request_id": "q1", "decision": "allow"})
+    )
+    shown = bus.of(E.PET_STATE_CHANGED)[-1].payload
+    assert (shown["posture"], shown["rest"]) == ("", "microphone_off")
+    await svc.stop()
+
+
+async def test_quiet_hours_do_not_put_a_figure_to_sleep_that_is_asking():
+    svc, bus, _, _ = _resting_pet(hour=23, quiet=True)
+    await svc.start()
+    assert svc.snapshot().rest == "quiet_hours"
+    await bus.publish(
+        Event(name=E.SECURITY_PERMISSION_REQUESTED, payload={"request_id": "q1", "tool": "t"})
+    )
+    snap = svc.snapshot()
+    assert (snap.posture, snap.rest, snap.quiet) == ("asking", "", True)
+    await svc.stop()

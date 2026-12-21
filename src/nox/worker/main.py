@@ -42,7 +42,7 @@ from nox.ipc.protocol import Envelope
 from nox.voice._logging import get_logger
 from nox.voice.base import Transcript, TtsRequest, VoicePipeline
 from nox.voice.capture_chain import build_capture_chain
-from nox.voice.engine_status import HearingState, SpeechState
+from nox.voice.engine_status import HearingState, SpeechState, hearing_state_for
 from nox.voice.patience import Patience
 from nox.voice.pipeline import DefaultVoicePipeline, Emit, PipelineConfig
 from nox.voice.prefetch import ResourceGate, SystemLoad
@@ -732,7 +732,6 @@ async def load_engines(stt: Any, tts: Any, voice: VoiceConfig) -> tuple[Any, Any
     as well - and nothing starts it again. The third value goes to the core in `worker.ready`, so
     the health line can say what is missing (`nox.voice.engine_status`).
     """
-    from nox.voice.stt.faster_whisper_engine import WhisperModelMissingError
     from nox.voice.tts.fallback import FallbackTts
 
     speech: SpeechState = "ok"
@@ -740,7 +739,7 @@ async def load_engines(stt: Any, tts: Any, voice: VoiceConfig) -> tuple[Any, Any
     try:
         await stt.load()
     except Exception as exc:  # noqa: BLE001 - reported to the user instead of ending the worker
-        hearing = "missing" if isinstance(exc, WhisperModelMissingError) else "none"
+        hearing = hearing_state_for(exc)
         log.error("worker.cannot_hear", error=f"{type(exc).__name__}: {exc}")
         stt = _NoEngine()
     try:

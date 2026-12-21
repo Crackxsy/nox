@@ -25,10 +25,11 @@ _NAMES = {
 }
 
 #: Known failure reasons -> what the user can do about them. Matched case-insensitively against the
-#: health reason; the first match wins. A reason not listed here is not paraphrased into advice.
+#: health reason - a code from `nox.core.health_reasons` (`login_required`), or a provider's own
+#: words; the first match wins. A reason not listed here is not paraphrased into advice.
 _FIXES: list[tuple[tuple[str, ...], dict[str, str]]] = [
     (
-        ("oauth", "authenticate", "not logged in", "login"),
+        ("login_required", "oauth", "authenticate", "not logged in", "login"),
         {
             "de": "Die Anmeldung ist abgelaufen. Starte einmal claude in einer Konsole und gib "
             "slash login ein.",
@@ -36,14 +37,14 @@ _FIXES: list[tuple[tuple[str, ...], dict[str, str]]] = [
         },
     ),
     (
-        ("not found", "not installed", "no such file"),
+        ("not_installed", "not found", "not installed", "no such file"),
         {
             "de": "Claude Code ist auf diesem Rechner nicht installiert.",
             "en": "Claude Code is not installed on this computer.",
         },
     ),
     (
-        ("timeout", "timed out", "unreachable", "connection"),
+        ("unreachable", "probe_timeout", "timeout", "timed out", "connection"),
         {
             "de": "Es kommt gerade keine Verbindung zustande.",
             "en": "It cannot be reached right now.",

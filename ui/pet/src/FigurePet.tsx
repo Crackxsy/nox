@@ -29,6 +29,8 @@ const BADGE_ICONS = {
   privacy: '⛨',
   unsure: '?',
   asking: '…',
+  mic_off: '✕',
+  quiet_hours: '☾',
 } as const;
 
 export interface FigurePetProps {
@@ -207,7 +209,7 @@ export function FigurePet({
     [onInteract],
   );
 
-  const { badge, dim } = directiveFor(input);
+  const { badge, extra, dim } = directiveFor(input);
   const words: Record<NonNullable<typeof badge>, PetKey> = {
     offline: 'offline',
     offline_mode: 'badge_offline_mode',
@@ -217,8 +219,11 @@ export function FigurePet({
     privacy: 'privacy',
     unsure: 'badge_unsure',
     asking: 'badge_asking',
+    mic_off: 'badge_mic_off',
+    quiet_hours: 'badge_quiet_hours',
   };
-  const word = badge ? t(words[badge]) : null;
+  const extraWord = extra ? t(words[extra]) : null;
+  const word = badge ? [t(words[badge]), extraWord].filter(Boolean).join(' · ') : null;
   const name = ['Nox', word, figure.name].filter(Boolean).join(' · ');
 
   const creature = (
@@ -230,7 +235,12 @@ export function FigurePet({
         aria-hidden="true"
       />
       {badge && (
-        <span className="pet-chip pet-badge" data-badge={badge} aria-hidden="true">
+        <span
+          className="pet-chip pet-badge"
+          data-badge={badge}
+          data-extra={extra ?? undefined}
+          aria-hidden="true"
+        >
           <span className="pet-badge-icon">{BADGE_ICONS[badge]}</span>
           {word}
         </span>
