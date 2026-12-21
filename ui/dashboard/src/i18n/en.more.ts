@@ -763,6 +763,8 @@ export const enMore: Record<MoreKey, string> = {
   voicehearing_model: 'Speech model',
   voicehearing_present: 'present',
   voicehearing_missing: 'missing',
+  voicehearing_checking: 'being checked',
+  voicehearing_checking_note: 'Nox is checking the speech model files against their pinned checksums. This takes a moment.',
   voicehearing_running: 'Downloading speech recognition …',
   voicehearing_out_done: 'Downloaded. Nox hears you from its next start.',
   voicehearing_out_failed: 'The download failed ({0}). Without the model Nox does not understand you.',

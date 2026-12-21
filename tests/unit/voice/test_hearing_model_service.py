@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import os
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -11,6 +14,7 @@ import pytest
 
 from nox.ipc.dispatch import RequestRegistry
 from nox.voice import install as voice_install
+from nox.voice import models
 from nox.voice.model_setup import (
     JsonProgress,
     download_whisper_with_json_progress,
@@ -18,7 +22,7 @@ from nox.voice.model_setup import (
 )
 from nox.voice.service import HearingModelService
 from nox.worker.main import parse_args
-from tests.unit.voice.whisper_fixtures import pin_fake_model, write_fake_model
+from tests.unit.voice.whisper_fixtures import FAKE_BYTES, pin_fake_model, write_fake_model
 
 
 def _service(tmp_path: Path, model: str, privacy: str = "balanced") -> HearingModelService:
@@ -45,6 +49,102 @@ def test_an_installed_model_is_present(tmp_path: Path, monkeypatch: pytest.Monke
     write_fake_model(tmp_path / "faster-whisper" / "whisper-small")
     assert hearing_status("small", tmp_path).present
     assert _service(tmp_path, "small").download()["outcome"] == "already_present"
+
+
+def _count_hashing(monkeypatch: pytest.MonkeyPatch, pause_s: float = 0.0) -> list[Path]:
+    """Record every file `models` hashes; a pause makes the hashing as slow as a big file."""
+    hashed: list[Path] = []
+    real = models._sha256  # noqa: SLF001
+
+    def slow(path: Path) -> str:
+        hashed.append(path)
+        time.sleep(pause_s)
+        return real(path)
+
+    monkeypatch.setattr(models, "_sha256", slow)
+    return hashed
+
+
+async def test_the_status_never_hashes_and_the_loop_stays_free_while_a_big_model_is_checked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pin_fake_model(monkeypatch, "small")
+    write_fake_model(tmp_path / "faster-whisper" / "whisper-small")
+    hashed = _count_hashing(monkeypatch, pause_s=0.25)  # four files, a second in all
+    service = _service(tmp_path, "small")
+    ticks = 0
+
+    async def heartbeat() -> None:
+        nonlocal ticks
+        while True:
+            await asyncio.sleep(0.01)
+            ticks += 1
+
+    beat = asyncio.create_task(heartbeat())
+    try:
+        started = time.perf_counter()
+        first = service.status()
+        asked_for = time.perf_counter() - started
+        assert asked_for < 0.1 and hashed == []  # an honest "checking", nothing read yet
+        assert first["checking"] is True and first["present"] is False
+        assert service.download()["reason"] == "checking"  # no download on a guess either
+        await asyncio.sleep(0.2)
+        assert ticks >= 10  # the loop kept turning while a thread hashed (0 when it hashes itself)
+        assert service.status()["checking"] is True
+        await service.settled()
+    finally:
+        beat.cancel()
+    done = service.status()
+    assert done["present"] is True and done["checking"] is False
+    assert len(hashed) == len(FAKE_BYTES)
+
+
+async def test_a_second_ask_does_not_hash_again_even_for_a_damaged_folder_of_the_same_size(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pin_fake_model(monkeypatch, "small")
+    folder = tmp_path / "faster-whisper" / "whisper-small"
+    write_fake_model(folder)
+    weights = folder / "model.bin"
+    weights.write_bytes(b"X" + weights.read_bytes()[1:])  # one wrong byte, same size
+    hashed = _count_hashing(monkeypatch)
+    service = _service(tmp_path, "small")
+    assert service.status()["checking"] is True
+    await service.settled()
+    first = len(hashed)
+    assert first >= 1
+    for _ in range(5):
+        status = service.status()
+        assert status["present"] is False and status["checking"] is False
+    await service.settled()
+    assert len(hashed) == first  # one verdict, remembered while size and mtime stay
+    weights.write_bytes(FAKE_BYTES["model.bin"])  # replaced by the right bytes: judged anew
+    os.utime(weights, ns=(2_000_000_000, 2_000_000_000))  # a coarse file clock must not hide it
+    assert service.status()["checking"] is True
+    await service.settled()
+    assert service.status()["present"] is True and len(hashed) > first
+
+
+async def test_a_folder_of_the_wrong_size_needs_no_hashing_at_all(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pin_fake_model(monkeypatch, "small")
+    folder = tmp_path / "faster-whisper" / "whisper-small"
+    write_fake_model(folder)
+    (folder / "model.bin").write_bytes(b"x")
+    hashed = _count_hashing(monkeypatch)
+    status = _service(tmp_path, "small").status()
+    assert status["present"] is False and status["checking"] is False and hashed == []
+
+
+async def test_a_finished_download_is_judged_off_the_loop_before_it_is_reported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pin_fake_model(monkeypatch, "small")
+    write_fake_model(tmp_path / "faster-whisper" / "whisper-small")
+    service = _service(tmp_path, "small")
+    after = await service._settled_model()  # noqa: SLF001 - what a finished download asks
+    assert after.present and not after.checking
 
 
 def test_weights_that_are_not_the_pinned_ones_are_not_present(

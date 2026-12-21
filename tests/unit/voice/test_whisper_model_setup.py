@@ -24,9 +24,12 @@ from nox.voice.models import (
     WHISPER_UNPINNED,
     WhisperModelError,
     download_whisper,
+    locate_verified_whisper,
     locate_whisper_model,
     whisper_folder,
     whisper_installed,
+    whisper_state,
+    whisper_unchanged,
     whisper_verified,
 )
 from nox.voice.stt.faster_whisper_engine import FasterWhisperStt, WhisperModelMissingError
@@ -174,6 +177,104 @@ def test_a_verified_folder_is_not_hashed_again_until_a_file_changes(
     assert not whisper_verified(tmp_path, "small")
 
 
+def test_the_state_is_known_without_hashing_and_a_verdict_is_remembered(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pin_fake_model(monkeypatch, "small")
+    assert whisper_state(tmp_path, "small") == "absent"
+    write_fake_model(whisper_folder(tmp_path, "small"))
+    hashed: list[Path] = []
+    real = models._sha256  # noqa: SLF001
+    monkeypatch.setattr(models, "_sha256", lambda p: (hashed.append(p), real(p))[1])
+    assert whisper_state(tmp_path, "small") == "unchecked" and hashed == []
+    assert whisper_verified(tmp_path, "small")
+    assert whisper_state(tmp_path, "small") == "verified"
+
+
+def test_a_damaged_folder_of_the_right_size_is_hashed_once_not_on_every_ask(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pin_fake_model(monkeypatch, "small")
+    folder = whisper_folder(tmp_path, "small")
+    write_fake_model(folder)
+    (folder / "tokenizer.json").write_bytes(FAKE_BYTES["tokenizer.json"][:-1] + b"!")
+    hashed: list[Path] = []
+    real = models._sha256  # noqa: SLF001
+    monkeypatch.setattr(models, "_sha256", lambda p: (hashed.append(p), real(p))[1])
+    assert not whisper_verified(tmp_path, "small")
+    first = len(hashed)
+    assert first > 0
+    for _ in range(3):
+        assert not whisper_verified(tmp_path, "small")
+        assert whisper_state(tmp_path, "small") == "refused"
+    assert len(hashed) == first
+
+
+def test_the_engine_hashes_afresh_before_it_loads_whatever_was_remembered(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_whisper: type[FakeWhisperModel]
+) -> None:
+    pin_fake_model(monkeypatch, "small")
+    write_fake_model(whisper_folder(tmp_path, "small"))
+    assert whisper_verified(tmp_path, "small")  # remembered: a status poll saw it
+    hashed: list[Path] = []
+    real = models._sha256  # noqa: SLF001
+    monkeypatch.setattr(models, "_sha256", lambda p: (hashed.append(p), real(p))[1])
+    FasterWhisperStt(model_size="small", models_dir=str(tmp_path))._load_sync()
+    assert len(hashed) == len(FAKE_BYTES)
+
+
+def test_a_file_replaced_while_the_model_loads_is_noticed_and_the_model_dropped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_whisper: type[FakeWhisperModel]
+) -> None:
+    pin_fake_model(monkeypatch, "small")
+    folder = whisper_folder(tmp_path, "small")
+    write_fake_model(folder)
+
+    class Swapping(FakeWhisperModel):
+        def __init__(self, source: str, **kwargs: Any) -> None:
+            super().__init__(source, **kwargs)
+            (folder / "model.bin").write_bytes(b"replaced after the check")
+
+    sys.modules["faster_whisper"].WhisperModel = Swapping  # type: ignore[attr-defined]
+    stt = FasterWhisperStt(model_size="small", models_dir=str(tmp_path))
+    with pytest.raises(WhisperModelError) as caught:
+        stt._load_sync()
+    assert caught.value.code == WHISPER_HASH_MISMATCH
+    assert stt._model is None  # noqa: SLF001 - nothing of it is kept
+
+
+def test_a_file_the_engine_would_read_but_the_pin_does_not_list_refuses_the_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_whisper: type[FakeWhisperModel]
+) -> None:
+    pin_fake_model(monkeypatch, "small")
+    folder = whisper_folder(tmp_path, "small")
+    write_fake_model(folder)
+    (folder / "preprocessor_config.json").write_text('{"feature_size": 80}', encoding="utf-8")
+    with pytest.raises(WhisperModelError) as caught:
+        FasterWhisperStt(model_size="small", models_dir=str(tmp_path))._load_sync()
+    assert caught.value.code == WHISPER_HASH_MISMATCH and fake_whisper.calls == []
+    assert whisper_state(tmp_path, "small") == "refused"
+
+
+def test_the_pinned_revisions_have_no_file_beyond_the_four_we_pin() -> None:
+    for files in WHISPER_FILES.values():
+        assert set(files) == {"config.json", "model.bin", "tokenizer.json", "vocabulary.txt"}
+    assert "preprocessor_config.json" in models._UNPINNED_READS  # noqa: SLF001
+
+
+def test_unchanged_means_the_same_sizes_and_times_as_when_it_was_verified(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pin_fake_model(monkeypatch, "small")
+    folder = whisper_folder(tmp_path, "small")
+    write_fake_model(folder)
+    located = locate_verified_whisper(tmp_path, "small")
+    assert located is not None and located[0] == folder
+    assert whisper_unchanged(folder, "small", located[1])
+    (folder / "config.json").write_bytes(b"{}")
+    assert not whisper_unchanged(folder, "small", located[1])
+
+
 def test_a_model_that_vanishes_while_loading_says_so_and_how_to_install_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_whisper: type[FakeWhisperModel]
 ) -> None:
@@ -315,6 +416,23 @@ def test_a_failed_transfer_keeps_nothing_and_says_so_with_a_fixed_code(
     assert caught.value.code == WHISPER_DOWNLOAD_FAILED
     assert "models.invalid" not in str(caught.value) and str(tmp_path) not in str(caught.value)
     assert not whisper_verified(tmp_path, "small")  # the half set is never loadable
+
+
+def test_an_old_different_file_does_not_stay_behind_when_the_new_download_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, served: dict[str, Any]
+) -> None:
+    pin_fake_model(monkeypatch, "small")
+    folder = whisper_folder(tmp_path, "small")
+    write_fake_model(folder)
+    (folder / "model.bin").write_bytes(b"old and different")
+    (folder / "preprocessor_config.json").write_text("{}", encoding="utf-8")
+    del served["bodies"]["model.bin"]  # the fetch of the replacement fails
+    with pytest.raises(WhisperModelError) as caught:
+        download_whisper("small", tmp_path)
+    assert caught.value.code == WHISPER_DOWNLOAD_FAILED
+    assert not (folder / "model.bin").exists()  # not left lying around, never loaded either
+    assert not (folder / "preprocessor_config.json").exists()
+    assert (folder / "config.json").read_bytes() == FAKE_BYTES["config.json"]  # what matches stays
 
 
 def test_a_damaged_file_is_replaced_by_the_pinned_one(

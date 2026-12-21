@@ -8,6 +8,7 @@ words the codes (`nox.core.health_reasons`).
 
 from __future__ import annotations
 
+import re
 from typing import Literal
 
 from nox.core.events import HealthStatus
@@ -33,6 +34,21 @@ SPEECH_MODEL_UNSUPPORTED = "speech_model_unsupported"
 SPEECH_MODEL_UNVERIFIED = "speech_model_unverified"
 SPEECH_MODEL_CORRUPT = "speech_model_corrupt"
 FALLBACK_VOICE = "fallback_voice"
+
+
+#: A file path of either flavour; `redact_paths` keeps only its last part.
+_PATH = re.compile(r"(?:[A-Za-z]:)?[\\/](?:[^\\/\s'\"]+[\\/])+([^\\/\s'\"]+)")
+_ERROR_TEXT_MAX = 200
+
+
+def loggable_error(exc: BaseException) -> str:
+    """An exception as the voice worker's log may carry it: the class and the message with every
+    path cut down to its file name (the models folder says where the user keeps things), at most
+    200 characters. A refused speech model is its fixed code and nothing else."""
+    if isinstance(exc, WhisperModelError):
+        return f"{type(exc).__name__}: {exc.code}"
+    text = _PATH.sub(r"\1", str(exc))
+    return f"{type(exc).__name__}: {text}"[:_ERROR_TEXT_MAX]
 
 
 def hearing_state_for(exc: BaseException) -> HearingState:

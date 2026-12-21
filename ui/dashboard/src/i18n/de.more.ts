@@ -780,6 +780,8 @@ export const deMore = {
   voicehearing_model: 'Sprachmodell',
   voicehearing_present: 'vorhanden',
   voicehearing_missing: 'fehlt',
+  voicehearing_checking: 'wird geprüft',
+  voicehearing_checking_note: 'Nox prüft die Dateien des Sprachmodells gegen ihre festgelegten Prüfsummen. Das dauert einen Moment.',
   voicehearing_running: 'Lade die Spracherkennung …',
   voicehearing_out_done: 'Heruntergeladen. Nox hört dich ab dem nächsten Start.',
   voicehearing_out_failed: 'Der Download ist fehlgeschlagen ({0}). Ohne das Modell versteht Nox dich nicht.',

@@ -30,6 +30,7 @@ from nox.voice.engine_status import (
     SPEECH_MODEL_UNVERIFIED,
     engine_health,
     hearing_state_for,
+    loggable_error,
 )
 from nox.voice.models import (
     WHISPER_HASH_MISMATCH,
@@ -273,3 +274,26 @@ async def test_what_the_worker_reports_when_ready_reaches_the_health_line() -> N
     status, reason = await next(c for c in checks if c.name == "voice").probe()
     assert status is HealthStatus.LIMITED
     assert reason == SPEECH_MODEL_MISSING
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        (WhisperModelError(WHISPER_HASH_MISMATCH), "WhisperModelError: hash_mismatch"),
+        (
+            WhisperModelMissingError(
+                "the speech model 'small' is not installed in C:\\Users\\Someone\\Nox\\models; x"
+            ),
+            "WhisperModelMissingError: the speech model 'small' is not installed in models; x",
+        ),
+        (
+            OSError("cannot read /home/someone/nox/models/whisper-small/model.bin: denied"),
+            "OSError: cannot read model.bin: denied",
+        ),
+    ],
+)
+def test_the_worker_log_names_the_role_and_the_file_never_the_folder(
+    error: Exception, expected: str
+) -> None:
+    assert loggable_error(error) == expected
+    assert "Someone" not in loggable_error(error) and "someone" not in loggable_error(error)

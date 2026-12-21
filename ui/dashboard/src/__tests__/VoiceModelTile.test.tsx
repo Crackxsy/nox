@@ -76,6 +76,7 @@ describe('parseVoiceModelStatus', () => {
     expect(canDownloadVoiceModel(parseVoiceModelStatus(MISSING))).toBe(true);
     expect(canDownloadVoiceModel(parseVoiceModelStatus(RUNNING))).toBe(false);
     expect(canDownloadVoiceModel(parseVoiceModelStatus(DONE))).toBe(false);
+    expect(canDownloadVoiceModel(parseVoiceModelStatus({ ...MISSING, checking: true }))).toBe(false);
     expect(
       canDownloadVoiceModel(parseVoiceModelStatus({ ...MISSING, download_blocked: true })),
     ).toBe(false);
@@ -173,6 +174,29 @@ describe('the hearing tile', () => {
     await act(async () => screen.getByRole('button', { name: t('voicemodel_download') }).click());
     expect(sent).toContain('voice.hearing.download');
     expect(sent.some((name) => name.startsWith('voice.model.'))).toBe(false);
+  });
+
+  it('says the files are being checked, offers no download and asks again until the verdict', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { client, sent } = fakeClient({
+      'voice.hearing.status': [
+        { ...HEARING, checking: true },
+        { ...HEARING, missing: [], present: true, missing_bytes: 0 },
+      ],
+    });
+    await act(async () => {
+      render(<VoiceModelTile kind="hearing" t={t} lang="de" client={client} />);
+    });
+    expect(screen.getByText(t('voicehearing_checking_note'))).toBeTruthy();
+    expect(screen.queryByRole('button', { name: t('voicemodel_download') })).toBeNull();
+    for (let tick = 0; tick < 10 && screen.queryByText(t('voicehearing_checking_note')); tick += 1) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(VOICE_MODEL_POLL_MS);
+      });
+    }
+    await waitFor(() => expect(screen.queryByText(t('voicehearing_checking_note'))).toBeNull());
+    expect(screen.getByText(t('voicehearing_present'))).toBeTruthy();
+    expect(sent.filter((name) => name === 'voice.hearing.status').length).toBeGreaterThan(1);
   });
 
   it('says so when the chosen size cannot be downloaded', async () => {

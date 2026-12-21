@@ -5,7 +5,9 @@
  * The click is the consent; the core then runs the download as its own process and the tile polls
  * `voice.model.status` once a second while it runs. Every outcome is said as it is: downloaded
  * (used from Nox's next start, because the voice worker loads its engine once), already there,
- * refused by the privacy mode, or failed with the reason the download gave.
+ * refused by the privacy mode, or failed with the reason the download gave. While the core is still
+ * checking the speech model's files against their pinned hashes (`checking`, a few seconds for the
+ * large one, never on its event loop) the tile says so, polls again and offers no download.
  *
  * `kind="hearing"` is the same tile for the speech-recognition model (`voice.hearing.*`).
  */
@@ -111,8 +113,9 @@ export function VoiceModelTile({ t, lang, client, kind = 'voice' }: VoiceModelTi
   useRefreshOnConnect(client, load);
 
   const running = status?.running ?? false;
+  const checking = status?.checking ?? false;
   useEffect(() => {
-    if (!client || !running) return;
+    if (!client || !(running || checking)) return;
     let cancelled = false;
     const timer = window.setInterval(() => {
       void api[requests.status](client)
@@ -127,7 +130,7 @@ export function VoiceModelTile({ t, lang, client, kind = 'voice' }: VoiceModelTi
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [client, running, t, copy, requests]);
+  }, [client, running, checking, t, copy, requests]);
 
   const download = async () => {
     if (!client || busy) return;
@@ -174,12 +177,18 @@ export function VoiceModelTile({ t, lang, client, kind = 'voice' }: VoiceModelTi
           <dt>{t('voicemodel_files')}</dt>
           <dd>
             {kind === 'hearing'
-              ? t(current.present ? 'voicehearing_present' : 'voicehearing_missing')
+              ? t(
+                  current.present
+                    ? 'voicehearing_present'
+                    : current.checking
+                      ? 'voicehearing_checking'
+                      : 'voicehearing_missing',
+                )
               : current.present
                 ? fill(t('voicemodel_files_present'), current.files)
                 : fill(t('voicemodel_files_missing'), current.missing.length, current.files)}
           </dd>
-          {!current.present && (
+          {!current.present && !current.checking && (
             <>
               <dt>{t('voicemodel_size')}</dt>
               <dd>{fill(t('voicemodel_size_value'), mb(current.missingBytes, lang))}</dd>
@@ -249,7 +258,13 @@ export function VoiceModelTile({ t, lang, client, kind = 'voice' }: VoiceModelTi
         </p>
       )}
 
-      {status && !current.present && current.files > 0 && (
+      {current.checking && (
+        <p role="status" aria-live="polite" className="muted">
+          {t('voicehearing_checking_note')}
+        </p>
+      )}
+
+      {status && !current.present && !current.checking && current.files > 0 && (
         <div className="tile-actions">
           <button
             type="button"
