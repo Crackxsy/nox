@@ -26,6 +26,7 @@ from pydantic import BaseModel, ValidationError
 
 from nox.core.events import HealthStatus
 from nox.core.health import Check
+from nox.core.health_reasons import OK, note_detail
 from nox.core.logging import get_logger
 from nox.data.db import Database
 from nox.data.repos import TurnRepository
@@ -119,19 +120,18 @@ def notice_text(older: int, language: str) -> str:
 def status(
     retention_days: int | None, db: Database, database_dir: Path
 ) -> tuple[HealthStatus, str]:
-    """For the health page, which needs no authentication: counts, never text or folders."""
-    if retention_days is None:
-        return HealthStatus.AVAILABLE, "conversation text is kept without a time limit"
-    if retention_days > 0:
-        return HealthStatus.AVAILABLE, f"conversation text is kept {retention_days} days"
+    """For the health page, which needs no authentication: a fixed code
+    (`nox.core.health_reasons`), never text or folders; the count goes to the local log."""
+    if retention_days is None or retention_days > 0:
+        return HealthStatus.AVAILABLE, OK
     older = older_turns(db)
     if older and load_notice(database_dir).acknowledged_at is None:
+        detail = f"{older} older turns without an expiry"
         return (
             HealthStatus.LIMITED,
-            f"conversation text is not kept (0 days); {older} older turns wait for your "
-            "decision: nox transcripts",
+            note_detail(TRANSCRIPTS_COMPONENT, "transcripts_older_waiting", detail),
         )
-    return HealthStatus.AVAILABLE, "conversation text is not kept (0 days)"
+    return HealthStatus.AVAILABLE, "transcripts_not_kept"
 
 
 def health_check(retention_days: int | None, db: Database, database_dir: Path) -> Check:

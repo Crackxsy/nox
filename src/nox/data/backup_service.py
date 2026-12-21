@@ -21,6 +21,7 @@ from pathlib import Path
 from nox.core.config import BackupConfig
 from nox.core.events import HealthStatus
 from nox.core.health import Check
+from nox.core.health_reasons import OK, note_detail
 from nox.core.logging import get_logger
 from nox.data.backup import (
     BackupError,
@@ -46,9 +47,9 @@ CHECK_EVERY_S = 900.0
 Clock = Callable[[], datetime]
 
 _FAILED_REASONS: dict[BackupProblem, str] = {
-    "no_space": "the last backup failed: not enough space; see the log",
-    "not_private": "the last backup failed: it could not be made readable by this account only",
-    "failed": "the last backup failed; see the log",
+    "no_space": "backup_no_space",
+    "not_private": "backup_not_private",
+    "failed": "backup_failed",
 }
 
 
@@ -159,27 +160,26 @@ class BackupManager:
             self.rotate()
 
     def status(self) -> tuple[HealthStatus, str]:
-        """For the health page, which needs no authentication: no paths, no file names."""
+        """For the health page, which needs no authentication: a fixed code
+        (`nox.core.health_reasons`); what lies behind it goes to the local log, never a path."""
         notice = self.notice()
         if notice is not None and notice.pending:
-            kind = "safe mode, fresh database" if notice.restricted else "restored from a backup"
-            return (
-                HealthStatus.LIMITED,
-                f"database {notice.cause} on {notice.at:%Y-%m-%d}: {kind}; see nox backup status",
-            )
+            code = "db_started_empty" if notice.restricted else "db_restored"
+            detail = f"database {notice.cause} on {notice.at:%Y-%m-%d}"
+            return HealthStatus.LIMITED, note_detail(BACKUP_COMPONENT, code, detail)
         if self.last_error:
             return HealthStatus.LIMITED, _FAILED_REASONS[self.last_problem or "failed"]
         if not self.policy.enabled:
-            return HealthStatus.LIMITED, "automatic backups are off"
+            return HealthStatus.LIMITED, "backups_off"
         backups = self.backups()
         if not backups:
-            return HealthStatus.AVAILABLE, "no backup yet; the first one follows shortly"
+            return HealthStatus.AVAILABLE, "backup_pending"
         age = self._clock() - backups[0].created_at
-        hours = max(0, int(age.total_seconds() // 3600))
-        reason = f"last backup {hours} h ago, {len(backups)} kept"
         if age > timedelta(hours=3 * self.policy.interval_hours):
-            return HealthStatus.LIMITED, reason
-        return HealthStatus.AVAILABLE, reason
+            hours = max(0, int(age.total_seconds() // 3600))
+            detail = f"last backup {hours} h ago, {len(backups)} kept"
+            return HealthStatus.LIMITED, note_detail(BACKUP_COMPONENT, "backup_overdue", detail)
+        return HealthStatus.AVAILABLE, OK
 
     def health_check(self) -> Check:
         async def probe() -> tuple[HealthStatus, str]:

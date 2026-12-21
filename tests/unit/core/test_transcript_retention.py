@@ -130,12 +130,9 @@ async def test_older_turns_are_never_removed_by_the_retention_job_at_zero(db: Da
 def test_older_turns_wait_for_a_decision_on_the_health_page(db: Database) -> None:
     folder = db.path.parent
     stored_before_the_update(db, session(db), "old talk")
-    status, reason = transcripts.status(0, db, folder)
-    assert status is HealthStatus.LIMITED
-    assert "1 older turns" in reason and "nox transcripts" in reason
-    assert str(folder) not in reason and "old talk" not in reason
-    assert transcripts.status(7, db, folder)[0] is HealthStatus.AVAILABLE
-    assert transcripts.status(None, db, folder)[0] is HealthStatus.AVAILABLE
+    assert transcripts.status(0, db, folder) == (HealthStatus.LIMITED, "transcripts_older_waiting")
+    assert transcripts.status(7, db, folder) == (HealthStatus.AVAILABLE, "ok")
+    assert transcripts.status(None, db, folder) == (HealthStatus.AVAILABLE, "ok")
 
 
 @pytest.mark.parametrize("language", ["de", "en"])

@@ -129,25 +129,26 @@ def test_a_failed_backup_deletes_nothing_and_shows_in_health(
 def test_health_names_no_path_and_reports_age_and_switches(tmp_path: Path) -> None:
     clock = Clock()
     backups = manager(tmp_path, clock)
-    assert backups.status()[0] is HealthStatus.AVAILABLE
+    assert backups.status() == (HealthStatus.AVAILABLE, "backup_pending")
     make_database(backups)
     backups.create("auto")
     clock.now += timedelta(hours=5)
-    assert backups.status() == (HealthStatus.AVAILABLE, "last backup 5 h ago, 1 kept")
+    assert backups.status() == (HealthStatus.AVAILABLE, "ok")
     clock.now += timedelta(days=4)
-    assert backups.status()[0] is HealthStatus.LIMITED
-    assert manager(tmp_path, clock, enabled=False).status() == (
-        HealthStatus.LIMITED,
-        "automatic backups are off",
-    )
+    assert backups.status() == (HealthStatus.LIMITED, "backup_overdue")
+    assert manager(tmp_path, clock, enabled=False).status() == (HealthStatus.LIMITED, "backups_off")
     save_notice(
         backups.db_path.parent,
         RecoveryNotice(at=clock.now, cause="corrupt", outcome="restored", set_aside="C:/x/y"),
     )
     status, reason = backups.status()
     assert status is HealthStatus.LIMITED
-    assert "restored from a backup" in reason
-    assert str(tmp_path) not in reason and "C:/x" not in reason
+    assert reason == "db_restored"
+    save_notice(
+        backups.db_path.parent,
+        RecoveryNotice(at=clock.now, cause="corrupt", outcome="started_empty", set_aside="C:/x/y"),
+    )
+    assert backups.status() == (HealthStatus.LIMITED, "db_started_empty")
 
 
 def test_while_a_recovery_is_unread_the_last_good_backup_is_not_rotated_out(
@@ -312,8 +313,7 @@ def test_a_failed_backup_before_an_update_gives_a_plain_start_message(
         assert words in hint
         assert str(tmp_path) not in hint and "backup failed at" not in hint
     status, reason = backups.status()
-    assert status is HealthStatus.LIMITED
-    assert str(tmp_path) not in reason
+    assert (status, reason) == (HealthStatus.LIMITED, f"backup_{problem}")
 
 
 def test_the_start_message_reaches_the_console(

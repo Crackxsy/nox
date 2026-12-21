@@ -114,7 +114,21 @@ REASON_CODES: Final[Mapping[str, str]] = {
     "audit_chain_slow": "the audit chain check is taking long",
     "pin_weak": "the PIN is shorter than today's minimum; it still works",
     # -- system.config
-    "config_rejected": "a config file was rejected; defaults are used",
+    "config_unreadable": "a settings file cannot be used; protective settings at their strictest",
+    "config_settings_ignored": "some settings were not used; nox doctor names them",
+    "config_strict_values": "protective settings hold their strictest value; nox doctor names them",
+    # -- data.backup
+    "db_restored": "the database was damaged and a backup was put back; nox backup status",
+    "db_started_empty": "the database was damaged, no backup was usable: safe mode, empty memory",
+    "backup_failed": "the last backup failed; the local log says why",
+    "backup_no_space": "the last backup failed: not enough space",
+    "backup_not_private": "the last backup could not be made readable by this account only",
+    "backups_off": "automatic backups are switched off",
+    "backup_pending": "no backup yet; the first one follows shortly",
+    "backup_overdue": "the last backup is older than planned",
+    # -- privacy.transcripts
+    "transcripts_not_kept": "conversation text is not kept (0 days)",
+    "transcripts_older_waiting": "0 days set; older turns wait for a decision: nox transcripts",
     # -- day
     "reminders_failing": "the reminder loop keeps failing",
     "calendar_failing": "a calendar cannot be fetched",

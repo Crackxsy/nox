@@ -83,7 +83,7 @@ async def test_a_damaged_database_comes_back_from_the_backup_and_says_so(tmp_pat
         await core.health.run_once()
         entry = core.health.current()["data.backup"]
         assert entry.status is HealthStatus.LIMITED
-        assert "restored from a backup" in entry.reason
+        assert entry.reason == "db_restored"
         proactive = core.extensions["proactive"]
         assert proactive is not None
         said = [r.text for r in proactive.service.store.list_recent(20)]
