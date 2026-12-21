@@ -511,3 +511,97 @@ async def test_a_lock_and_release_during_the_check_still_drops_that_sentence() -
 
 async def _nothing() -> None:
     return None
+
+
+# ---- a lock that comes in while the last sentence's linger task is awaited -----------------------
+
+
+def _during_the_cancel_of_the_last_sentence(captions: Subtitles, change: Callable[[], Any]) -> None:
+    """Whatever `change` does, it happens exactly while `_cancel_pending()` is awaited."""
+    real = captions._cancel_pending
+
+    fired = {"once": False}
+
+    async def cancel() -> None:
+        if not fired["once"]:
+            fired["once"] = True
+            await change()
+        await real()
+
+    captions._cancel_pending = cancel  # type: ignore[method-assign]
+
+
+async def _after_a_first_sentence(linger_s: float = 30.0):  # type: ignore[no-untyped-def]
+    """A caption that has finished and is lingering: the next sentence has a task to wait for."""
+    captions, bus, state, _ = make(linger_s=linger_s)
+    await say(bus, "Eins.", uid="u1")
+    await bus.publish(Event(name=E.TTS_FINISHED, payload={"utterance_id": "u1", "ok": True}))
+    assert captions._pending is not None
+    return captions, bus, state
+
+
+async def test_private_mode_during_the_wait_for_the_last_sentence_never_shows_the_next() -> None:
+    captions, bus, state = await _after_a_first_sentence()
+
+    async def change() -> None:
+        await _state(bus, state, "privacy.private_session", True)
+
+    _during_the_cancel_of_the_last_sentence(captions, change)
+    await say(bus, "Zwei.", uid="u2")
+    assert [p["utterance_id"] for p in shown(bus)] == ["u1"]
+    assert captions.current is None
+
+
+async def test_private_mode_without_an_event_during_that_wait_is_seen_too() -> None:
+    captions, bus, state = await _after_a_first_sentence()
+
+    async def change() -> None:
+        await state.update("privacy.private_session", True)
+
+    _during_the_cancel_of_the_last_sentence(captions, change)
+    await say(bus, "Zwei.", uid="u2")
+    assert [p["utterance_id"] for p in shown(bus)] == ["u1"]
+    assert captions.current is None
+
+
+async def test_a_stream_starting_during_that_wait_never_shows_the_next_sentence() -> None:
+    captions, bus, _ = await _after_a_first_sentence()
+
+    async def change() -> None:
+        await bus.publish(
+            Event(name=E.STREAM_STARTED, payload={"session_id": "s1", "mode": "live"})
+        )
+
+    _during_the_cancel_of_the_last_sentence(captions, change)
+    await say(bus, "Zwei.", uid="u2")
+    assert [p["utterance_id"] for p in shown(bus)] == ["u1"]
+    assert captions.current is None
+
+
+async def test_the_kill_switch_during_that_wait_never_shows_the_next_sentence() -> None:
+    captions, bus, _ = await _after_a_first_sentence()
+
+    async def change() -> None:
+        await bus.publish(Event(name=E.SECURITY_KILL_SWITCH, payload={"by": "hotkey"}))
+
+    _during_the_cancel_of_the_last_sentence(captions, change)
+    await say(bus, "Zwei.", uid="u2")
+    assert [p["utterance_id"] for p in shown(bus)] == ["u1"]
+    assert captions.current is None
+
+
+async def test_a_lock_while_the_caption_is_being_published_takes_it_down_again() -> None:
+    """The one wait left is the bus itself: a lock that comes in then finds `current` set."""
+    _, bus, state, _ = make(linger_s=30.0)
+    real = bus.publish
+    done = {"once": False}
+
+    async def publish(event: Event) -> Any:
+        if event.name == E.SUBTITLE_SHOWN and not done["once"]:
+            done["once"] = True
+            await _state(bus, state, "privacy.private_session", True)
+        return await real(event)
+
+    bus.publish = publish  # type: ignore[method-assign]
+    await say(bus, "Zwei.", uid="u2")
+    assert cleared(bus) == [{"utterance_id": "u2"}]

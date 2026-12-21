@@ -200,6 +200,9 @@ class Subtitles:
             and not payload.get("device")
             and bool(utterance_id)
         )
+        # Waiting for the last sentence's linger task is an await like any other: it comes first,
+        # so that nothing awaits between the last check and showing.
+        await self._cancel_pending()
         text = ""
         epoch = self._epoch
         if heard and self.may_show() and not await self._screen_taken():
@@ -208,7 +211,9 @@ class Subtitles:
             # if anything locked or cleared in between, whatever the second look says.
             if epoch == self._epoch and self.may_show():
                 text = caption_text(payload.get("text"))
-        await self._cancel_pending()
+        # No await from the last check to the line that sets `_current`: whatever locks next finds
+        # the caption already up and takes it down (`clear()`), and `_publish` below is the only
+        # thing left that waits.
         if not text:
             # A sentence without a caption ends the previous one's, too: the words on screen must
             # be the words being said.
