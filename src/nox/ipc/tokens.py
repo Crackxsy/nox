@@ -84,10 +84,15 @@ def restrict_to_owner(path: Path, *, directory: bool = False) -> bool:
     Windows: `icacls <path> /inheritance:r /grant:r <DOMAIN\\user>:F` (pywin32 is not a dependency);
     for a `directory` the grant is inherited by what is created in it (`(OI)(CI)F`).
     POSIX: chmod 600 (700 for a directory). Returns True when the restriction was applied, False
-    when it could not be (logged as a warning; the caller decides whether that is fatal).
+    when it could not be - for whatever reason, never by raising: callers fail closed on False
+    (a backup is not made, a token file is reported as degraded), and an exception would skip that.
     """
     if sys.platform != "win32":
-        os.chmod(path, 0o700 if directory else 0o600)
+        try:
+            os.chmod(path, 0o700 if directory else 0o600)
+        except OSError as exc:
+            log.warning("token_acl_failed", error=f"{type(exc).__name__}: {exc}")
+            return False
         return True
     user = os.environ.get("USERNAME")
     if not user:
@@ -98,16 +103,26 @@ def restrict_to_owner(path: Path, *, directory: bool = False) -> bool:
     grant = f"{principal}:(OI)(CI)F" if directory else f"{principal}:F"
     cmd = ["icacls", str(path), "/inheritance:r", "/grant:r", grant]
     try:
+        # Bytes, not text: icacls writes in the console's OEM code page, and a name with an
+        # umlaut in it must not turn a refused - or a granted - restriction into an exception.
         result = subprocess.run(  # noqa: S603 - fixed argv, no shell
-            cmd, capture_output=True, text=True, check=False, creationflags=_CREATE_NO_WINDOW
+            cmd, capture_output=True, check=False, creationflags=_CREATE_NO_WINDOW
         )
-    except OSError as exc:
-        log.warning("token_acl_failed", error=str(exc))
+    except Exception as exc:  # noqa: BLE001 - any failure means "not restricted"
+        log.warning("token_acl_failed", error=f"{type(exc).__name__}: {exc}")
         return False
     if result.returncode != 0:
-        log.warning("token_acl_failed", returncode=result.returncode, stderr=result.stderr.strip())
+        log.warning("token_acl_failed", returncode=result.returncode, stderr=_console_text(result))
         return False
     return True
+
+
+def _console_text(result: subprocess.CompletedProcess[bytes]) -> str:
+    """What icacls said, readable whatever its code page - for the log only."""
+    raw = result.stderr or result.stdout or b""
+    if isinstance(raw, str):
+        return raw.strip()
+    return raw.decode("utf-8", errors="replace").strip()
 
 
 def write_secret_file(path: Path, content: str) -> bool:

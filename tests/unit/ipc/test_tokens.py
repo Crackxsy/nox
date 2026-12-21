@@ -152,3 +152,110 @@ def test_a_restricted_folder_is_0700_on_posix(tmp_path: Path) -> None:
     folder.mkdir(mode=0o755)
     assert restrict_to_owner(folder, directory=True) is True
     assert folder.stat().st_mode & 0o777 == 0o700
+
+
+# ---- restrict_to_owner never raises: callers fail closed on False -------------------------------
+
+
+class _Icacls:
+    """Stands in for `subprocess.run`: records the call, answers like icacls would."""
+
+    def __init__(self, returncode: int, stdout: bytes | None, stderr: bytes | None) -> None:
+        self.result = subprocess.CompletedProcess([], returncode, stdout, stderr)
+        self.calls: list[dict[str, object]] = []
+
+    def __call__(self, cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        self.calls.append({"cmd": cmd, **kwargs})
+        return self.result
+
+
+def _as_windows(monkeypatch: pytest.MonkeyPatch, user: str = "Jürgen") -> None:
+    from nox.ipc import tokens  # noqa: PLC0415
+
+    monkeypatch.setattr(tokens.sys, "platform", "win32")
+    monkeypatch.setenv("USERNAME", user)
+    monkeypatch.setenv("USERDOMAIN", "MUSTERPC")
+
+
+def test_an_umlaut_in_the_path_and_the_answer_is_read_as_bytes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from nox.ipc import tokens  # noqa: PLC0415
+
+    _as_windows(monkeypatch)
+    folder = tmp_path / "Prüfordner"
+    folder.mkdir()
+    # cp850, as the console writes it: "Prüfordner" is not valid UTF-8 or cp1252 text here.
+    icacls = _Icacls(0, "bearbeitet: Prüfordner\r\n".encode("cp850"), b"")
+    monkeypatch.setattr(tokens.subprocess, "run", icacls)
+    assert tokens.restrict_to_owner(folder, directory=True) is True
+    [call] = icacls.calls
+    assert "text" not in call and "encoding" not in call
+    assert call["cmd"] == [
+        "icacls",
+        str(folder),
+        "/inheritance:r",
+        "/grant:r",
+        "MUSTERPC\\Jürgen:(OI)(CI)F",
+    ]
+
+
+def test_a_refusal_without_stderr_is_false_not_an_exception(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from nox.ipc import tokens  # noqa: PLC0415
+
+    _as_windows(monkeypatch)
+    monkeypatch.setattr(tokens.subprocess, "run", _Icacls(5, None, None))
+    assert tokens.restrict_to_owner(tmp_path / "Prüfordner") is False
+    monkeypatch.setattr(
+        tokens.subprocess, "run", _Icacls(5, b"", "Zugriff verweigert: \x81".encode())
+    )
+    assert tokens.restrict_to_owner(tmp_path / "Prüfordner") is False
+
+
+def test_any_failure_of_the_call_itself_is_false(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from nox.ipc import tokens  # noqa: PLC0415
+
+    _as_windows(monkeypatch)
+
+    def undecodable(*_args: object, **_kwargs: object) -> None:
+        raise UnicodeDecodeError("cp1252", b"\x81", 0, 1, "character maps to <undefined>")
+
+    monkeypatch.setattr(tokens.subprocess, "run", undecodable)
+    assert tokens.restrict_to_owner(tmp_path) is False
+
+
+def test_a_failing_chmod_is_false_on_posix(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from nox.ipc import tokens  # noqa: PLC0415
+
+    monkeypatch.setattr(tokens.sys, "platform", "linux")
+
+    def refuse(*_args: object, **_kwargs: object) -> None:
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(tokens.os, "chmod", refuse)
+    assert tokens.restrict_to_owner(tmp_path / "file") is False
+    assert tokens.restrict_to_owner(tmp_path, directory=True) is False
+
+
+def test_a_backup_fails_closed_when_icacls_cannot_be_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sqlite3  # noqa: PLC0415
+
+    from nox.data.backup import BackupError, create_backup  # noqa: PLC0415
+    from nox.ipc import tokens  # noqa: PLC0415
+
+    db = tmp_path / "nox.db"
+    with sqlite3.connect(db) as conn:
+        conn.execute("CREATE TABLE t (a)")
+    conn.close()
+    (tmp_path / "Sicherungen-Prüfung").mkdir()
+    _as_windows(monkeypatch)
+    monkeypatch.setattr(tokens.subprocess, "run", _Icacls(5, None, None))
+    with pytest.raises(BackupError) as caught:
+        create_backup(db, tmp_path / "Sicherungen-Prüfung", "manual")
+    assert caught.value.problem == "not_private"
