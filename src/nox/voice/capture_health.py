@@ -29,6 +29,7 @@ from enum import StrEnum
 
 from nox.core.events import HealthStatus
 from nox.voice._logging import get_logger
+from nox.voice.engine_status import loggable_error
 
 log = get_logger(__name__)
 
@@ -288,7 +289,7 @@ class CaptureSupervisor:
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 - reported through health and retried, never hidden
-            self._failed(f"microphone capture stopped: {type(exc).__name__}: {exc}")
+            self._failed(f"microphone capture stopped: {loggable_error(exc)}")
             return
         if not self._stopped():
             self._failed("the capture device stopped delivering frames")
@@ -339,7 +340,7 @@ class CaptureSupervisor:
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001 - the next attempt is the handling
-                self._failed(f"cannot reopen the microphone: {type(exc).__name__}: {exc}")
+                self._failed(f"cannot reopen the microphone: {loggable_error(exc)}")
                 continue
             log.info("voice.capture_reopened", failures=self._monitor.failures)
             if self._monitor.failures == failures:
@@ -358,7 +359,7 @@ class CaptureSupervisor:
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 - a closed input that will not reset is not news
-            log.debug("voice.capture_close_failed", error=f"{type(exc).__name__}: {exc}")
+            log.debug("voice.capture_close_failed", error=loggable_error(exc))
 
     async def _wait_to_retry(self, delay_s: float, known: tuple[str, ...]) -> tuple[str, ...]:
         """Sleep up to `delay_s`, but give up waiting as soon as the input devices change."""
@@ -383,5 +384,5 @@ class CaptureSupervisor:
         try:
             return tuple(await _in_thread(self._input_devices))
         except Exception as exc:  # noqa: BLE001 - device enumeration is only a hint to retry sooner
-            log.debug("voice.capture_device_scan_failed", error=f"{type(exc).__name__}: {exc}")
+            log.debug("voice.capture_device_scan_failed", error=loggable_error(exc))
             return fallback

@@ -8,8 +8,10 @@ words the codes (`nox.core.health_reasons`).
 
 from __future__ import annotations
 
+import getpass
 import os
 import re
+from pathlib import Path
 from typing import Literal
 
 from nox.core.events import HealthStatus
@@ -40,7 +42,35 @@ FALLBACK_VOICE = "fallback_voice"
 #: Anything that looks like part of a path: a separator or a drive letter.
 _PATH_MARK = re.compile(r"[\\/]|\b[A-Za-z]:")
 _SEPARATORS = re.compile(r"[\\/]+")
+#: What gives an *absolute* path away: a backslash, a drive letter, a `//` share, or a slash or
+#: `~/` that opens a word. A relative name such as `onnx/vocoder.onnx` is not one.
+_ABSOLUTE_MARK = re.compile(r"\\|\b[A-Za-z]:|(?<![:\w.])//|(?:^|[\s'\"(=,])(?:~?/)")
+#: A file name has a short extension; the name of a folder (`mkdir`) usually has not.
+_FILE_EXTENSION = re.compile(r"[^.]\.[A-Za-z0-9]{1,5}$")
 _ERROR_TEXT_MAX = 200
+#: The shortest user name that is compared against a message. Shorter ones match too much.
+_PERSONAL_MIN = 3
+
+
+def _personal_words() -> tuple[str, ...]:
+    """What names the person at this computer: the user name and the home folder's name."""
+    words = {os.environ.get(key, "") for key in ("USERNAME", "USER", "LOGNAME")}
+    try:
+        words.add(Path.home().name)
+    except (RuntimeError, OSError):  # no home folder to ask for
+        pass
+    try:
+        words.add(getpass.getuser())
+    except (KeyError, OSError, ImportError):
+        pass
+    return tuple(sorted({w.casefold() for w in words if len(w) >= _PERSONAL_MIN}))
+
+
+def _is_personal(text: str) -> bool:
+    """Whether `text` holds the user's name - a message can name them without any path mark
+    (`Access denied for Example`)."""
+    folded = text.casefold()
+    return any(word in folded for word in _personal_words())
 
 
 def _file_name(path: object) -> str:
@@ -49,10 +79,25 @@ def _file_name(path: object) -> str:
     return _SEPARATORS.split(str(path))[-1] if isinstance(path, str | bytes | os.PathLike) else ""
 
 
+def _loggable_file_name(path: object) -> str:
+    """The name of a *file* in `path`, or "" when it is more likely a folder (no extension: the
+    last part of a `mkdir` is the folder the user chose) or it holds the user's name."""
+    name = _file_name(path)
+    if not _FILE_EXTENSION.search(name) or _is_personal(name):
+        return ""
+    return name
+
+
+def _clean(text: str, mark: re.Pattern[str] = _PATH_MARK) -> bool:
+    """Whether `text` may be written to a log or shown: no path, no user name."""
+    return bool(text) and not mark.search(text) and not _is_personal(text)
+
+
 def loggable_error(exc: BaseException) -> str:
-    """An exception as the voice worker's log may carry it: its class, for an `OSError` the system's
-    own words and the *file name* (never the folder: it says where the user keeps things), and
-    for any other exception its message only when that message holds nothing path-like. A refused
+    """An exception as the voice worker's log - and a tile's `detail` - may carry it: its class,
+    for an `OSError` the system's own words and the *file name* (never the folder: it says where
+    the user keeps things; and no name that is more likely a folder), and for any other exception
+    its message only when that message holds nothing path-like and not the user's name. A refused
     speech model is its fixed code and nothing else. At most 200 characters.
 
     The message of an `OSError` is not parsed for paths - it repeats the path (doubled backslashes
@@ -62,16 +107,30 @@ def loggable_error(exc: BaseException) -> str:
         return f"{name}: {exc.code}"
     parts: list[str] = []
     if isinstance(exc, OSError) and (exc.strerror or exc.filename):
-        if exc.strerror and not _PATH_MARK.search(str(exc.strerror)):
+        if exc.strerror and _clean(str(exc.strerror)):
             parts.append(str(exc.strerror))
-        file = _file_name(exc.filename)
+        file = _loggable_file_name(exc.filename)
         if file:
             parts.append(file)
     else:
         text = str(exc)
-        if text and not _PATH_MARK.search(text):
+        if _clean(text):
             parts.append(text)
     return f"{name}: {': '.join(parts)}"[:_ERROR_TEXT_MAX] if parts else name
+
+
+_EXCEPTION_CLASS = re.compile(r"\b[A-Z][A-Za-z0-9]*(?:Error|Exception|Timeout|Exit)(?=:)")
+
+
+def safe_detail(text: str, *, fallback: str = "failed") -> str:
+    """A line of text that came from another process (the model download) as a tile may show it:
+    unchanged when it holds no absolute path and not the user's name, otherwise only the first
+    exception class in it (`PermissionError: ...`), and `fallback` when there is none."""
+    text = text.strip()
+    if _clean(text, _ABSOLUTE_MARK):
+        return text
+    match = _EXCEPTION_CLASS.search(text)
+    return match.group(0) if match is not None and _clean(match.group(0)) else fallback
 
 
 def hearing_state_for(exc: BaseException) -> HearingState:

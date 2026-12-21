@@ -66,6 +66,7 @@ from nox.voice.capture_health import (
 )
 from nox.voice.echo_text import SpokenLog, Verdict, Words, judge
 from nox.voice.edges import MAX_FADE_MS, SILENCE_THRESHOLD_DB, fade_edges, trim_silence
+from nox.voice.engine_status import loggable_error
 from nox.voice.latency import LatencySummary, LatencyTracker, TurnTicket, noting_first_chunk
 from nox.voice.levels import pace_levels
 from nox.voice.patience import CONTINUATION_MS, Patience
@@ -379,7 +380,7 @@ class DefaultVoicePipeline:
             if not active:
                 raise
             self._supervisor.report_open_failure(
-                f"cannot open the microphone: {type(exc).__name__}: {exc}"
+                f"cannot open the microphone: {loggable_error(exc)}"
             )
 
     async def _acquire_device(self) -> bool:
@@ -428,7 +429,7 @@ class DefaultVoicePipeline:
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001 - closing a device that is gone may well fail
-                log.debug("voice.capture_close_failed", error=f"{type(exc).__name__}: {exc}")
+                log.debug("voice.capture_close_failed", error=loggable_error(exc))
             await self._audio_in.start()
             if self._segmenter.active:
                 self._segmenter.reset()
@@ -589,7 +590,7 @@ class DefaultVoicePipeline:
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 - the health state still says it
-            log.warning("voice.capture_notice_failed", error=f"{type(exc).__name__}: {exc}")
+            log.warning("voice.capture_notice_failed", error=loggable_error(exc))
 
     async def _detect_loop(self) -> None:
         """Run the wake-word detector in a worker thread over whatever frames have queued up.
@@ -607,7 +608,7 @@ class DefaultVoicePipeline:
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001 - a detector hiccup must not stop capture
-                log.warning("voice.wake_detect_failed", error=f"{type(exc).__name__}: {exc}")
+                log.warning("voice.wake_detect_failed", error=loggable_error(exc))
 
     async def _on_segment(self, event: SegmentEvent) -> None:
         if event.kind == SegmentKind.START:
@@ -697,7 +698,7 @@ class DefaultVoicePipeline:
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001 - one bad utterance must not end the loop
-                log.error("voice.utterance_failed", error=f"{type(exc).__name__}: {exc}")
+                log.error("voice.utterance_failed", error=loggable_error(exc))
 
     async def _process_utterance(
         self,
@@ -733,7 +734,7 @@ class DefaultVoicePipeline:
                 audio, self._audio_in.sample_rate, language=self.config.language
             )
         except Exception as exc:  # noqa: BLE001 - engine failure must not kill the listen loop
-            log.error("voice.stt_failed", error=f"{type(exc).__name__}: {exc}")
+            log.error("voice.stt_failed", error=loggable_error(exc))
             return
         transcribed_at = self._clock()
         text = transcript.text.strip()
@@ -1039,7 +1040,9 @@ class DefaultVoicePipeline:
             # The gap to the next sentence starts here, before any of the bookkeeping below.
             self._last_audio_end = self._clock() if generation == self._generation else None
         except (AudioUnavailableError, FileNotFoundError, ValueError) as exc:
-            log.error("voice.tts_failed", utterance_id=request.utterance_id, error=str(exc))
+            log.error(
+                "voice.tts_failed", utterance_id=request.utterance_id, error=loggable_error(exc)
+            )
             reported = True
             self._last_audio_end = None
             await self._finish(request, ok=False, reason=type(exc).__name__)
@@ -1049,7 +1052,7 @@ class DefaultVoicePipeline:
             log.error(
                 "voice.tts_failed",
                 utterance_id=request.utterance_id,
-                error=f"{type(exc).__name__}: {exc}",
+                error=loggable_error(exc),
             )
             reported = True
             self._last_audio_end = None
@@ -1174,4 +1177,4 @@ class DefaultVoicePipeline:
         try:
             await closer()
         except Exception as exc:  # noqa: BLE001 - stopping must go on whatever the driver says
-            log.warning("voice.output_close_failed", error=f"{type(exc).__name__}: {exc}")
+            log.warning("voice.output_close_failed", error=loggable_error(exc))
