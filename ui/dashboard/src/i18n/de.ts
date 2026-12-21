@@ -171,11 +171,9 @@ export const de = {
   component_sensors: 'Sensoren',
   component_tokens: 'Sitzungs-Token',
 
-  reason_ok: 'In Ordnung',
   reason_corrupt: 'Datei beschädigt',
   reason_missing: 'Ordner nicht gefunden',
   reason_path_ok: 'Ordner erreichbar',
-  reason_disabled: 'Sprachfunktion ist aus',
   reason_disabled_config: 'In der Konfiguration abgeschaltet',
   reason_rules_always: 'Regelbasierte Antworten, immer verfügbar',
   reason_worker_registered: 'Sprach-Worker läuft',
@@ -616,4 +614,6 @@ export type CoreKey = keyof typeof de;
 export type MoreKey = keyof typeof import('./de.more').deMore;
 /** Geräte › Computer und Server: fetched with that section only (`de.nodes.ts`). */
 export type NodeKey = keyof typeof import('./de.nodes').deNodes;
-export type Key = CoreKey | MoreKey | NodeKey;
+/** The health codes' sentences: fetched with the views that show them (`de.health.ts`). */
+export type HealthKey = keyof typeof import('./de.health').deHealth;
+export type Key = CoreKey | MoreKey | NodeKey | HealthKey;

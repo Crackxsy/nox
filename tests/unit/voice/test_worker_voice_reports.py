@@ -30,7 +30,7 @@ async def test_the_heartbeat_reports_a_working_microphone(client: FakeIpcClient)
 
     beats = [p for n, p in client.requests if n == "worker.heartbeat"]
     assert beats and beats[-1]["capture"] == str(HealthStatus.AVAILABLE)
-    assert beats[-1]["capture_reason"] == "capturing"
+    assert beats[-1]["capture_reason"] == "ok"
 
     worker.request_stop()
     await task
@@ -49,7 +49,8 @@ async def test_the_heartbeat_reports_a_microphone_that_cannot_be_opened(
 
     beats = [p for n, p in client.requests if n == "worker.heartbeat"]
     assert beats[-1]["capture"] == str(HealthStatus.UNAVAILABLE)
-    assert "no input device" in beats[-1]["capture_reason"]
+    # A code only: the device error is in this worker's log, not in what reaches `/health`.
+    assert beats[-1]["capture_reason"] in {"mic_retrying", "mic_no_input"}
 
     worker.request_stop()
     await task
@@ -89,12 +90,12 @@ async def test_the_heartbeat_carries_the_input_side_note(client: FakeIpcClient) 
     worker = VoiceWorker(
         client=client, service="voice", pipeline_factory=built.factory, heartbeat_s=0.01
     )
-    worker.capture_chain = FakeChain("speech detection: energy fallback (x)")
+    worker.capture_chain = FakeChain("vad_fallback")
     task = await start(worker)
     await asyncio.sleep(0.05)
 
     beats = [p for n, p in client.requests if n == "worker.heartbeat"]
-    assert beats[-1]["capture_hint"] == "speech detection: energy fallback (x)"
+    assert beats[-1]["capture_hint"] == "vad_fallback"
     assert beats[-1]["capture"] == str(HealthStatus.AVAILABLE)
 
     worker.request_stop()

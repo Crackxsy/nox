@@ -96,7 +96,8 @@ async def test_a_dying_capture_loop_is_reported_as_unavailable(
 
     status, reason = pipeline.capture_health()
     assert status is HealthStatus.UNAVAILABLE
-    assert "PortAudio device lost" in reason
+    # A code for the health line; the device error is in the worker's log.
+    assert reason in {"mic_retrying", "mic_no_input"}
     await pipeline.stop()
 
 

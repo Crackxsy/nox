@@ -20,6 +20,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from nox.core.events import E, Event, EventBus, HealthStatus
+from nox.core.health_reasons import note_detail
 from nox.core.logging import get_logger
 from nox.settings.twitch_auth import TwitchAuthService, TwitchAuthState
 from nox.tools.executor import ToolExecutor
@@ -73,24 +74,30 @@ class AuthWatch:
     # -- health ----------------------------------------------------------------------------------
 
     async def twitch_health(self) -> tuple[HealthStatus, str]:
+        # Codes only (`nox.core.health_reasons`): `/health` needs no authentication, so the
+        # error texts go to the local log.
         if self._twitch is None:
-            return HealthStatus.UNAVAILABLE, "Twitch login service not available"
+            return HealthStatus.UNAVAILABLE, "twitch_service_missing"
         state = self._twitch.state
         error = str(self._twitch.status().get("error", ""))
         if state is TwitchAuthState.AUTHORIZED:
-            return HealthStatus.AVAILABLE, "signed in"
+            return HealthStatus.AVAILABLE, "ok"
         if state is TwitchAuthState.EXPIRED:
-            return HealthStatus.UNAVAILABLE, "login expired - sign in again (twitch.tv/activate)"
+            return HealthStatus.UNAVAILABLE, "twitch_login_expired"
         if state is TwitchAuthState.PENDING:
-            return HealthStatus.LIMITED, "waiting for the code to be entered at twitch.tv/activate"
+            return HealthStatus.LIMITED, "twitch_code_pending"
         if state is TwitchAuthState.ERROR:
-            return HealthStatus.LIMITED, error or "Twitch could not be reached"
-        return HealthStatus.LIMITED, "not signed in to Twitch"
+            if not error:
+                return HealthStatus.LIMITED, "twitch_unreachable"
+            return HealthStatus.LIMITED, note_detail("twitch.login", "twitch_unreachable", error)
+        return HealthStatus.LIMITED, "twitch_signed_out"
 
     async def obs_health(self) -> tuple[HealthStatus, str]:
         if self._obs_error:
-            return HealthStatus.UNAVAILABLE, self._obs_error
-        return HealthStatus.AVAILABLE, "no login problem reported"
+            return HealthStatus.UNAVAILABLE, note_detail(
+                "obs.login", "obs_login_failed", self._obs_error
+            )
+        return HealthStatus.AVAILABLE, "ok"
 
     # -- events ----------------------------------------------------------------------------------
 

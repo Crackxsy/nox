@@ -159,11 +159,9 @@ export const en: Record<CoreKey, string> = {
   component_sensors: 'Sensors',
   component_tokens: 'Session token',
 
-  reason_ok: 'Fine',
   reason_corrupt: 'File is corrupt',
   reason_missing: 'Folder not found',
   reason_path_ok: 'Folder reachable',
-  reason_disabled: 'Voice is switched off',
   reason_disabled_config: 'Switched off in the configuration',
   reason_rules_always: 'Rule-based answers, always available',
   reason_worker_registered: 'Voice worker is running',
