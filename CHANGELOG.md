@@ -33,6 +33,19 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   phone, plugin, paired device) the event without it, and the stream overlay sees `pet.*` events
   through an allow-list. A page that loads late is told through `state.get`, and the push-to-talk
   key wakes the quiet-hours sleep at once. In the offline mode the figure writes both words.
+- **Captions under the figure** (off by default; "Untertitel an der Figur" in the settings).
+  Each sentence Nox says appears for a moment below the desktop pet, two lines at a time, and goes
+  after the sentence. Only Nox's own sentences, and only those routed to both outputs: speech for
+  the headphones alone is never turned into text, because the pet window is not hidden from a
+  screen capture. Never on the stream overlay, never in private mode (also when it is switched on
+  while a caption is up), never in stream mode or while a stream is live, never while any game
+  runs or a program owns the screen (the same fail-closed game check the input modules use, asked
+  at every sentence). Secret values, e-mail addresses and user names in paths are masked before
+  the text leaves the core. The words reach the pet page only through a `subtitle.*` event of
+  their own, which no other role may receive; the page still never sees the raw conversation.
+- **A setting that is a switch accepts only `true` or `false`.** `config.set` refuses the string
+  "false" (or 0, null, ...) for a switch, and the live appliers switch a capture, computer use or
+  captions on only for a real `true` (`bool("false")` is `True`).
 
 ### Security
 - **The speech model (Whisper) is checked against a fixed SHA-256, like the voice files.** The
