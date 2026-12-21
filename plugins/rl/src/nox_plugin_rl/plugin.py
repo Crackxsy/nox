@@ -33,6 +33,10 @@ from .vision import DEFAULT_ARENA_REGION, FrameSampler, VisionBudgetConfig, buil
 PARSER_VERSION = replay_parser.PARSER_VERSION
 
 
+class _CaptureRefusedError(RuntimeError):
+    """The screen gate closed between the check and the grab."""
+
+
 class EmptyInput(BaseModel):
     """Tools that take no arguments."""
 
@@ -396,10 +400,34 @@ class RlPlugin:
 
     async def calibrate_tool(self, _data: EmptyInput) -> dict[str, Any]:
         """`rl.calibrate`: dashboard-triggered only (medium risk, confirmed in the `rocket_league`
-        profile), never invoked automatically mid-match."""
-        result = await asyncio.to_thread(
-            calibration.calibrate, state_path=self._calibration_state_path, capture=self._capture_fn
-        )
+        profile), never invoked automatically mid-match.
+
+        It takes a screenshot, so it goes through the same gate as both capture loops: while
+        screen capture is not allowed (setting, panic, safe mode, a zone, a kill-switch latch, or
+        no answer from the core yet) it refuses with a code and grabs no frame and writes no file.
+        """
+        refused = {
+            "calibrated": False,
+            "error": "capture.not_allowed",
+            "detail": "screen capture is not allowed right now; nothing was captured",
+        }
+        if not self._gate.allowed:
+            return refused
+
+        def gated_capture() -> Any:
+            # Checked again on the capture thread, right before the frame is grabbed.
+            if not self._gate.allowed:
+                raise _CaptureRefusedError
+            return self._capture_fn()
+
+        try:
+            result = await asyncio.to_thread(
+                calibration.calibrate,
+                state_path=self._calibration_state_path,
+                capture=gated_capture,
+            )
+        except _CaptureRefusedError:
+            return refused
         self._calibration = result
         return {
             "calibrated": result.calibrated,

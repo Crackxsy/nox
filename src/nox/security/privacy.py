@@ -11,6 +11,7 @@ confirmation, and when a PIN is configured the IPC layer asks for it first.
 
 from __future__ import annotations
 
+import secrets
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Literal
@@ -185,9 +186,11 @@ class PrivacyService:
         self._panic = False
         # Private mode. Held in memory only: it is off after every start.
         self._private_session = False
-        # Numbers every capture state handed out (`effective_capture`), so a worker can tell an
-        # event that was overtaken by a newer state from one that is newer itself.
-        self._capture_seq = 0
+        # Stamps every privacy state handed out (capture and mode events, registration replies):
+        # the epoch names this instance, the number rises, so a worker can tell a state that was
+        # overtaken by a newer one from one that is newer itself.
+        self._epoch = secrets.token_hex(8)
+        self._seq = 0
 
     @classmethod
     def from_config(cls, privacy_config: PrivacyConfig, **kwargs: Any) -> PrivacyService:
@@ -297,15 +300,29 @@ class PrivacyService:
         return self.mode is PrivacyMode.FULL and self.allows_cloud() and self._active_zone is None
 
     def effective_capture(self) -> CaptureChanged:
-        """The capture state in force, numbered: each call gets a higher `seq` than the last, so
-        the later of two states is always recognisable as the later one."""
-        self._capture_seq += 1
+        """The capture state in force, stamped: each call gets a higher `seq` than the last (shared
+        with mode events) under this instance's `epoch`, so the later of two states is always
+        recognisable as the later one."""
         return CaptureChanged(
             microphone=self.allows_capture("microphone"),
             camera=self.allows_capture("camera"),
             screen=self.allows_capture("screen"),
             cloud=self.allows_cloud(),
-            seq=self._capture_seq,
+            seq=self._next_seq(),
+            epoch=self._epoch,
+        )
+
+    def _next_seq(self) -> int:
+        self._seq += 1
+        return self._seq
+
+    def _mode_changed(self, previous: PrivacyMode, by: str) -> PrivacyModeChanged:
+        return PrivacyModeChanged(
+            previous=previous.value,
+            current=self.mode.value,
+            by=by,
+            seq=self._next_seq(),
+            epoch=self._epoch,
         )
 
     # ---- zones -----------------------------------------------------------------------------------
@@ -392,7 +409,7 @@ class PrivacyService:
         await publish(
             self._bus,
             E.PRIVACY_MODE_CHANGED,
-            PrivacyModeChanged(previous=in_force.value, current=self.mode.value, by=by),
+            self._mode_changed(in_force, by),
         )
         await publish(self._bus, E.PRIVACY_CAPTURE_CHANGED, self.effective_capture())
         log.info("privacy.mode_changed", previous=previous.value, current=mode.value, by=by)
@@ -449,7 +466,7 @@ class PrivacyService:
         await publish(
             self._bus,
             E.PRIVACY_MODE_CHANGED,
-            PrivacyModeChanged(previous=in_force.value, current=self.mode.value, by=by),
+            self._mode_changed(in_force, by),
         )
         await publish(self._bus, E.PRIVACY_CAPTURE_CHANGED, self.effective_capture())
         return True
@@ -475,7 +492,8 @@ def privacy_state_for_workers(privacy: PrivacyService | None) -> dict[str, Any]:
 
     Without the privacy service the answer is the strictest one, OFFLINE with nothing allowed, so a
     missing service is never taken for permission. Callers read it after their last `await`, right
-    before the reply is queued: an event sent before the reply is then older than it."""
+    before the reply is queued, so no change slips in between; the capture state's stamp (epoch,
+    seq) also stamps the mode, which was read at the same moment."""
     if privacy is None:
         nothing = CaptureChanged(microphone=False, camera=False, screen=False, cloud=False)
         return {"mode": PrivacyMode.OFFLINE.value, "capture": nothing.model_dump()}

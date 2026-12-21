@@ -18,7 +18,7 @@ from typing import Any, Protocol
 import httpx
 from pydantic import BaseModel, ValidationError
 
-from nox.core.capture_state import CaptureState
+from nox.core.capture_state import CaptureState, ModeState, stamp_of
 from nox.core.logging import get_logger
 from nox.core.state import PrivacyMode
 from nox.ipc.protocol import Envelope
@@ -72,21 +72,24 @@ class PrivacyView:
 
     It starts at the strictest setting, OFFLINE with nothing captured, and stays there until the
     core has said otherwise: `plugin.register` hands over the state in force, `privacy.*` events
-    the changes after it (`PluginWorker` feeds both in). An event older than the state already held
-    is ignored (`nox.core.capture_state`), and a lost connection closes everything again.
+    the changes after it (`PluginWorker` feeds both in). Reply and events are kept in order by
+    their stamp (`nox.core.capture_state`): neither an event nor the reply can undo a newer state,
+    events before the first reply can only tighten, and a lost connection closes everything again.
     """
 
     def __init__(self, mode: PrivacyMode | str = PrivacyMode.OFFLINE) -> None:
-        self._mode = PrivacyMode(mode)
+        self._mode = ModeState(PrivacyMode(mode))
         self._capture = CaptureState()
         self._listeners: list[Callable[[Mapping[str, bool]], None]] = []
 
     @property
     def mode(self) -> PrivacyMode:
-        return self._mode
+        return self._mode.mode
 
     def set(self, mode: PrivacyMode | str) -> None:
-        self._mode = PrivacyMode(mode)
+        """Set the mode directly (local callers and tests; the wire goes through
+        `apply_mode_event` and `apply_registration`)."""
+        self._mode.set_unordered(PrivacyMode(mode))
 
     @property
     def capture(self) -> dict[str, bool]:
@@ -109,14 +112,14 @@ class PrivacyView:
         return unsubscribe
 
     def apply_registration(self, reply: Mapping[str, Any]) -> None:
-        """The `plugin.register` reply: `privacy_mode` and `capture`. A missing or unknown mode is
-        OFFLINE, a missing or unclear capture state is nothing allowed."""
-        mode = reply.get("privacy_mode")
-        try:
-            self._mode = PrivacyMode(mode) if isinstance(mode, str) else PrivacyMode.OFFLINE
-        except ValueError:
-            self._mode = PrivacyMode.OFFLINE
-        self._capture.apply_registration(reply.get("capture"))
+        """The `plugin.register` reply: `privacy_mode` and `capture`. Mode and capture were read
+        together, so the mode carries the capture state's stamp. A missing or unknown mode is
+        OFFLINE, a missing or unclear capture state is nothing allowed; a reply older than a state
+        already applied changes nothing."""
+        capture = reply.get("capture")
+        stamp = stamp_of(capture) if isinstance(capture, Mapping) else None
+        self._mode.apply_registration(reply.get("privacy_mode"), stamp)
+        self._capture.apply_registration(capture)
         self._notify()
 
     def apply_capture_event(self, payload: Mapping[str, Any]) -> bool:
@@ -126,9 +129,15 @@ class PrivacyView:
             self._notify()
         return applied
 
+    def apply_mode_event(self, payload: Mapping[str, Any]) -> bool:
+        """A `privacy.mode_changed` payload; False when it was ignored as overtaken. An older
+        event never relaxes the mode, one without a stamp can only tighten it."""
+        return self._mode.apply_event(payload)
+
     def close(self) -> None:
-        """No core to ask (the connection is lost): OFFLINE, nothing captured."""
-        self._mode = PrivacyMode.OFFLINE
+        """No core to ask (the connection is lost): OFFLINE, nothing captured, and the next
+        registration starts a new baseline."""
+        self._mode.close()
         self._capture.close()
         self._notify()
 

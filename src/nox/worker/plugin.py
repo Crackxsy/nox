@@ -114,12 +114,8 @@ class PluginWorker:
         return {"ok": True, "plugin_id": self.manifest.id}
 
     async def _on_privacy_mode(self, env: Envelope) -> None:
-        mode = env.payload.get("current")
-        if isinstance(mode, str):
-            try:
-                self.privacy.set(mode)
-            except ValueError:
-                log.warning("plugin.privacy_mode_unknown", plugin=self.manifest.id)
+        if not self.privacy.apply_mode_event(env.payload):
+            log.info("plugin.mode_event_overtaken", plugin=self.manifest.id)
 
     async def _on_capture_changed(self, env: Envelope) -> None:
         if not self.privacy.apply_capture_event(env.payload):
@@ -177,8 +173,9 @@ class PluginWorker:
                 "tools": self.api.tools.declarations(),
             },
         )
-        # Applied before anything else can run: the core read this state last, so it is newer
-        # than any `privacy.*` event that arrived before the reply.
+        # Not necessarily applied before every event: the reply resumes this waiting request while
+        # each event runs as its own task, so an event sent right after the reply may already have
+        # been applied. The view keeps both in order by their stamp; this reply cannot undo it.
         self.privacy.apply_registration(response)
         config = response.get("config")
         if isinstance(config, dict):
@@ -258,6 +255,9 @@ async def run_plugin_worker(plugin_id: str, hub_url: str, token: str) -> int:
         f"plugin:{plugin_id}",
         client_version="0.1.0",
         request_timeout_s=30.0,
+        # A dropped connection is retried with backoff; every new connection registers again and
+        # takes the privacy state anew (OFFLINE and nothing captured in between).
+        reconnect=True,
         on_connection_change=lambda connected: worker.on_connection_change(connected),
     )
     worker = PluginWorker(client=client, manifest=manifest, factory=factory)

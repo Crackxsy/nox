@@ -78,6 +78,7 @@ export const enHealth: Record<HealthKey, string> = {
   health_reason_plugin_unknown: 'This plugin is not known',
   health_reason_plugin_worker_gone: 'The plugin’s process has ended',
   health_reason_plugin_starting: 'The plugin is starting',
+  health_reason_plugin_disconnected: 'The plugin lost its connection to the core; offline until it is back',
   health_reason_plugin_stopping: 'The plugin is stopping',
   health_reason_plugin_not_spawned: 'The plugin is switched on but not started yet',
   health_reason_plugin_not_enabled: 'The plugin is not switched on',

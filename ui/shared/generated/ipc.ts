@@ -373,6 +373,8 @@ export interface PrivacyModeChanged {
   previous: string;
   current: string;
   by: string;
+  seq?: number;
+  epoch?: string;
 }
 
 export interface CaptureChanged {
@@ -381,6 +383,7 @@ export interface CaptureChanged {
   screen: boolean;
   cloud: boolean;
   seq?: number;
+  epoch?: string;
 }
 
 export interface KillSwitch {

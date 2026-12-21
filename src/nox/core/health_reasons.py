@@ -137,6 +137,7 @@ REASON_CODES: Final[Mapping[str, str]] = {
     "plugin_unknown": "this plugin is not known",
     "plugin_worker_gone": "the plugin's process has ended",
     "plugin_starting": "the plugin is starting",
+    "plugin_disconnected": "the plugin lost its connection to the core; offline until it returns",
     "plugin_stopping": "the plugin is stopping",
     "plugin_not_spawned": "the plugin is enabled and not started yet",
     "plugin_not_enabled": "the plugin is not enabled",

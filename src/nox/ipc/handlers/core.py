@@ -557,8 +557,9 @@ class CoreHandlers:
         # The capture state in force right now. `privacy.capture_changed` only announces changes,
         # so a worker that connects later (always, and again after every reconnect) would not
         # know about a microphone switched off in the configuration, panic, safe mode or a zone.
-        # Read last, with no await before the reply is queued: an event the worker receives
-        # before this reply is older than it, one received after it is newer.
+        # Read last, with no await before the reply is queued, so no change slips in between. The
+        # worker may still apply a later event before this reply (the reply resumes a waiting
+        # request, events run as tasks); the stamp (epoch, seq) in the state sorts that out.
         return {
             "ok": True,
             "config": voice_section_for_worker(core.config),

@@ -393,8 +393,10 @@ class VoiceWorker:
             "pid": os.getpid(),
         }
         self.register_response = await self.client.request("worker.register", payload)
-        # Applied before anything else can run: the core read this state last, so it is newer
-        # than any `privacy.capture_changed` that arrived before the reply.
+        # Not necessarily applied before every event: the reply resumes this waiting request while
+        # each event runs as its own task, so an event sent right after the reply may already have
+        # been applied. `CaptureState` keeps both in order by their stamp (epoch, seq): an older
+        # reply cannot undo a newer event, and events before the reply could only close.
         self._apply_capture(self.register_response.get("capture"))
         return self.register_response
 

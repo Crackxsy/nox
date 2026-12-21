@@ -156,11 +156,13 @@ def test_an_older_reply_on_a_live_session_changes_nothing() -> None:
         {"privacy_mode": "balanced", "capture": {**ALLOWED, "seq": 5, "epoch": "core"}}
     )
     view.apply_capture_event({**NOTHING, "seq": 7, "epoch": "core"})
+    view.apply_mode_event({"previous": "balanced", "current": "private", "seq": 8, "epoch": "core"})
+    # A reply read at seq 6 (re-registration on the same session) is older than both.
     view.apply_registration(
         {"privacy_mode": "full", "capture": {**ALLOWED, "seq": 6, "epoch": "core"}}
     )
     assert view.capture == NOTHING
-    assert view.mode is PrivacyMode.BALANCED
+    assert view.mode is PrivacyMode.PRIVATE
 
 
 def test_an_event_from_another_core_instance_can_only_close() -> None:
