@@ -49,6 +49,18 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   the registration reply, on the first connection and after every reconnect; the worker stays deaf
   until then, closes the microphone while the connection is lost, and takes a missing or unclear
   answer as "off".
+- **Extensions start with nothing allowed, too.** The Rocket League extension could capture the
+  screen right after it started even when screen capture was off, panic, safe mode or a privacy
+  zone was already in force, and an extension's network access followed "balanced" until the first
+  mode change. Every extension now starts offline with no capture allowed; the core hands over the
+  privacy mode and the state of microphone, camera, screen and cloud when the extension registers,
+  a lost connection closes everything again, and a missing answer counts as "off".
+- **Privacy changes can no longer overtake each other.** Every capture state carries a rising
+  number; the voice worker and extensions ignore an older "allowed" that arrives after a newer
+  "not allowed". A failed re-registration of the voice worker is tried again a few times; until
+  it succeeds the voice tile says the microphone is not allowed instead of claiming Nox listens.
+- **`mic.record_long` also checks whether the microphone is allowed**, not only the stored consent,
+  so a recording backend wired later cannot record past the privacy settings.
 
 ### Fixed
 - **`/health` no longer repeats the speech detector's exception texts.** The energy-fallback note

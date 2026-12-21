@@ -163,6 +163,8 @@ async def test_a_failed_reregistration_is_tried_again_and_then_listens() -> None
     await settle(10)
 
     worker.on_connection_change(False)
+    await settle(10)
+    assert not audio_in.enabled
     worker.on_connection_change(True)
     await _wait_for(lambda: audio_in.enabled)
     assert client.register_calls == 4  # the first registration, two failures, one success
@@ -202,8 +204,7 @@ async def test_stopping_cancels_a_pending_reregistration() -> None:
 # ---- an honest heartbeat -------------------------------------------------------------------------
 
 
-async def test_the_heartbeat_says_the_worker_does_not_listen_while_the_microphone_is_not_allowed(
-) -> None:
+async def test_the_heartbeat_says_nox_does_not_listen_while_the_mic_is_not_allowed() -> None:
     client = FakeIpcClient(register_response=_registered({**FORBIDDEN, "seq": 1}))
     worker, _audio_in = _worker(client)
     task = asyncio.create_task(worker.run())

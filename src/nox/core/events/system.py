@@ -148,6 +148,10 @@ class CaptureChanged(BaseModel):
     camera: bool
     screen: bool
     cloud: bool
+    #: Rises with every state the privacy service hands out (event or registration reply), so a
+    #: worker can drop an event that a newer state already overtook. Starts again after a core
+    #: restart; a worker takes the registration reply as the new baseline.
+    seq: int = 0
 
 
 class KillSwitch(BaseModel):

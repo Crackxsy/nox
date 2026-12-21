@@ -76,6 +76,7 @@ REASON_CODES: Final[Mapping[str, str]] = {
     "mic_no_input": "no input from the microphone; retrying",
     "mic_retrying": "the microphone failed; retrying",
     "mic_not_started": "the microphone has not been opened yet",
+    "mic_not_allowed": "the microphone is not allowed right now; Nox does not listen",
     "mic_failed": "the microphone does not work",
     "speech_pauses": "noticeable pauses between spoken sentences",
     "vad_fallback": "simple speech detection; the neural detector could not be used",

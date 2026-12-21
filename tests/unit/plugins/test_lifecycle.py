@@ -547,7 +547,13 @@ async def test_register_hands_the_plugin_the_privacy_state_in_force(plugins_dir:
     write_manifest(plugins_dir, "demo")
     state = {
         "mode": "offline",
-        "capture": {"microphone": False, "camera": False, "screen": False, "cloud": False, "seq": 4},
+        "capture": {
+            "microphone": False,
+            "camera": False,
+            "screen": False,
+            "cloud": False,
+            "seq": 4,
+        },
     }
     harness = build(plugins_dir, privacy_state=lambda: state)
     await harness.manager.start()

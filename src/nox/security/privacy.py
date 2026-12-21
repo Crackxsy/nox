@@ -185,6 +185,9 @@ class PrivacyService:
         self._panic = False
         # Private mode. Held in memory only: it is off after every start.
         self._private_session = False
+        # Numbers every capture state handed out (`effective_capture`), so a worker can tell an
+        # event that was overtaken by a newer state from one that is newer itself.
+        self._capture_seq = 0
 
     @classmethod
     def from_config(cls, privacy_config: PrivacyConfig, **kwargs: Any) -> PrivacyService:
@@ -294,11 +297,15 @@ class PrivacyService:
         return self.mode is PrivacyMode.FULL and self.allows_cloud() and self._active_zone is None
 
     def effective_capture(self) -> CaptureChanged:
+        """The capture state in force, numbered: each call gets a higher `seq` than the last, so
+        the later of two states is always recognisable as the later one."""
+        self._capture_seq += 1
         return CaptureChanged(
             microphone=self.allows_capture("microphone"),
             camera=self.allows_capture("camera"),
             screen=self.allows_capture("screen"),
             cloud=self.allows_cloud(),
+            seq=self._capture_seq,
         )
 
     # ---- zones -----------------------------------------------------------------------------------
@@ -459,3 +466,17 @@ class PrivacyService:
             result="ok",
         )
         await publish(self._bus, E.PRIVACY_CAPTURE_CHANGED, self.effective_capture())
+
+
+def privacy_state_for_workers(privacy: PrivacyService | None) -> dict[str, Any]:
+    """What a registering worker or plugin is told: the privacy mode and every capture kind in
+    force right now (`seq` included). `privacy.*` events only announce changes, so a process that
+    connects later learns the state it starts under from this alone.
+
+    Without the privacy service the answer is the strictest one, OFFLINE with nothing allowed, so a
+    missing service is never taken for permission. Callers read it after their last `await`, right
+    before the reply is queued: an event sent before the reply is then older than it."""
+    if privacy is None:
+        nothing = CaptureChanged(microphone=False, camera=False, screen=False, cloud=False)
+        return {"mode": PrivacyMode.OFFLINE.value, "capture": nothing.model_dump()}
+    return {"mode": privacy.mode.value, "capture": privacy.effective_capture().model_dump()}

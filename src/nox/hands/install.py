@@ -143,7 +143,9 @@ def install(core: CoreLike) -> ExtensionRuntime:
 
     if getattr(core, "db", None) is not None:
         consents = ConsentRepository(core.db)
-        _maybe_register_mic(registry, consents)
+        _maybe_register_mic(
+            registry, consents, getattr(getattr(core, "security", None), "privacy", None)
+        )
         register_consent_tools(registry, consents)
         ipc = getattr(core, "registry", None)
         if ipc is not None:
@@ -237,12 +239,18 @@ async def _real_package_runner(argv: list[str]) -> tuple[int, str, str]:
     return proc.returncode or 0, out.decode("utf-8", "replace"), err.decode("utf-8", "replace")
 
 
-def _maybe_register_mic(registry: ToolRegistry, consents: ConsentRepository) -> None:
-    """Register `mic.record_long` with the consent gate. The recording backend is wired by the
-    voice layer; until it is, the transcriber refuses so the tool never records blindly."""
+def _maybe_register_mic(
+    registry: ToolRegistry, consents: ConsentRepository, privacy: Any = None
+) -> None:
+    """Register `mic.record_long` with the consent and privacy gates. The recording backend is
+    wired by the voice layer; until it is, the transcriber refuses so the tool never records
+    blindly. Without the privacy service the tool refuses as well (fail closed)."""
     from nox.hands.mic import register_mic_tool
 
     async def _unwired(_seconds: int) -> str:
         raise RuntimeError("no transcription backend is wired yet")
 
-    register_mic_tool(registry, consents=consents, transcribe=_unwired)
+    allows_capture = None if privacy is None else (lambda: privacy.allows_capture("microphone"))
+    register_mic_tool(
+        registry, consents=consents, transcribe=_unwired, allows_capture=allows_capture
+    )

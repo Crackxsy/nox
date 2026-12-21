@@ -380,6 +380,7 @@ export interface CaptureChanged {
   camera: boolean;
   screen: boolean;
   cloud: boolean;
+  seq?: number;
 }
 
 export interface KillSwitch {

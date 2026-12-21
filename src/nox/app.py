@@ -102,6 +102,7 @@ from nox.plugins.manager import (
 )
 from nox.security.access import AccessPolicy
 from nox.security.killswitch import KillReport
+from nox.security.privacy import privacy_state_for_workers
 from nox.security.service import SecurityContext
 from nox.settings.devices import voice_worker_request
 from nox.skills.worker_launch import SkillWorkerLauncher, sandbox_factory_for
@@ -432,6 +433,10 @@ class NoxCore:
             extra_dirs={ORIGIN_SELF_BUILT: nox_home() / "plugins"},
             # ... which run only inside the sandbox, relayed to the hub by the core.
             sandboxed_spawner=SkillWorkerLauncher(sandbox_factory_for(self.config)),
+            # The privacy state a plugin starts under, handed over on `plugin.register`.
+            privacy_state=lambda: privacy_state_for_workers(
+                getattr(self.security, "privacy", None)
+            ),
         )
         self.plugins.register_handlers()
 

@@ -15,7 +15,8 @@ from typing import Any
 
 import pytest
 
-from nox.plugins.api import PluginApi
+from nox.core.state import PrivacyMode
+from nox.plugins.api import PluginApi, PrivacyView
 from nox.plugins.manifest import load_manifest
 
 from .fake_telegram import BOT_TOKEN, FakeTelegram
@@ -64,6 +65,8 @@ def make_api(client: FakeClient, telegram: FakeTelegram, **config_overrides: Any
         client=client,
         config=config,
         transport_factory=telegram.transport,
+        # What a core in balanced mode hands over on `plugin.register`; the view alone is OFFLINE.
+        privacy=PrivacyView(PrivacyMode.BALANCED),
     )
 
 

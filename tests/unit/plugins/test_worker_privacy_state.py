@@ -157,7 +157,9 @@ class FakeClient:
         return None
 
     async def deliver(self, name: str, payload: dict[str, Any]) -> None:
-        env = Envelope(kind=Kind.EVENT, name=name, src=Source(role="core", id="core"), payload=payload)
+        env = Envelope(
+            kind=Kind.EVENT, name=name, src=Source(role="core", id="core"), payload=payload
+        )
         for pattern, handler in list(self.event_handlers):
             if pattern == name or (pattern.endswith("*") and name.startswith(pattern[:-1])):
                 result = handler(env)

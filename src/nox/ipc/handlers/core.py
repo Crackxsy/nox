@@ -24,7 +24,7 @@ from pydantic import BaseModel, Field, StrictBool
 
 from nox.core.config.assistant import WhisperModel
 from nox.core.config.speech import voice_section_for_worker
-from nox.core.events import CaptureChanged, E, Event
+from nox.core.events import E, Event
 from nox.core.logging import get_logger
 from nox.core.modes import DEFAULT_PROFILE as MODE_DEFAULT_PROFILE
 from nox.core.modes import PROFILE_FOR_MODE as MODE_PROFILES
@@ -40,6 +40,7 @@ from nox.security.access import Allow, Approval
 from nox.security.constants import RESUME_ROLES, USER_KILL_ORIGINS
 from nox.security.gate import PinRequiredError, relaxes_privacy
 from nox.security.model import Decision, Risk
+from nox.security.privacy import privacy_state_for_workers
 from nox.voice.engine_status import HearingState, SpeechState
 
 if TYPE_CHECKING:
@@ -188,15 +189,14 @@ class FunkenTopRequest(BaseModel):
     limit: int = 10
 
 
-def _capture_for_worker(core: NoxCore) -> dict[str, bool]:
-    """What `privacy.capture_changed` would say right now; everything off without the privacy
-    service, so a worker never takes a missing answer for permission."""
+def _capture_for_worker(core: NoxCore) -> dict[str, Any]:
+    """What `privacy.capture_changed` would say right now (`seq` included); everything off
+    without the privacy service, so a worker never takes a missing answer for permission."""
     security = getattr(core, "security", None)
-    if security is None:
-        nothing = CaptureChanged(microphone=False, camera=False, screen=False, cloud=False)
-        return nothing.model_dump()
-    current: CaptureChanged = security.privacy.effective_capture()
-    return current.model_dump()
+    capture: dict[str, Any] = privacy_state_for_workers(getattr(security, "privacy", None))[
+        "capture"
+    ]
+    return capture
 
 
 # ---- registration -------------------------------------------------------------------------------

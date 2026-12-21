@@ -30,6 +30,7 @@ export const deHealth = {
   health_reason_mic_no_input: 'Vom Mikrofon kommt nichts an. Nox versucht es weiter',
   health_reason_mic_retrying: 'Das Mikrofon ist ausgefallen. Nox versucht es gleich wieder',
   health_reason_mic_not_started: 'Das Mikrofon ist noch nicht geöffnet',
+  health_reason_mic_not_allowed: 'Das Mikrofon ist gerade nicht erlaubt; Nox hört nicht zu',
   health_reason_mic_failed: 'Das Mikrofon funktioniert nicht',
   health_reason_speech_pauses: 'Zwischen den gesprochenen Sätzen entstehen spürbare Pausen',
   health_reason_vad_fallback: 'Einfache Spracherkennung aktiv, die genauere ließ sich nicht laden',

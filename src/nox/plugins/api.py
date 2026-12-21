@@ -18,6 +18,7 @@ from typing import Any, Protocol
 import httpx
 from pydantic import BaseModel, ValidationError
 
+from nox.core.capture_state import CaptureState
 from nox.core.logging import get_logger
 from nox.core.state import PrivacyMode
 from nox.ipc.protocol import Envelope
@@ -66,10 +67,19 @@ ToolHandler = Callable[[Any], Awaitable[Mapping[str, Any]]]
 
 
 class PrivacyView:
-    """The worker's copy of the core's privacy mode; the scoped egress guard reads it."""
+    """The worker's copy of the core's privacy state: the mode (the scoped egress guard reads it)
+    and what may be captured.
 
-    def __init__(self, mode: PrivacyMode | str = PrivacyMode.BALANCED) -> None:
+    It starts at the strictest setting, OFFLINE with nothing captured, and stays there until the
+    core has said otherwise: `plugin.register` hands over the state in force, `privacy.*` events
+    the changes after it (`PluginWorker` feeds both in). An event older than the state already held
+    is ignored (`nox.core.capture_state`), and a lost connection closes everything again.
+    """
+
+    def __init__(self, mode: PrivacyMode | str = PrivacyMode.OFFLINE) -> None:
         self._mode = PrivacyMode(mode)
+        self._capture = CaptureState()
+        self._listeners: list[Callable[[Mapping[str, bool]], None]] = []
 
     @property
     def mode(self) -> PrivacyMode:
@@ -77,6 +87,58 @@ class PrivacyView:
 
     def set(self, mode: PrivacyMode | str) -> None:
         self._mode = PrivacyMode(mode)
+
+    @property
+    def capture(self) -> dict[str, bool]:
+        """`microphone`/`camera`/`screen`/`cloud`: what the core allows right now, as far as this
+        worker knows."""
+        return self._capture.snapshot()
+
+    def allows_capture(self, kind: str) -> bool:
+        return self._capture.allows(kind)
+
+    def on_capture(self, listener: Callable[[Mapping[str, bool]], None]) -> Callable[[], None]:
+        """Call `listener` with the new capture state after every change; returns an unsubscribe.
+        A plugin gate driven by this sees the registration state and ordered changes only."""
+        self._listeners.append(listener)
+
+        def unsubscribe() -> None:
+            if listener in self._listeners:
+                self._listeners.remove(listener)
+
+        return unsubscribe
+
+    def apply_registration(self, reply: Mapping[str, Any]) -> None:
+        """The `plugin.register` reply: `privacy_mode` and `capture`. A missing or unknown mode is
+        OFFLINE, a missing or unclear capture state is nothing allowed."""
+        mode = reply.get("privacy_mode")
+        try:
+            self._mode = PrivacyMode(mode) if isinstance(mode, str) else PrivacyMode.OFFLINE
+        except ValueError:
+            self._mode = PrivacyMode.OFFLINE
+        self._capture.apply_registration(reply.get("capture"))
+        self._notify()
+
+    def apply_capture_event(self, payload: Mapping[str, Any]) -> bool:
+        """A `privacy.capture_changed` payload; False when it was ignored as overtaken."""
+        applied = self._capture.apply_event(payload)
+        if applied:
+            self._notify()
+        return applied
+
+    def close(self) -> None:
+        """No core to ask (the connection is lost): OFFLINE, nothing captured."""
+        self._mode = PrivacyMode.OFFLINE
+        self._capture.close()
+        self._notify()
+
+    def _notify(self) -> None:
+        snapshot = self._capture.snapshot()
+        for listener in list(self._listeners):
+            try:
+                listener(dict(snapshot))
+            except Exception as exc:  # noqa: BLE001 - one broken listener must not hide the state
+                get_logger(__name__).warning("plugin.privacy_listener_failed", error=str(exc))
 
 
 # ---- scoped egress guard ---------------------------------------------------------------

@@ -30,6 +30,7 @@ export const enHealth: Record<HealthKey, string> = {
   health_reason_mic_no_input: 'Nothing arrives from the microphone. Nox keeps trying',
   health_reason_mic_retrying: 'The microphone failed. Nox tries again shortly',
   health_reason_mic_not_started: 'The microphone is not open yet',
+  health_reason_mic_not_allowed: 'The microphone is not allowed right now; Nox is not listening',
   health_reason_mic_failed: 'The microphone does not work',
   health_reason_speech_pauses: 'There are noticeable pauses between spoken sentences',
   health_reason_vad_fallback: 'Simple speech detection is active; the more accurate one did not load',
