@@ -153,8 +153,10 @@ async def test_overlay_receives_pet_events_but_not_chat(
     reply = await client.request("ipc.subscribe", {"patterns": ["*", "**"]})
     assert reply.kind is Kind.RESPONSE
     await bus.publish(Event(name="twitch.chat_message", payload={"text": "secret"}))
-    await bus.publish(Event(name="pet.state", payload={"mood": "happy"}))
-    received = await client.recv_named("pet.state")
-    assert received.payload == {"mood": "happy"}
+    await bus.publish(
+        Event(name="pet.state_changed", payload={"functional": "idle", "expression": "happy"})
+    )
+    received = await client.recv_named("pet.state_changed")
+    assert received.payload == {"functional": "idle", "expression": "happy"}
     with pytest.raises(asyncio.TimeoutError):
         await client.recv_named("twitch.chat_message", timeout=0.2)

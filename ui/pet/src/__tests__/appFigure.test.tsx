@@ -7,7 +7,10 @@ import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { App } from '../App';
-import { FIGURE_LOAD_TIMEOUT_MS } from '../FigurePet';
+import { FIGURE_LOAD_TIMEOUT_MS, FigurePet } from '../FigurePet';
+import { getFigure } from '../figure/registry';
+import { INITIAL_STATE, deriveAnim, toInput } from '../petState';
+import { petTranslator } from '../strings';
 
 const gpu = vi.hoisted(() => ({
   webgl: true,
@@ -76,6 +79,38 @@ describe('the 3D figure in the app', () => {
     render(app({ stillExpression: 'privacy' }));
     await waitFor(() => expect(screen.getByRole('img', { name: /Privatsphäre/ })).toBeDefined());
     expect(document.querySelector('[data-badge="privacy"]')?.textContent).toContain('Privatsphäre');
+  });
+
+  it('says in words why the figure sleeps', async () => {
+    const { unmount } = render(app({ stillExpression: 'microphone_off' }));
+    await waitFor(() => expect(screen.getByRole('img', { name: /Mikrofon aus/ })).toBeDefined());
+    expect(document.querySelector('[data-badge="mic_off"]')?.textContent).toContain('Mikrofon aus');
+    unmount();
+    render(app({ stillExpression: 'quiet_hours' }));
+    await waitFor(() => expect(screen.getByRole('img', { name: /Ruhezeit/ })).toBeDefined());
+    expect(document.querySelector('[data-badge="quiet_hours"]')?.textContent).toContain('Ruhezeit');
+  });
+
+  it('writes the offline mode and the sleeping reason together', async () => {
+    const figure = getFigure('funzel')!;
+    const input = toInput({ ...INITIAL_STATE, connected: true, sleep: 'offline', rest: 'microphone_off' });
+    render(
+      <FigurePet
+        figure={figure}
+        baseUrl="/"
+        input={input}
+        params={deriveAnim(input)}
+        interactive={false}
+        onInteract={() => {}}
+        t={petTranslator('de')}
+        still
+        onUnavailable={() => {}}
+      />,
+    );
+    expect(screen.getByRole('img', { name: /Offline-Modus · Mikrofon aus/ })).toBeDefined();
+    const chip = document.querySelector('[data-badge="offline_mode"]');
+    expect(chip?.getAttribute('data-extra')).toBe('mic_off');
+    expect(chip?.textContent).toContain('Offline-Modus · Mikrofon aus');
   });
 
   it('falls back to the 2D pet without WebGL', async () => {

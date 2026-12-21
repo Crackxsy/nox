@@ -365,6 +365,8 @@ export interface PetStateChanged {
   mood?: Record<string, number>;
   expression?: string;
   intensity?: number;
+  rest?: "" | "microphone_off" | "quiet_hours";
+  quiet?: boolean;
 }
 
 export interface SubtitleShown {

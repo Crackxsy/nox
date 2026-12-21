@@ -23,6 +23,16 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 - **Voice: Nox's own sounds** for heard, done, a question back and an error, generated in code,
   quiet, switchable, and kept out of the speech input. Listening goes on while one sounds, so a
   stop or kill phrase said into a tone is still heard.
+- **The figure sleeps and wakes.** While Nox is muted, the microphone is not allowed, or the
+  user's quiet hours are on and nothing has happened for a few minutes, the figure sleeps: eyes
+  shut, slow breath, little drawing. The reason is always written next to it ("stumm",
+  "Mikrofon aus", "Ruhezeit"). When something wakes it, it stretches once, without holding the
+  answer back; under reduced motion it just wakes. In the quiet hours it also moves less while
+  awake. Only states that already existed are shown: no new permission, no new data to the page.
+  Why the figure rests goes to the desktop pet alone: the core sends every other role (dashboard,
+  phone, plugin, paired device) the event without it, and the stream overlay sees `pet.*` events
+  through an allow-list. A page that loads late is told through `state.get`, and the push-to-talk
+  key wakes the quiet-hours sleep at once. In the offline mode the figure writes both words.
 - **Captions under the figure** (off by default; "Untertitel an der Figur" in the settings).
   Each sentence Nox says appears for a moment below the desktop pet, two lines at a time, and goes
   after the sentence. Only Nox's own sentences, and only those routed to both outputs: speech for

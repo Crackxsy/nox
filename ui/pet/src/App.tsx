@@ -21,6 +21,7 @@ import {
   type PetState,
   aiVoiceLabelFromSnapshot,
   privateSessionFromSnapshot,
+  restFromSnapshot,
   deriveAnim,
   reduceEvent,
   stillState,
@@ -244,7 +245,10 @@ export function App({
       .request('state.get', {})
       .then((reply) => {
         const on = privateSessionFromSnapshot(reply);
-        if (!cancelled && on !== null) setState((s) => ({ ...s, privateSession: on }));
+        const rest = restFromSnapshot(reply);
+        if (cancelled) return;
+        if (on !== null) setState((s) => ({ ...s, privateSession: on }));
+        if (rest !== null) setState((s) => ({ ...s, ...rest }));
       })
       .catch((err: unknown) => console.info('pet.private_session_unread', reasonOf(err)));
     return () => {

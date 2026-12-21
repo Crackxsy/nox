@@ -965,6 +965,7 @@ class IpcHub:
             return
         serialized: str | None = None
         without_detail: str | None = None
+        without_rest: str | None = None
         for client in list(self._clients.values()):
             if client.closing or not role_may_see(client.role, event.name):
                 continue
@@ -990,6 +991,19 @@ class IpcHub:
                             payload=shown,
                         ).model_dump_json(),
                     )
+                continue
+            if event.name == E.PET_STATE_CHANGED:
+                # Why the figure rests is for the desktop pet alone (handled above): the dashboard,
+                # a phone, a plugin or a paired device is sent the event without it.
+                if without_rest is None:
+                    without_rest = Envelope(
+                        kind=Kind.EVENT,
+                        name=event.name,
+                        corr=event.corr,
+                        src=CORE_SOURCE,
+                        payload=pet_view.without_pet_only(event.name, event.payload),
+                    ).model_dump_json()
+                self._enqueue_text(client, without_rest)
                 continue
             if (
                 event.name == E.SECURITY_PERMISSION_REQUESTED

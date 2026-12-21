@@ -41,6 +41,12 @@ describe('poseFor', () => {
     expect(poseFor(input({ sleep: 'offline' }))).toBe('curl');
   });
 
+  it('curls up for a microphone that is off or for quiet hours, but only while idle', () => {
+    expect(poseFor(input({ rest: 'microphone_off' }))).toBe('curl');
+    expect(poseFor(input({ rest: 'quiet_hours' }))).toBe('curl');
+    expect(poseFor(input({ rest: 'quiet_hours', functional: 'listening' }))).toBeNull();
+  });
+
   it('curls up when the core is gone, because "no idea what it is doing" looks like sleep', () => {
     expect(poseFor(input({ connected: false }))).toBe('curl');
     expect(poseFor(input({ functional: 'unavailable' }))).toBe('curl');

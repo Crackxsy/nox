@@ -142,6 +142,7 @@ function scalePosture(posture: Pose, intensity: number): Pose {
 export function isRestingState(input: PetInput): boolean {
   if (!input.connected) return true;
   if (input.functional === 'unavailable') return true;
+  if (input.functional === 'idle' && input.rest) return true;
   return input.expression === 'sleeping' || input.sleep === 'offline';
 }
 
