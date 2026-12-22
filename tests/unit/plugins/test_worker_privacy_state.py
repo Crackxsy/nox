@@ -445,3 +445,118 @@ async def test_the_plugin_worker_reconnects_on_its_own(
         await plugin_module.run_plugin_worker("demo", "ws://127.0.0.1:1/ws", "token")
     assert seen["reconnect"] is True
     assert callable(seen["on_connection_change"])
+
+
+# ---- events from a core that is gone -------------------------------------------------------------
+
+
+def test_a_stale_event_of_the_old_core_does_not_hide_the_new_cores_newer_event() -> None:
+    """After a reconnect an event of the old connection can still run as a task. Then the restarted
+    core says "closed" (seq 2) before its reply (seq 1, "open") is applied: closed must win."""
+    view = PrivacyView()
+    view.apply_registration(
+        {"privacy_mode": "balanced", "capture": {**ALLOWED, "seq": 90, "epoch": "old"}}
+    )
+    view.close()
+    view.apply_capture_event({**ALLOWED, "seq": 99, "epoch": "old"})
+    view.apply_capture_event({**NOTHING, "seq": 2, "epoch": "new"})
+    view.apply_registration(
+        {"privacy_mode": "balanced", "capture": {**ALLOWED, "seq": 1, "epoch": "new"}}
+    )
+    assert view.capture == NOTHING
+
+
+def test_a_remembered_event_of_another_core_never_replaces_the_reply() -> None:
+    view = PrivacyView()
+    view.apply_capture_event({**ALLOWED, "seq": 99, "epoch": "old"})
+    view.apply_registration(
+        {"privacy_mode": "balanced", "capture": {**NOTHING, "seq": 1, "epoch": "new"}}
+    )
+    assert view.capture == NOTHING
+
+
+def test_an_unnumbered_close_before_the_reply_still_closes_after_it() -> None:
+    """Nothing says how old it is, so in doubt it only closes, also over the reply."""
+    view = PrivacyView()
+    view.apply_capture_event({**ALLOWED, "screen": False})
+    view.apply_registration(
+        {"privacy_mode": "balanced", "capture": {**ALLOWED, "seq": 1, "epoch": "core"}}
+    )
+    assert view.allows_capture("microphone") and not view.allows_capture("screen")
+
+
+def test_after_the_reply_an_event_of_the_old_core_can_only_close() -> None:
+    view = PrivacyView()
+    view.apply_registration(
+        {"privacy_mode": "balanced", "capture": {**ALLOWED, "seq": 1, "epoch": "new"}}
+    )
+    view.apply_capture_event({**ALLOWED, "screen": False, "seq": 99, "epoch": "old"})
+    assert view.allows_capture("microphone") and not view.allows_capture("screen")
+    view.apply_mode_event({"current": "offline", "seq": 99, "epoch": "old"})
+    assert view.mode is PrivacyMode.OFFLINE
+
+
+# ---- a failed re-registration --------------------------------------------------------------------
+
+
+class _FlakyRegister(FakeClient):
+    def __init__(self, failures: int, register_reply: dict[str, Any]) -> None:
+        super().__init__(register_reply)
+        self.failures = failures
+        self.register_calls = 0
+
+    async def request(
+        self, name: str, payload: Mapping[str, Any] | None = None, *, timeout: float | None = None
+    ) -> dict[str, Any]:
+        if name == "plugin.register":
+            self.register_calls += 1
+            if self.register_calls > 1 and self.failures:
+                self.failures -= 1
+                raise RuntimeError("core busy")
+        return await super().request(name, payload, timeout=timeout)
+
+
+async def test_a_failed_reregistration_is_tried_again_with_backoff() -> None:
+    reply = {"ok": True, "config": {}, "privacy_mode": "balanced", "capture": {**ALLOWED, "seq": 1}}
+    client = _FlakyRegister(2, reply)
+    worker = PluginWorker(
+        client=client,
+        manifest=parse_manifest(VALID_MANIFEST),
+        factory=SeesPrivacy,
+        heartbeat_s=60,
+        reregister_backoff_s=0.01,
+    )
+    task = await _running(worker)
+    worker.on_connection_change(False)
+    worker.on_connection_change(True)
+    for _ in range(300):
+        if worker.privacy.allows_capture("microphone"):
+            break
+        await asyncio.sleep(0.01)
+    assert client.register_calls == 4  # the first registration, two failures, one success
+    assert worker.privacy.capture == ALLOWED
+    await _stop(worker, task)
+
+
+async def test_reregistration_gives_up_after_a_bounded_number_of_tries() -> None:
+    from nox.worker.plugin import REREGISTER_ATTEMPTS
+
+    reply = {"ok": True, "config": {}, "privacy_mode": "balanced", "capture": ALLOWED}
+    client = _FlakyRegister(1000, reply)
+    worker = PluginWorker(
+        client=client,
+        manifest=parse_manifest(VALID_MANIFEST),
+        factory=SeesPrivacy,
+        heartbeat_s=60,
+        reregister_backoff_s=0.001,
+    )
+    task = await _running(worker)
+    worker.on_connection_change(False)
+    worker.on_connection_change(True)
+    for _ in range(300):
+        if worker._reregister_task is not None and worker._reregister_task.done():
+            break
+        await asyncio.sleep(0.01)
+    assert client.register_calls == 1 + REREGISTER_ATTEMPTS
+    assert worker.privacy.capture == NOTHING and worker.privacy.mode is PrivacyMode.OFFLINE
+    await _stop(worker, task)

@@ -298,3 +298,26 @@ async def test_after_a_reconnect_an_event_cannot_open_before_the_new_reply() -> 
     await client.deliver_event(E.PRIVACY_CAPTURE_CHANGED, {**ALLOWED, "seq": 60, "epoch": "a"})
     assert not worker.capture_allowed() and not audio_in.enabled
     await _stop(worker, task)
+
+
+async def test_a_stale_event_of_the_old_core_cannot_reopen_after_a_restart() -> None:
+    """After a reconnect the old connection's event may still run; the restarted core's "closed"
+    (seq 2) arrives before its reply (seq 1, "allowed"): the microphone stays closed."""
+    client = _EventBeforeReply(
+        {**FORBIDDEN, "seq": 2, "epoch": "new"},
+        register_response=_registered({**ALLOWED, "seq": 90, "epoch": "old"}),
+    )
+    worker, audio_in = _worker(client)
+    client.worker = worker
+    task = asyncio.create_task(worker.run())
+    await settle(10)
+    client.event = {**FORBIDDEN, "seq": 2, "epoch": "new"}
+
+    worker.on_connection_change(False)
+    await settle(10)
+    await client.deliver_event(E.PRIVACY_CAPTURE_CHANGED, {**ALLOWED, "seq": 99, "epoch": "old"})
+    client.register_response = _registered({**ALLOWED, "seq": 1, "epoch": "new"})
+    worker.on_connection_change(True)
+    await settle(20)
+    assert not worker.capture_allowed() and not audio_in.enabled
+    await _stop(worker, task)

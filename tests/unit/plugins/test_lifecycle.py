@@ -620,3 +620,24 @@ async def test_health_says_so_while_a_running_plugin_has_lost_its_connection(
     assert "plugin_disconnected" in REASON_CODES
     connected.append("plugin:demo")
     assert harness.manager.health_of("demo") == (HealthStatus.AVAILABLE, "ok")
+
+
+async def test_health_says_so_while_a_connected_plugin_has_not_registered_again(
+    harness: Harness,
+) -> None:
+    """Connected after its last registration, i.e. a reconnect whose registration has not (yet)
+    succeeded: the plugin is OFFLINE and captures nothing, so the health line is not `ok`."""
+    from datetime import UTC, datetime, timedelta
+    from types import SimpleNamespace
+
+    from nox.core.health_reasons import REASON_CODES
+
+    session = SimpleNamespace(client_id="plugin:demo", connected_at=datetime.now(UTC))
+    harness.hub.clients = lambda: [session]  # type: ignore[attr-defined]
+    await harness.manager.start()
+    await harness.register()
+    assert harness.manager.health_of("demo") == (HealthStatus.AVAILABLE, "ok")
+
+    session.connected_at = datetime.now(UTC) + timedelta(seconds=5)  # a newer connection
+    assert harness.manager.health_of("demo") == (HealthStatus.LIMITED, "plugin_not_registered")
+    assert "plugin_not_registered" in REASON_CODES
