@@ -114,7 +114,12 @@ export class FigureAnimator {
 
     this.busy = moving || fed || bounce > 0 || mouth > 0.01 || d.talking || farewell || stretch > 0;
 
-    const voiced = d.badge === null || d.badge === 'offline_mode' ? clamp(mouth * MOUTH_GAIN) : 0;
+    // The mouth follows the voice unless the state says Nox is not speaking: a posture (unsure,
+    // asking back) and the offline mode are only words next to a figure that does speak.
+    const voiced =
+      d.badge === null || d.badge === 'offline_mode' || d.badge === 'unsure' || d.badge === 'asking'
+        ? clamp(mouth * MOUTH_GAIN)
+        : 0;
     const morphs = { ...this.morphs, reden: voiced };
     morphs.zu = Math.max(morphs.zu, blink);
     const sway = d.talking && !o.reduced ? SWAY_RAD * voiced * Math.sin(2 * Math.PI * SWAY_HZ * t) : 0;
@@ -137,9 +142,11 @@ export function fpsCap(fps: number, d: Directive, busy: boolean, reduced: boolea
   if (busy) return fps;
   if (reduced) return Math.min(fps, REDUCED_FPS);
   // asleep, or a state that holds still (offline, privacy, muted, stopped)
-  // asleep rests whatever else is written next to it (offline mode, say)
+  // asleep rests whatever else is written next to it (offline mode, say); a posture (unsure,
+  // asking) is an awake figure with a word next to it, not a still one
+  const awake = d.badge === null || d.badge === 'unsure' || d.badge === 'asking';
   const resting =
-    d.asleep || (d.badge === null ? !d.blink : d.badge !== 'error' && d.badge !== 'offline_mode');
+    d.asleep || (awake ? !d.blink : d.badge !== 'error' && d.badge !== 'offline_mode');
   if (resting) return Math.min(fps, ASLEEP_FPS);
   return Math.min(fps, d.clip === 'ruhe' ? IDLE_FPS : 30);
 }

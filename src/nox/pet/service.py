@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, time, timedelta
 from typing import Any, Literal
 
@@ -19,6 +19,16 @@ log = get_logger(__name__)
 # Baseline the mood decays towards when nothing happens (config `pet.mood_baseline` may override).
 DEFAULT_BASELINE = Mood()
 DECAY_PER_TICK = 0.02
+#: A transcript recognised with less confidence than this makes the figure unsure
+#: (`faster-whisper`: exp of the mean log-probability, so a clear sentence is well above it).
+UNSURE_BELOW = 0.55
+#: How long the figure stays unsure, unless the answer comes sooner.
+UNSURE_FOR_S = 6.0
+#: A question nobody answered still stops showing after this long (the question itself expires
+#: earlier; this is for an answer event that never arrived).
+ASKING_MAX_S = 600.0
+
+Posture = Literal["", "unsure", "asking"]
 #: How long Nox must have done nothing before the quiet hours put the figure to sleep: it does not
 #: nod off between two sentences of a conversation at night.
 QUIET_REST_AFTER = timedelta(minutes=3)
@@ -71,6 +81,7 @@ class PetService:
         baseline: Mood | None = None,
         tick_seconds: float = 30.0,
         clock: Callable[[], datetime] | None = None,
+        unsure_for_s: float = UNSURE_FOR_S,
         quiet_hours: QuietHoursConfig | None = None,
         microphone_allowed: Callable[[], bool] | None = None,
     ) -> None:
@@ -96,6 +107,12 @@ class PetService:
         #: An expression shown for a moment instead of the derived one (`flash`).
         self._flash: tuple[str, float] | None = None
         self._flash_task: asyncio.Task[None] | None = None
+        #: Posture: a low-confidence transcript (until the timer ends it or the answer begins),
+        #: and the permission questions waiting for an answer.
+        self._unsure_for_s = unsure_for_s
+        self._unsure = False
+        self._unsure_task: asyncio.Task[None] | None = None
+        self._asking: dict[str, asyncio.Task[None]] = {}
         self._last_rest: str = ""
 
     # -- lifecycle ---------------------------------------------------------------------------------
@@ -117,6 +134,9 @@ class PetService:
             sub(E.SYSTEM_HEALTH_CHANGED, self._on_health),
             sub(E.PET_INTERACTION, self._on_interaction),
             sub("privacy.zone_changed", self._on_zone),
+            sub(E.VOICE_TRANSCRIPT_READY, self._on_transcript),
+            sub(E.SECURITY_PERMISSION_REQUESTED, self._on_question),
+            sub(E.SECURITY_PERMISSION_DECIDED, self._on_answer),
             sub(E.PRIVACY_CAPTURE_CHANGED, self._on_capture),
         ]
         self._task = asyncio.create_task(self._mood_loop(), name="pet-mood")
@@ -133,6 +153,7 @@ class PetService:
             self._flash_task.cancel()
             self._flash_task = None
         self._flash = None
+        self._clear_posture()
 
     # -- public -----------------------------------------------------------------------------------
     @property
@@ -152,6 +173,7 @@ class PetService:
             mood=self._mood.model_dump(),
             expression=expression,
             intensity=intensity,
+            posture=self.posture(),
             rest=self.rest(),
             quiet=self._in_quiet_hours(),
         )
@@ -165,6 +187,8 @@ class PetService:
         """
         if self._functional is not PetFunctional.IDLE or self._flash is not None:
             return ""
+        # A posture does not hide the reason: the page keeps the figure awake for an open question
+        # and writes "microphone off" next to it, so the word stays true and visible.
         if self._microphone_allowed is not None and not self._microphone_allowed():
             return "microphone_off"
         if self._in_quiet_hours() and self._idle_for() >= QUIET_REST_AFTER:
@@ -181,6 +205,38 @@ class PetService:
         if self._active_at is None:
             return QUIET_REST_AFTER  # nothing has happened since the core started
         return self._clock() - self._active_at
+
+    def posture(self) -> Posture:
+        """A posture held on top of the state, or "".
+
+        A question waiting for an answer is asking, whatever else Nox is doing short of an error,
+        a mute, a zone or the kill switch (those have a pose and a word of their own). Unsure
+        only shows while Nox has not started to answer: the answer settles it.
+        """
+        if self._functional in (
+            PetFunctional.ERROR,
+            PetFunctional.MUTED,
+            PetFunctional.PRIVACY,
+            PetFunctional.UNAVAILABLE,
+        ):
+            return ""
+        if self._asking:
+            return "asking"
+        if self._unsure and self._functional in (
+            PetFunctional.IDLE,
+            PetFunctional.LISTENING,
+            PetFunctional.THINKING,
+        ):
+            return "unsure"
+        return ""
+
+    def _clear_posture(self) -> None:
+        self._unsure = False
+        for task in [self._unsure_task, *self._asking.values()]:
+            if task is not None:
+                task.cancel()
+        self._unsure_task = None
+        self._asking.clear()
 
     async def flash(self, expression: str, intensity: float, seconds: float) -> bool:
         """Show `expression` for `seconds`, then what Nox is really doing again. Not while the
@@ -216,6 +272,7 @@ class PetService:
             await self._emit(reason="voice.ptt_pressed")
 
     async def _on_input_started(self, _: Event) -> None:
+        self._drop_unsure()  # something new is being said: the last doubt is over
         if self._blocked():
             return
         await self.set_functional(PetFunctional.LISTENING, reason="voice.input_started")
@@ -254,6 +311,7 @@ class PetService:
 
     async def _on_tts_started(self, _: Event) -> None:
         self._speaking = True
+        self._drop_unsure()  # the answer is here
         if not self._blocked():
             await self.set_functional(PetFunctional.SPEAKING, reason="tts.started")
 
@@ -263,6 +321,7 @@ class PetService:
 
     async def _on_kill(self, _: Event) -> None:
         self._safe_mode = True
+        self._clear_posture()
         self._thinking = self._speaking = False
         await self.set_functional(PetFunctional.UNAVAILABLE, reason="security.kill_switch")
 
@@ -286,6 +345,74 @@ class PetService:
             # window turns the same event into a few seconds of the eating pose.
             self._nudge(affection=+0.12, mood=+0.08, energy=+0.10, stress=-0.04)
         await self._emit(reason=f"pet.interaction:{kind}")
+
+    async def _on_transcript(self, ev: Event) -> None:
+        """Only how sure the recognition was - never what was said - decides the posture."""
+        if not ev.payload.get("addressed_to_nox", False):
+            return
+        confidence = ev.payload.get("confidence")
+        unsure = (
+            isinstance(confidence, int | float)
+            and not isinstance(confidence, bool)
+            and 0.0 <= confidence < UNSURE_BELOW
+        )
+        was = self._drop_unsure()
+        self._unsure = bool(unsure)
+        if unsure:
+            self._unsure_task = asyncio.create_task(self._end_unsure(), name="pet-unsure")
+        if was or unsure:
+            await self._emit(reason="voice.transcript_ready")
+
+    def _drop_unsure(self) -> bool:
+        """Forget being unsure; True if the figure was."""
+        if self._unsure_task is not None:
+            self._unsure_task.cancel()
+            self._unsure_task = None
+        was, self._unsure = self._unsure, False
+        return was
+
+    async def _end_unsure(self) -> None:
+        await asyncio.sleep(self._unsure_for_s)
+        self._unsure_task = None
+        if self._unsure:
+            self._unsure = False
+            await self._emit(reason="unsure.timeout")
+
+    async def _on_question(self, ev: Event) -> None:
+        request_id = str(ev.payload.get("request_id", ""))
+        if not request_id or request_id in self._asking:
+            return
+        self._asking[request_id] = asyncio.create_task(
+            self._forget_question(request_id, self._question_lifetime(ev.payload)),
+            name="pet-asking",
+        )
+        await self._emit(reason="security.permission_requested")
+
+    def _question_lifetime(self, payload: Mapping[str, Any]) -> float:
+        """How long a question can still be open: until the `expires_at` the core sent with it
+        (the question becomes "no" then), at most `ASKING_MAX_S`. Without a readable time, the
+        longest."""
+        raw = payload.get("expires_at")
+        if isinstance(raw, str) and raw:
+            try:
+                expires = datetime.fromisoformat(raw)
+            except ValueError:
+                return ASKING_MAX_S
+            if expires.tzinfo is None:
+                expires = expires.replace(tzinfo=UTC)
+            return min(ASKING_MAX_S, max(0.0, (expires - self._clock()).total_seconds()))
+        return ASKING_MAX_S
+
+    async def _forget_question(self, request_id: str, lifetime_s: float = ASKING_MAX_S) -> None:
+        await asyncio.sleep(lifetime_s)
+        if self._asking.pop(request_id, None) is not None:
+            await self._emit(reason="asking.timeout")
+
+    async def _on_answer(self, ev: Event) -> None:
+        task = self._asking.pop(str(ev.payload.get("request_id", "")), None)
+        if task is not None:
+            task.cancel()
+            await self._emit(reason="security.permission_decided")
 
     async def _on_capture(self, _: Event) -> None:
         # The microphone was switched, or something took capture away: show it at once rather

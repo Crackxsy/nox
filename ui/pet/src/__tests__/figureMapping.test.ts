@@ -51,6 +51,80 @@ describe('figure mapping', () => {
     expect(directiveFor(input({ expression: 'made-up' }))).toEqual(directiveFor(input()));
   });
 
+  describe('posture: unsure and asking back', () => {
+    const calm = directiveFor(input());
+    const posed = (posture: PetState['posture'], over: Partial<PetState> = {}) =>
+      directiveFor(input({ posture, ...over }));
+
+    it('tilts the head and always says it in words', () => {
+      for (const posture of ['unsure', 'asking'] as const) {
+        const d = posed(posture);
+        expect(d.badge, posture).toBe(posture);
+        expect(d.tilt, posture).toBeGreaterThan(calm.tilt + 0.1);
+        expect(d.bounce, posture).toBe(0);
+      }
+      expect(posed('unsure').face.nachdenklich).toBeGreaterThan(0.4);
+      expect(posed('unsure').speed).toBeLessThan(calm.speed);
+      expect(posed('asking').face.ueberrascht).toBeGreaterThan(0.3);
+    });
+
+    it('does nothing for no posture', () => {
+      expect(posed('')).toEqual(calm);
+    });
+
+    it('leaves the states that have a pose and a word of their own as they are', () => {
+      for (const functional of ['error', 'muted', 'privacy', 'unavailable'] as const) {
+        expect(posed('unsure', { functional }), functional).toEqual(directiveFor(input({ functional })));
+      }
+    });
+
+    it('does not stop Nox talking, and keeps a face that is not neutral', () => {
+      expect(posed('asking', { functional: 'speaking' }).talking).toBe(true);
+      const hype = posed('unsure', { expression: 'hype', intensity: 1 });
+      expect(hype.bounce).toBe(0);
+      expect(hype.badge).toBe('unsure');
+    });
+
+    it('keeps its own word in the offline mode, with the offline mode next to it', () => {
+      for (const posture of ['unsure', 'asking'] as const) {
+        expect(posed(posture, { sleep: 'offline' }), posture).toMatchObject({
+          badge: posture,
+          extra: ['offline_mode'],
+        });
+      }
+      expect(posed('asking', { connected: false }).badge).toBe('offline');
+    });
+
+    it('wakes the figure: an open question outranks sleep, in words', () => {
+      for (const over of [
+        { rest: 'microphone_off' as const },
+        { rest: 'quiet_hours' as const, quiet: true },
+        { expression: 'sleeping' },
+      ]) {
+        const d = posed('asking', over);
+        expect(d, JSON.stringify(over)).toMatchObject({ asleep: false, badge: 'asking', blink: true });
+        expect(d.face.zu).toBe(0);
+        expect(d.face.schlaefrig).toBe(0);
+      }
+      // the reason it would sleep stays written next to the question (honest: the mic is still off)
+      expect(posed('asking', { rest: 'microphone_off' })).toMatchObject({
+        asleep: false,
+        badge: 'asking',
+        extra: ['mic_off'],
+      });
+      expect(posed('unsure', { rest: 'quiet_hours', quiet: true })).toMatchObject({
+        asleep: false,
+        badge: 'unsure',
+        extra: ['quiet_hours'],
+      });
+      // all three words at once: the posture first, then the offline mode, then the reason
+      const both = posed('asking', { rest: 'microphone_off', sleep: 'offline' });
+      expect([both.badge, both.extra]).toEqual(['asking', ['offline_mode', 'mic_off']]);
+      // without the posture the same figure sleeps
+      expect(directiveFor(input({ rest: 'microphone_off' }))).toMatchObject({ asleep: true });
+    });
+  });
+
   describe('sleeping and the quiet hours', () => {
     const rest = (r: PetState['rest']) => directiveFor(input({ rest: r }));
     const awake = directiveFor(input());
@@ -90,13 +164,13 @@ describe('figure mapping', () => {
         ['quiet_hours', 'quiet_hours'],
       ] as const) {
         const d = directiveFor(input({ sleep: 'offline', rest }));
-        expect(d, rest).toMatchObject({ asleep: true, badge: 'offline_mode', extra: word });
+        expect(d, rest).toMatchObject({ asleep: true, badge: 'offline_mode', extra: [word] });
       }
       // alone, each one is the badge and there is no second word
-      expect(directiveFor(input({ sleep: 'offline' }))).toMatchObject({ badge: 'offline_mode', extra: null });
+      expect(directiveFor(input({ sleep: 'offline' }))).toMatchObject({ badge: 'offline_mode', extra: [] });
       expect(directiveFor(input({ rest: 'microphone_off' }))).toMatchObject({
         badge: 'mic_off',
-        extra: null,
+        extra: [],
       });
     });
 

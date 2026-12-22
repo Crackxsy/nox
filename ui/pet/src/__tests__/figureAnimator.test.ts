@@ -67,6 +67,9 @@ describe('figure animator', () => {
     expect(cap({})).toBe(IDLE_FPS);
     expect(cap({ expression: 'sleeping' })).toBe(ASLEEP_FPS);
     expect(cap({ functional: 'privacy' })).toBe(ASLEEP_FPS);
+    // a posture is an awake figure with a word next to it, not a still one
+    expect(cap({ posture: 'unsure' })).toBe(IDLE_FPS);
+    expect(cap({ posture: 'asking' })).toBe(IDLE_FPS);
     expect(cap({ connected: false })).toBe(ASLEEP_FPS);
     expect(cap({}, false, true)).toBe(REDUCED_FPS);
     expect(cap({}, false, false, 15)).toBe(15);
@@ -137,6 +140,36 @@ describe('figure animator', () => {
       expect(cap({ rest: 'quiet_hours' }, 8)).toBe(8);
     // asleep in the offline mode is still asleep: the second word does not wake the drawing
     expect(cap({ rest: 'microphone_off', sleep: 'offline' })).toBe(ASLEEP_FPS);
+    });
+  });
+
+  describe('posture and the mouth', () => {
+    it('keeps the mouth with the voice while unsure or asking back, as it does without', () => {
+      for (const posture of ['unsure', 'asking'] as const) {
+        const poses = run(new FigureAnimator(), 1000, 600, (t) =>
+          state({ functional: 'speaking', posture, speakingLevel: 0.6, voiceLevel: 0.3, voiceSeq: Math.floor(t / 33) }),
+        );
+        expect(poses.at(-1)!.morphs.reden, posture).toBeGreaterThan(0.4);
+      }
+      const quiet = run(new FigureAnimator(), 1000, 600, () => state({ functional: 'speaking', posture: 'asking' }));
+      expect(quiet.at(-1)!.morphs.reden).toBeLessThan(0.05);
+    });
+
+    it('still keeps the mouth shut for the states that are not speaking', () => {
+      const poses = run(new FigureAnimator(), 1000, 600, (t) =>
+        state({ functional: 'muted', posture: 'asking', voiceLevel: 0.3, voiceSeq: Math.floor(t / 33) }),
+      );
+      expect(Math.max(...poses.map((p) => p.morphs.reden))).toBe(0);
+    });
+
+    it('holds the tilt under reduced motion, as a still pose', () => {
+      const animator = new FigureAnimator();
+      const input = toInput(state({ posture: 'unsure' }));
+      const d = directiveFor(input);
+      let pose = animator.sample(0, 0.033, input, d, { reduced: true, snap: true });
+      for (let t = 33; t < 1500; t += 33) pose = animator.sample(t, 0.033, input, d, { reduced: true });
+      expect(pose.speed).toBe(0);
+      expect(pose.tilt).toBeGreaterThan(0.2);
     });
   });
 

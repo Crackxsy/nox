@@ -196,6 +196,47 @@ describe('treats', () => {
   });
 });
 
+describe('posture (unsure, asking back)', () => {
+  it('starts without one and takes it from pet.state_changed, and only a known one', () => {
+    expect(INITIAL_STATE.posture).toBe('');
+    let s = reduceEvent(INITIAL_STATE, 'pet.state_changed', { functional: 'thinking', posture: 'unsure' });
+    expect(s.posture).toBe('unsure');
+    expect(toInput(s).posture).toBe('unsure');
+    s = reduceEvent(s, 'pet.state_changed', { functional: 'idle', posture: 'asking' });
+    expect(s.posture).toBe('asking');
+    // a core that says nothing, or something unknown, means no posture
+    expect(reduceEvent(s, 'pet.state_changed', { functional: 'idle' }).posture).toBe('');
+    expect(reduceEvent(s, 'pet.state_changed', { functional: 'idle', posture: 'angry' }).posture).toBe('');
+    expect(reduceEvent(s, 'pet.state_changed', { functional: 'idle', posture: 3 }).posture).toBe('');
+  });
+
+  it('tilts the 2D creature and puts the word on it, except where a state has its own', () => {
+    const calm = deriveAnim(base);
+    const unsure = deriveAnim({ ...base, posture: 'unsure' });
+    expect(unsure.tilt).toBeGreaterThan(calm.tilt + 0.1);
+    expect(unsure.label).toBe('unsure');
+    expect(deriveAnim({ ...base, posture: 'asking' }).label).toBe('asking');
+    expect(deriveAnim({ ...base, functional: 'error', posture: 'asking' }).label).toBe('error');
+    expect(deriveAnim({ ...base, functional: 'privacy', posture: 'unsure' }).label).toBe('privacy');
+    expect(deriveAnim({ ...base, posture: 'unsure', connected: false }).label).toBe('offline');
+    // the offline mode keeps its word next to the posture's, and an open question beats sleep
+    expect(deriveAnim({ ...base, posture: 'asking', sleep: 'offline' }).label).toBe('asking · offline mode');
+    const awake = deriveAnim({ ...base, posture: 'asking', rest: 'microphone_off' });
+    // awake, and the reason the figure would sleep stays written
+    expect(awake.label).toBe('asking · microphone off');
+    expect(awake.eyeOpen).toBeGreaterThan(0.5);
+    expect(deriveAnim({ ...base, posture: 'unsure', rest: 'quiet_hours', sleep: 'offline' }).label).toBe(
+      'unsure · offline mode · quiet time',
+    );
+  });
+
+  it('can be previewed by name', () => {
+    expect(stillState('unsure')).toMatchObject({ functional: 'idle', posture: 'unsure' });
+    expect(stillState('asking').posture).toBe('asking');
+    expect(stillState('normal').posture).toBe('');
+  });
+});
+
 describe('rest (a sleeping figure)', () => {
   const asleep = (over: Partial<PetInput> = {}): PetInput => ({ ...base, rest: 'microphone_off', ...over });
 
@@ -239,12 +280,29 @@ describe('rest from the state.get snapshot (a page that loads late)', () => {
     expect(restFromSnapshot({ pet_rest: { rest: 'microphone_off', quiet: false } })).toEqual({
       rest: 'microphone_off',
       quiet: false,
+      posture: '',
     });
     expect(restFromSnapshot({ pet_rest: { rest: 'quiet_hours', quiet: true } })).toEqual({
       rest: 'quiet_hours',
       quiet: true,
+      posture: '',
     });
-    expect(restFromSnapshot({ pet_rest: { rest: '', quiet: false } })).toEqual({ rest: '', quiet: false });
+    expect(restFromSnapshot({ pet_rest: { rest: '', quiet: false } })).toEqual({
+      rest: '',
+      quiet: false,
+      posture: '',
+    });
+  });
+
+  it('reads a held posture too: a reloaded page is not asleep while a question is open', () => {
+    for (const posture of ['unsure', 'asking'] as const) {
+      expect(restFromSnapshot({ pet_rest: { rest: 'microphone_off', quiet: false, posture } })).toEqual({
+        rest: 'microphone_off',
+        quiet: false,
+        posture,
+      });
+    }
+    expect(restFromSnapshot({ pet_rest: { rest: '', quiet: false, posture: 'angry' } })?.posture).toBe('');
   });
 
   it('knows nothing of an older core, nonsense or an unknown reason', () => {
@@ -255,6 +313,7 @@ describe('rest from the state.get snapshot (a page that loads late)', () => {
     expect(restFromSnapshot({ pet_rest: { rest: 'dreaming', quiet: 'yes' } })).toEqual({
       rest: '',
       quiet: false,
+      posture: '',
     });
   });
 });

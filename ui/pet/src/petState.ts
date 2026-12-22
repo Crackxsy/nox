@@ -45,6 +45,14 @@ export interface CaptureFlags {
   cloud: boolean;
 }
 
+/** A held posture on top of the state: Nox is unsure what it heard, or waits for an answer.
+ * Always shown with a word next to it, never as a posture alone. */
+export type Posture = '' | 'unsure' | 'asking';
+export const POSTURES: readonly Posture[] = ['', 'unsure', 'asking'];
+
+/** The states that have a pose and a word of their own; a posture never overrides them. */
+const OWN_POSE: ReadonlySet<string> = new Set(['error', 'muted', 'privacy', 'unavailable']);
+
 export interface PetInput {
   connected: boolean;
   functional: Functional;
@@ -56,6 +64,8 @@ export interface PetInput {
   speakingLevel: number;
   /** Monotonic count of treats. The view turns a change into a few seconds of the eating pose. */
   feeds: number;
+  /** Unsure / asking back (`pet.state_changed.posture`); absent or '' for neither. */
+  posture?: Posture;
   /** Loudness of the voice being played (`tts.level`, RMS 0..1); 0 when silent. */
   voiceLevel?: number;
   /** Counts `tts.level` events, so the view can tell a fresh level from a stale one. */
@@ -298,15 +308,35 @@ export function deriveAnim(input: PetInput, palette: BasePalette = NEUTRAL_PALET
     p.label = 'offline mode';
   }
 
-  // Resting: eyes shut, slow breath, the light down - and the reason in words.
+  // Resting: eyes shut, slow breath, the light down - and the reason in words. A posture (an
+  // open question, doubt) outranks the sleep: the figure is awake and says so, but the reason
+  // stays written next to it.
   if (input.functional === 'idle' && input.rest) {
-    p.eyeOpen = 0.05;
-    p.mouthOpen = 0;
-    p.mouthCurve = 0.1;
-    p.breathRate = 0.12;
-    p.bob = 0;
-    p.glow = 0.05;
-    p.label = input.rest === 'microphone_off' ? 'microphone off' : 'quiet time';
+    if (!input.posture) {
+      p.eyeOpen = 0.05;
+      p.mouthOpen = 0;
+      p.mouthCurve = 0.1;
+      p.breathRate = 0.12;
+      p.bob = 0;
+      p.glow = 0.05;
+    }
+    const reason = input.rest === 'microphone_off' ? 'microphone off' : 'quiet time';
+    p.label = p.label ? `${p.label} · ${reason}` : reason;
+  }
+
+  // Unsure / asking back: the head tilts and the eyes widen a little, and the word says why.
+  if (input.posture && !OWN_POSE.has(input.functional)) {
+    if (input.posture === 'unsure') {
+      p.tilt = Math.max(p.tilt, 0.22);
+      p.eyeLift = Math.max(p.eyeLift, 0.3);
+      p.mouthCurve = Math.min(p.mouthCurve, 0);
+    } else {
+      p.tilt = Math.max(p.tilt, 0.12);
+      p.eyeOpen = clamp(p.eyeOpen + 0.1);
+      p.pupilSize = clamp(p.pupilSize + 0.15);
+    }
+    // the offline mode keeps its word, next to the posture's
+    p.label = p.label ? `${input.posture} · ${p.label}` : input.posture;
   }
 
   // Honest offline state: no connection means we do not know anything about Nox.
@@ -331,14 +361,17 @@ export function deriveAnim(input: PetInput, palette: BasePalette = NEUTRAL_PALET
 /** Why the figure rests, out of a `state.get` reply (`pet_rest`, which only the desktop pet is
  * given): a page that loads late is right at once instead of at the core's next 30 s tick. Null
  * when the reply does not say. */
-export function restFromSnapshot(reply: unknown): { rest: Rest; quiet: boolean } | null {
+export function restFromSnapshot(
+  reply: unknown,
+): { rest: Rest; quiet: boolean; posture: Posture } | null {
   if (typeof reply !== 'object' || reply === null) return null;
   const raw = (reply as Record<string, unknown>).pet_rest;
   if (typeof raw !== 'object' || raw === null) return null;
-  const { rest, quiet } = raw as Record<string, unknown>;
+  const { rest, quiet, posture } = raw as Record<string, unknown>;
   return {
     rest: typeof rest === 'string' && RESTS.has(rest) ? (rest as Rest) : '',
     quiet: quiet === true,
+    posture: POSTURES.includes(posture as Posture) ? (posture as Posture) : '',
   };
 }
 
@@ -389,6 +422,7 @@ export interface PetState {
   quiet: boolean;
   /** Counter, not a timestamp: a reducer that reads the clock cannot be tested for what it does. */
   feeds: number;
+  posture: Posture;
   /** The overlay's "AI voice" label (`system.ai_voice_label`); empty = no label. */
   aiVoiceLabel: string;
   /** Loudness of the voice being played (`tts.level`, 0..1) and how many levels have arrived. */
@@ -425,6 +459,7 @@ export const INITIAL_STATE: PetState = {
   voiceSeq: 0,
   muted: false,
   feeds: 0,
+  posture: '',
   aiVoiceLabel: '',
   subtitle: null,
 };
@@ -462,6 +497,7 @@ export function reduceEvent(state: PetState, name: string, payload: Record<strin
         rest: typeof payload.rest === 'string' && RESTS.has(payload.rest) ? (payload.rest as Rest) : '',
         quiet: payload.quiet === true,
         speakingLevel: f === 'speaking' ? state.speakingLevel : 0,
+        posture: POSTURES.includes(payload.posture as Posture) ? (payload.posture as Posture) : '',
       };
     }
     case 'pet.interaction':
@@ -567,6 +603,7 @@ export function stillState(name: string | null): PetState {
     expression: preset.expression,
     intensity: 0.85,
     speakingLevel: preset.functional === 'speaking' ? 0.8 : 0,
+    posture: name === 'unsure' || name === 'asking' ? name : '',
     rest: preset.rest ?? '',
   };
 }
@@ -594,6 +631,7 @@ export function toInput(state: PetState): PetInput {
     sleep: state.sleep,
     speakingLevel: state.speakingLevel,
     feeds: state.feeds,
+    posture: state.posture,
     voiceLevel: state.voiceLevel,
     voiceSeq: state.voiceSeq,
     rest: state.rest,

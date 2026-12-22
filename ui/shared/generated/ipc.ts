@@ -365,6 +365,7 @@ export interface PetStateChanged {
   mood?: Record<string, number>;
   expression?: string;
   intensity?: number;
+  posture?: "" | "unsure" | "asking";
   rest?: "" | "microphone_off" | "quiet_hours";
   quiet?: boolean;
 }

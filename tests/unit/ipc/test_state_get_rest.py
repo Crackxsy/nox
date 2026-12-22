@@ -9,6 +9,7 @@ from typing import Any, cast
 import pytest
 
 from nox.core.config import QuietHoursConfig
+from nox.core.events import E, Event
 from nox.ipc.dispatch import RequestContext
 from nox.ipc.handlers.core import CoreHandlers, StateGet
 from nox.ipc.protocol import Envelope, Kind, Source
@@ -44,13 +45,30 @@ def _handlers(*, mic: bool = True, pet: bool = True) -> CoreHandlers:
 
 async def test_the_pet_is_told_at_once_why_the_figure_rests() -> None:
     reply = await _handlers(mic=False).state_get(_ctx("pet"), StateGet())
-    assert reply["pet_rest"] == {"rest": "microphone_off", "quiet": True}
+    assert reply["pet_rest"] == {"rest": "microphone_off", "quiet": True, "posture": ""}
 
 
 async def test_a_pet_without_a_reason_is_told_so() -> None:
     reply = await _handlers(mic=True).state_get(_ctx("pet"), StateGet())
     assert reply["pet_rest"]["rest"] in ("", "quiet_hours")  # never "microphone_off"
     assert reply["pet_rest"]["rest"] != "microphone_off"
+
+
+async def test_a_reloaded_pet_is_told_a_question_is_open_not_only_that_the_mic_is_off() -> None:
+    handlers = _handlers(mic=False)
+    service = cast("Any", handlers)._core.pet
+    await service.start()
+    await service._bus.publish(
+        Event(name=E.SECURITY_PERMISSION_REQUESTED, payload={"request_id": "q1", "tool": "t"})
+    )
+    reply = await handlers.state_get(_ctx("pet"), StateGet())
+    assert reply["pet_rest"] == {"rest": "microphone_off", "quiet": True, "posture": "asking"}
+    await service._bus.publish(
+        Event(name=E.SECURITY_PERMISSION_DECIDED, payload={"request_id": "q1", "decision": "deny"})
+    )
+    reply = await handlers.state_get(_ctx("pet"), StateGet())
+    assert reply["pet_rest"]["posture"] == ""
+    await service.stop()
 
 
 @pytest.mark.parametrize("role", ["overlay", "plugin", "dashboard", "shell"])

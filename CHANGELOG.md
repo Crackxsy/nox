@@ -33,6 +33,18 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   phone, plugin, paired device) the event without it, and the stream overlay sees `pet.*` events
   through an allow-list. A page that loads late is told through `state.get`, and the push-to-talk
   key wakes the quiet-hours sleep at once. In the offline mode the figure writes both words.
+- **The figure shows doubt and asking back, in words and in posture.** When what Nox heard was
+  recognised with low confidence the figure tilts its head and says "unsicher"; while a question
+  waits for the user's answer (a permission prompt) it stands attentive and says "wartet auf
+  Antwort". The posture only ever backs up the word, ends with the answer, never holds an
+  answer back, and the figure holds one resting pose under reduced motion. Errors, mute and
+  privacy keep their own pose; an open question outranks sleep (the figure wakes and says "wartet
+  auf Antwort") while the reason it would sleep ("Mikrofon aus", "Ruhezeit") and the offline mode
+  stay written next to it. A question lasts only until the time the core gave it (at most ten
+  minutes), and a turn that is cancelled while it waits closes its question with a denied,
+  audited decision, so no page keeps asking. A page that loads late is told the posture too. The
+  mouth keeps following the voice. The core decides from a number (the recognition confidence) and from the open questions,
+  never from what was said; the posture goes to the desktop pet alone, like why the figure rests.
 - **Captions under the figure** (off by default; "Untertitel an der Figur" in the settings).
   Each sentence Nox says appears for a moment below the desktop pet, two lines at a time, and goes
   after the sentence. Only Nox's own sentences, and only those routed to both outputs: speech for
