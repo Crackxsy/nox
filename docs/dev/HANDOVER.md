@@ -97,6 +97,38 @@ Momentaufnahme vom 22.12.2026, `develop` auf `f4912c20`.
 | #274, #275, #282, #283, #284, #285, #296, #297 | Dev-Werkzeuge der UIs (globals, user-event, typescript-eslint, jsdom, Gruppen) | Dependabot | CI prüfen, mergen; zusammengehörige Paare (pet/dashboard) gemeinsam |
 | #277, #278, #279, #280, #281 | Python-Untergrenzen (piper-tts, numpy, starlette, icalendar, pyside6) | Dependabot | Dependabot hebt nur `pyproject.toml`: `uv.lock` und `installer/requirements.lock` müssen mitgezogen werden (wie in #252, #268, #289), sonst ersetzen |
 
+## Aktuelles Programm: Überarbeitung aller Funktionen
+
+Neben dem Weg zu 0.6.0 läuft eine große Überarbeitung. **Ziel:** jede Funktion komplett
+überarbeiten, insgesamt etwa 1000 belegte Verbesserungen. Sie ist in acht Bereiche geteilt:
+
+| Bereich | Umfang (grob) |
+|---|---|
+| Kern & Plattform | Konfiguration, Ereignisse, Zustand, Lebenszyklus, Daten, IPC, Nodes, Linux/Pi |
+| Sicherheit & Datenschutz | Rechte, Rückfragen, PIN, Audit, Not-Aus, Privatmodus, Egress, Geheimnisse |
+| Sprache & Gespräch | Spracherkennung, Sprachausgabe, Sprachdetektor, Ins-Wort-Fallen, Modelle, Gesprächsführung |
+| Gedächtnis & Tag | Gedächtnis, Notizen, Löschfristen, Kalender, Erinnerungen, Pläne |
+| Figur & Oberflächen | Funzel, Pet-Fenster, Tray, Dashboard, Board, Overlay |
+| Welt & Smarthome | Home Assistant, Twitch/OBS, Spiel-Coach (nur beobachtend), Telegram |
+| Werkzeuge & Erweiterung | Dateien, Fenster, Presets, Plugins, Skills, Selbsterweiterung |
+| Erste Erfahrung, Installation & Qualität | erster Start, Installer, Updates, Doku, Tests, CI |
+
+**Vorgehen** je Bereich, in dieser Reihenfolge:
+
+1. **Audit:** Jede Schwäche wird mit Beleg festgehalten (`Datei:Zeile`, was falsch ist, was
+   besser wäre). Ohne Beleg kein Eintrag.
+2. **Bündelung:** Zusammengehörige Befunde werden zu PR-Paketen gebündelt (ein Paket, ein PR oder
+   eine kurze PR-Kette; Überschneidungen in zentralen Dateien nacheinander).
+3. **Bau mit Tests:** Jedes Paket nach [WORKFLOW.md](WORKFLOW.md), jede Verbesserung mit einem
+   Test, der ohne sie fehlschlägt.
+4. **Unabhängiges Review** vor dem Merge, bei Sicherheit und Datenschutz ohne Ausnahme.
+
+**Wo die Ergebnisse liegen:** Die bisherigen Audit-Ergebnisse liegen noch in den privaten Notizen
+des Besitzers. Sie kommen später, bereinigt und ohne Persönliches, als `docs/dev/audit/<bereich>.md`
+ins Repo. Bis dahin gilt: Fehlt ein Audit im Repo, wird es für den Bereich neu erstellt, bevor
+gebaut wird. Die Pakete der Überarbeitung reihen sich hinter die Blocker für 0.6.0 ein (Warteschlange
+unten); nach dem Feature-Stopp nur Fehlerbehebungen daraus.
+
 ## Warteschlange
 
 Reihenfolge von oben nach unten. Vor jedem Paket `gh pr list` prüfen, ob es schon jemand macht.
