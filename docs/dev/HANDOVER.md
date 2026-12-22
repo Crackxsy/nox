@@ -171,4 +171,4 @@ höchstens vor und fragt nach.
 - **Produktentscheidungen:** Release-Form, Piper/GPL im Installer, Funzel als Standard, Standardstufen
   der Leine, Cloud-Grenze, Profile für andere Personen, Kamera und Mikrofone, Bewertung der Ideen
   im „Ideenbord“.
-- **Handtests auf echter Hardware:** Vollinstallation im zweiten Windows-Konto, Sicht- und Hörprobe.
+- **Handtests auf echter Hardware:** Vollinstallation in einem sauberen Windows-Konto, Sicht- und Hörprobe.

@@ -72,7 +72,7 @@ Befunde des Reviews werden im selben PR behoben oder als eigener Folge-PR mit Ve
 
 - Tests, Klicktests und UI-Tests laufen **immer headless im Hintergrund**: kein Fenster, kein
   Fokuswechsel, keine Systemänderung. Alle gestarteten Prozesse am Ende beenden.
-- **Vorher prüfen, ob ein Spiel läuft** (unter Windows `tasklist`, zum Beispiel Rocket League).
+- **Vorher prüfen, ob ein Spiel läuft** (unter Windows mit `tasklist` nach dem Prozess des Spiels suchen).
   Läuft eines, lokal nichts rechnen und nur die CI nutzen.
 - Lokal gezielt testen (die betroffene Datei oder der betroffene Bereich), die volle Suite übernimmt
   die CI. Ist der Rechner ausgelastet, rechnet höchstens ein Agent gleichzeitig: vorher eine
