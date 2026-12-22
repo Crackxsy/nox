@@ -51,6 +51,13 @@ class E:
     PET_STATE_CHANGED = "pet.state_changed"
     PET_INTERACTION = "pet.interaction"
 
+    #: The sentence Nox is saying, as a caption under the desktop pet - only when the user asked
+    #: for captions (`pet.subtitles`). The one event that carries spoken words to a pet page, so
+    #: it has a name of its own: `nox.ipc.server.RESTRICTED_TO` lets only the `pet` role receive
+    #: it, and `nox.ipc.pet_view` keeps it from the stream overlay.
+    SUBTITLE_SHOWN = "subtitle.shown"
+    SUBTITLE_CLEARED = "subtitle.cleared"
+
     PRIVACY_MODE_CHANGED = "privacy.mode_changed"
     PRIVACY_CAPTURE_CHANGED = "privacy.capture_changed"
 

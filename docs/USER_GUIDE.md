@@ -144,7 +144,8 @@ what is and is not covered.
   sleeps and lies down when it is bored, on its own.
 - **Choosing the creature**: Dashboard → Settings → *Nox window* → *How Nox looks* (in German:
   *Nox-Fenster* → *Aussehen von Nox*). Without a choice Nox is **Funzel**, a small 3D lantern
-  figure: its mouth follows how loud the voice is (it never receives the words), it blinks, and
+  figure: its mouth follows how loud the voice is (it never receives the words - the one exception is the
+  off-by-default *Captions under the figure* setting, below), it blinks, and
   states you must not miss - privacy, muted, error, offline - are spelled out under it. It slows
   down while idle, draws nothing while hidden and holds still poses with reduced motion. Without
   WebGL, or if the model cannot be loaded, the plain drawn shape appears instead. Seven
@@ -153,6 +154,12 @@ what is and is not covered.
   flick an ear, and have their own pictures for sleeping, lying down and eating; a preview shows the
   one you picked. The five drawn shapes need no pictures at all. The change applies at once,
   without a restart.
+- **Captions under the figure**: Dashboard → Settings → *Nox window* → *Captions under the figure*
+  (in German: *Untertitel an der Figur*). Off unless you switch it on. Then the sentence Nox is
+  saying shows for a moment under the desktop figure, two lines at a time. Only Nox's own words,
+  only for speech routed to both outputs (not for headphone-only speech), and never in private
+  mode, in stream mode or while a stream is live, while any game runs, or while a program owns the
+  screen. It never shows on the stream overlay.
 - **Voice**: push-to-talk (`ctrl+alt+space` by default; the microphone is closed until you hold
   it). Hands-free listening (`voice.stt.listening_mode: continuous`) is an opt-in with a
   limitation: there is no trained acoustic model for the word "Nox" yet, so every stretch of

@@ -1,6 +1,6 @@
 /**
  * Pet-role IPC client (IPC Model: role `pet` may only send ipc.*, pet.interact, state.get).
- * Subscribes to pet.*, privacy.*, system.*, tts.*, voice.* plus state.changed (sleep tier) and
+ * Subscribes to pet.*, privacy.*, system.*, tts.*, voice.*, subtitle.* plus state.changed (sleep tier) and
  * settings.changed (#24: `config.set pet.variant` should take effect without a page reload).
  *
  * `settings.changed` is *not* in the server's outbound filters (`REDACTED_FROM` / `RESTRICTED_TO`
@@ -23,6 +23,8 @@ export const PET_PATTERNS = [
   'voice.*',
   'state.changed',
   'settings.changed',
+  // Captions (`pet.subtitles`): the core sends them to the desktop pet only, and only when asked.
+  'subtitle.*',
 ];
 
 /** True for a `settings.changed` event whose `paths` mention the pet variant (#24). */

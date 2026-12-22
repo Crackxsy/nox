@@ -250,6 +250,8 @@ pet:
                                    # presentation); it returns when that ends. false: stay, at
                                    # fps_in_game.
   greeting_enabled: true         # speak the startup greeting (the speech policy still decides)
+  subtitles: false                # caption each spoken sentence under the desktop pet. Never on the
+                                   # stream overlay, in private mode, or while a game runs.
   quiet_in_private_modes: true    # no unsolicited speech (greeting, hints) while privacy mode is
                                    # private or offline; replies to you are never blocked
   variant: funzel                 # which creature the pet window draws. `funzel` is the 3D figure
