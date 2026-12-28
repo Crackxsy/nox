@@ -9,7 +9,7 @@ window on `plugin.stop`. This module owns one plugin process; it owns none of th
 Privacy fails closed here: the plugin's `PrivacyView` is OFFLINE with nothing captured until the
 `plugin.register` reply hands over the state in force, `privacy.capture_changed` events after that
 are applied in order (`seq`), a lost connection closes everything again, and a reconnect registers
-again and takes the state anew.
+again and takes the state anew; a registration that fails is retried a few times with backoff.
 """
 
 from __future__ import annotations
@@ -33,6 +33,11 @@ from nox.worker.heartbeat import heartbeat_loop
 log = get_logger(__name__)
 
 HEARTBEAT_S = 2.0
+#: How often a re-registration after a reconnect is tried before waiting for the next reconnect,
+#: and the first wait; each wait doubles, capped at `REREGISTER_BACKOFF_MAX_S`.
+REREGISTER_ATTEMPTS = 5
+REREGISTER_BACKOFF_S = 0.5
+REREGISTER_BACKOFF_MAX_S = 8.0
 REPO_ROOT = paths.REPO_ROOT
 
 
@@ -74,6 +79,7 @@ class PluginWorker:
         factory: Any,
         heartbeat_s: float = HEARTBEAT_S,
         api: PluginApi | None = None,
+        reregister_backoff_s: float = REREGISTER_BACKOFF_S,
     ) -> None:
         self.client = client
         self.manifest = manifest
@@ -88,6 +94,7 @@ class PluginWorker:
         self._heartbeat_task: asyncio.Task[None] | None = None
         self._registered_once = False
         self._reregister_task: asyncio.Task[None] | None = None
+        self.reregister_backoff_s = reregister_backoff_s
 
     # -- inbound -----------------------------------------------------------------------------
 
@@ -199,15 +206,35 @@ class PluginWorker:
         )
 
     async def _reregister(self) -> None:
-        try:
-            patterns = sorted(
-                {"security.*", "privacy.*", "system.stopping", *self.manifest.events.listens}
-            )
-            await self.client.subscribe(patterns)
-            await self._register()
-            log.info("plugin.reregistered", plugin=self.manifest.id)
-        except Exception as exc:  # noqa: BLE001 - stays closed; the next reconnect tries again
-            log.warning("plugin.reregister_failed", plugin=self.manifest.id, error=str(exc))
+        """Register again after a reconnect, a few times with backoff if the core does not answer.
+
+        The plugin stays OFFLINE with nothing captured until a registration succeeds (the core's
+        health line says `plugin_not_registered`). After the last attempt it stays closed until the
+        next reconnect instead of retrying forever against a core that keeps refusing."""
+        patterns = sorted(
+            {"security.*", "privacy.*", "system.stopping", *self.manifest.events.listens}
+        )
+        delay = self.reregister_backoff_s
+        for attempt in range(1, REREGISTER_ATTEMPTS + 1):
+            try:
+                await self.client.subscribe(patterns)
+                await self._register()
+            except Exception as exc:  # noqa: BLE001 - retried below, closed meanwhile
+                last = attempt == REREGISTER_ATTEMPTS
+                log.warning(
+                    "plugin.reregister_failed",
+                    plugin=self.manifest.id,
+                    error=str(exc),
+                    attempt=attempt,
+                    retry_in_s=None if last else delay,
+                )
+                if last:
+                    return
+                await asyncio.sleep(delay)
+                delay = min(delay * 2, REREGISTER_BACKOFF_MAX_S)
+                continue
+            log.info("plugin.reregistered", plugin=self.manifest.id, attempt=attempt)
+            return
 
     @staticmethod
     async def _call_plugin(plugin: Any, hook: str) -> None:

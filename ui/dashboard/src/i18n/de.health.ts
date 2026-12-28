@@ -79,6 +79,7 @@ export const deHealth = {
   health_reason_plugin_worker_gone: 'Der Prozess des Plugins ist beendet',
   health_reason_plugin_starting: 'Das Plugin startet',
   health_reason_plugin_disconnected: 'Das Plugin hat die Verbindung zum Kern verloren; offline, bis sie wieder steht',
+  health_reason_plugin_not_registered: 'Das Plugin ist wieder verbunden, aber noch nicht neu angemeldet; offline, bis die Anmeldung klappt',
   health_reason_plugin_stopping: 'Das Plugin wird beendet',
   health_reason_plugin_not_spawned: 'Das Plugin ist eingeschaltet, aber noch nicht gestartet',
   health_reason_plugin_not_enabled: 'Das Plugin ist nicht eingeschaltet',

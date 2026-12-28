@@ -24,6 +24,7 @@ import sys
 import time
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
 from typing import Any, Protocol, cast
@@ -368,6 +369,8 @@ class PluginRecord:
     history: list[PluginState] = field(default_factory=lambda: [PluginState.DISCOVERED])
     process: ProcessLike | None = None
     client_id: str | None = None
+    #: When the connection that registered last was opened (None if the hub cannot tell).
+    registered_connection: datetime | None = None
     tools: list[str] = field(default_factory=list)
     restarts: int = 0
     restart_times: list[float] = field(default_factory=list)
@@ -756,6 +759,9 @@ class PluginManager:
                 # The worker lives but lost its connection: it is OFFLINE and captures nothing
                 # until it has reconnected and registered again.
                 return HealthStatus.LIMITED, "plugin_disconnected"
+            if self._connection_of(rec) != rec.registered_connection:
+                # A new connection whose registration has not (yet) succeeded: still OFFLINE.
+                return HealthStatus.LIMITED, "plugin_not_registered"
             return HealthStatus.AVAILABLE, "ok"
         if rec.state is PluginState.STOPPING:
             return HealthStatus.LIMITED, "plugin_stopping"
@@ -772,6 +778,19 @@ class PluginManager:
         if not callable(clients) or rec.client_id is None:
             return True
         return any(getattr(c, "client_id", None) == rec.client_id for c in clients())
+
+    def _connection_of(self, rec: PluginRecord) -> datetime | None:
+        """When the plugin's newest hub connection was opened; None if the hub cannot tell."""
+        clients = getattr(self._hub, "clients", None)
+        if not callable(clients) or rec.client_id is None:
+            return None
+        opened = [
+            at
+            for c in clients()
+            if getattr(c, "client_id", None) == rec.client_id
+            and (at := getattr(c, "connected_at", None)) is not None
+        ]
+        return max(opened, default=None)
 
     def health_checks(self) -> list[Check]:
         return [self._check_for(plugin_id) for plugin_id in sorted(self._records)]
@@ -1003,6 +1022,7 @@ class PluginManager:
         if rec.state not in (PluginState.SPAWNED, PluginState.REGISTERED, PluginState.RUNNING):
             raise IpcError(ERR_PERMISSION, f"plugin {rec.plugin_id!r} is {rec.state.value}")
         rec.client_id = ctx.client_id
+        rec.registered_connection = self._connection_of(rec)
         self._transition(rec, PluginState.REGISTERED)
         self._hub.declare_services(ctx.client_id, sorted(manifest.event_namespaces()))
         self._unregister_tools(rec)
