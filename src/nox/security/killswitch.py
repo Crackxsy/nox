@@ -32,7 +32,7 @@ from nox.core.state import PrivacyMode
 from nox.security._events import publish
 from nox.security._logging import get_logger
 from nox.security.audit_sink import SafeAuditLog
-from nox.security.constants import KILL_KEPT_ACTION, KILL_RELEASED_ACTION, SECURITY_PATH_ORIGINS
+from nox.security.constants import SECURITY_PATH_ORIGINS
 from nox.security.killstate import KillRecord, KillStateStore
 from nox.security.model import AuditLog
 from nox.security.privacy import PrivacyService
@@ -100,6 +100,8 @@ class KillSwitchService:
             self._reason = record.reason
             self._security_path = record.security_path
             self._panic = record.panic
+            # Written back: what was derived (a lost or damaged file) is on disk again.
+            self._keep()
 
     def register_resume_hook(self, name: str, hook: StopHook) -> Callable[[], None]:
         """Called (and awaited, errors logged) after a successful resume - nodes go on."""
@@ -209,8 +211,6 @@ class KillSwitchService:
         """Write the engagement down. Returns what went wrong, or ''. Never raises."""
         if self._state is None:
             return ""
-        # Recorded in the audit log too: it speaks for the file should that ever go missing.
-        self._audit.append(actor=self._origin, action=KILL_KEPT_ACTION)
         try:
             self._state.save(
                 KillRecord(
@@ -230,9 +230,8 @@ class KillSwitchService:
     def _release(self, by: str) -> None:
         if self._state is None:
             return
-        self._audit.append(actor=by, action=KILL_RELEASED_ACTION)
         try:
-            self._state.save(KillRecord(engaged=False))
+            self._state.save(KillRecord(engaged=False), by=by)
         except Exception as exc:  # noqa: BLE001 - at worst Nox is stopped again after a restart
             log.error("security.kill_state_not_released", error=type(exc).__name__)
 
@@ -252,6 +251,7 @@ class KillSwitchService:
         """Fire the engaged stop again for listeners and hooks that did not exist when it did."""
         if not self._engaged:
             return
+        self._keep()
         try:
             await publish(
                 self._bus,

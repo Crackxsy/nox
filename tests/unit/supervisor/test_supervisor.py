@@ -15,7 +15,7 @@ import psutil
 import pytest
 
 from nox.ipc.protocol import Kind, Source
-from nox.security.killstate import KILL_STATE_FILE, KillRecord, KillStateStore
+from nox.security.killstate import KILL_STATE_FILE, KillStateStore
 from nox.shell.supervisor_client import send_supervisor_kill, send_supervisor_stop
 from nox.supervisor import messages as m
 from nox.supervisor.main import (
@@ -422,7 +422,7 @@ def test_main_says_in_plain_words_why_it_cannot_start(
     assert str(tmp_path) not in said and tmp_path.name not in said
 
 
-async def test_a_hung_core_is_stopped_on_disk_and_only_a_plain_stop_is_released(
+async def test_a_hung_core_is_stopped_on_disk_and_the_supervisor_never_releases(
     sup_factory: Callable[..., Supervisor], tmp_path: Path
 ) -> None:
     sup = sup_factory(data_dir=tmp_path / "data")  # never acks, so it writes nothing itself
@@ -434,11 +434,4 @@ async def test_a_hung_core_is_stopped_on_disk_and_only_a_plain_stop_is_released(
     record = store.load()
     assert record is not None and record.engaged and record.origin == "hotkey"
     assert await sup.resume(by="tray") is True
-    record = store.load()
-    assert record is not None and not record.engaged
-
-    store.save(KillRecord(engaged=True, security_path=True, panic=True))
-    await sup.kill_switch(by="tray")
-    assert await sup.resume(by="tray") is True
-    record = store.load()
-    assert record is not None and record.engaged and record.panic
+    assert store.load() == record

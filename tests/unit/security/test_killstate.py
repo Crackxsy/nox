@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -18,8 +19,22 @@ def path(tmp_path: Path) -> Path:
     return tmp_path / "data" / "kill_switch.json"
 
 
+def _note(audit: SqliteAuditLog) -> Callable[[str, str], None]:
+    def note(actor: str, action: str) -> None:
+        audit.append(
+            actor=actor,
+            tool="killswitch",
+            action=action,
+            target="",
+            decision="allow",
+            result="ok",
+        )
+
+    return note
+
+
 def _service(path: Path, audit: SqliteAuditLog) -> KillSwitchService:
-    store = KillStateStore(path, history=audit.stop_left_in_force)
+    store = KillStateStore(path, history=audit.stop_left_in_force, note=_note(audit))
     return KillSwitchService(bus=FakeBus(), audit=audit, state=store)
 
 
@@ -62,20 +77,23 @@ def test_a_file_that_cannot_be_read_is_a_stop(path: Path, audit: SqliteAuditLog)
     assert _service(path, audit).is_engaged()
 
 
-async def test_a_file_gone_after_a_stop_still_counts(path: Path, audit: SqliteAuditLog) -> None:
-    await _service(path, audit).engage("tray")
+@pytest.mark.parametrize(("origin", "secure"), [("tray", False), ("tamper", True)])
+async def test_a_file_gone_after_a_stop_still_counts(
+    path: Path, audit: SqliteAuditLog, origin: str, secure: bool
+) -> None:
+    await _service(path, audit).engage(origin)
     path.unlink()  # noqa: ASYNC240
 
     switch = _service(path, audit)
 
-    assert switch.is_engaged() and switch.security_path
+    assert switch.is_engaged() and switch.security_path is secure
     assert await switch.resume(pin_ok=True)
     path.unlink()  # noqa: ASYNC240
     assert not _service(path, audit).is_engaged()
 
 
 def test_a_log_that_cannot_be_asked_is_a_stop(path: Path) -> None:
-    def broken() -> bool:
+    def broken() -> str:
         raise RuntimeError("database is locked")
 
     record = KillStateStore(path, history=broken).load()
@@ -100,22 +118,98 @@ async def test_a_stop_that_cannot_be_written_does_not_leave_an_old_release(
     assert _service(path, audit).is_engaged()
 
 
-def test_the_supervisor_never_weakens_or_releases_a_panic(path: Path) -> None:
+def test_the_supervisor_never_weakens_a_kept_panic(path: Path) -> None:
     store = KillStateStore(path)
     store.save(KillRecord(engaged=True, security_path=True, panic=True))
 
     store.keep("tray", "stop", security_path=False)
 
     record = store.load()
-    assert record is not None and record.panic and record.security_path
-    assert not store.release_user_stop()
-    assert store.load() == record
+    assert record is not None and record.engaged and record.panic and record.security_path
 
 
-def test_the_supervisor_releases_a_plain_stop(path: Path) -> None:
-    store = KillStateStore(path)
-    store.keep("hotkey", "stop", security_path=False)
+def _locked(patch: pytest.MonkeyPatch, path: Path) -> None:
+    """The stored file can be neither replaced nor removed."""
+    real = Path.unlink
 
-    assert store.release_user_stop()
-    record = store.load()
+    def replace(*_args: object) -> None:
+        raise OSError("locked")
+
+    def unlink(self: Path, missing_ok: bool = False) -> None:
+        if self == path:
+            raise OSError("locked")
+        real(self, missing_ok=missing_ok)
+
+    patch.setattr(killstate.os, "replace", replace)
+    patch.setattr(Path, "unlink", unlink)
+
+
+async def test_a_supervisor_stop_over_a_gone_file_keeps_the_pin_of_an_earlier_panic(
+    path: Path, audit: SqliteAuditLog
+) -> None:
+    await _service(path, audit).panic(by="hotkey")
+    path.unlink()  # noqa: ASYNC240
+    KillStateStore(path).keep("tray", "stop", security_path=False)
+
+    switch = _service(path, audit)
+
+    assert switch.is_engaged() and switch.security_path
+    assert not await switch.resume(pin_ok=False)
+    assert await switch.resume(pin_ok=True)
+    assert not _service(path, audit).is_engaged()
+
+
+async def test_a_first_stop_by_the_supervisor_needs_no_pin(
+    path: Path, audit: SqliteAuditLog
+) -> None:
+    KillStateStore(path).keep("tray", "stop", security_path=False)
+
+    switch = _service(path, audit)
+
+    assert switch.is_engaged() and not switch.security_path
+    assert await switch.resume(pin_ok=False)
+    assert not _service(path, audit).is_engaged()
+
+
+async def test_an_old_release_that_cannot_be_removed_is_not_believed(
+    path: Path, audit: SqliteAuditLog, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = _service(path, audit)
+    await first.engage("tray")
+    await first.resume(pin_ok=False)
+
+    with monkeypatch.context() as patch:
+        _locked(patch, path)
+        await first.engage("tray")
+
+    switch = _service(path, audit)
+    assert switch.is_engaged()
+    assert await switch.resume(pin_ok=True)
+    assert not _service(path, audit).is_engaged()
+
+
+def test_a_stop_without_a_log_that_cannot_replace_the_release_leaves_a_marker(
+    path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    KillStateStore(path).save(KillRecord(engaged=False))
+
+    with monkeypatch.context() as patch:
+        _locked(patch, path)
+        with pytest.raises(OSError, match="locked"):
+            KillStateStore(path).keep("hotkey", "stop", security_path=False)
+
+    record = KillStateStore(path).load()
+    assert record is not None and record.engaged
+    KillStateStore(path).save(KillRecord(engaged=False))  # a later release that works
+    record = KillStateStore(path).load()
     assert record is not None and not record.engaged
+
+
+async def test_a_restored_stop_is_written_back(path: Path, audit: SqliteAuditLog) -> None:
+    await _service(path, audit).engage("tray")
+    path.write_bytes(b"{")  # noqa: ASYNC240
+
+    await _service(path, audit).reassert()
+
+    record = KillRecord.model_validate_json(path.read_bytes())  # noqa: ASYNC240
+    assert record.engaged and record.origin == "unreadable-state"

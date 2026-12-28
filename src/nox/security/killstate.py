@@ -1,9 +1,10 @@
 """The stop, written down, so that a restart does not lift it.
 
-One small file in the data folder says whether the kill switch is engaged. Only the owner's resume
-writes "released". Everything that cannot be told counts as engaged: a file that cannot be read or
-parsed, and a missing file when the audit log says a stop was never released. Such a stop takes the
-security path, so leaving it needs the PIN where one is set.
+Two records say whether the kill switch is engaged: a small file in the data folder, and the audit
+log (`kill_switch.kept*` / `kill_switch.released`). Stopped if either says so, and the stricter
+flags win; so neither a lost file nor an outdated "released" one lifts a stop. A file that cannot
+be read or parsed, a log that cannot be asked, and the marker left when an outdated file could not
+be removed all count as a security stop (PIN where one is set). Only the core's resume releases.
 """
 
 from __future__ import annotations
@@ -19,6 +20,12 @@ from pathlib import Path
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from nox.security._logging import get_logger
+from nox.security.constants import (
+    KILL_KEPT_ACTION,
+    KILL_KEPT_PANIC_ACTION,
+    KILL_KEPT_SECURE_ACTION,
+    KILL_RELEASED_ACTION,
+)
 
 log = get_logger(__name__)
 
@@ -44,18 +51,44 @@ def _closed(origin: str, reason: str) -> KillRecord:
 
 
 class KillStateStore:
-    """`history` answers, for a missing file, whether a stop was engaged and never released."""
+    """`history` answers with the newest unreleased `kept` action of the audit log, or None;
+    `note` writes such an entry (actor, action) at once. The supervisor has neither."""
 
-    def __init__(self, path: Path, *, history: Callable[[], bool] | None = None) -> None:
+    def __init__(
+        self,
+        path: Path,
+        *,
+        history: Callable[[], str | None] | None = None,
+        note: Callable[[str, str], None] | None = None,
+    ) -> None:
         self.path = path
+        #: Says "stopped" when the file could neither be written nor removed.
+        self.marker = path.with_suffix(".stop")
         self._history = history
+        self._note = note
 
     def load(self) -> KillRecord | None:
-        """The record, or None when there never was a stop to keep. Never raises."""
+        """What holds, or None when there never was a stop to keep. Never raises."""
+        record = self._read()
+        if self.marker.exists():
+            record = _closed("unwritten-state", "a stop could not be written")
+        kept = self._kept()
+        if kept is None:
+            return record
+        if record is None or not record.engaged:
+            return kept
+        return record.model_copy(
+            update={
+                "security_path": record.security_path or kept.security_path,
+                "panic": record.panic or kept.panic,
+            }
+        )
+
+    def _read(self) -> KillRecord | None:
         try:
             text = self.path.read_text(encoding="utf-8")
         except FileNotFoundError:
-            return self._from_history()
+            return None
         except (OSError, UnicodeDecodeError) as exc:
             log.error("security.kill_state_unreadable", error=type(exc).__name__)
             return _closed("unreadable-state", "the stored stop cannot be read")
@@ -65,30 +98,61 @@ class KillStateStore:
             log.error("security.kill_state_damaged")
             return _closed("unreadable-state", "the stored stop is damaged")
 
-    def _from_history(self) -> KillRecord | None:
+    def _kept(self) -> KillRecord | None:
         if self._history is None:
             return None
         try:
-            stopped = self._history()
+            action = self._history()
         except Exception as exc:  # noqa: BLE001 - a history that cannot be asked is a stop
             log.error("security.kill_history_unreadable", error=type(exc).__name__)
-            stopped = True
-        return _closed("missing-state", "the stored stop is gone") if stopped else None
+            return _closed("unreadable-history", "the audit log cannot be asked")
+        if action is None:
+            return None
+        return KillRecord(
+            engaged=True,
+            origin="audit-log",
+            reason="a stop in the audit log was never released",
+            security_path=action != KILL_KEPT_ACTION,
+            panic=action == KILL_KEPT_PANIC_ACTION,
+        )
 
-    def save(self, record: KillRecord) -> None:
-        """Atomically. When it cannot be written, the outdated file is removed (a missing file is
-        judged by the history, an old "released" would be believed) and `OSError` is raised."""
+    def save(self, record: KillRecord, *, by: str = "") -> None:
+        """Log first, then the file, atomically. Raises `OSError` when the file cannot be written;
+        the outdated one is then removed, or for a stop the marker is left beside it."""
+        self._log_entry(record, by or record.origin or "system")
         for attempt in range(_ATTEMPTS):
             try:
                 self._write(record)
-                return
+                break
             except OSError:
                 if attempt + 1 < _ATTEMPTS:
                     time.sleep(0.02)
                     continue
-                with contextlib.suppress(OSError):
-                    self.path.unlink()
+                try:
+                    self.path.unlink(missing_ok=True)
+                except OSError:
+                    if record.engaged:
+                        with contextlib.suppress(OSError):
+                            self.marker.touch()
                 raise
+        with contextlib.suppress(OSError):
+            self.marker.unlink(missing_ok=True)
+
+    def _log_entry(self, record: KillRecord, actor: str) -> None:
+        if self._note is None:
+            return
+        if not record.engaged:
+            action = KILL_RELEASED_ACTION
+        elif record.panic:
+            action = KILL_KEPT_PANIC_ACTION
+        elif record.security_path:
+            action = KILL_KEPT_SECURE_ACTION
+        else:
+            action = KILL_KEPT_ACTION
+        try:
+            self._note(actor, action)
+        except Exception as exc:  # noqa: BLE001 - the file is still written
+            log.error("security.kill_state_not_logged", error=type(exc).__name__)
 
     def _write(self, record: KillRecord) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -103,10 +167,9 @@ class KillStateStore:
             with contextlib.suppress(OSError):
                 os.unlink(name)
 
-    # ---- for the supervisor, which stops and resumes a core it cannot ask ------------------------
-
     def keep(self, origin: str, reason: str, *, security_path: bool) -> None:
-        """Write an engagement without weakening one that is already kept."""
+        """For the supervisor, whose core may hang: write an engagement without weakening one that
+        is already kept. It never releases."""
         before = self.load()
         held = before if before is not None and before.engaged else None
         self.save(
@@ -119,11 +182,3 @@ class KillStateStore:
                 engaged_at=datetime.now(UTC).isoformat(),
             )
         )
-
-    def release_user_stop(self) -> bool:
-        """Release a stop that needs no PIN. A security stop or panic stays: False."""
-        record = self.load()
-        if record is None or not record.engaged or record.security_path or record.panic:
-            return False
-        self.save(KillRecord(engaged=False))
-        return True

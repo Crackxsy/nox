@@ -126,8 +126,20 @@ class SecurityContext:
         # one-element list closed over as a mutable cell.
         privacy = PrivacyService.from_config(config.privacy, bus=bus, audit=audit, clock=clock)
         audit.private_session = lambda: privacy.private_session
+
+        def note_stop(actor: str, action: str) -> None:
+            # Past the queue: written when this returns.
+            audit_store.append(
+                actor=actor,
+                tool="killswitch",
+                action=action,
+                target="",
+                decision="allow",
+                result="ok",
+            )
+
         kept = (
-            KillStateStore(kill_state_path, history=audit_store.stop_left_in_force)
+            KillStateStore(kill_state_path, history=audit_store.stop_left_in_force, note=note_stop)
             if kill_state_path is not None
             else None
         )

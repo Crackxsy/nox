@@ -16,6 +16,8 @@ __all__ = [
     "DEFAULT_LOOPBACK_ALLOWLIST",
     "RESUME_ROLES",
     "KILL_KEPT_ACTION",
+    "KILL_KEPT_PANIC_ACTION",
+    "KILL_KEPT_SECURE_ACTION",
     "KILL_RELEASED_ACTION",
     "SECURITY_PATH_ORIGINS",
     "SECURITY_PROFILE_IDS",
@@ -38,9 +40,11 @@ DEFAULT_LOOPBACK_ALLOWLIST: tuple[str, ...] = ("127.0.0.1:11434",)
 #: explicit, audited user action.
 SECURITY_PATH_ORIGINS: frozenset[str] = frozenset({"tamper", "audit", "panic", "supervisor-tamper"})
 
-#: Audit actions: the kill switch wrote an engagement down, or released it. The newest of the two
-#: answers for a stored stop that has gone missing.
+#: Audit actions: the kill switch wrote an engagement down (a user's stop, a security stop, a
+#: panic), or released it. The newest of these speaks beside the stored file (`killstate`).
 KILL_KEPT_ACTION = "kill_switch.kept"
+KILL_KEPT_SECURE_ACTION = "kill_switch.kept_secure"
+KILL_KEPT_PANIC_ACTION = "kill_switch.kept_panic"
 KILL_RELEASED_ACTION = "kill_switch.released"
 
 #: Origins a UI client may legitimately claim for a kill it triggers itself. Anything else in a

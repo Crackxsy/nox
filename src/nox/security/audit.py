@@ -31,7 +31,12 @@ from pydantic import BaseModel, ConfigDict
 from nox.core.events import AuditEntry, E, EventBus
 from nox.security._events import publish_nowait
 from nox.security._logging import get_logger
-from nox.security.constants import KILL_KEPT_ACTION, KILL_RELEASED_ACTION
+from nox.security.constants import (
+    KILL_KEPT_ACTION,
+    KILL_KEPT_PANIC_ACTION,
+    KILL_KEPT_SECURE_ACTION,
+    KILL_RELEASED_ACTION,
+)
 
 log = get_logger(__name__)
 
@@ -378,14 +383,20 @@ class SqliteAuditLog:
             row = self._conn.execute("SELECT COUNT(*) FROM audit_log").fetchone()
         return int(row[0]) if row else 0
 
-    def stop_left_in_force(self) -> bool:
-        """Whether the last stop the kill switch wrote down was never released."""
+    def stop_left_in_force(self) -> str | None:
+        """The action of the last stop the kill switch wrote down, if it was never released."""
         with self._lock:
             row = self._conn.execute(
-                "SELECT action FROM audit_log WHERE action IN (?, ?) ORDER BY seq DESC LIMIT 1",
-                (KILL_KEPT_ACTION, KILL_RELEASED_ACTION),
+                "SELECT action FROM audit_log WHERE action IN (?, ?, ?, ?)"
+                " ORDER BY seq DESC LIMIT 1",
+                (
+                    KILL_KEPT_ACTION,
+                    KILL_KEPT_SECURE_ACTION,
+                    KILL_KEPT_PANIC_ACTION,
+                    KILL_RELEASED_ACTION,
+                ),
             ).fetchone()
-        return row is not None and row[0] == KILL_KEPT_ACTION
+        return None if row is None or row[0] == KILL_RELEASED_ACTION else str(row[0])
 
     def entries(self, *, since_seq: int = 0, limit: int = 100) -> list[AuditEntry]:
         with self._lock:

@@ -169,13 +169,16 @@ permission.self_elevate
   supervisor (tray/hotkey), the shell, or the dashboard (IPC roles `supervisor`, `shell`,
   `dashboard`). A resume request from `pet`, `worker`, `plugin`, `remote`, or anything originating
   in the AI layer is rejected outright.
-- **A restart lifts nothing.** An engagement is written to `kill_switch.json` in the data folder
-  before the stop hooks run (the supervisor writes it too, for a core that hangs). The core starts
-  stopped until the owner resumes; a panic comes back as a panic, privacy OFFLINE included. A file
-  that cannot be read or parsed counts as engaged, and so does a missing one when the audit log
-  holds a stop that was never released; those need the PIN where one is set. To leave: **Resume**
-  ("Fortsetzen") in the dashboard on this computer. The supervisor's own resume releases only a
-  stop that needs no PIN.
+- **A restart lifts nothing.** An engagement is recorded twice: in the audit log and in
+  `kill_switch.json` in the data folder, both before the stop hooks run (the supervisor writes the
+  file too, for a core that hangs). The core starts stopped if either record says so, with the
+  stricter flags of the two; a panic comes back as a panic, privacy OFFLINE included. A file that
+  cannot be read or parsed, an audit log that cannot be asked and the marker `kill_switch.stop`
+  (an outdated file could not be replaced or removed) count as a security stop, which needs the PIN
+  where one is set. To leave: **Resume** ("Fortsetzen") in the dashboard on this computer; nothing
+  else releases, the supervisor's resume only restarts the core. If Nox is stopped again after
+  every restart, the file or the database cannot be written: fix the data folder (or delete
+  `kill_switch.json` and `kill_switch.stop`), then press Resume.
 - **PIN requirement on resume**: only when the *security layer itself* triggered the kill —
   tamper detection, an audit-chain break, panic mode, or supervisor tamper. A user-initiated kill
   (hotkey, tray, voice, shell, dashboard) resumes without a PIN. Every engage and resume, allowed

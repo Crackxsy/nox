@@ -360,36 +360,25 @@ class Supervisor:
                 self._spawn_shell(safe_mode=True)
             return False
 
-    def _kill_state(self) -> KillStateStore | None:
-        data_dir = self._s.data_dir
-        return None if data_dir is None else KillStateStore(data_dir / KILL_STATE_FILE)
-
     def _keep_stop(self, by: str, reason: str) -> None:
-        store = self._kill_state()
-        if store is None:
+        data_dir = self._s.data_dir
+        if data_dir is None:
             return
         try:
-            store.keep(by, reason, security_path=by in SECURITY_PATH_ORIGINS)
+            KillStateStore(data_dir / KILL_STATE_FILE).keep(
+                by, reason, security_path=by in SECURITY_PATH_ORIGINS
+            )
         except Exception as exc:  # noqa: BLE001 - the kill itself must go on
             self._log.error("supervisor.stop_not_written", error=type(exc).__name__)
-
-    def _release_user_stop(self) -> None:
-        """A panic or security stop stays: the new core starts stopped and asks for the PIN."""
-        store = self._kill_state()
-        if store is None:
-            return
-        try:
-            store.release_user_stop()
-        except Exception as exc:  # noqa: BLE001 - at worst the new core starts stopped
-            self._log.error("supervisor.stop_not_released", error=type(exc).__name__)
 
     async def resume(self, *, by: str) -> bool:
         """Leave safe mode on explicit user action: restart the core (and a non-safe-mode shell)."""
         async with self._lock:
             if self._state != SupervisorState.SAFE_MODE:
                 return False
+            # The kept stop is not touched: the new core starts stopped, and the owner resumes it
+            # there, where the PIN and the audit log are.
             self._log.info("supervisor.resume", by=by)
-            self._release_user_stop()
             self._kill_engaged = False
             self._safe_mode_reason = ""
             self._restarts.clear()
