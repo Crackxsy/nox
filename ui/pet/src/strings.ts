@@ -29,6 +29,8 @@ const DE = {
   badge_offline_mode: 'Offline-Modus',
   badge_unavailable: 'nicht verfügbar',
   badge_error: 'Fehler',
+  badge_unsure: 'unsicher',
+  badge_asking: 'wartet auf Antwort',
   badge_mic_off: 'Mikrofon aus',
   badge_quiet_hours: 'Ruhezeit',
 } as const;
@@ -52,6 +54,8 @@ const EN: Record<PetKey, string> = {
   badge_offline_mode: 'offline mode',
   badge_unavailable: 'unavailable',
   badge_error: 'error',
+  badge_unsure: 'unsure',
+  badge_asking: 'waiting for an answer',
   badge_mic_off: 'microphone off',
   badge_quiet_hours: 'quiet time',
 };

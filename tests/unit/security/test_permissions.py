@@ -328,6 +328,26 @@ async def test_confirm_reply_deny(engine: DefaultPermissionEngine) -> None:
     assert not engine.reply("unknown", Decision.ALLOW)
 
 
+async def test_a_cancelled_question_is_closed_for_everyone_who_saw_it(
+    engine: DefaultPermissionEngine, bus: FakeBus, audit: SqliteAuditLog
+) -> None:
+    # A turn aborted by new input cancels the task that waits for the answer. The question is gone
+    # from the engine, so the pages that were shown it must be told too.
+    before = audit.count()
+    gid = engine.request_confirmation(req("obs", "scene.switch", Risk.MEDIUM))
+    waiter = asyncio.create_task(engine.await_confirmation(gid))
+    await asyncio.sleep(0)
+    waiter.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await waiter
+    await asyncio.sleep(0.01)  # the decision is published from a task of its own
+    assert engine.pending() == []
+    decided = [e for e in bus.published if e.name == E.SECURITY_PERMISSION_DECIDED]
+    assert [(e.payload["request_id"], e.payload["decision"]) for e in decided] == [(gid, "deny")]
+    assert decided[0].payload["rule_id"] == "confirm.cancelled"
+    assert [e.result for e in audit.entries(since_seq=before)][-1] == "denied"
+
+
 def test_every_decision_is_audited(engine: DefaultPermissionEngine, audit: SqliteAuditLog) -> None:
     before = audit.count()
     engine.check(req("game.input", "send", Risk.READ, task_id="t9"))

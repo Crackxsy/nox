@@ -36,9 +36,9 @@ HIDDEN_STATE_PATHS: frozenset[str] = frozenset(
 ROLES: frozenset[str] = frozenset({"pet", "overlay"})
 _NODE_ID = re.compile(r"^[0-9a-f]{32}$")
 #: What `pet.state_changed` says about the user's own day (why the figure rests, whether it is
-#: night), for the desktop pet only: every other role is sent the event without these fields
-#: (`without_pet_only`).
-PET_ONLY_FIELDS: frozenset[str] = frozenset({"rest", "quiet"})
+#: night, a held posture of doubt or asking back), for the desktop pet only: every other role is
+#: sent the event without these fields (`without_pet_only`).
+PET_ONLY_FIELDS: frozenset[str] = frozenset({"rest", "quiet", "posture"})
 #: The stream overlay's own view of the pet events: an allow-list, so a field added to an event
 #: later reaches the overlay only when it is named here.
 _OVERLAY_PET_FIELDS: Mapping[str, frozenset[str]] = {

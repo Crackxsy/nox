@@ -1212,6 +1212,22 @@ class DefaultPermissionEngine:
             decision, remember, by = Decision.DENY, False, "policy"
             rule_id = "confirm.timeout"
             reason = f"no answer within {wait:g} s"
+        except asyncio.CancelledError:
+            # The turn that asked was cancelled (new input, kill switch, shutdown): nobody can
+            # answer any more. Audit it and say so (`_record` publishes `permission_decided` for a
+            # policy decision), or every page keeps showing an open question.
+            self._record(
+                request,
+                PermissionResult(
+                    decision=Decision.DENY,
+                    rule_id="confirm.cancelled",
+                    reason="the request was cancelled before it was answered",
+                ),
+                request_id=grant_id,
+                by="policy",
+                snapshot=self._privacy.snapshot(),
+            )
+            raise
         else:
             rule_id = "confirm.user" if decision is Decision.ALLOW else "confirm.denied"
             reason = "confirmed by user" if decision is Decision.ALLOW else "denied by user"
