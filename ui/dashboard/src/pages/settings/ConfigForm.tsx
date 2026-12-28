@@ -12,7 +12,13 @@
 import { useMemo, useState } from "react";
 
 import { errorText } from "../../../../shared/errors";
-import { type T, groupLabel, optionLabel, settingLabel } from "../../i18n";
+import {
+  type T,
+  groupLabel,
+  optionLabel,
+  settingLabel,
+  settingNullLabel,
+} from "../../i18n";
 import { type IpcClient, api } from "../../ipc";
 import {
   type ConfigSetResult,
@@ -160,6 +166,52 @@ export function ConfigForm({
     }
   };
 
+  /**
+   * A number that may also be `null` - a value of its own, not "empty": for the retention of
+   * conversation text it means "forever". The choice is a checkbox beside the input, so neither
+   * meaning can be typed by accident.
+   */
+  const renderNullableNumber = (spec: SettingSpec, id: string, value: unknown) => {
+    const isNull = value === null;
+    const reported = config.values[spec.path];
+    return (
+      <span className="nullable-number">
+        <input
+          id={id}
+          className="input"
+          disabled={disabled || isNull}
+          type="number"
+          inputMode="numeric"
+          step={spec.type === "int" ? 1 : "any"}
+          min={spec.min ?? undefined}
+          max={spec.max ?? undefined}
+          value={isNull ? "" : asText(value)}
+          aria-describedby={`${id}-hint`}
+          onChange={(e) => {
+            const raw = e.target.value;
+            const parsed = spec.type === "int" ? parseInt(raw, 10) : parseFloat(raw);
+            setValue(spec.path, raw === "" || Number.isNaN(parsed) ? raw : parsed);
+          }}
+        />
+        <label className="nullable-number-choice">
+          <input
+            id={`${id}-null`}
+            type="checkbox"
+            checked={isNull}
+            disabled={disabled}
+            onChange={(e) =>
+              setValue(
+                spec.path,
+                e.target.checked ? null : typeof reported === "number" ? reported : "",
+              )
+            }
+          />
+          {settingNullLabel(t, spec.path)}
+        </label>
+      </span>
+    );
+  };
+
   const renderControl = (spec: SettingSpec) => {
     const id = fieldId(spec.path);
     const value = valueOf(config, draft, spec.path);
@@ -208,6 +260,7 @@ export function ConfigForm({
         );
       case "int":
       case "float":
+        if (spec.nullable) return renderNullableNumber(spec, id, value);
         return (
           <input
             id={id}
@@ -322,6 +375,11 @@ export function ConfigForm({
           {spec.path === "desktop.computer_use.enabled" && (
             <span id={`${id}-hint`} className="hint">
               {t("setting_desktop_computer_use_enabled_hint")}
+            </span>
+          )}
+          {spec.path === "privacy.retention.raw_transcripts_days" && (
+            <span id={`${id}-hint`} className="hint">
+              {t("setting_privacy_retention_raw_transcripts_days_hint")}
             </span>
           )}
           {spec.path === "voice.tts.steps" && (

@@ -112,6 +112,8 @@ def core_health_checks(
         restricted = store.session_file_restricted
         if restricted is None:
             return HealthStatus.LIMITED, "token_pending"
+        if store.session_file_blocked:
+            return HealthStatus.LIMITED, "token_file_blocked"
         if restricted:
             return HealthStatus.AVAILABLE, OK  # readable by this account only
         return HealthStatus.LIMITED, "token_not_restricted"

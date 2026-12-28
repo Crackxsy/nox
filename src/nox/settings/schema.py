@@ -68,6 +68,9 @@ EDITABLE_PATHS: dict[str, str] = {
     "privacy.capture.camera": "privacy",
     "privacy.capture.screen": "privacy",
     "security.profile": "privacy",
+    # Days a conversation's text is kept: 0 keeps none, `null` ("forever") keeps it all. Read at
+    # start. A privacy setting, so the PIN gate applies.
+    "privacy.retention.raw_transcripts_days": "privacy",
     "ai.router.default_reasoner": "ai",
     "ai.router.fallback_chain": "ai",
     "pet.variant": "pet",
@@ -169,6 +172,9 @@ class ConfigFieldSpec(BaseModel):
     #: For `multi`: the order of the chosen values matters (a fallback chain), so the dashboard
     #: lets the user move them up and down rather than only tick them.
     ordered: bool = False
+    #: The setting accepts `null` as a value of its own (retention: "forever"). The dashboard
+    #: offers it as a separate choice next to the input.
+    nullable: bool = False
     min: float | None = None
     max: float | None = None
     restart_required: bool
@@ -329,6 +335,7 @@ def describe(path: str, config: NoxConfig | None = None) -> ConfigFieldSpec:
         type=kind,
         options=options,
         ordered=path in ORDERED_PATHS,
+        nullable=type(None) in get_args(field.annotation),
         min=low,
         max=high,
         restart_required=path not in LIVE_APPLY_PATHS,

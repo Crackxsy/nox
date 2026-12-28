@@ -54,7 +54,11 @@ class NodeKeyStore:
         pem = key.private_bytes(
             serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, encryption
         )
-        if not write_secret_file(self._key_file, pem.decode("ascii")):
+        try:
+            protected = write_secret_file(self._key_file, pem.decode("ascii"))
+        except PermissionError:
+            protected = False
+        if not protected:
             self._key_file.unlink(missing_ok=True)
             raise KeyNotProtectedError("node.key could not be made readable by this user only")
         return key

@@ -383,3 +383,39 @@ async def test_shell_quit_sends_sup_stop(sup_factory: Callable[..., Supervisor])
     # readings were of a thing that is not stable at that moment, which is the wrong thing to
     # assert rather than the wrong timeout to pick.
     await wait_until(lambda: not psutil.pid_exists(pid), 5.0)
+
+
+# ---- a token file that cannot be written ----------------------------------------------------
+
+
+@pytest.mark.parametrize("failure", ["unprotected", "held"])
+def test_main_says_in_plain_words_why_it_cannot_start(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    failure: str,
+) -> None:
+    from nox.ipc import tokens  # noqa: PLC0415
+    from nox.supervisor import main as supervisor_main  # noqa: PLC0415
+
+    def refuse(*_args: object, **_kwargs: object) -> None:
+        raise PermissionError(13, "Access is denied")
+
+    def never(_self: Supervisor) -> None:
+        raise AssertionError("no core may be started without a control token file")
+
+    monkeypatch.setenv("NOX_HOME", str(tmp_path))
+    monkeypatch.setattr(supervisor_main, "configure_logging", lambda *_a, **_kw: None)
+    monkeypatch.setattr(supervisor_main, "shutdown_logging", lambda: None)
+    monkeypatch.setattr(Supervisor, "_spawn_core", never)
+    if failure == "unprotected":
+        monkeypatch.setattr(tokens, "restrict_to_owner", lambda _path, **_kw: False)
+    else:
+        monkeypatch.setattr(tokens, "restrict_to_owner", lambda _path, **_kw: True)
+        monkeypatch.setattr(tokens.os, "replace", refuse)
+
+    assert supervisor_main.main() == 1
+    said = capsys.readouterr().err
+    assert "Nox did not start" in said
+    assert ("NOX_HOME" in said and "NTFS" in said) if failure == "unprotected" else "open" in said
+    assert str(tmp_path) not in said and tmp_path.name not in said

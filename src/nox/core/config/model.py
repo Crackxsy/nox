@@ -18,6 +18,7 @@ from nox.core.config.assistant import (
 )
 from nox.core.config.core import (
     DEFAULT_DATA_DIR,
+    BackupConfig,
     DevicesConfig,
     HealthConfig,
     IdentityConfig,
@@ -57,6 +58,7 @@ __all__ = ["NoxConfig"]
 class NoxConfig(StrictSection):
     """The merged, validated configuration. Mirrors `config/defaults.yaml` section for section."""
 
+    #: Older files are migrated before they are validated (`nox.core.config.migrations`).
     schema_version: int = Field(default=1, ge=1, le=1)
     identity: IdentityConfig = Field(default_factory=IdentityConfig)
     #: Every sub-directory is filled in by `PathsConfig` itself when it is not set, so the
@@ -85,6 +87,7 @@ class NoxConfig(StrictSection):
     hands: HandsConfig = Field(default_factory=HandsConfig)
     extend: ExtendConfig = Field(default_factory=ExtendConfig)
     creative: CreativeConfig = Field(default_factory=CreativeConfig)
+    backup: BackupConfig = Field(default_factory=BackupConfig)
     sensors: SensorsConfig = Field(default_factory=SensorsConfig)
     proactive: ProactiveConfig = Field(default_factory=ProactiveConfig)
     memory: MemoryConfig = Field(default_factory=MemoryConfig)
@@ -96,6 +99,7 @@ class NoxConfig(StrictSection):
 
     _warnings: list[ConfigWarning] = PrivateAttr(default_factory=list)
     _profile_id: str | None = PrivateAttr(default=None)
+    _fallbacks: frozenset[str] = PrivateAttr(default_factory=frozenset)
 
     @classmethod
     def loaded(
@@ -104,6 +108,7 @@ class NoxConfig(StrictSection):
         *,
         warnings: list[ConfigWarning],
         profile_id: str | None,
+        fallbacks: frozenset[str] = frozenset(),
     ) -> NoxConfig:
         """Attach what the loader learned while assembling `config`, and return it.
 
@@ -113,6 +118,7 @@ class NoxConfig(StrictSection):
         """
         config._warnings = list(warnings)
         config._profile_id = profile_id
+        config._fallbacks = fallbacks
         return config
 
     @model_validator(mode="before")
@@ -145,6 +151,11 @@ class NoxConfig(StrictSection):
     def profile_id(self) -> str | None:
         """The profile layer that was applied, or None."""
         return self._profile_id
+
+    def is_fallback(self, setting: str) -> bool:
+        """Whether `setting` (dotted) holds its strictest value because a file could not be used
+        - not because anyone chose it."""
+        return setting in self._fallbacks
 
     @property
     def log_retention_days(self) -> int:

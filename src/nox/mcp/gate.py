@@ -162,9 +162,11 @@ class McpGate:
             }
         }
         path = self._dir / f"{client_id.replace(':', '-')}.json"
-        restricted = write_secret_file(path, json.dumps(config))
-        if not restricted:
-            log.warning("mcp.config_acl_not_restricted", client=client_id)
+        try:
+            write_secret_file(path, json.dumps(config))  # carries the worker token
+        except PermissionError:
+            log.error("mcp.config_acl_not_restricted", client=client_id)
+            raise
         launch = McpLaunch(client_id=client_id, config_path=path)
         self._launches[client_id] = launch
         self._connected[client_id] = asyncio.Event()
