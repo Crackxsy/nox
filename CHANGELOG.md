@@ -33,6 +33,18 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   phone, plugin, paired device) the event without it, and the stream overlay sees `pet.*` events
   through an allow-list. A page that loads late is told through `state.get`, and the push-to-talk
   key wakes the quiet-hours sleep at once. In the offline mode the figure writes both words.
+- **The figure shows doubt and asking back, in words and in posture.** When what Nox heard was
+  recognised with low confidence the figure tilts its head and says "unsicher"; while a question
+  waits for the user's answer (a permission prompt) it stands attentive and says "wartet auf
+  Antwort". The posture only ever backs up the word, ends with the answer, never holds an
+  answer back, and the figure holds one resting pose under reduced motion. Errors, mute and
+  privacy keep their own pose; an open question outranks sleep (the figure wakes and says "wartet
+  auf Antwort") while the reason it would sleep ("Mikrofon aus", "Ruhezeit") and the offline mode
+  stay written next to it. A question lasts only until the time the core gave it (at most ten
+  minutes), and a turn that is cancelled while it waits closes its question with a denied,
+  audited decision, so no page keeps asking. A page that loads late is told the posture too. The
+  mouth keeps following the voice. The core decides from a number (the recognition confidence) and from the open questions,
+  never from what was said; the posture goes to the desktop pet alone, like why the figure rests.
 - **Captions under the figure** (off by default; "Untertitel an der Figur" in the settings).
   Each sentence Nox says appears for a moment below the desktop pet, two lines at a time, and goes
   after the sentence. Only Nox's own sentences, and only those routed to both outputs: speech for
@@ -62,6 +74,27 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   the registration reply, on the first connection and after every reconnect; the worker stays deaf
   until then, closes the microphone while the connection is lost, and takes a missing or unclear
   answer as "off".
+- **Extensions start with nothing allowed, too.** The Rocket League extension could capture the
+  screen right after it started even when screen capture was off, panic, safe mode or a privacy
+  zone was already in force, and an extension's network access followed "balanced" until the first
+  mode change. Every extension now starts offline with no capture allowed; the core hands over the
+  privacy mode and the state of microphone, camera, screen and cloud when the extension registers,
+  a lost connection closes everything again, and a missing answer counts as "off".
+- **Privacy changes can no longer overtake each other.** Every capture and mode state, and the
+  state sent with a registration, carries a rising number and the identity of the running core;
+  the voice worker and extensions ignore an older "allowed" or a looser mode that arrives after a
+  newer one, also when the newer change is processed before the registration reply. Before that
+  reply, a change can only close. A failed re-registration of the voice worker is tried again a
+  few times; until it succeeds the voice tile says the microphone is not allowed instead of
+  claiming Nox listens. The capture indicator of the computer tools no longer reports a kind as
+  on that the privacy settings do not allow.
+- **Rocket League calibration respects the screen setting.** `rl.calibrate` takes its screenshot
+  through the same gate as the capture loops: while screen capture is not allowed it refuses
+  with a reason and captures and stores nothing.
+- **Extensions reconnect after a lost connection** and register again; until then they stay
+  offline with nothing allowed, and their health line says "lost its connection to the core".
+- **`mic.record_long` also checks whether the microphone is allowed**, not only the stored consent,
+  so a recording backend wired later cannot record past the privacy settings.
 
 ### Fixed
 - **No folders, user names or device names from the voice package.** Voice logs and tile

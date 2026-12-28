@@ -131,6 +131,10 @@ class PetStateChanged(BaseModel):
     mood: dict[str, float] = Field(default_factory=dict)
     expression: str = "normal"  # one of the 21 expression states
     intensity: float = Field(default=0.5, ge=0.0, le=1.0)
+    #: A held posture on top of the state, for what Nox is unsure of or waits to be answered:
+    #: "unsure" (the last thing heard was recognised with low confidence) or "asking" (a question
+    #: waits for the user's answer). Always shown with a word next to it; "" when neither.
+    posture: Literal["", "unsure", "asking"] = ""
     #: Why the figure rests while Nox is otherwise idle: "microphone_off" (no capture allowed) or
     #: "quiet_hours"; "" when it is awake. A muted Nox is the functional state `muted`.
     rest: Literal["", "microphone_off", "quiet_hours"] = ""
@@ -155,6 +159,10 @@ class PrivacyModeChanged(BaseModel):
     previous: str
     current: str  # full | balanced | private | offline
     by: str  # user | hotkey | telegram | system
+    #: Same numbering as `CaptureChanged.seq`/`epoch`, so a worker never lets an older mode event
+    #: relax a newer mode. 0 / "" means unnumbered: such an event may only tighten the mode.
+    seq: int = 0
+    epoch: str = ""
 
 
 class CaptureChanged(BaseModel):
@@ -162,6 +170,13 @@ class CaptureChanged(BaseModel):
     camera: bool
     screen: bool
     cloud: bool
+    #: Rises with every state the privacy service hands out (event or registration reply), so a
+    #: worker can drop a state that a newer one already overtook. 0 means unnumbered: such a state
+    #: may only tighten what a worker holds.
+    seq: int = 0
+    #: Names the core instance that numbered it; new after every core start, where `seq` starts
+    #: again from one. Stamps of different epochs are not compared.
+    epoch: str = ""
 
 
 class KillSwitch(BaseModel):

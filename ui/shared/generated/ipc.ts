@@ -365,6 +365,7 @@ export interface PetStateChanged {
   mood?: Record<string, number>;
   expression?: string;
   intensity?: number;
+  posture?: "" | "unsure" | "asking";
   rest?: "" | "microphone_off" | "quiet_hours";
   quiet?: boolean;
 }
@@ -382,6 +383,8 @@ export interface PrivacyModeChanged {
   previous: string;
   current: string;
   by: string;
+  seq?: number;
+  epoch?: string;
 }
 
 export interface CaptureChanged {
@@ -389,6 +392,8 @@ export interface CaptureChanged {
   camera: boolean;
   screen: boolean;
   cloud: boolean;
+  seq?: number;
+  epoch?: string;
 }
 
 export interface KillSwitch {
