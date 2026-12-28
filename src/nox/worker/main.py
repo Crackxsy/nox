@@ -36,6 +36,7 @@ import numpy as np
 import typer
 from pydantic import BaseModel, ValidationError
 
+from nox.core.capture_state import CaptureState
 from nox.core.config import VoiceConfig
 from nox.core.config.speech import resolve_stt_language
 from nox.core.events import E
@@ -57,6 +58,11 @@ log = get_logger(__name__)
 DEFAULT_HUB_URL = "ws://127.0.0.1:47800/ws"
 CONNECT_DEADLINE_S = 60.0
 HEARTBEAT_S = 2.0
+#: How often a failed `worker.register` after a reconnect is tried again (deaf in between), and
+#: the first wait; each wait doubles, capped at `REREGISTER_BACKOFF_MAX_S`.
+REREGISTER_ATTEMPTS = 5
+REREGISTER_BACKOFF_S = 0.5
+REREGISTER_BACKOFF_MAX_S = 8.0
 SERVICES: dict[str, tuple[str, ...]] = {
     "stt": ("stt", "voice"),
     "tts": ("tts", "voice"),
@@ -135,6 +141,7 @@ class VoiceWorker:
         component_loader: ComponentLoader | None = None,
         connect_deadline_s: float = CONNECT_DEADLINE_S,
         connect_backoff_s: float = 0.5,
+        reregister_backoff_s: float = REREGISTER_BACKOFF_S,
     ) -> None:
         if service not in SERVICES:
             raise ValueError(f"unknown service {service!r}")
@@ -152,6 +159,10 @@ class VoiceWorker:
         self.connect_backoff_s = connect_backoff_s
         self._ran_once = False
         self._reregister_task: asyncio.Task[None] | None = None
+        self.reregister_backoff_s = reregister_backoff_s
+        #: The core's capture state as far as this worker knows: closed until the registration
+        #: reply, ordered by `seq` after it (`nox.core.capture_state`).
+        self._capture = CaptureState()
         self.service = service
         self.capabilities = SERVICES[service]
         self.stt = stt
@@ -353,7 +364,12 @@ class VoiceWorker:
             await self.pipeline.refresh_gate()
 
     async def _on_capture_changed(self, env: Envelope) -> None:
-        self.status.microphone_allowed = bool(env.payload.get("microphone", False))
+        # An event that a newer state (a later event, or the registration reply) has already
+        # overtaken is ignored: "allowed" arriving after a newer "not allowed" must not reopen it.
+        if not self._capture.apply_event(env.payload):
+            log.info("worker.capture_event_overtaken", seq=env.payload.get("seq"))
+            return
+        self.status.microphone_allowed = self._capture.allows("microphone")
         if self.pipeline is not None:
             await self.pipeline.refresh_gate()
 
@@ -377,15 +393,19 @@ class VoiceWorker:
             "pid": os.getpid(),
         }
         self.register_response = await self.client.request("worker.register", payload)
-        # Applied before anything else can run: the core read this state last, so it is newer
-        # than any `privacy.capture_changed` that arrived before the reply.
+        # Not necessarily applied before every event: the reply resumes this waiting request while
+        # each event runs as its own task, so an event sent right after the reply may already have
+        # been applied. `CaptureState` keeps both in order by their stamp (epoch, seq): an older
+        # reply cannot undo a newer event, and events before the reply could only close.
         self._apply_capture(self.register_response.get("capture"))
         return self.register_response
 
     def _apply_capture(self, capture: Any) -> None:
         """The core's capture state from `worker.register`. Only an explicit `true` allows the
-        microphone; a missing or malformed answer keeps it off."""
-        allowed = isinstance(capture, Mapping) and capture.get("microphone") is True
+        microphone; a missing or malformed answer keeps it off. It is the new baseline for the
+        order of later events (a restarted core counts from the beginning again)."""
+        self._capture.apply_registration(capture)
+        allowed = self._capture.allows("microphone")
         self.status.microphone_allowed = allowed
         if not allowed:
             log.info("worker.microphone_not_allowed", answered=isinstance(capture, Mapping))
@@ -485,6 +505,7 @@ class VoiceWorker:
         )
 
     def _close_capture_while_disconnected(self) -> None:
+        self._capture.close()
         self.status.microphone_allowed = False
         pipeline = self.pipeline
         if pipeline is None:
@@ -500,18 +521,40 @@ class VoiceWorker:
         await self.client.request("worker.ready", {"service": self.service, **self.engine_report})
 
     async def _reregister(self) -> None:
-        try:
-            await self.client.subscribe(
-                ["security.*", "privacy.*", "system.stopping", "system.mode_changed"]
-            )
-            await self.register()
-            if self.pipeline is not None:
-                await self.pipeline.refresh_gate()  # the capture state the new session sent
-            if self.status.status == "running":
-                await self._report_ready()
-            log.info("worker.reregistered", service=self.service)
-        except Exception as exc:  # noqa: BLE001 - the next reconnect tries again
-            log.warning("worker.reregister_failed", error=str(exc))
+        """Register again after a reconnect, a few times with backoff if the core does not answer.
+
+        The microphone stays closed until a registration succeeds (and the heartbeat says so,
+        `mic_not_allowed`). After the last attempt the worker stays deaf until the next reconnect
+        instead of retrying forever against a core that keeps refusing."""
+        delay = self.reregister_backoff_s
+        for attempt in range(1, REREGISTER_ATTEMPTS + 1):
+            try:
+                await self.client.subscribe(
+                    ["security.*", "privacy.*", "system.stopping", "system.mode_changed"]
+                )
+                await self.register()
+            except Exception as exc:  # noqa: BLE001 - retried below, deaf meanwhile
+                last = attempt == REREGISTER_ATTEMPTS
+                log.warning(
+                    "worker.reregister_failed",
+                    error=str(exc),
+                    attempt=attempt,
+                    retry_in_s=None if last else delay,
+                )
+                if last:
+                    return
+                await asyncio.sleep(delay)
+                delay = min(delay * 2, REREGISTER_BACKOFF_MAX_S)
+                continue
+            try:
+                if self.pipeline is not None:
+                    await self.pipeline.refresh_gate()  # the capture state the new session sent
+                if self.status.status == "running":
+                    await self._report_ready()
+                log.info("worker.reregistered", service=self.service, attempt=attempt)
+            except Exception as exc:  # noqa: BLE001 - registered; the next reconnect reports again
+                log.warning("worker.ready_after_reregister_failed", error=str(exc))
+            return
 
     async def _connect_with_retry(self) -> None:
         """The core spawns us while it is still booting (extensions import OpenCV and friends
@@ -542,6 +585,8 @@ class VoiceWorker:
         # Awaited, not just cancelled: a playback task still writing to the IPC channel while it
         # closes underneath produces exactly the kind of shutdown error nobody can reproduce.
         outstanding = [*self._say_tasks, *self._emit_tasks]
+        if self._reregister_task is not None and not self._reregister_task.done():
+            outstanding.append(self._reregister_task)
         for task in outstanding:
             task.cancel()
         if outstanding:
