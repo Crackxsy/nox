@@ -18,7 +18,6 @@ import type { DashboardState } from '../model';
 import { ConfigForm } from '../pages/settings/ConfigForm';
 import { ConsentTile } from '../pages/settings/ConsentTile';
 import { IntegrationsSection } from '../pages/settings/IntegrationsSection';
-import { LocalAiTile } from '../pages/settings/LocalAiTile';
 import { PersonalityTile } from '../pages/settings/PersonalityTile';
 import { ProfileTile } from '../pages/settings/ProfileTile';
 import { useHomeTest } from '../pages/settings/useHomeTest';
@@ -53,6 +52,10 @@ const HealthHistoryTable = lazy(() =>
 // Nox-OS only, and the area's budget is tight: its own chunk, fetched when the System page opens.
 const RemoteMaintenance = lazy(() =>
   import('./settings/RemoteMaintenance').then((m) => ({ default: m.RemoteMaintenance })),
+);
+// Likewise for the KI page: the local-model setup sits below its providers and settings.
+const LocalAiTile = lazy(() =>
+  import('../pages/settings/LocalAiTile').then((m) => ({ default: m.LocalAiTile })),
 );
 
 const THEME_LABEL: Record<ThemePref, Key> = {
@@ -299,7 +302,9 @@ export default function SettingsArea(props: SettingsAreaProps) {
             />
           </Suspense>
           {forms}
-          <LocalAiTile t={t} lang={lang} client={client} />
+          <Suspense fallback={null}>
+            <LocalAiTile t={t} lang={lang} client={client} />
+          </Suspense>
         </>
       );
       break;
