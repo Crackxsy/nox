@@ -29,6 +29,7 @@ from nox.plugins.api import PluginApi, PluginApiError, PrivacyView
 from nox.plugins.manifest import MANIFEST_FILE, PluginManifest, load_manifest
 from nox.util.aio import maybe_await
 from nox.worker.heartbeat import heartbeat_loop
+from nox.worker.link import Link, register_first
 
 log = get_logger(__name__)
 
@@ -94,6 +95,7 @@ class PluginWorker:
         self._heartbeat_task: asyncio.Task[None] | None = None
         self._registered_once = False
         self._reregister_task: asyncio.Task[None] | None = None
+        self._link = Link()
         self.reregister_backoff_s = reregister_backoff_s
 
     # -- inbound -----------------------------------------------------------------------------
@@ -157,7 +159,13 @@ class PluginWorker:
         # `create(api)` registers tools/handlers; events may only be emitted after `plugin.register`
         # has declared the plugin's namespaces to the hub, i.e. from `start()` onwards.
         self.plugin = plugin = await maybe_await(self.factory(self.api))
-        await self._register()
+        await register_first(
+            self._link,
+            self._register,
+            attempts=REREGISTER_ATTEMPTS,
+            backoff_s=self.reregister_backoff_s,
+            backoff_max_s=REREGISTER_BACKOFF_MAX_S,
+        )
         self._registered_once = True
         self._heartbeat_task = asyncio.create_task(
             self._heartbeat_loop(), name=f"plugin-heartbeat-{self.manifest.id}"
@@ -171,6 +179,7 @@ class PluginWorker:
             await self.shutdown()
 
     async def _register(self) -> dict[str, Any]:
+        asked_on = self._link.generation
         response: dict[str, Any] = await self.client.request(
             "plugin.register",
             {
@@ -180,6 +189,7 @@ class PluginWorker:
                 "tools": self.api.tools.declarations(),
             },
         )
+        self._link.ensure_current(asked_on)  # a reply of a lost connection opens nothing
         # Not necessarily applied before every event: the reply resumes this waiting request while
         # each event runs as its own task, so an event sent right after the reply may already have
         # been applied. The view keeps both in order by their stamp; this reply cannot undo it.
@@ -193,6 +203,7 @@ class PluginWorker:
         """IpcClient connection hook (sync). Without a core nobody can say what is allowed, so a
         lost connection closes everything; a new connection after the first registration registers
         again, which hands over the state in force anew."""
+        self._link.changed(connected)
         if not connected:
             self.privacy.close()
             return
@@ -215,11 +226,16 @@ class PluginWorker:
             {"security.*", "privacy.*", "system.stopping", *self.manifest.events.listens}
         )
         delay = self.reregister_backoff_s
-        for attempt in range(1, REREGISTER_ATTEMPTS + 1):
+        attempt, seen = 0, self._link.generation
+        while True:
+            attempt += 1
             try:
                 await self.client.subscribe(patterns)
                 await self._register()
             except Exception as exc:  # noqa: BLE001 - retried below, closed meanwhile
+                if seen != self._link.generation:
+                    # This task also covers the newer connection, which gets its own tries.
+                    seen, attempt = self._link.generation, 0
                 last = attempt == REREGISTER_ATTEMPTS
                 log.warning(
                     "plugin.reregister_failed",
