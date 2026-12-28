@@ -48,7 +48,8 @@ cannot be hidden or disabled by configuration.
   was stored before - neither turns without an expiry (under `null`, or under `0` in earlier
   versions, when it still meant "no expiry") nor turns whose days run out: while `0` is set and you
   have not decided, the hourly cleanup leaves all of them alone. Nox says once that they are there,
-  the health page counts them, and only `nox transcripts forget-older` (it asks first) removes them;
+  the health page counts them, and only `nox transcripts forget-older` (it asks first) removes them -
+  all stored turns; it refuses while `0` is only the fallback for a broken settings file;
   after that the cleanup works as before.
 - **Raw audio is never persisted**, in any mode, at any privacy level. Only the transcript (if
   transcription is enabled) is kept, under the retention window above.

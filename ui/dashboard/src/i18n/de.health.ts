@@ -37,6 +37,7 @@ export const deHealth = {
   health_reason_token_missing: 'Kein Sitzungs-Token vorhanden',
   health_reason_token_pending: 'Sitzungs-Token noch nicht geschrieben',
   health_reason_token_not_restricted: 'Die Token-Datei konnte nicht auf dein Konto beschränkt werden',
+  health_reason_token_file_blocked: 'Die alte Token-Datei ist von einem anderen Programm geöffnet oder schreibgeschützt',
   health_reason_secrets_keyring: 'PIN und Schlüssel liegen im Schlüsselbund des Systems',
   health_reason_secrets_file: 'PIN und Schlüssel liegen in einer Datei nur für dein Konto (kein Schlüsselbund auf diesem Rechner)',
   health_reason_secrets_keyring_unreachable: 'Der Schlüsselbund ist nicht erreichbar. Änderungen, die die PIN brauchen, werden abgelehnt',

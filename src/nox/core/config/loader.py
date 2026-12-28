@@ -199,4 +199,9 @@ def load_config(
             raise ConfigError(f"runtime override invalid: {format_validation_error(exc)}") from exc
         layers.merged = candidate
 
-    return NoxConfig.loaded(layers.model, warnings=layers.warnings, profile_id=applied_profile)
+    return NoxConfig.loaded(
+        layers.model,
+        warnings=layers.warnings,
+        profile_id=applied_profile,
+        fallbacks=frozenset(layers.floors),
+    )

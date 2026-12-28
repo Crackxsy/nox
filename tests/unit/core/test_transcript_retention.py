@@ -228,7 +228,7 @@ def test_the_command_line_asks_before_it_removes_anything(
     from nox import cli  # noqa: PLC0415
 
     stored_before_the_update(db, session(db), "old talk")
-    monkeypatch.setattr(cli, "_transcripts_setting", lambda: (0, db.path))
+    monkeypatch.setattr(cli, "_transcripts_setting", lambda: (0, db.path, False))
     runner = CliRunner()
 
     status = runner.invoke(cli.app, ["transcripts", "status"])
@@ -241,3 +241,95 @@ def test_the_command_line_asks_before_it_removes_anything(
     done = runner.invoke(cli.app, ["transcripts", "forget-older", "--yes"])
     assert done.exit_code == 0
     assert texts(db) == []
+
+
+def test_the_command_says_that_it_removes_every_stored_turn(db: Database) -> None:
+    from typer.testing import CliRunner  # noqa: PLC0415
+
+    from nox import cli  # noqa: PLC0415
+
+    stored_before_the_update(db, session(db), "old talk")
+    TurnRepository(db).add(session(db), "user", "with days", retain_until=NOW + timedelta(9999))
+    asked: list[str] = []
+
+    def no(question: str) -> bool:
+        asked.append(question)
+        return False
+
+    transcripts.forget_older(0, db.path, say=lambda _line: None, confirm=no)
+    assert "all 2 stored" in asked[0].lower()
+    help_text = " ".join(
+        CliRunner().invoke(cli.app, ["transcripts", "forget-older", "--help"]).output.split()
+    )
+    assert "without an expiry" not in help_text and "every stored" in help_text
+
+
+# ---- 0 as the strict fallback of a broken file: not the user's choice ---------------------------
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "privacy: [unclosed",
+        "privacy:\n  retention:\n    raw_transcripts_days: a week\n",
+        "privacy:\n  retention:\n    raw_transcript_days: 30\n",
+    ],
+)
+def test_a_fallback_to_zero_is_told_apart_from_a_chosen_zero(tmp_path: Path, content: str) -> None:
+    user = tmp_path / "user.yaml"
+    user.write_text(content, encoding="utf-8")
+    config = load_config(DEFAULTS, user)
+    assert config.privacy.retention.raw_transcripts_days == 0
+    assert config.is_fallback(transcripts.RETENTION_SETTING)
+
+    user.write_text("privacy:\n  retention:\n    raw_transcripts_days: 0\n", encoding="utf-8")
+    assert not load_config(DEFAULTS, user).is_fallback(transcripts.RETENTION_SETTING)
+
+
+@pytest.mark.parametrize("stored", [(), ("old talk",)])
+def test_forget_older_refuses_on_a_fallback_zero(db: Database, stored: tuple[str, ...]) -> None:
+    stored_before_the_update(db, session(db), *stored)
+    said: list[str] = []
+
+    code = transcripts.forget_older(
+        0, db.path, say=said.append, confirm=lambda _q: True, assume_yes=True, fallback=True
+    )
+
+    assert code == 1 and "not because you chose it" in " ".join(said)
+    assert texts(db) == list(stored)
+    assert transcripts.load_notice(db.path.parent).acknowledged_at is None
+
+
+def test_the_command_line_knows_a_fallback_from_a_choice(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from typer.testing import CliRunner  # noqa: PLC0415
+
+    from nox import cli  # noqa: PLC0415
+
+    user = tmp_path / "user.yaml"
+    user.write_text("privacy: [unclosed", encoding="utf-8")
+    monkeypatch.setattr(cli, "_config", lambda: load_config(DEFAULTS, user))
+    runner = CliRunner()
+
+    refused = runner.invoke(cli.app, ["transcripts", "forget-older", "--yes"])
+    assert refused.exit_code == 1 and "not because you chose it" in refused.output
+    status = runner.invoke(cli.app, ["transcripts", "status"])
+    assert "not because you chose it" in status.output
+
+
+async def test_a_fallback_zero_is_neither_announced_nor_lets_the_cleanup_remove(
+    db: Database,
+) -> None:
+    folder = db.path.parent
+    stored_before_the_update(db, session(db), "old talk")
+    transcripts.save_notice(folder, transcripts.TranscriptNotice(acknowledged_at=NOW))
+    proactive = _Proactive()
+
+    await transcripts.announce_zero_retention(
+        0, db, folder, {"proactive": proactive}, "en", fallback=True
+    )
+
+    assert proactive.said == [] and transcripts.load_notice(folder).announced is False
+    assert transcripts.older_released(folder) is True
+    assert transcripts.older_released(folder, fallback=True) is False

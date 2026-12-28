@@ -84,6 +84,7 @@ REASON_CODES: Final[Mapping[str, str]] = {
     "token_missing": "there is no session token",
     "token_pending": "the session token has not been written yet",
     "token_not_restricted": "the token file could not be restricted to this account",
+    "token_file_blocked": "the old token file is held open or read-only",
     # -- secrets
     "secrets_keyring": "PIN and tokens are in the system keyring",
     "secrets_file": "PIN and tokens are in an owner-only file (no system keyring)",

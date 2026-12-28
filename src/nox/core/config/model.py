@@ -99,6 +99,7 @@ class NoxConfig(StrictSection):
 
     _warnings: list[ConfigWarning] = PrivateAttr(default_factory=list)
     _profile_id: str | None = PrivateAttr(default=None)
+    _fallbacks: frozenset[str] = PrivateAttr(default_factory=frozenset)
 
     @classmethod
     def loaded(
@@ -107,6 +108,7 @@ class NoxConfig(StrictSection):
         *,
         warnings: list[ConfigWarning],
         profile_id: str | None,
+        fallbacks: frozenset[str] = frozenset(),
     ) -> NoxConfig:
         """Attach what the loader learned while assembling `config`, and return it.
 
@@ -116,6 +118,7 @@ class NoxConfig(StrictSection):
         """
         config._warnings = list(warnings)
         config._profile_id = profile_id
+        config._fallbacks = fallbacks
         return config
 
     @model_validator(mode="before")
@@ -148,6 +151,11 @@ class NoxConfig(StrictSection):
     def profile_id(self) -> str | None:
         """The profile layer that was applied, or None."""
         return self._profile_id
+
+    def is_fallback(self, setting: str) -> bool:
+        """Whether `setting` (dotted) holds its strictest value because a file could not be used
+        - not because anyone chose it."""
+        return setting in self._fallbacks
 
     @property
     def log_retention_days(self) -> int:

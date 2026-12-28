@@ -37,6 +37,7 @@ export const enHealth: Record<HealthKey, string> = {
   health_reason_token_missing: 'There is no session token',
   health_reason_token_pending: 'The session token has not been written yet',
   health_reason_token_not_restricted: 'The token file could not be restricted to your account',
+  health_reason_token_file_blocked: 'The old token file is held open by another program or is read-only',
   health_reason_secrets_keyring: 'PIN and keys are in the system keyring',
   health_reason_secrets_file: 'PIN and keys are in a file only your account can read (no keyring on this computer)',
   health_reason_secrets_keyring_unreachable: 'The keyring cannot be reached. Changes that need the PIN are refused',

@@ -19,12 +19,12 @@
 
 from __future__ import annotations
 
-import contextlib
 import hmac
 import os
 import secrets
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -82,7 +82,7 @@ def constant_time_equals(a: str, b: str) -> bool:
 def restrict_to_owner(path: Path, *, directory: bool = False, strict: bool = True) -> bool:
     """Make `path` readable/writable by the current user only.
 
-    Windows: `icacls <path> /inheritance:r /grant:r <DOMAIN\\user>:F` (pywin32 is not a dependency);
+    Windows: `icacls <path> /inheritance:r /grant:r *<SID>:F` (pywin32 is not a dependency);
     for a `directory` the grant is inherited by what is created in it (`(OI)(CI)F`). Returns False
     when that did not work - whatever went wrong, an exception included.
     POSIX: chmod 600 (700 for a directory). With `strict` (the default, and what every writer of a
@@ -98,13 +98,12 @@ def restrict_to_owner(path: Path, *, directory: bool = False, strict: bool = Tru
             log.warning("token_acl_failed", error=f"{type(exc).__name__}: {exc}")
             return False
         return True
-    user = os.environ.get("USERNAME")
-    if not user:
-        log.warning("token_acl_skipped", reason="USERNAME not set")
+    try:
+        sid = _current_user_sid()
+    except Exception as exc:  # noqa: BLE001 - without the SID nothing can be granted
+        log.warning("token_acl_skipped", reason=f"no SID: {type(exc).__name__}")
         return False
-    domain = os.environ.get("USERDOMAIN")
-    principal = f"{domain}\\{user}" if domain else user
-    grant = f"{principal}:(OI)(CI)F" if directory else f"{principal}:F"
+    grant = f"*{sid}:(OI)(CI)F" if directory else f"*{sid}:F"
     cmd = ["icacls", str(path), "/inheritance:r", "/grant:r", grant]
     try:
         # Bytes, not text: icacls writes in the console's OEM code page, and a name with an
@@ -121,6 +120,14 @@ def restrict_to_owner(path: Path, *, directory: bool = False, strict: bool = Tru
     return True
 
 
+def _current_user_sid() -> str:
+    """The SID of the user this process runs as - from its token, never from the environment,
+    which whoever started the process could have set to name anyone."""
+    from nox.sandbox._win32 import current_user_sid  # noqa: PLC0415 - Windows only
+
+    return current_user_sid()
+
+
 def _console_text(result: subprocess.CompletedProcess[bytes]) -> str:
     """What icacls said, readable whatever its code page - for the log only."""
     raw = result.stderr or result.stdout or b""
@@ -133,37 +140,44 @@ class SecretNotProtectedError(PermissionError):
     """A secret file could not be made the current user's alone, so nothing was written to it."""
 
 
-#: A new file only, never through a link: whatever stood at the path before is removed first.
-_SECRET_FLAGS = (
-    os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
-)
+class SecretFileBlockedError(PermissionError):
+    """The old file could not be replaced (held open by another program, or read-only). It is
+    unchanged, and the new secret was not kept."""
 
 
 def write_secret_file(path: Path, content: str) -> bool:
     """Write `content` to `path`, readable by the current user only - or not at all.
 
-    Whatever is at `path` already (an old copy, a planted link, someone else's file) is removed,
-    not reused: the file is created new with mode 0600, restricted (`restrict_to_owner`, the ACL on
-    Windows) while it is still empty, and only then written. If the restriction fails, the empty
-    file is removed and `SecretNotProtectedError` (a `PermissionError`) is raised - no caller can
-    leave a secret in a file others may read. Returns True.
+    The content goes into a new temporary file beside `path` (`mkstemp`: nothing existing and no
+    planted link is opened), which is restricted (`restrict_to_owner`, the ACL on Windows) while it
+    is still empty, then written and put in place with `os.replace`. Until then whatever was at
+    `path` stays as it was: a failure costs nothing. Raises `SecretNotProtectedError` if the file
+    cannot be restricted and `SecretFileBlockedError` if `path` cannot be replaced (both are
+    `PermissionError`s) - no caller can leave a secret in a file others may read. Returns True.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
-    with contextlib.suppress(FileNotFoundError):
-        path.unlink()
-    fd = os.open(path, _SECRET_FLAGS, 0o600)
+    fd, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}-", suffix=".tmp")
+    temporary = Path(name)
     try:
-        if not restrict_to_owner(path):
+        if not restrict_to_owner(temporary):
             raise SecretNotProtectedError(
                 f"{path.name} could not be made readable by this user only"
             )
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             fd = -1
             handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+        try:
+            os.replace(temporary, path)
+        except PermissionError as exc:
+            raise SecretFileBlockedError(
+                f"{path.name} is held open or read-only and was not replaced"
+            ) from exc
     except BaseException:
         if fd != -1:
             os.close(fd)
-        path.unlink(missing_ok=True)
+        temporary.unlink(missing_ok=True)
         raise
     return True
 
@@ -216,6 +230,7 @@ class TokenStore:
         self._worker: dict[str, WorkerToken] = {}
         self._session_file: Path | None = None
         self._session_file_restricted: bool | None = None
+        self._session_file_blocked = False
         self._device_verifier: DeviceVerifier | None = None
         #: Whether the node an overlay credential was issued to (`node:<id>`) may still hold one
         #: (`add_node_overlay_check`). None registered, or one failing: no node overlay over the
@@ -249,6 +264,11 @@ class TokenStore:
         written (report as degraded)."""
         return self._session_file_restricted
 
+    @property
+    def session_file_blocked(self) -> bool:
+        """True when the old token file could not be replaced, so no new one was written."""
+        return self._session_file_blocked
+
     def write_session_token(self, runtime_dir: Path) -> Path:
         path = runtime_dir / SESSION_TOKEN_FILE
         try:
@@ -257,6 +277,16 @@ class TokenStore:
             # Not written rather than written readable; the health page says so.
             self._session_file_restricted = False
             log.error("session_token_not_written", file=path.name)
+            return path
+        except SecretFileBlockedError:
+            self._session_file_restricted = False
+            self._session_file_blocked = True
+            log.error(
+                "session_token_not_written",
+                file=path.name,
+                reason="the old file is held open or read-only: close the program that has it "
+                "open and start Nox again",
+            )
             return path
         self._session_file = path
         log.info("session_token_written", path=str(path), restricted=self._session_file_restricted)

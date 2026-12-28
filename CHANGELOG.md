@@ -369,7 +369,8 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   dashboard's privacy settings). Nothing stored before is removed by this - not turns without an
   expiry, and not turns whose earlier days run out: with `0`, the hourly cleanup leaves every stored
   turn alone until you decide. Nox says once what changed, the health page counts the older turns,
-  and only `nox transcripts forget-older` (asks first) removes them.
+  and only `nox transcripts forget-older` (asks first) removes them - every stored turn. It
+  refuses while `0` is only the fallback for a broken or invalid settings file.
 - **The database is backed up.** A verified copy before every schema migration and once a day,
   rotated (`backup:` - 7 copies, none older than 14 days), with deleted rows removed from each copy.
   Copies and the files of a damaged database are kept owner-only - on Windows through their access

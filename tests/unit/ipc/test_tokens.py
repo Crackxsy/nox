@@ -169,11 +169,16 @@ class _Icacls:
         return self.result
 
 
-def _as_windows(monkeypatch: pytest.MonkeyPatch, user: str = "Jürgen") -> None:
+_SID = "S-1-5-21-1111111111-2222222222-3333333333-1001"
+
+
+def _as_windows(monkeypatch: pytest.MonkeyPatch) -> None:
     from nox.ipc import tokens  # noqa: PLC0415
 
     monkeypatch.setattr(tokens.sys, "platform", "win32")
-    monkeypatch.setenv("USERNAME", user)
+    monkeypatch.setattr(tokens, "_current_user_sid", lambda: _SID)
+    # What the environment says about who this is must not matter.
+    monkeypatch.setenv("USERNAME", "Jürgen")
     monkeypatch.setenv("USERDOMAIN", "MUSTERPC")
 
 
@@ -196,8 +201,25 @@ def test_an_umlaut_in_the_path_and_the_answer_is_read_as_bytes(
         str(folder),
         "/inheritance:r",
         "/grant:r",
-        "MUSTERPC\\Jürgen:(OI)(CI)F",
+        f"*{_SID}:(OI)(CI)F",
     ]
+
+
+def test_without_the_sid_of_this_account_nothing_is_restricted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from nox.ipc import tokens  # noqa: PLC0415
+
+    _as_windows(monkeypatch)
+
+    def unknown() -> str:
+        raise OSError("OpenProcessToken failed")
+
+    icacls = _Icacls(0, b"", b"")
+    monkeypatch.setattr(tokens, "_current_user_sid", unknown)
+    monkeypatch.setattr(tokens.subprocess, "run", icacls)
+    assert tokens.restrict_to_owner(tmp_path) is False
+    assert icacls.calls == []
 
 
 def test_a_refusal_without_stderr_is_false_not_an_exception(
@@ -314,3 +336,78 @@ def test_a_backup_fails_closed_when_icacls_cannot_be_read(
     with pytest.raises(BackupError) as caught:
         create_backup(db, tmp_path / "Sicherungen-Prüfung", "manual")
     assert caught.value.problem == "not_private"
+
+
+# ---- a failed write costs nothing that was there ------------------------------------------------
+
+
+@pytest.mark.parametrize("failure", ["restrict", "replace"])
+def test_a_failed_write_keeps_the_old_file_and_leaves_no_temporary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    from nox.ipc import tokens  # noqa: PLC0415
+
+    path = tmp_path / "secret.json"
+    path.write_text("old", encoding="utf-8")
+
+    def broken(*_args: object, **_kwargs: object) -> None:
+        raise OSError(28, "No space left on device")
+
+    if failure == "restrict":
+        monkeypatch.setattr(tokens, "restrict_to_owner", lambda _path, **_kw: False)
+    else:
+        monkeypatch.setattr(tokens.os, "replace", broken)
+    with pytest.raises(OSError):
+        tokens.write_secret_file(path, "neu")
+    assert path.read_text(encoding="utf-8") == "old"
+    assert [p.name for p in tmp_path.iterdir()] == ["secret.json"]
+
+
+def test_a_failed_issue_keeps_the_overlay_access_there_was(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from nox.ipc import tokens  # noqa: PLC0415
+    from nox.ipc.overlay_tokens import OverlayTokenStore  # noqa: PLC0415
+
+    path = tmp_path / "overlay.json"
+    store = OverlayTokenStore(path)
+    _credential, token = store.issue()
+    monkeypatch.setattr(tokens, "restrict_to_owner", lambda _path, **_kw: False)
+    with pytest.raises(PermissionError):
+        store.issue()
+    assert store.verify(token) is not None
+    assert OverlayTokenStore(path).verify(token) is not None
+
+
+def _held_open(monkeypatch: pytest.MonkeyPatch) -> None:
+    """What Windows answers when another program holds the file that is to be replaced."""
+    from nox.ipc import tokens  # noqa: PLC0415
+
+    def refuse(*_args: object, **_kwargs: object) -> None:
+        raise PermissionError(13, "Access is denied")
+
+    monkeypatch.setattr(tokens.os, "replace", refuse)
+
+
+def test_a_held_token_file_does_not_stop_the_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "session.token").write_text("stale-token-of-the-last-start", encoding="utf-8")
+    _held_open(monkeypatch)
+    store = TokenStore()
+    store.write_session_token(tmp_path)
+    assert store.session_file_restricted is False
+    assert store.session_file_blocked is True
+    assert store.session_file is None
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows refuses to replace an open file")
+def test_a_file_really_held_open_is_reported_as_blocked(tmp_path: Path) -> None:
+    from nox.ipc import tokens  # noqa: PLC0415
+
+    path = tmp_path / "secret.json"
+    path.write_text("old", encoding="utf-8")
+    with path.open(encoding="utf-8"), pytest.raises(tokens.SecretFileBlockedError):
+        tokens.write_secret_file(path, "neu")
+    assert path.read_text(encoding="utf-8") == "old"
+    assert [p.name for p in tmp_path.iterdir()] == ["secret.json"]

@@ -37,6 +37,7 @@ from nox.data.repos import TurnRepository
 
 __all__ = [
     "NOTICE_FILE",
+    "RETENTION_SETTING",
     "TRANSCRIPTS_COMPONENT",
     "TranscriptNotice",
     "announce_zero_retention",
@@ -55,6 +56,13 @@ log = get_logger(__name__)
 
 NOTICE_FILE = "transcripts.json"
 TRANSCRIPTS_COMPONENT = "privacy.transcripts"
+#: The setting behind all of this. A `fallback` below means: it is 0 only because a settings file
+#: could not be used (`NoxConfig.is_fallback`), so nobody chose it and nothing is done about it.
+RETENTION_SETTING = "privacy.retention.raw_transcripts_days"
+_FALLBACK = (
+    "Nox is using 0 days only because the settings file is broken or has an invalid value, "
+    "not because you chose it."
+)
 
 Say = Callable[[str], None]
 Confirm = Callable[[str], bool]
@@ -93,10 +101,10 @@ def older_turns(db: Database) -> int:
     return TurnRepository(db).count_all()
 
 
-def older_released(database_dir: Path) -> bool:
+def older_released(database_dir: Path, *, fallback: bool = False) -> bool:
     """Whether the user has decided about the older turns (`forget_older`). Until then the
     retention job leaves every stored turn alone while 0 days is in force."""
-    return load_notice(database_dir).acknowledged_at is not None
+    return not fallback and load_notice(database_dir).acknowledged_at is not None
 
 
 def notice_text(older: int, language: str) -> str:
@@ -158,9 +166,11 @@ async def announce_zero_retention(
     database_dir: Path,
     extensions: Mapping[str, Any],
     language: str,
+    *,
+    fallback: bool = False,
 ) -> None:
     """Say once, the first time 0 days is in force, what it means and how to keep everything."""
-    if retention_days != 0:
+    if retention_days != 0 or fallback:
         return
     notice = await asyncio.to_thread(load_notice, database_dir)
     if notice.announced:
@@ -191,13 +201,17 @@ def forget_older(
     confirm: Confirm,
     assume_yes: bool = False,
     now: datetime | None = None,
+    fallback: bool = False,
 ) -> int:
-    """`nox transcripts forget-older`: delete the turns stored before 0 days, on purpose."""
+    """`nox transcripts forget-older`: with 0 days, delete every stored turn, on purpose."""
     if retention_days != 0:
         say(
-            "Conversation text is kept (retention is not 0 days), so older turns are not deleted "
-            "here. Set privacy.retention.raw_transcripts_days to 0 first."
+            "Conversation text is kept (retention is not 0 days), so nothing is deleted here. "
+            "Set privacy.retention.raw_transcripts_days to 0 first."
         )
+        return 1
+    if fallback:
+        say(f"{_FALLBACK} Nothing was deleted. Fix the settings (nox doctor shows what is wrong).")
         return 1
     if not db_path.is_file():
         say("There is no database yet.")
@@ -206,7 +220,7 @@ def forget_older(
     try:
         older = older_turns(db)
         if not older:
-            say("There are no older conversation turns.")
+            say("There are no stored conversation turns.")
             save_notice(
                 db_path.parent,
                 load_notice(db_path.parent).model_copy(
@@ -215,8 +229,8 @@ def forget_older(
             )
             return 0
         if not assume_yes and not confirm(
-            f"Delete {older} older conversation turns? This cannot be undone (backups keep them "
-            "until they expire)."
+            f"Delete ALL {older} stored conversation turns? This cannot be undone (backups keep "
+            "them until they expire)."
         ):
             say("Nothing was changed.")
             return 1
@@ -230,11 +244,13 @@ def forget_older(
         ),
     )
     log.info("transcripts.older_forgotten", turns=removed)
-    say(f"Deleted {removed} older conversation turns.")
+    say(f"Deleted {removed} stored conversation turns.")
     return 0
 
 
-def show_status(retention_days: int | None, db_path: Path, say: Say) -> int:
+def show_status(
+    retention_days: int | None, db_path: Path, say: Say, *, fallback: bool = False
+) -> int:
     """`nox transcripts status`."""
     if retention_days is None:
         say("Conversation text: kept without a time limit.")
@@ -242,6 +258,8 @@ def show_status(retention_days: int | None, db_path: Path, say: Say) -> int:
         say(f"Conversation text: kept {retention_days} days.")
     else:
         say("Conversation text: not kept (0 days).")
+        if fallback:
+            say(_FALLBACK)
     if db_path.is_file():
         db = Database(db_path)
         try:
@@ -249,6 +267,6 @@ def show_status(retention_days: int | None, db_path: Path, say: Say) -> int:
         finally:
             db.close()
         say(f"Stored conversation turns: {older}.")
-        if older and retention_days == 0:
-            say("They stay until you run: nox transcripts forget-older")
+        if older and retention_days == 0 and not fallback:
+            say("They stay until you run: nox transcripts forget-older (removes all of them)")
     return 0

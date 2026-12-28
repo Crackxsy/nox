@@ -301,8 +301,10 @@ async def test_the_voice_check_in_every_state() -> None:
 async def test_the_token_and_secret_checks() -> None:
     assert await reason_of(_core_checks()["tokens"]) == "token_missing"
     for restricted, code in ((None, "token_pending"), (False, "token_not_restricted")):
-        store = SimpleNamespace(session_file_restricted=restricted)
+        store = SimpleNamespace(session_file_restricted=restricted, session_file_blocked=False)
         assert await reason_of(_core_checks(tokens=lambda s=store: s)["tokens"]) == code
+    held = SimpleNamespace(session_file_restricted=False, session_file_blocked=True)
+    assert await reason_of(_core_checks(tokens=lambda: held)["tokens"]) == "token_file_blocked"
 
     odd = SimpleNamespace(backend=POSIX_PATH)
     assert await reason_of(_core_checks(secrets=lambda: odd)["secrets"]) == "ok"

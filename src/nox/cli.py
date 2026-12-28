@@ -316,33 +316,44 @@ transcripts_app = typer.Typer(help="Stored conversation text and how long it is 
 app.add_typer(transcripts_app, name="transcripts")
 
 
-def _transcripts_setting() -> tuple[int | None, Path]:
+def _transcripts_setting() -> tuple[int | None, Path, bool]:
+    """Days, database, and whether the days are only the fallback for a file that is broken."""
+    from nox.core.boot.transcripts import RETENTION_SETTING  # noqa: PLC0415
+
     config = _config()
     return (
         config.privacy.retention.raw_transcripts_days,
         Path(config.paths.database_dir) / "nox.db",
+        config.is_fallback(RETENTION_SETTING),
     )
 
 
 @transcripts_app.command("status")
 def transcripts_status() -> None:
-    """How long conversation text is kept, and how many turns have no expiry."""
+    """How long conversation text is kept, and how many turns are stored."""
     from nox.core.boot.transcripts import show_status  # noqa: PLC0415
 
-    days, db_path = _transcripts_setting()
-    raise typer.Exit(show_status(days, db_path, typer.echo))
+    days, db_path, fallback = _transcripts_setting()
+    raise typer.Exit(show_status(days, db_path, typer.echo, fallback=fallback))
 
 
 @transcripts_app.command("forget-older")
 def transcripts_forget_older(
     yes: bool = typer.Option(False, "--yes", help="Do not ask before removing."),
 ) -> None:
-    """With a retention of 0 days: remove the turns stored without an expiry before."""
+    """With a retention of 0 days: delete every stored conversation turn."""
     from nox.core.boot.transcripts import forget_older  # noqa: PLC0415
 
-    days, db_path = _transcripts_setting()
+    days, db_path, fallback = _transcripts_setting()
     raise typer.Exit(
-        forget_older(days, db_path, say=typer.echo, confirm=typer.confirm, assume_yes=yes)
+        forget_older(
+            days,
+            db_path,
+            say=typer.echo,
+            confirm=typer.confirm,
+            assume_yes=yes,
+            fallback=fallback,
+        )
     )
 
 

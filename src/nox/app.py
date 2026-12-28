@@ -550,7 +550,10 @@ class NoxCore:
             turns=DbTurnStore(
                 TurnRepository(self.db),
                 config.privacy.retention.raw_transcripts_days,
-                older_released=lambda: transcripts.older_released(Path(config.paths.database_dir)),
+                older_released=lambda: transcripts.older_released(
+                    Path(config.paths.database_dir),
+                    fallback=config.is_fallback(transcripts.RETENTION_SETTING),
+                ),
             ),
             memory_policy=self.security.privacy,
             system_prompt=self._system_prompt,
@@ -708,6 +711,7 @@ class NoxCore:
             Path(self.config.paths.database_dir),
             self.extensions,
             self.config.identity.ui_language,
+            fallback=self.config.is_fallback(transcripts.RETENTION_SETTING),
         )
 
     async def _announce_started(self) -> None:

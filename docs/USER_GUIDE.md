@@ -403,12 +403,13 @@ start rather than starting empty. After any restore, pair your devices again and
 number of days the text of a conversation is kept - 7 by default. `0` keeps none: nothing is
 written, Nox only follows the conversation while it runs. "Forever" (`null` in `user.yaml`) keeps
 everything. With `0`, turns stored earlier stay - even those whose days have run out - until you
-remove them on purpose:
+remove them on purpose. If `0` is only the strict fallback for a broken `user.yaml`, nothing is
+removed and `forget-older` refuses:
 
 | Command | What it does |
 | --- | --- |
 | `nox transcripts status` | the setting, and how many turns are stored |
-| `nox transcripts forget-older` | with `0`: remove those older turns; it asks first |
+| `nox transcripts forget-older` | with `0`: delete **all** stored turns; it asks first, with the number |
 
 If Nox cannot use a line in `user.yaml` (a typo, a wrong value), only that line is left out and the
 health page names it; a setting that protects you falls back to its strictest value, so a typo in
