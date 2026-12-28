@@ -382,8 +382,9 @@ def test_the_overlay_sees_pet_events_through_an_allow_list_only() -> None:
     }
     assert view("overlay", "pet.interaction", {"type": "feed", "x": 1, "y": 2}) == {"type": "feed"}
     assert view("overlay", "pet.something_new", {"a": 1}) is None
-    # the desktop pet keeps the whole payload
-    assert view("pet", "pet.state_changed", state) == state
+    # the desktop pet keeps every named field, and nothing it was not told about either
+    named = {k: v for k, v in state.items() if k != "some_future_field"}
+    assert view("pet", "pet.state_changed", state) == named
 
 
 def test_every_other_role_is_sent_a_pet_event_without_the_rest_fields() -> None:

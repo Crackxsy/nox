@@ -14,6 +14,7 @@ from typing import Any
 from nox.core.events import E
 from nox.voice._logging import get_logger
 from nox.voice.base import AudioOutput, TtsRequest
+from nox.voice.engine_status import loggable_error
 
 #: How often the loudness of what is playing is published (`tts.level`), per second.
 LEVEL_HZ = 30
@@ -52,5 +53,5 @@ async def pace_levels(
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001 - a lost level must never stop speech
-                log.debug("voice.tts_level_dropped", error=str(exc))
+                log.debug("voice.tts_level_dropped", error=loggable_error(exc))
         await asyncio.sleep(1.0 / LEVEL_HZ)

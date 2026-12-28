@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 
 import pytest
 
 from nox.core.logging import pii_filter
-from nox.core.redact import mask_for_prompt, mask_personal, mask_secrets
+from nox.core.redact import HIDDEN, mask_for_prompt, mask_personal, mask_secrets
 
 #: (input, the part that must not survive)
 SECRETS = [
@@ -225,3 +226,43 @@ def test_the_log_filter_redacts_secret_keys(key: str) -> None:
 @pytest.mark.parametrize("key", ["tokens_used", "cookies", "pinned", "author", "path"])
 def test_the_log_filter_keeps_ordinary_keys(key: str) -> None:
     assert pii_filter(None, "info", {key: "value1"})[key] == "value1"
+
+
+#: Long runs a pattern could rescan from every position (made up, 100 KB each).
+_LONG = 100_000
+
+
+@pytest.mark.parametrize(
+    "unit",
+    [
+        "a",
+        "a.",
+        "a-",
+        "a@",
+        "a@a.",
+        "eyJaaaaa-",
+        "/a",
+        "a ",
+        "AB12 ",
+        "pwd=",
+        "C:\\Users\\example, ",
+        "a.a@",
+    ],
+)
+def test_masking_a_long_text_stays_fast(unit: str) -> None:
+    text = (unit * (_LONG // len(unit) + 1))[:_LONG]
+    started = time.perf_counter()
+    mask_personal(text)
+    assert time.perf_counter() - started < 1.0
+
+
+def test_neighbouring_addresses_are_all_masked() -> None:
+    addresses = "mila@example.org,kim@example.com;x@example.org1z@example.org"
+    assert mask_personal(addresses) == "[email],[email];[email][email]"
+    assert mask_personal("no address: a@b, @home, a@.") == "no address: a@b, @home, a@."
+
+
+def test_a_jwt_behind_a_hyphen_is_still_hidden() -> None:
+    token = "eyJhbGciOiJub25lIn0.eyJzdWIiOiJtYWRlLXVwIn0.abc"
+    assert mask_personal(f"id-{token} end") == f"id-{HIDDEN} end"
+    assert mask_personal(f"eyJab.{token}") == f"eyJab.{HIDDEN}"

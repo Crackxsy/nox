@@ -45,6 +45,11 @@ _OVERLAY_PET_FIELDS: Mapping[str, frozenset[str]] = {
     "pet.state_changed": frozenset({"functional", "mood", "expression", "intensity"}),
     "pet.interaction": frozenset({"type"}),
 }
+#: The same for the desktop pet, which also learns why the figure rests and what it holds.
+_PET_FIELDS: Mapping[str, frozenset[str]] = {
+    "pet.state_changed": _OVERLAY_PET_FIELDS["pet.state_changed"] | PET_ONLY_FIELDS,
+    "pet.interaction": frozenset({"type", "x", "y"}),
+}
 #: Privacy modes in which the overlay is told nothing but the mode itself.
 _QUIET_MODES: frozenset[str] = frozenset({"private", "offline"})
 
@@ -164,13 +169,11 @@ def view(
         if name.startswith("tts.") and payload.get("channel") == "private":
             return None
     if name.startswith("pet."):
-        if role == "overlay":
-            # Allow-list: why the figure rests (microphone off, quiet hours) and whether it is
-            # night are for the user's own pet. The overlay's credential sits in a scene file, and
-            # a stream needs none of it.
-            allowed = _OVERLAY_PET_FIELDS.get(name)
-            return None if allowed is None else _pick(payload, allowed)
-        return dict(payload)
+        # Allow-lists. Why the figure rests (microphone off, quiet hours) and whether it is night
+        # are for the user's own pet. The overlay's credential sits in a scene file, and a stream
+        # needs none of it.
+        allowed = (_OVERLAY_PET_FIELDS if role == "overlay" else _PET_FIELDS).get(name)
+        return None if allowed is None else _pick(payload, allowed)
     if name == "tts.level":
         # How loud, nothing else: not the utterance, not the channel - one number in 0..1.
         level = payload.get("level")

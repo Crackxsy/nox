@@ -77,6 +77,7 @@ export const deHealth = {
   health_reason_backup_overdue: 'Die letzte Sicherung ist älter als geplant',
   health_reason_transcripts_not_kept: 'Gesprächstexte werden nicht gespeichert (0 Tage)',
   health_reason_transcripts_older_waiting: 'Gesprächstexte werden nicht mehr gespeichert (0 Tage). Ältere gespeicherte Gespräche bleiben, bis du entscheidest: „nox transcripts“',
+  health_reason_critical_degraded: 'Ein wichtiger Teil arbeitet nicht. Welcher, steht bei den Komponenten',
   health_reason_reminders_failing: 'Die Erinnerungen laufen wiederholt auf Fehler',
   health_reason_calendar_failing: 'Ein Kalender lässt sich nicht abrufen',
   health_reason_no_calendar: 'Kein Kalender verbunden. Erinnerungen funktionieren',
