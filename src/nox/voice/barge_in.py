@@ -41,6 +41,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from nox.voice._logging import get_logger
+from nox.voice.engine_status import loggable_error
 from nox.voice.stt.wake_word import GREETINGS, is_wake_token, normalize
 from nox.voice.vad import frame_rms_db
 
@@ -147,7 +148,7 @@ class BargeInGate:
         try:
             extra = self._environment()
         except Exception as exc:  # noqa: BLE001 - a broken source must not break interrupting
-            log.warning("voice.barge_threshold_failed", error=f"{type(exc).__name__}: {exc}")
+            log.warning("voice.barge_threshold_failed", error=loggable_error(exc))
             return self._base
         if extra is None:
             return self._base

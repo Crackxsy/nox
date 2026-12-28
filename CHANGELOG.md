@@ -102,6 +102,10 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   so a recording backend wired later cannot record past the privacy settings.
 
 ### Fixed
+- **No folders, user names or device names from the voice package.** Voice logs and tile
+  details drop paths and the user name, the capture notice carries a health code instead of a
+  system message, a refused download keeps its HTTP status, an invalid voice config its field and
+  kind of error, and a failed download says what to do next.
 - **`/health` no longer repeats the speech detector's exception texts.** The energy-fallback note
   says `model_missing`, `hash_unknown`, `load_failed`, `run_failed` or `too_slow`; the text, which
   can name folders on this machine, goes to the worker's log only. `/health` needs no sign-in.
