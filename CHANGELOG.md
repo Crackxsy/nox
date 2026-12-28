@@ -97,6 +97,9 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   so a recording backend wired later cannot record past the privacy settings.
 
 ### Fixed
+- **Deleting never destroys.** On a network or removable drive, with the Recycle Bin switched off,
+  or for something larger than the bin, `file.delete` could remove files for good while reporting
+  them as recoverable. It now refuses there, and wherever that cannot be established, and says why.
 - **`/health` no longer repeats the speech detector's exception texts.** The energy-fallback note
   says `model_missing`, `hash_unknown`, `load_failed`, `run_failed` or `too_slow`; the text, which
   can name folders on this machine, goes to the worker's log only. `/health` needs no sign-in.

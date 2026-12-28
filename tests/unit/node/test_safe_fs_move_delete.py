@@ -418,7 +418,7 @@ def test_on_windows_the_file_must_end_up_in_the_recycle_bin(
     f = folders(world)
     fake_bin = world["root"] / "$Recycle.Bin" / "S-1-5-21-0"
     fake_bin.mkdir(parents=True)
-    monkeypatch.setattr(windows_files, "_win_bin_refusal", lambda _final, _size: None)
+    monkeypatch.setattr(recycle, "bin_refusal", lambda _final: None)
     monkeypatch.setattr(
         recycle, "to_recycle_bin", lambda path: os.rename(path, fake_bin / "$RAB12CD.txt")
     )
@@ -449,15 +449,14 @@ def test_on_windows_a_bin_that_would_not_keep_the_file_refuses(
 
     called: list[Path] = []
     monkeypatch.setattr(recycle, "to_recycle_bin", called.append)
-    monkeypatch.setattr(
-        windows_files, "_win_bin_refusal", lambda _final, _size: "the drive has no Recycle Bin"
-    )
+    real = recycle.bin_refusal
+    monkeypatch.setattr(recycle, "bin_refusal", lambda _final: "the drive has no Recycle Bin")
     assert reason(lambda: trash_file(folders(world), "notizen/einkauf.txt")) == (
         "trash_unavailable"
     )
     assert called == [] and (world["root"] / "notizen" / "einkauf.txt").exists()
     # Read-only on the real machine: the drive of the test folder is a fixed one with a bin.
-    assert windows_files._win_bin_refusal(str(world["root"]), 10) in (None, *_KNOWN_BIN_REASONS)
+    assert real(str(world["root"] / "notizen" / "einkauf.txt")) in (None, *_KNOWN_BIN_REASONS)
 
 
 _KNOWN_BIN_REASONS = (
