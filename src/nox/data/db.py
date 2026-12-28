@@ -6,8 +6,8 @@ WAL database); callers on the event loop call them directly, and a caller that e
 operation (bulk re-index, VACUUM) wraps it in `asyncio.to_thread`, which the lock makes safe. The
 connection runs in autocommit mode (`isolation_level=None`); `transaction()` issues BEGIN
 IMMEDIATE / COMMIT / ROLLBACK explicitly and nests via SAVEPOINTs so repositories compose.
-Migrations are `NNNN_name.sql` files applied in order, each inside one transaction, recorded in
-`schema_migrations`.
+Migrations are `NNNN_name.sql` files applied in order - all pending ones inside one transaction -
+and recorded in `schema_migrations`.
 """
 
 from __future__ import annotations
@@ -200,15 +200,21 @@ class Database:
         ]
 
     def migrate(self, migrations_dir: Path | None = None) -> list[str]:
-        """Apply pending migrations in order. Returns the names applied in this call."""
+        """Apply pending migrations in order. Returns the names applied in this call.
+
+        All of them or none: the pending migrations run in one transaction, so a failure in a later
+        one leaves the database exactly as it was before this call - the version the backup made
+        just before it (`nox.core.boot.persistence`) has - and never somewhere in between.
+        """
         directory = migrations_dir or MIGRATIONS_DIR
         applied = set(self.applied_migrations())
+        pending = [m for m in self.list_migrations(directory) if m[0] not in applied]
+        scripts = [(m, m[2].read_text(encoding="utf-8")) for m in pending]
+        if not scripts:
+            return []
         done: list[str] = []
-        for mig_id, name, file in self.list_migrations(directory):
-            if mig_id in applied:
-                continue
-            script = file.read_text(encoding="utf-8")
-            with self.transaction() as conn:
+        with self.transaction() as conn:
+            for (mig_id, name, file), script in scripts:
                 for statement in split_statements(script):
                     try:
                         conn.execute(statement)
@@ -218,8 +224,9 @@ class Database:
                     "INSERT INTO schema_migrations (id, name, applied_at) VALUES (?, ?, ?)",
                     (mig_id, name, utcnow_iso()),
                 )
-            done.append(f"{mig_id:04d}_{name}")
-            self._log.info("db.migrated", migration=done[-1])
+                done.append(f"{mig_id:04d}_{name}")
+        for migration in done:
+            self._log.info("db.migrated", migration=migration)
         return done
 
     # ---- health ------------------------------------------------------------------------------

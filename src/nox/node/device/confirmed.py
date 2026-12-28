@@ -74,7 +74,11 @@ class ConfirmationKey:
         if self._store is not None:
             self._store.set(KEY_SECRET, value)
             return True
-        if not write_secret_file(self._path, value):
+        try:
+            protected = write_secret_file(self._path, value)
+        except PermissionError:
+            protected = False
+        if not protected:
             self._path.unlink(missing_ok=True)
             return False
         return True

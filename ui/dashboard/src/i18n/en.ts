@@ -40,6 +40,11 @@ export const en: Record<CoreKey, string> = {
   setting_privacy_capture_microphone: 'Microphone allowed',
   setting_privacy_capture_camera: 'Camera allowed',
   setting_privacy_capture_screen: 'Screen allowed',
+  setting_privacy_retention_raw_transcripts_days: 'Keep conversation text (days)',
+  setting_privacy_retention_raw_transcripts_days_null: 'Forever',
+  setting_privacy_retention_raw_transcripts_days_hint:
+    '0 means conversation text is not stored at all. "Forever" keeps it without a time limit. Applies after a restart.',
+  settings_null_choice: 'No limit',
   setting_desktop_computer_use_enabled: 'Computer control (mouse and key combinations)',
   setting_desktop_computer_use_enabled_hint:
     'Off until you switch it on. Needs the PIN. Never while a game is running.',

@@ -208,6 +208,7 @@ export interface ConfigFieldSchema {
   type: string;
   options?: string[] | null;
   ordered?: boolean;
+  nullable?: boolean;
   min?: number | null;
   max?: number | null;
   restart_required: boolean;

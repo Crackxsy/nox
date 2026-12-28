@@ -56,7 +56,13 @@ from nox.core.config import NoxConfig, load_config
 from nox.core.jobobject import JobObject
 from nox.core.logging import configure_logging, get_logger, shutdown_logging
 from nox.ipc.protocol import Envelope, Kind, Source
-from nox.ipc.tokens import constant_time_equals, generate_token, write_secret_file
+from nox.ipc.tokens import (
+    SecretFileBlockedError,
+    SecretNotProtectedError,
+    constant_time_equals,
+    generate_token,
+    write_secret_file,
+)
 from nox.paths import resolve_config_paths
 from nox.supervisor import messages as m
 
@@ -830,6 +836,26 @@ def main(argv: list[str] | None = None) -> int:
         asyncio.run(supervisor.run())
     except KeyboardInterrupt:
         return 130
+    except SecretNotProtectedError:
+        log.error("supervisor.token_not_protected")
+        return _did_not_start(
+            "it could not protect its control token file so that only your account can read it. "
+            "Set the environment variable NOX_HOME to a folder on a local NTFS drive and start "
+            "Nox again."
+        )
+    except SecretFileBlockedError:
+        log.error("supervisor.token_file_blocked")
+        return _did_not_start(
+            "its old control token file is held open by another program or is read-only. Close "
+            "that program (or restart the computer) and start Nox again."
+        )
     finally:
         shutdown_logging()
     return 0
+
+
+def _did_not_start(why: str) -> int:
+    """Say why in plain words - no path, no account name - and give the exit code."""
+    if sys.stderr is not None:  # none under pythonw: the log has it
+        sys.stderr.write(f"Nox did not start: {why}\n")
+    return 1

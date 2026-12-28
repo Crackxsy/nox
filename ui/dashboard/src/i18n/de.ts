@@ -50,6 +50,11 @@ export const de = {
   setting_privacy_capture_microphone: 'Mikrofon erlaubt',
   setting_privacy_capture_camera: 'Kamera erlaubt',
   setting_privacy_capture_screen: 'Bildschirm erlaubt',
+  setting_privacy_retention_raw_transcripts_days: 'Gesprächstexte aufbewahren (Tage)',
+  setting_privacy_retention_raw_transcripts_days_null: 'Für immer',
+  setting_privacy_retention_raw_transcripts_days_hint:
+    '0 heißt: Gesprächstexte werden gar nicht gespeichert. „Für immer“ bewahrt sie ohne Zeitgrenze auf. Gilt nach einem Neustart.',
+  settings_null_choice: 'Keine Grenze',
   setting_desktop_computer_use_enabled: 'Computer-Steuerung (Maus und Tastenkombinationen)',
   setting_desktop_computer_use_enabled_hint:
     'Aus, bis du es einschaltest. Braucht die PIN. Nie während ein Spiel läuft.',

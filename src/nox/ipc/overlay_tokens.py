@@ -95,9 +95,10 @@ class OverlayTokenStore:
                 continue
         return entries
 
-    def _save(self) -> None:
+    def _save(self, entries: list[_Stored] | None = None) -> None:
+        kept = self._entries if entries is None else entries
         data: dict[str, Any] = {
-            "credentials": [{**e.credential.public(), "sha256": e.digest} for e in self._entries]
+            "credentials": [{**e.credential.public(), "sha256": e.digest} for e in kept]
         }
         write_secret_file(self._path, json.dumps(data, indent=2))
 
@@ -112,9 +113,10 @@ class OverlayTokenStore:
             created_at=datetime.now(UTC).isoformat(timespec="seconds"),
         )
         with self._lock:
-            self._entries = [e for e in self._entries if e.credential.label != label]
-            self._entries.append(_Stored(credential, _digest(token)))
-            self._save()
+            entries = [e for e in self._entries if e.credential.label != label]
+            entries.append(_Stored(credential, _digest(token)))
+            self._save(entries)  # first: a failed write keeps the access there was
+            self._entries = entries
         log.info("overlay_credential_issued", credential=credential.credential_id, label=label)
         return credential, token
 

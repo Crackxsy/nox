@@ -287,6 +287,16 @@ class TurnRepository:
         )
         return int(cur.rowcount)
 
+    def count_all(self) -> int:
+        """Every stored turn (`nox.core.boot.transcripts`)."""
+        row = self._db.fetch_one("SELECT count(*) FROM turns")
+        return int(row[0]) if row is not None else 0
+
+    def delete_all(self) -> int:
+        """Remove every stored turn - only ever on the user's explicit request."""
+        cur = self._db.execute("DELETE FROM turns")
+        return int(cur.rowcount)
+
 
 # ---- tasks ---------------------------------------------------------------------------------------
 

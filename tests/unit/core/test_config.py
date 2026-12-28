@@ -96,11 +96,14 @@ def test_invalid_user_yaml_falls_back_with_warning(tmp_path: Path) -> None:
     assert "YAML" in cfg.warnings[0].message
 
 
-def test_unknown_key_rejects_layer_with_path(tmp_path: Path) -> None:
+def test_an_unknown_key_costs_only_itself(tmp_path: Path) -> None:
     user = write_yaml(tmp_path / "user.yaml", {"ipc": {"port": 50000, "bogus": 1}})
+    before = user.read_text(encoding="utf-8")
     cfg = load_config(DEFAULTS, user)
-    assert cfg.ipc.port == 47800  # whole layer rejected, not partially applied
+    assert cfg.ipc.port == 50000
+    assert [(w.kind, w.key) for w in cfg.warnings] == [("unknown_key", "ipc.bogus")]
     assert "ipc.bogus" in cfg.warnings[0].message
+    assert user.read_text(encoding="utf-8") == before  # loading never writes
 
 
 def test_missing_user_file_is_a_warning_not_an_error(tmp_path: Path) -> None:
@@ -153,7 +156,7 @@ def test_missing_or_invalid_profile_is_a_warning(tmp_path: Path) -> None:
     write_yaml(tmp_path / "cfg" / "defaults.yaml", yaml.safe_load(DEFAULTS.read_text("utf-8")))
     write_yaml(tmp_path / "cfg" / "profiles" / "bad.yaml", {"attention": {"proactivity_level": 99}})
     cfg = load_config(tmp_path / "cfg" / "defaults.yaml", None, "bad")
-    assert cfg.profile_id is None
+    assert cfg.profile_id == "bad"  # the profile applies, without the value that is wrong
     assert cfg.attention.proactivity_level == 3
     assert "attention.proactivity_level" in cfg.warnings[0].message
 
