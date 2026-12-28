@@ -10,6 +10,7 @@ its guard is taken away. All names, folders and texts are made up.
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 from typing import Any
 
@@ -442,3 +443,39 @@ async def test_old_history_rows_keep_distinct_stable_placeholders_for_a_device(
     assert device[0] == device[2] != device[1]  # same name, same placeholder; others differ
     assert all(is_shown_component(name) and "Ordner" not in name for name in device)
     assert owner == ["plugin.Ordner A", "plugin.Ordner B", "plugin.Ordner A"]
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "C:\\Users\\example\\Mustermann, Mila\\Briefe\\plan.txt",
+        "/srv/kunden/Mustermann, Mila/briefe/plan.txt",
+        "\\\\nas\\daten\\Mustermann; Mila\\plan.txt",
+        "C:\\Users\\example\\Mustermann, Mila, privat\\plan.txt",
+    ],
+)
+def test_a_comma_in_a_folder_name_does_not_end_the_path(path: str) -> None:
+    assert mask_paths(f"cannot open {path} now") == "cannot open [path]/plan.txt now"
+
+
+def test_a_long_detail_is_logged_short(real_log: Any) -> None:
+    note_detail("memory.vault", "vault_unreadable", "failed " + "word " * 5000)
+    (record,) = [r for r in real_log() if r.get("event") == "health.detail"]
+    assert record["detail"].startswith("failed word")
+    assert len(record["detail"]) <= 500
+
+
+def test_cutting_a_long_detail_leaves_no_half_address(real_log: Any) -> None:
+    # The cut falls inside the address: the half must not survive, unmasked, at the end.
+    filler = "C:\\Users\\example\\" + "ordner\\" * 280 + "x "
+    pad = "y" * (2048 - len(filler) - 9)
+    note_detail("memory.vault", "vault_unreadable", f"{filler}{pad} mila.beispiel@example.org")
+    (record,) = [r for r in real_log() if r.get("event") == "health.detail"]
+    assert "mila" not in record["detail"]
+
+
+def test_a_huge_detail_does_not_hold_up_the_loop() -> None:
+    started = time.perf_counter()
+    note_detail("memory.vault", "vault_unreadable", "a" * 100_000)
+    note_detail("system.disk", "disk_low", "C:\\Users\\example, " * 6_000)
+    assert time.perf_counter() - started < 1.0

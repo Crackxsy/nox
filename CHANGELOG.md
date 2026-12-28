@@ -60,6 +60,11 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   captions on only for a real `true` (`bool("false")` is `True`).
 
 ### Security
+- Events to everyone but the shell and the dashboard are an allow-list, field by field: a
+  paired device, a plugin or a worker no longer receives failure texts or file paths, and
+  unknown events and fields are not sent.
+- Masking of long texts no longer blocks the event loop; `health.detail` is cut to 500
+  characters, and a comma in a folder name no longer ends a masked path.
 - **The speech model (Whisper) is checked against a fixed SHA-256, like the voice files.** The
   `tiny`, `base` and `small` files are pinned to their size and SHA-256 next to the pinned revision.
   The download discards a file that differs, and the engine loads a model only when its files match

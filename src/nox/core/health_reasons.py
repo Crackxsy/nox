@@ -35,6 +35,7 @@ __all__ = [
     "PROBE_ERROR",
     "PROBE_TIMEOUT",
     "REASON_CODES",
+    "cut_paths",
     "forget_detail",
     "gate_reason",
     "is_public_component",
@@ -245,9 +246,9 @@ def shown_plugin_id(plugin_id: str) -> str:
 # -- paths in the detail log ---------------------------------------------------------------------
 
 #: One folder of a path. Spaces belong to it (`C:\Users\Mila Beispiel\...`, `/home/Mila Müller/`)
-#: as long as another separator follows; what a path name cannot hold (`:*?"<>|`), a line end, a
-#: comma or a semicolon ends the path.
-_FOLDER = r"[^\\/\r\n\"'<>|*?:,;]+[\\/]"
+#: as long as another separator follows, and so do commas and semicolons (`Mustermann, Mila`); what
+#: a path name cannot hold (`:*?"<>|`) or a line end ends the path.
+_FOLDER = r"[^\\/\r\n\"'<>|*?:]+[\\/]"
 #: The last part: no space, so the sentence after a path is not taken for part of it.
 _LAST = r"[^\\/\s\"'<>|*?:,;]*"
 #: Where an absolute path starts: a drive (also after `err:`), a share, a POSIX root or home.
@@ -281,10 +282,28 @@ def mask_paths(text: str) -> str:
     path this function does not recognise still loses its user name; then each path - quoted,
     with spaces, a share, a `file:` URL, after `err:` - is cut to `[path]/<file>`.
     """
-    text = mask_personal(text)
+    return cut_paths(mask_personal(text))
+
+
+def cut_paths(text: str) -> str:
+    """`text` with every absolute path reduced to its last part, and nothing else changed."""
     text = _FILE_URL.sub(lambda m: "file:" + _last_part("/" + m.group(1)), text)
     text = _QUOTED_PATH.sub(lambda m: f"{m.group(1)}{_last_part(m.group(2))}{m.group(1)}", text)
     return _BARE_PATH.sub(_bare, text)
+
+
+#: How much of a detail is looked at, and how much of it is logged. The masking runs on the event
+#: loop, and an exception text can be as long as the file that caused it.
+DETAIL_INPUT_MAX: Final = 2048
+DETAIL_LOG_MAX: Final = 500
+
+
+def _head(text: str) -> str:
+    """The start of `text`, cut between two words: half an address or token would not be masked."""
+    if len(text) <= DETAIL_INPUT_MAX:
+        return text
+    head = text[: DETAIL_INPUT_MAX + 1]
+    return head[: max(head.rfind(mark) for mark in " \n\t,;") + 1]
 
 
 #: How long the same code for the same component stays quiet in the log when only its text moved.
@@ -334,7 +353,7 @@ class _DetailNotes:
         self._last: dict[str, tuple[str, tuple[str, ...], str, float]] = {}
 
     def note(self, component: str, code: str, detail: Any) -> str:
-        text = mask_paths(str(detail))
+        text = mask_paths(_head(str(detail)))
         key, numbers = _comparable(text)
         now = self._clock()
         last = self._last.get(component)
@@ -342,7 +361,7 @@ class _DetailNotes:
             if last[2] == key or now - last[3] < self._repeat_s:
                 return code
         self._last[component] = (code, numbers, key, now)
-        log.warning("health.detail", component=component, reason=code, detail=text)
+        log.warning("health.detail", component=component, reason=code, detail=text[:DETAIL_LOG_MAX])
         return code
 
     def forget(self, component: str) -> None:

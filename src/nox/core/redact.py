@@ -47,7 +47,13 @@ _HEADER = re.compile(
     rf"(?:[A-Za-z0-9_.\-]+=)?)(?!(?:bearer|basic|token)\b)({_VALUE})"
 )
 _TWITCH = re.compile(r"(?i)\b(oauth:)([a-z0-9]{6,})")
-_JWT = re.compile(r"\beyJ[A-Za-z0-9_\-]{5,}\.[A-Za-z0-9_\-]{5,}\.[A-Za-z0-9_\-]*")
+# The log filter runs these on the event loop, over text of any length: each must stay linear.
+#: Group 1 is what precedes `eyJ` in the same run of token characters. Matching from the start of
+#: the run means a long run is read once, not once from every `eyJ` in it.
+_JWT = re.compile(
+    r"(?<![A-Za-z0-9_\-])((?:(?!\beyJ)[A-Za-z0-9_\-])*+)"
+    r"\beyJ[A-Za-z0-9_\-]{5,}+\.[A-Za-z0-9_\-]{5,}+\.[A-Za-z0-9_\-]*+"
+)
 _PREFIXED = re.compile(
     r"\b(?:sk-[A-Za-z0-9_\-]{12,}|gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{20,}"
     r"|xox[abprs]-[A-Za-z0-9\-]{10,}|AKIA[0-9A-Z]{16}|\d{6,}:[A-Za-z0-9_\-]{30,})"
@@ -55,7 +61,7 @@ _PREFIXED = re.compile(
 #: User info ends before the first `/ ? #`: what follows one of those is path, and an `@` there
 #: does not turn the host before it into a password.
 _URL_PASSWORD = re.compile(
-    r"(?i)\b([a-z][a-z0-9+.\-]*://[A-Za-z0-9._~+\-]+:)([A-Za-z0-9._~+\-]+={0,2})(?=@)"
+    r"(?i)\b([a-z][a-z0-9+.\-]{0,63}://[A-Za-z0-9._~+\-]+:)([A-Za-z0-9._~+\-]+={0,2})(?=@)"
 )
 
 # ---- confirmation only ---------------------------------------------------------------------------
@@ -84,10 +90,12 @@ _LOG_HEADER = re.compile(
     r"(?i)\b((?:authorization|set-cookie|cookie)\s*:\s*(?:token\s+)?)(?!bearer\b|basic\b|token\b|\[hidden\])([^\s\"'$`;|&<>()]{4,})"
 )
 _LOG_URL_PASSWORD = re.compile(
-    r"(?i)\b([a-z][a-z0-9+.\-]*://[^/?#\s:@\"']+:)([^/?#\s@\"'$`]+)(?=@)"
+    r"(?i)\b([a-z][a-z0-9+.\-]{0,63}://[^/?#\s:@\"']+:)([^/?#\s@\"'$`]+)(?=@)"
 )
 
-_EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+#: Every run of local-part characters is matched whole, with or without an address behind it
+#: (group 1): a long run without an `@` is then read once, not once from every position.
+_EMAIL = re.compile(r"[A-Za-z0-9._%+\-]++(@(?:[A-Za-z0-9\-]*+\.)+[A-Za-z]{2,})?")
 _HEX = re.compile(r"\b[0-9a-fA-F]{32,}\b")
 #: base64/url-safe tokens: 32+ chars with a digit and a letter (not long words or plain paths).
 _B64 = re.compile(
@@ -108,7 +116,7 @@ def mask_for_prompt(text: str) -> str:
 
 def mask_secrets(text: str) -> str:
     """For logs: `text` with everything that looks or is named like a secret hidden."""
-    text = _JWT.sub(HIDDEN, text)
+    text = _JWT.sub(lambda m: m.group(1) + HIDDEN, text)
     text = _PREFIXED.sub(HIDDEN, text)
     for pattern in (_TWITCH, _SCHEME, _HEADER, _URL_PASSWORD, _ASSIGNED, _OPTION):
         text = pattern.sub(lambda m: m.group(1) + HIDDEN, text)
@@ -128,7 +136,8 @@ def mask_personal(text: str) -> str:
     for pattern in (_LOG_HEADER, _LOG_URL_PASSWORD):
         text = pattern.sub(lambda m: m.group(1) + HIDDEN, text)
     text = mask_secrets(text)
-    text = _EMAIL.sub("[email]", text)
+    if "@" in text:
+        text = _EMAIL.sub(lambda m: "[email]" if m.group(1) else m.group(0), text)
     text = _IBAN.sub(lambda m: "[iban]" if _is_iban(m.group(0)) else m.group(0), text)
     text = _HOME.sub(lambda m: m.group(1) + "[user]", text)
     text = _HEX.sub("[hex]", text)
