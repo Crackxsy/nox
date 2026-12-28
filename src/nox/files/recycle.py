@@ -139,7 +139,8 @@ def _content_refusal(path: str, limit: int) -> str | None:
     pending = [path]
     while pending:
         current = pending.pop()
-        if len(current) >= MAX_SHELL_PATH:
+        # Windows counts UTF-16 units: a character beyond U+FFFF takes two.
+        if len(current.encode("utf-16-le", "surrogatepass")) // 2 >= MAX_SHELL_PATH:
             return "a path in it is too long for the Recycle Bin"
         info = os.lstat(current)
         # A link or junction is recycled as itself; what it points at is not part of it. Any
@@ -163,11 +164,38 @@ def _content_refusal(path: str, limit: int) -> str | None:
     return None
 
 
+def _is_root_or_bin(path: str, root: str) -> bool:
+    """Whether `path` names a drive, the Recycle Bin or something in it, however it is spelled."""
+    full = os.path.abspath(path)
+    parent, name = os.path.split(full)
+    if name:
+        full = os.path.join(os.path.realpath(parent), name)  # long names, parents' links followed
+    try:
+        info = os.lstat(full)
+        is_link = stat.S_ISLNK(info.st_mode) or bool(
+            getattr(info, "st_reparse_tag", 0) & _NAME_SURROGATE
+        )
+    except FileNotFoundError:
+        is_link = False
+    if not is_link:  # a link is recycled as itself, whatever it points at
+        full = os.path.realpath(full)
+    if os.path.dirname(full) == full:
+        return True
+    if os.path.normcase(full).rstrip("\\/") == os.path.normcase(root).rstrip("\\/"):
+        return True
+    # The file system ignores trailing dots and spaces, and `name::$INDEX_ALLOCATION` is `name`.
+    return any(
+        part.split(":")[0].rstrip(" .").casefold() == "$recycle.bin"
+        for part in full.replace("/", "\\").split("\\")
+    )
+
+
 def bin_refusal(path: str) -> str | None:
     """Why the Recycle Bin would not keep `path` (Windows would delete it for good), or None.
 
-    Not a fixed drive, "delete immediately" (`NoRecycleFiles` policy, `NukeOnDelete`), larger than
-    the bin, a path the shell cannot handle - or any of these that cannot be read."""
+    A drive root or the bin itself, not a fixed drive, "delete immediately" (`NoRecycleFiles`
+    policy, `NukeOnDelete`), larger than the bin, a path the shell cannot handle - or any of these
+    that cannot be read."""
     try:
         root, guid = _volume(path)
         if not root or _drive_type(root) != DRIVE_FIXED:
@@ -183,6 +211,8 @@ def bin_refusal(path: str) -> str | None:
     except OSError:
         return "the settings of the Recycle Bin cannot be read"
     try:
+        if _is_root_or_bin(path, root):
+            return "it is a drive or the Recycle Bin itself"
         return _content_refusal(path, limit)
     except OSError:
         return "its contents cannot be checked for the Recycle Bin"
@@ -197,7 +227,8 @@ def to_recycle_bin(path: Path) -> None:
     refusal = bin_refusal(str(path))
     if refusal is not None:
         raise RecycleError(
-            f"not deleted: {refusal}, so deleting would be for good. {path.name} is still there."
+            f"not deleted: {refusal}, so deleting would be for good. "
+            f"{path.name or path} is still there."
         )
 
     # Double null terminator: the API reads pFrom as a list of paths and stops at an empty one.

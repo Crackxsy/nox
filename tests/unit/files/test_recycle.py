@@ -170,6 +170,46 @@ def test_a_path_too_long_for_the_shell_is_refused(
     assert "too long" in str(recycle.bin_refusal(str(note.parent)))
 
 
+def test_the_length_limit_counts_utf16_units(
+    machine: FakeMachine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    emoji = tmp_path / ("\U0001f600" * 4)  # four code points, eight units of `MAX_PATH`
+    emoji.write_text("x", encoding="utf-8")
+    monkeypatch.setattr(recycle, "MAX_SHELL_PATH", len(str(emoji)) + 2)
+
+    assert "too long" in str(recycle.bin_refusal(str(emoji)))
+
+
+@windows_only
+@pytest.mark.parametrize(
+    "target",
+    [
+        "X:\\",
+        "x:/",
+        "X:\\ordner\\..",
+        "\\\\?\\X:\\",
+        "X:\\$Recycle.Bin",
+        "x:/$RECYCLE.BIN/",
+        "X:\\$Recycle.Bin. \\S-1-5-21-0\\$RAB12CD.txt",
+        "X:\\$Recycle.Bin::$INDEX_ALLOCATION",
+        "X:\\$RECYC~1\\S-1-5-21-0",
+    ],
+)
+def test_a_drive_root_and_the_bin_itself_are_refused(
+    machine: FakeMachine, monkeypatch: pytest.MonkeyPatch, target: str
+) -> None:
+    real = os.path.realpath
+
+    def long_names(path: Any, *args: Any, **kwargs: Any) -> str:
+        return real(path, *args, **kwargs).replace("$RECYC~1", "$Recycle.Bin")  # an 8.3 name
+
+    monkeypatch.setattr(recycle.os.path, "realpath", long_names)
+    # Nothing on a real drive is looked at: the refusal has to come before the walk.
+    monkeypatch.setattr(recycle, "_content_refusal", lambda _path, _limit: None)
+
+    assert "drive or the Recycle Bin itself" in str(recycle.bin_refusal(target))
+
+
 def test_a_folder_that_cannot_be_looked_through_is_refused(
     machine: FakeMachine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
