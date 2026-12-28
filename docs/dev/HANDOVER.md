@@ -128,11 +128,12 @@ Dateinamen für die Ergebnisse, in der Reihenfolge der Tabelle: `kern.md`, `sich
 4. **Unabhängiges Review** vor dem Merge, bei Sicherheit und Datenschutz ohne Ausnahme.
 
 **Wo die Ergebnisse liegen:** Jeder Bereich bekommt eine Datei `docs/dev/audit/<bereich>.md`; der
-Ordner existiert noch nicht und wird mit dem ersten Audit angelegt. Die bisherigen Audit-Ergebnisse liegen noch in den privaten Notizen
-des Besitzers. Sie kommen später, bereinigt und ohne Persönliches, dorthin ins Repo. Bis dahin gilt: Fehlt ein Audit im Repo, wird es für den Bereich neu erstellt, bevor
-gebaut wird. Die Pakete der Überarbeitung reihen sich hinter die Blocker für 0.6.0 ein (Warteschlange
-unten); nach dem Feature-Stopp nur Fehlerbehebungen daraus. Audits ändern keinen Code und können
-schon vorher laufen.
+Ordner existiert noch nicht und wird mit dem ersten Audit angelegt. Die bisherigen Audit-Ergebnisse
+liegen noch in den privaten Notizen des Besitzers. Sie kommen später, bereinigt und ohne
+Persönliches, dorthin ins Repo. Bis dahin gilt: Fehlt ein Audit im Repo, wird es für den Bereich neu
+erstellt, bevor gebaut wird. Die Pakete der Überarbeitung reihen sich hinter die Blocker für 0.6.0
+ein (Warteschlange unten); nach dem Feature-Stopp nur Fehlerbehebungen daraus. Audits ändern keinen
+Code und können schon vorher laufen.
 
 ### Neuer Bereich: Musik
 
