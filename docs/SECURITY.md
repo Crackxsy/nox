@@ -169,6 +169,13 @@ permission.self_elevate
   supervisor (tray/hotkey), the shell, or the dashboard (IPC roles `supervisor`, `shell`,
   `dashboard`). A resume request from `pet`, `worker`, `plugin`, `remote`, or anything originating
   in the AI layer is rejected outright.
+- **A restart lifts nothing.** An engagement is written to `kill_switch.json` in the data folder
+  before the stop hooks run (the supervisor writes it too, for a core that hangs). The core starts
+  stopped until the owner resumes; a panic comes back as a panic, privacy OFFLINE included. A file
+  that cannot be read or parsed counts as engaged, and so does a missing one when the audit log
+  holds a stop that was never released; those need the PIN where one is set. To leave: **Resume**
+  ("Fortsetzen") in the dashboard on this computer. The supervisor's own resume releases only a
+  stop that needs no PIN.
 - **PIN requirement on resume**: only when the *security layer itself* triggered the kill —
   tamper detection, an audit-chain break, panic mode, or supervisor tamper. A user-initiated kill
   (hotkey, tray, voice, shell, dashboard) resumes without a PIN. Every engage and resume, allowed

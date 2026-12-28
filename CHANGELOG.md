@@ -60,6 +60,8 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   captions on only for a real `true` (`bool("false")` is `True`).
 
 ### Security
+- **A restart no longer lifts a stop or a panic.** Both are written down and stay until you resume
+  them, also when the stored file is damaged or gone. The dashboard says how: "Resume".
 - **The speech model (Whisper) is checked against a fixed SHA-256, like the voice files.** The
   `tiny`, `base` and `small` files are pinned to their size and SHA-256 next to the pinned revision.
   The download discards a file that differs, and the engine loads a model only when its files match

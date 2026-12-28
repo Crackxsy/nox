@@ -564,7 +564,7 @@ class PluginManager:
             self._unsubscribe = self._bus.subscribe(E.SYSTEM_MODE_CHANGED, self._on_mode_changed)
         await self.discover()
         for rec in list(self._records.values()):
-            if rec.enabled:
+            if rec.enabled and not self._safe_mode():
                 await self._spawn(rec)
 
     def _manifest_paths(self) -> list[tuple[str, Path]]:

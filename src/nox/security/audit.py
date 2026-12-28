@@ -31,6 +31,7 @@ from pydantic import BaseModel, ConfigDict
 from nox.core.events import AuditEntry, E, EventBus
 from nox.security._events import publish_nowait
 from nox.security._logging import get_logger
+from nox.security.constants import KILL_KEPT_ACTION, KILL_RELEASED_ACTION
 
 log = get_logger(__name__)
 
@@ -376,6 +377,15 @@ class SqliteAuditLog:
         with self._lock:
             row = self._conn.execute("SELECT COUNT(*) FROM audit_log").fetchone()
         return int(row[0]) if row else 0
+
+    def stop_left_in_force(self) -> bool:
+        """Whether the last stop the kill switch wrote down was never released."""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT action FROM audit_log WHERE action IN (?, ?) ORDER BY seq DESC LIMIT 1",
+                (KILL_KEPT_ACTION, KILL_RELEASED_ACTION),
+            ).fetchone()
+        return row is not None and row[0] == KILL_KEPT_ACTION
 
     def entries(self, *, since_seq: int = 0, limit: int = 100) -> list[AuditEntry]:
         with self._lock:

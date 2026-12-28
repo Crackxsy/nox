@@ -64,6 +64,8 @@ from nox.ipc.tokens import (
     write_secret_file,
 )
 from nox.paths import resolve_config_paths
+from nox.security.constants import SECURITY_PATH_ORIGINS
+from nox.security.killstate import KILL_STATE_FILE, KillStateStore
 from nox.supervisor import messages as m
 
 SRC = Source(role="supervisor", id="supervisor")
@@ -100,6 +102,8 @@ class SupervisorSettings(BaseModel):
     control_host: str = "127.0.0.1"
     control_port: int = 47799
     runtime_dir: Path
+    #: Where the core keeps a stop across restarts; None (tests) writes nothing.
+    data_dir: Path | None = None
     core_command: list[str]
     shell_command: list[str] | None = None
     heartbeat_interval_s: float = 2.0
@@ -130,6 +134,7 @@ class SupervisorSettings(BaseModel):
             control_host=sup.control_host,
             control_port=sup.control_port,
             runtime_dir=cfg.paths.runtime_dir,
+            data_dir=cfg.paths.data_dir,
             core_command=resolve_command(sup.core_command),
             shell_command=(
                 resolve_command(sup.shell_command) if sup.shell_enabled and display else None
@@ -338,6 +343,8 @@ class Supervisor:
             self._log.warning("supervisor.kill_switch", by=by, reason=reason)
             self._kill_engaged = True
             self._enter_safe_mode(f"kill switch by {by}: {reason}".strip())
+            # A core that hangs is terminated below and writes nothing down itself.
+            self._keep_stop(by, reason or "kill_switch")
             acked = await self._send_kill_and_wait(
                 reason=reason or "kill_switch", mode="safe_mode", by=by
             )
@@ -353,12 +360,36 @@ class Supervisor:
                 self._spawn_shell(safe_mode=True)
             return False
 
+    def _kill_state(self) -> KillStateStore | None:
+        data_dir = self._s.data_dir
+        return None if data_dir is None else KillStateStore(data_dir / KILL_STATE_FILE)
+
+    def _keep_stop(self, by: str, reason: str) -> None:
+        store = self._kill_state()
+        if store is None:
+            return
+        try:
+            store.keep(by, reason, security_path=by in SECURITY_PATH_ORIGINS)
+        except Exception as exc:  # noqa: BLE001 - the kill itself must go on
+            self._log.error("supervisor.stop_not_written", error=type(exc).__name__)
+
+    def _release_user_stop(self) -> None:
+        """A panic or security stop stays: the new core starts stopped and asks for the PIN."""
+        store = self._kill_state()
+        if store is None:
+            return
+        try:
+            store.release_user_stop()
+        except Exception as exc:  # noqa: BLE001 - at worst the new core starts stopped
+            self._log.error("supervisor.stop_not_released", error=type(exc).__name__)
+
     async def resume(self, *, by: str) -> bool:
         """Leave safe mode on explicit user action: restart the core (and a non-safe-mode shell)."""
         async with self._lock:
             if self._state != SupervisorState.SAFE_MODE:
                 return False
             self._log.info("supervisor.resume", by=by)
+            self._release_user_stop()
             self._kill_engaged = False
             self._safe_mode_reason = ""
             self._restarts.clear()

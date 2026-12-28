@@ -106,6 +106,7 @@ from nox.plugins.manager import (
     PluginState,
 )
 from nox.security.access import AccessPolicy
+from nox.security.killstate import KILL_STATE_FILE
 from nox.security.killswitch import KillReport
 from nox.security.privacy import privacy_state_for_workers
 from nox.security.service import SecurityContext
@@ -354,11 +355,16 @@ class NoxCore:
             profiles_dir=self.profiles_dir,
             bus=self.bus,
             session_id=self.session_id,
+            kill_state_path=Path(self.config.paths.data_dir) / KILL_STATE_FILE,
         )
+        await self.security.killswitch.restore_privacy()
         verification = await asyncio.to_thread(self.security.verify_boot)
         await self.state.update("privacy.mode", self.security.privacy.mode.value, reason="boot")
         if verification.ok:
-            await self.state.update("system.level", SystemLevel.RUNNING.value, reason="boot")
+            # A stop or panic from before this start stays until the owner resumes.
+            stopped = self.security.killswitch.is_engaged()
+            level = SystemLevel.SAFE_MODE if stopped else SystemLevel.RUNNING
+            await self.state.update("system.level", level.value, reason="boot")
             return
         log.critical(
             "audit.chain_broken",
@@ -684,7 +690,9 @@ class NoxCore:
         self.stream_responder.start()
 
     def _start_voice_worker(self) -> None:
-        if self.voice_enabled:
+        assert self.security is not None
+        # Stopped: resume starts it (`ensure_voice_worker`).
+        if self.voice_enabled and not self.security.killswitch.is_engaged():
             self.workers.spawn("voice")
 
     def _start_text_retention(self) -> None:
@@ -720,11 +728,22 @@ class NoxCore:
         )
 
     async def _announce_started(self) -> None:
-        assert self.bus is not None
+        assert self.bus is not None and self.security is not None
+        killswitch = self.security.killswitch
+        if killswitch.is_engaged():
+            # `system.started` tells listeners to go on. Stopped, they are told to stop instead.
+            killswitch.register_resume_hook("plugins.start", self._start_plugins_after_stop)
+            await killswitch.reassert()
+            return
         await self.bus.publish(
             Event(name=E.SYSTEM_STARTED, payload={"session_id": self.session_id})
         )
         self.spawn_task(self._greet_when_voice_ready())
+
+    async def _start_plugins_after_stop(self) -> None:
+        """The plugins a stopped boot held back (a task of its own: a spawn outlasts the hook)."""
+        if self.plugins is not None:
+            self.spawn_task(self.plugins.rescan())
 
     async def _start_plugins(self) -> None:
         assert self.plugins is not None and self.health is not None

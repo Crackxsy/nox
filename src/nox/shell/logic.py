@@ -181,7 +181,11 @@ def tray_tooltip(model: ShellModel, language: str = "de") -> str:
         return "Nox – Kern nicht erreichbar" if de else "Nox – core unreachable"
     parts = [f"Nox – {model.privacy_mode.value}"]
     if model.system_level == SystemLevel.SAFE_MODE:
-        parts.append("SAFE MODE")
+        parts.append(
+            "GESTOPPT: „Fortsetzen“ im Dashboard"
+            if de
+            else "STOPPED: press Resume in the dashboard"
+        )
     caps = [n for n in ("microphone", "camera", "screen", "cloud") if getattr(model.capture, n)]
     if caps:
         parts.append(("Aufnahme: " if de else "capture: ") + ", ".join(caps))
