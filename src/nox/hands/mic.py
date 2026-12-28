@@ -6,9 +6,14 @@ model: the call names a `context`, and unless `ConsentRepository.has_consent(con
 tool refuses - no entry, no recording. While recording, a visible indicator is on (mic event), and
 the raw audio is deleted as soon as it is transcribed (default), so nothing lingers on disk.
 
+Consent alone is not enough: the privacy state must allow the microphone as well (capture setting,
+panic, safe mode, privacy zone - `PrivacyService.allows_capture("microphone")`), asked on every
+call. Without a way to ask, the tool refuses (fail closed), so a backend wired later cannot record
+past the gate the voice worker obeys.
+
 The capture + transcription backend is injected (`Transcriber`); this module owns only the consent
-gate, the indicator and the delete-after-transcription contract. HIGH risk, CONFIRM, never
-rememberable.
+and privacy gates, the indicator and the delete-after-transcription contract. HIGH risk, CONFIRM,
+never rememberable.
 """
 
 from __future__ import annotations
@@ -32,6 +37,8 @@ __all__ = ["Transcriber", "register_mic_tool"]
 Transcriber = Callable[[int], Awaitable[str]]
 #: Turns the recording indicator on/off (pet, tray, dashboard). Injected.
 Indicator = Callable[[bool], Awaitable[None]]
+#: True while the privacy state allows the microphone right now. Injected.
+CaptureAllowed = Callable[[], bool]
 
 
 class MicInput(BaseModel):
@@ -45,9 +52,20 @@ def register_mic_tool(
     consents: ConsentRepository,
     transcribe: Transcriber,
     indicator: Indicator | None = None,
+    allows_capture: CaptureAllowed | None = None,
 ) -> None:
     async def record(payload: dict[str, Any]) -> dict[str, Any]:
         model = MicInput.model_validate(payload)
+        if allows_capture is None or not allows_capture():
+            log.info("mic.record_refused_capture_off", context=model.context)
+            return {
+                "ok": False,
+                "error": "capture.not_allowed",
+                "detail": (
+                    "the microphone is not allowed right now (capture setting, panic, safe mode "
+                    "or a privacy zone)"
+                ),
+            }
         if not consents.has_consent(model.context):
             log.info("mic.record_refused_no_consent", context=model.context)
             return {

@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 from nox.rl.capture_gate import CaptureGate
 
 
@@ -30,10 +32,20 @@ class FakeCapture:
         return "frame"
 
 
-def test_starts_allowed_matching_stage_2s_existing_default() -> None:
+def test_starts_closed_until_the_core_has_said_the_screen_is_allowed() -> None:
+    """Fail closed: a plugin that starts while screen capture is off, panic, safe mode or a zone
+    is already in force must not grab a frame before the core's state has arrived."""
     gate = CaptureGate()
-    assert gate.allowed is True
-    assert gate.reason == ""
+    assert gate.allowed is False
+    assert gate.reason == "privacy.capture.screen_off"
+
+
+async def test_a_gate_nobody_opened_grabs_no_frame() -> None:
+    gate = CaptureGate()
+    capture = FakeCapture()
+
+    assert await gate.maybe_capture(capture) is None
+    assert capture.calls == 0
 
 
 async def test_gate_closed_capture_function_never_called() -> None:
@@ -60,7 +72,7 @@ async def test_reopen_resumes_capture() -> None:
 
 
 async def test_open_gate_still_captures() -> None:
-    gate = CaptureGate()
+    gate = CaptureGate(initially_allowed=True)
     capture = FakeCapture()
 
     result = await gate.maybe_capture(capture)
@@ -71,7 +83,7 @@ async def test_open_gate_still_captures() -> None:
 
 def test_transitions_logged_once_pause_then_resume() -> None:
     log = FakeLog()
-    gate = CaptureGate(log=log)
+    gate = CaptureGate(initially_allowed=True, log=log)
 
     gate.on_capture_changed({"screen": False})
     gate.on_capture_changed({"screen": False})  # repeat: no new transition
@@ -88,7 +100,7 @@ def test_transitions_logged_once_pause_then_resume() -> None:
 
 def test_pause_reason_is_logged() -> None:
     log = FakeLog()
-    gate = CaptureGate(log=log)
+    gate = CaptureGate(initially_allowed=True, log=log)
     gate.on_capture_changed({"screen": False})
 
     assert gate.reason
@@ -97,7 +109,7 @@ def test_pause_reason_is_logged() -> None:
 
 def test_pause_reason_names_the_active_zone_when_known() -> None:
     log = FakeLog()
-    gate = CaptureGate(log=log)
+    gate = CaptureGate(initially_allowed=True, log=log)
     gate.on_zone_changed({"active": True, "zone": "banking"})
 
     gate.on_capture_changed({"screen": False})
@@ -150,13 +162,18 @@ def test_defaults_paused_when_constructed_closed() -> None:
     assert gate.reason == "privacy.capture.screen_off"
 
 
-def test_missing_screen_key_defaults_to_allowed() -> None:
-    """`payload.get("screen", True)`: a payload missing `screen` entirely (shouldn't happen for a
-    real `CaptureChanged`, but keeps this gate defensive like `nox.rl.vision`'s event handlers)
-    never surprises a caller by silently pausing."""
-    gate = CaptureGate(initially_allowed=False)
+def test_missing_screen_key_closes_the_gate() -> None:
+    """A payload without `screen` says nothing about permission, so it is no permission."""
+    gate = CaptureGate(initially_allowed=True)
     gate.on_capture_changed({})
-    assert gate.allowed is True
+    assert gate.allowed is False
+
+
+@pytest.mark.parametrize("screen", [None, "yes", 1, "true"])
+def test_only_an_explicit_true_opens_the_gate(screen: Any) -> None:
+    gate = CaptureGate()
+    gate.on_capture_changed({"screen": screen})
+    assert gate.allowed is False
 
 
 def test_a_latched_gate_stays_closed_until_it_is_resumed() -> None:
