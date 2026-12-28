@@ -77,6 +77,7 @@ export const enHealth: Record<HealthKey, string> = {
   health_reason_backup_overdue: 'The last backup is older than planned',
   health_reason_transcripts_not_kept: 'Conversation text is not stored (0 days)',
   health_reason_transcripts_older_waiting: 'Conversation text is no longer stored (0 days). Older stored conversations stay until you decide: `nox transcripts`',
+  health_reason_critical_degraded: 'A critical part does not work. The components say which',
   health_reason_reminders_failing: 'Reminders keep failing',
   health_reason_calendar_failing: 'A calendar cannot be fetched',
   health_reason_no_calendar: 'No calendar connected. Reminders work',

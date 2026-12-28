@@ -37,7 +37,7 @@ import nox
 from nox.core.config import IpcConfig
 from nox.core.events import E, Event, EventBus
 from nox.core.globbing import name_matches, name_matches_any
-from nox.ipc import pet_view
+from nox.ipc import event_views, pet_view
 from nox.ipc._log import get_logger
 from nox.ipc.dispatch import RequestContext, RequestRegistry, client_context, service_patterns
 from nox.ipc.errors import (
@@ -66,8 +66,8 @@ from nox.ipc.protocol import (
     Kind,
     Source,
 )
-from nox.ipc.roles import CONFIRMING_ROLES
-from nox.ipc.tokens import TokenStore, constant_time_equals, generate_token
+from nox.ipc.roles import is_owner_role
+from nox.ipc.tokens import PLUGIN_ID_PREFIX, TokenStore, constant_time_equals, generate_token
 from nox.security.access import ClientContext
 
 log = get_logger(__name__)
@@ -964,8 +964,8 @@ class IpcHub:
         if not self._clients:
             return
         serialized: str | None = None
-        without_detail: str | None = None
         without_rest: str | None = None
+        views: dict[tuple[str, str], str | None] = {}
         for client in list(self._clients.values()):
             if client.closing or not role_may_see(client.role, event.name):
                 continue
@@ -992,6 +992,30 @@ class IpcHub:
                         ).model_dump_json(),
                     )
                 continue
+            if not is_owner_role(client.role):
+                # Everyone but the shell and the dashboard on this computer is sent the fields
+                # named for it and no others (`nox.ipc.event_views`).
+                plugin_id = ""
+                if client.role == "plugin":
+                    plugin_id = client.client_id.removeprefix(PLUGIN_ID_PREFIX)
+                key = (client.role, plugin_id)
+                if key not in views:
+                    shown = event_views.view(
+                        client.role, event.name, event.payload, plugin_id=plugin_id
+                    )
+                    views[key] = None
+                    if shown is not None:
+                        views[key] = Envelope(
+                            kind=Kind.EVENT,
+                            name=event.name,
+                            corr=event.corr,
+                            src=CORE_SOURCE,
+                            payload=shown,
+                        ).model_dump_json()
+                text = views[key]
+                if text is not None:
+                    self._enqueue_text(client, text)
+                continue
             if event.name == E.PET_STATE_CHANGED:
                 # Why the figure rests is for the desktop pet alone (handled above): the dashboard,
                 # a phone, a plugin or a paired device is sent the event without it.
@@ -1004,22 +1028,6 @@ class IpcHub:
                         payload=pet_view.without_pet_only(event.name, event.payload),
                     ).model_dump_json()
                 self._enqueue_text(client, without_rest)
-                continue
-            if (
-                event.name == E.SECURITY_PERMISSION_REQUESTED
-                and client.role not in CONFIRMING_ROLES
-            ):
-                # The whole call is for whoever may answer; plugins and workers listen to
-                # `security.*` too and get the question without it.
-                if without_detail is None:
-                    without_detail = Envelope(
-                        kind=Kind.EVENT,
-                        name=event.name,
-                        corr=event.corr,
-                        src=CORE_SOURCE,
-                        payload={k: v for k, v in event.payload.items() if k != "detail"},
-                    ).model_dump_json()
-                self._enqueue_text(client, without_detail)
                 continue
             if serialized is None:
                 serialized = Envelope(

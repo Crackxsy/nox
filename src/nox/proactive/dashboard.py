@@ -16,10 +16,17 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from nox.core.config import NoxConfig
+from nox.core.health_reasons import (
+    DETAIL_IN_LOG,
+    is_reason_code,
+    is_shown_component,
+    unnamed_component,
+)
 from nox.data.db import Database
 from nox.data.repos import HealthHistoryRepository
 from nox.ipc.dispatch import RequestContext
 from nox.ipc.protocol import ConfigEffective, HealthHistoryEntry, HealthHistoryResult
+from nox.ipc.roles import is_owner_role
 
 #: Any dotted key matching this is redacted in `config.effective` (defence in depth: `NoxConfig`
 # must never carry secrets per the project standards, but the schema is not guaranteed to stay that
@@ -46,23 +53,38 @@ def _redact(value: Any, *, key: str = "") -> Any:
     return value
 
 
+def _shown_reason(reason: str) -> str:
+    """A stored reason as a paired device may see it.
+
+    Rows written before the fixed codes carry the checks' own words (a folder, an exception text);
+    they stay readable on the computer Nox runs on and become `detail_in_log` everywhere else.
+    """
+    return reason if is_reason_code(reason) else DETAIL_IN_LOG
+
+
+def _shown_component(component: str) -> str:
+    """A stored component name as a paired device may see it (see `HealthService._public_name`)."""
+    return component if is_shown_component(component) else unnamed_component(component)
+
+
 def make_health_history_handler(db: Database) -> Any:
     repo = HealthHistoryRepository(db)
 
-    async def handler(_ctx: RequestContext, p: HealthHistoryRequest) -> dict[str, Any]:
+    async def handler(ctx: RequestContext, p: HealthHistoryRequest) -> dict[str, Any]:
         # "code defensively if not yet present" - an empty/missing table is not an error;
         # `list_recent` already returns [] rather than raising when there is nothing to show.
         try:
             rows = repo.list_recent(limit=p.limit, component=p.component or None)
         except Exception:  # noqa: BLE001 - a history panel must degrade, never break the dashboard
             rows = []
+        owner = is_owner_role(ctx.role)
         entries = [
             HealthHistoryEntry(
                 id=r.id,
                 ts=r.ts.isoformat(),
-                component=r.component,
+                component=r.component if owner else _shown_component(r.component),
                 status=r.status,
-                reason=r.reason,
+                reason=r.reason if owner else _shown_reason(r.reason),
             )
             for r in rows
         ]

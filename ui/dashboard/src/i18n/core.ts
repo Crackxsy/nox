@@ -30,6 +30,11 @@ const loaded = {
 };
 /** The page's language, as `loadLang` was last asked for it. */
 let active: Lang = 'de';
+/**
+ * Whether a health view has asked for its sentences. A language switch afterwards (`loadLang`)
+ * fetches them in the new language too, or the open view would show the raw codes.
+ */
+let healthWanted = false;
 
 /**
  * Every dictionary loaded so far. Complete once `loadLang` and `loadMore` have run for a language;
@@ -37,7 +42,10 @@ let active: Lang = 'de';
  */
 export const DICT = tables as Record<Lang, Record<Key, string>>;
 
-/** The start dictionary of `lang`. */
+/**
+ * The start dictionary of `lang` - and the one way to switch the page's language: whatever lazily
+ * loaded copy is already in use (the health sentences) is fetched in the new language as well.
+ */
 export async function loadLang(lang: Lang): Promise<void> {
   active = lang;
   if (lang === 'de' && !loaded.de) {
@@ -48,6 +56,7 @@ export async function loadLang(lang: Lang): Promise<void> {
     Object.assign(tables.en, (await import('./en')).en);
     loaded.en = true;
   }
+  if (healthWanted) await loadHealth(lang);
 }
 
 /** The copy of the lazily loaded areas, for `lang`; awaited before such an area renders. */
@@ -74,8 +83,7 @@ export async function loadNodes(lang: Lang): Promise<void> {
   }
 }
 
-/** The health codes' sentences, for `lang` (the health report, its history, the AI providers). */
-export async function loadHealth(lang: Lang): Promise<void> {
+async function loadHealthTable(lang: Lang): Promise<void> {
   if (lang === 'de' && !loaded.deHealth) {
     Object.assign(tables.de, (await import('./de.health')).deHealth);
     loaded.deHealth = true;
@@ -84,6 +92,26 @@ export async function loadHealth(lang: Lang): Promise<void> {
     Object.assign(tables.en, (await import('./en.health')).enHealth);
     loaded.enHealth = true;
   }
+}
+
+/**
+ * The health codes' sentences, for `lang` (the health report, its history, the AI providers).
+ *
+ * A code is never shown without its sentence. If the German part cannot be fetched (a phone that
+ * lost the network between two pages), the English one is used instead - `translator` falls back
+ * to it. Only when no sentences can be had at all does this reject, so the view that needs them
+ * reports its load error rather than a column of raw codes. A failed load is not remembered: the
+ * next call tries again.
+ */
+export async function loadHealth(lang: Lang): Promise<void> {
+  healthWanted = true;
+  try {
+    await loadHealthTable(lang);
+    return;
+  } catch (error) {
+    if (lang === 'en') throw error;
+  }
+  await loadHealthTable('en');
 }
 
 /** A lazily loaded module together with the health copy of the page's language. */
@@ -106,16 +134,17 @@ export function withCopy<M>(load: () => Promise<M>): Promise<M> {
 
 /** Whether `key` is in a loaded dictionary (`settingLabel` falls back to the path otherwise). */
 export function hasKey(key: string): boolean {
-  return key in tables[active] || key in tables.de;
+  return key in tables[active] || key in tables.de || key in tables.en;
 }
 
 /**
- * A translator for `lang`. A string not loaded in that language falls back to German, and one not
- * loaded at all to its key - never to nothing.
+ * A translator for `lang`. A string not loaded in that language falls back to German, then to
+ * English (the health sentences, when the German part could not be fetched), and one not loaded at
+ * all to its key - never to nothing.
  */
 export function translator(lang: Lang): T {
   const table = tables[lang];
-  return (key: Key) => table[key] ?? tables.de[key] ?? key;
+  return (key: Key) => table[key] ?? tables.de[key] ?? tables.en[key] ?? key;
 }
 
 /** Substitute `{0}`, `{1}` … in a translated pattern. Missing arguments stay as written. */

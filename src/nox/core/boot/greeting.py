@@ -13,6 +13,7 @@ from collections.abc import Mapping, Sequence
 from typing import Protocol
 
 from nox.core.events import HealthStatus
+from nox.core.health_reasons import provider_reason_code
 
 __all__ = ["GREETING", "greeting_text"]
 
@@ -24,33 +25,30 @@ _NAMES = {
     "rules": {"de": "feste Regeln", "en": "fixed rules"},
 }
 
-#: Known failure reasons -> what the user can do about them. Matched case-insensitively against the
-#: health reason - a code from `nox.core.health_reasons` (`login_required`), or a provider's own
-#: words; the first match wins. A reason not listed here is not paraphrased into advice.
-_FIXES: list[tuple[tuple[str, ...], dict[str, str]]] = [
-    (
-        ("login_required", "oauth", "authenticate", "not logged in", "login"),
-        {
-            "de": "Die Anmeldung ist abgelaufen. Starte einmal claude in einer Konsole und gib "
-            "slash login ein.",
-            "en": "The login has expired. Run claude in a terminal once and type slash login.",
-        },
-    ),
-    (
-        ("not_installed", "not found", "not installed", "no such file"),
-        {
-            "de": "Claude Code ist auf diesem Rechner nicht installiert.",
-            "en": "Claude Code is not installed on this computer.",
-        },
-    ),
-    (
-        ("unreachable", "probe_timeout", "timeout", "timed out", "connection"),
-        {
-            "de": "Es kommt gerade keine Verbindung zustande.",
-            "en": "It cannot be reached right now.",
-        },
-    ),
-]
+_LOGIN = {
+    "de": "Die Anmeldung ist abgelaufen. Starte einmal claude in einer Konsole und gib "
+    "slash login ein.",
+    "en": "The login has expired. Run claude in a terminal once and type slash login.",
+}
+_NOT_INSTALLED = {
+    "de": "Claude Code ist auf diesem Rechner nicht installiert.",
+    "en": "Claude Code is not installed on this computer.",
+}
+_NO_CONNECTION = {
+    "de": "Es kommt gerade keine Verbindung zustande.",
+    "en": "It cannot be reached right now.",
+}
+
+#: Health codes (`nox.core.health_reasons`) -> what the user can do about them. Looked up exactly,
+#: never as part of a word: `login_unverified` ("could not be verified") is not an expired login,
+#: and advising a new login for it would send the user to fix what is not broken. A code not listed
+#: here is not paraphrased into advice.
+_FIXES: Mapping[str, Mapping[str, str]] = {
+    "login_required": _LOGIN,
+    "not_installed": _NOT_INSTALLED,
+    "unreachable": _NO_CONNECTION,
+    "probe_timeout": _NO_CONNECTION,
+}
 
 
 class _Health(Protocol):
@@ -68,12 +66,11 @@ def _name(provider: str, language: str) -> str:
     return _pick(_NAMES.get(provider, {"de": provider, "en": provider}), language)
 
 
-def _fix_for(reason: str, language: str) -> str:
-    lowered = reason.lower()
-    for needles, fix in _FIXES:
-        if any(needle in lowered for needle in needles):
-            return _pick(fix, language)
-    return ""
+def _fix_for(status: HealthStatus, reason: str, language: str) -> str:
+    # A reason in a provider's own words (not through `HealthService`) is turned into its code
+    # first, by whole words; the advice is then looked up by the exact code.
+    fix = _FIXES.get(provider_reason_code(status, reason.strip()))
+    return _pick(fix, language) if fix is not None else ""
 
 
 def greeting_text(language: str, health: Mapping[str, _Health], chain: Sequence[str]) -> str:
@@ -113,5 +110,5 @@ def greeting_text(language: str, health: Mapping[str, _Health], chain: Sequence[
             if answering is not None
             else "."
         )
-    fix = _fix_for(state.reason, language)
+    fix = _fix_for(state.status, state.reason, language)
     return f"{head}{tail} {fix}" if fix else f"{head}{tail}"
