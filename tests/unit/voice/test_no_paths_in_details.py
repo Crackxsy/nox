@@ -8,8 +8,10 @@ and a POSIX home. A test fails as soon as one of the shapes leaks a part of it."
 from __future__ import annotations
 
 import asyncio
+import getpass
 import sys
 import types
+import unicodedata
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -17,11 +19,12 @@ from typing import Any
 
 import httpx
 import pytest
+from pydantic import BaseModel, ValidationError
 
 from nox.core.config import VoiceConfig
-from nox.core.events import HealthStatus
-from nox.voice import models, vad_silero
-from nox.voice.capture_health import CaptureMonitor, CaptureSupervisor
+from nox.core.events import E, HealthStatus
+from nox.voice import engine_status, models, vad_silero
+from nox.voice.capture_health import CaptureMonitor, CaptureNotice, CaptureSupervisor
 from nox.voice.engine_status import loggable_error, safe_detail
 from nox.voice.models import ModelFile, download_files
 from nox.voice.service import VoiceModelService
@@ -33,6 +36,7 @@ from nox.worker import heartbeat
 from nox.worker import main as worker_main
 from nox.worker.heartbeat import heartbeat_loop
 from tests.unit.voice.conftest import FakeIpcClient
+from tests.unit.voice.test_capture_supervision import Rig
 
 # Where the pieces of a made-up person's folder would show: (a path as it is written, the parts
 # that must not come out of it).
@@ -74,13 +78,26 @@ class Recorder:
 
 
 @pytest.fixture
-def named_user(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> str:
+def as_user(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[Callable[[str], None]]:
+    """Make this computer belong to a made-up user. The names are cached, so the cache is
+    cleared around the test."""
+
+    def become(name: str) -> None:
+        for key in ("USERNAME", "USER", "LOGNAME"):
+            monkeypatch.setenv(key, name)
+        home = tmp_path / name
+        monkeypatch.setenv("USERPROFILE", str(home))
+        monkeypatch.setenv("HOME", str(home))
+        engine_status._personal_patterns.cache_clear()
+
+    yield become
+    engine_status._personal_patterns.cache_clear()
+
+
+@pytest.fixture
+def named_user(as_user: Callable[[str], None]) -> str:
     """This computer belongs to a user called `Jessamine` (nobody)."""
-    for key in ("USERNAME", "USER", "LOGNAME"):
-        monkeypatch.setenv(key, "Jessamine")
-    home = tmp_path / "Jessamine"
-    monkeypatch.setenv("USERPROFILE", str(home))
-    monkeypatch.setenv("HOME", str(home))
+    as_user("Jessamine")
     return "Jessamine"
 
 
@@ -143,6 +160,139 @@ def test_a_detail_from_another_process_loses_its_path_and_keeps_its_class(
     assert safe_detail(f"PermissionError: {named_user} has no access") == "PermissionError"
     assert safe_detail(r"\\fileserver\share\x.onnx") == "failed"
     assert safe_detail("") == "failed"
+
+
+# ---- whole words, not parts of them -----------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("user", "harmless", "personal"),
+    [
+        ("pi", "the api pipeline of the pipe failed", "access denied for pi"),
+        ("pi", "spinning up", "PI may not open the microphone"),
+        ("max", "max retries exceeded", "access denied for max"),
+        ("max", "maximum size exceeded", "max's folder is read only"),
+        ("max", "max_tokens must be positive", "user max is not allowed"),
+        ("ann", "cannot open the channel", "ann may not open the microphone"),
+    ],
+)
+def test_a_user_name_counts_as_a_word_of_its_own_only(
+    user: str, harmless: str, personal: str, as_user: Callable[[str], None]
+) -> None:
+    as_user(user)
+    assert loggable_error(RuntimeError(harmless)) == f"RuntimeError: {harmless}"
+    assert safe_detail(harmless) == harmless
+    assert loggable_error(RuntimeError(personal)) == "RuntimeError"
+    assert safe_detail(personal) == "failed"
+
+
+@pytest.mark.parametrize("user", ["pi", "max"])
+def test_a_short_or_common_user_name_in_a_path_is_still_dropped(
+    user: str, as_user: Callable[[str], None]
+) -> None:
+    as_user(user)
+    assert safe_detail(f"OSError: cannot read Users/{user}/models") == "OSError"
+    named = OSError(2, "No such file", f"C:\\Temp\\{user}.onnx")
+    assert loggable_error(named) == "FileNotFoundError: No such file"
+
+
+@pytest.mark.parametrize("form", ["NFC", "NFD"])
+def test_a_user_name_with_an_umlaut_is_found_in_either_unicode_form(
+    form: str, as_user: Callable[[str], None]
+) -> None:
+    as_user(unicodedata.normalize("NFC", "Jörg"))
+    text = unicodedata.normalize(form, "access denied for Jörg")
+    assert loggable_error(RuntimeError(text)) == "RuntimeError"
+    as_user(unicodedata.normalize("NFD", "Jörg"))
+    assert loggable_error(RuntimeError(text)) == "RuntimeError"
+
+
+def test_the_user_name_is_looked_up_once(named_user: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    asked: list[int] = []
+
+    def getuser() -> str:
+        asked.append(1)
+        return named_user
+
+    monkeypatch.setattr(getpass, "getuser", getuser)
+    for _ in range(3):
+        loggable_error(RuntimeError("nothing personal here"))
+    assert len(asked) == 1
+
+
+# ---- what an error says without its values ----------------------------------------------------
+
+
+def _status_error(status: int) -> httpx.HTTPStatusError:
+    request = httpx.Request("GET", "https://example.invalid/Example/model.onnx")
+    response = httpx.Response(status, request=request)
+    return httpx.HTTPStatusError(
+        f"Client error '{status}' for url '{request.url}'", request=request, response=response
+    )
+
+
+@pytest.mark.parametrize(
+    ("status", "text"),
+    [(404, "HTTP 404 Not Found"), (503, "HTTP 503 Service Unavailable")],
+)
+def test_a_refused_download_keeps_the_status_and_not_the_address(
+    status: int, text: str, tmp_path: Path
+) -> None:
+    out: list[str] = []
+    files = {"onnx/a.onnx": ModelFile("https://h/a", 5, "")}
+    with _failing_stream(_status_error(status)):
+        assert download_files(tmp_path, files, echo=out.append) == models.EXIT_FAILED
+    failed = next(line for line in out if line.startswith("failed"))
+    assert failed == f"failed   onnx/a.onnx: HTTPStatusError: {text}"
+    detail = safe_detail(failed.removeprefix("failed"))
+    assert detail == f"onnx/a.onnx: HTTPStatusError: {text}"
+
+
+def test_a_config_the_worker_refuses_is_logged_with_field_and_kind_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    recorded = Recorder()
+    monkeypatch.setattr(worker_main, "log", recorded)
+    worker = object.__new__(worker_main.VoiceWorker)
+    worker.default_config = VoiceConfig()
+    raw = {"tts": {"engine": r"C:\Users\Example Person\voice"}}
+    assert worker._resolve_config(raw) is worker.default_config
+    assert "tts.engine (literal_error)" in recorded.text
+    assert "Example" not in recorded.text and "\\" not in recorded.text
+
+
+def test_a_key_from_the_input_that_is_no_field_name_is_not_repeated(named_user: str) -> None:
+    class Strict(BaseModel):
+        sizes: dict[str, int]
+
+    with pytest.raises(ValidationError) as raised:
+        Strict.model_validate({"sizes": {named_user: "x", r"C:\Temp\a": "y", "small": "z"}})
+    assert loggable_error(raised.value) == (
+        "ValidationError: sizes.? (int_parsing), sizes.? (int_parsing), sizes.small (int_parsing)"
+    )
+
+
+# ---- the capture notice (pipeline.py) ---------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("failures", "notice", "code"),
+    [
+        (3, CaptureNotice.DEAF, "mic_no_input"),
+        (1, CaptureNotice.UNSTABLE, "mic_retrying"),
+        (0, CaptureNotice.RECOVERED, "ok"),
+    ],
+)
+async def test_the_capture_notice_carries_a_code_and_no_device_name(
+    failures: int, notice: CaptureNotice, code: str
+) -> None:
+    rig = Rig()
+    monitor = rig.pipeline._capture
+    for _ in range(failures):
+        monitor.failure("cannot open the microphone: Headset (Example Person)")
+    rig.pipeline._announce_capture(notice)
+    await asyncio.gather(*rig.pipeline._notice_tasks)
+    assert rig.events == [(E.VOICE_CAPTURE_NOTICE, {"notice": str(notice), "reason": code})]
 
 
 # ---- the download tile (service.py) -----------------------------------------------------------
@@ -507,5 +657,5 @@ async def test_a_capture_that_stops_keeps_no_folder_in_its_reason(
     )
     await supervisor._guarded_listen()
     assert "voice.capture_failed" in recorded.text
-    _assert_clean(monitor.reason, secrets)  # the reason also goes out with the capture notice
+    _assert_clean(monitor.reason, secrets)
     _assert_clean(recorded.text, secrets)

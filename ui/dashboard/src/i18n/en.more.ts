@@ -789,6 +789,13 @@ export const enMore: Record<MoreKey, string> = {
     '{0} is selected. Nox neither ships nor downloads voice files for it. Download Supertonic here and set "Generate speech with" to Supertonic.',
   voicemodel_blocked: 'In privacy mode "{0}" Nox downloads nothing.',
   voicemodel_download: 'Download',
+  voicemodel_next_update: 'Next step: update Nox to the latest version and click "Download" again.',
+  voicemodel_next_later: 'Next step: wait a few minutes and click "Download" again.',
+  voicemodel_next_network: 'Next step: check the internet connection and click "Download" again.',
+  voicemodel_next_disk:
+    'Next step: check free disk space and write access in the model folder, then click "Download" again.',
+  voicemodel_next_retry:
+    'Next step: click "Download" again. If it keeps failing, the cause is in the Nox log.',
   voicemodel_running: 'Downloading the voice files …',
   voicemodel_progress_label: 'Download progress',
   voicemodel_progress: '{0} % of {1} MB – file {2} of {3}',

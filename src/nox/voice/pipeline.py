@@ -579,7 +579,8 @@ class DefaultVoicePipeline:
         """
         if self._stopped or self._kill_latched:
             return
-        payload = {"notice": str(notice), "reason": self._capture.reason}
+        # The health code, not the monitor's text: that can name the device.
+        payload = {"notice": str(notice), "reason": self._capture.health()[1]}
         task = asyncio.create_task(self._send_notice(payload), name="voice-capture-notice")
         self._notice_tasks.add(task)
         task.add_done_callback(self._notice_tasks.discard)

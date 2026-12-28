@@ -57,7 +57,8 @@ class VoiceCaptureNotice(BaseModel):
     """The voice worker's microphone changed state in a way the user should hear about."""
 
     notice: Literal["deaf", "recovered", "unstable"]
-    #: Why, in words for a log or a tile; never audio or transcript content.
+    #: Why, as the voice health code (`ok`, `mic_retrying`, `mic_no_input`): never a system
+    #: message or a device name.
     reason: str = ""
 
 

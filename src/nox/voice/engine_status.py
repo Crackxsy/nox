@@ -8,11 +8,16 @@ words the codes (`nox.core.health_reasons`).
 
 from __future__ import annotations
 
+import functools
 import getpass
 import os
 import re
+import unicodedata
 from pathlib import Path
 from typing import Literal
+
+import httpx
+from pydantic import ValidationError
 
 from nox.core.events import HealthStatus
 from nox.voice.models import WHISPER_REVISIONS, WHISPER_UNPINNED, WhisperModelError
@@ -48,8 +53,21 @@ _ABSOLUTE_MARK = re.compile(r"\\|\b[A-Za-z]:|(?<![:\w.])//|(?:^|[\s'\"(=,])(?:~?
 #: A file name has a short extension; the name of a folder (`mkdir`) usually has not.
 _FILE_EXTENSION = re.compile(r"[^.]\.[A-Za-z0-9]{1,5}$")
 _ERROR_TEXT_MAX = 200
-#: The shortest user name that is compared against a message. Shorter ones match too much.
-_PERSONAL_MIN = 3
+#: The shortest user name that is compared against a message: `pi` is one, a single letter is not.
+_PERSONAL_MIN = 2
+#: User names that are ordinary words of an error message too: they count only where the text
+#: means a person or a folder (`for max`, `Users/max`, `max's`), not in `max retries exceeded`.
+_COMMON_NAMES = frozenset(
+    {"admin", "app", "default", "dev", "guest", "home", "may", "max", "min", "root", "test",
+     "user", "will"}
+)  # fmt: skip
+#: A field of a config model; anything else in an error's location came from the input.
+_FIELD_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,39}")
+
+
+def _fold(text: str) -> str:
+    """One form for comparing: an umlaut typed as two code points is the same umlaut."""
+    return unicodedata.normalize("NFC", text).casefold()
 
 
 def _personal_words() -> tuple[str, ...]:
@@ -63,14 +81,35 @@ def _personal_words() -> tuple[str, ...]:
         words.add(getpass.getuser())
     except (KeyError, OSError, ImportError):
         pass
-    return tuple(sorted({w.casefold() for w in words if len(w) >= _PERSONAL_MIN}))
+    return tuple(sorted({_fold(w) for w in words if len(w) >= _PERSONAL_MIN}))
 
 
-def _is_personal(text: str) -> bool:
+@functools.lru_cache(maxsize=1)
+def _personal_patterns() -> tuple[re.Pattern[str], re.Pattern[str]]:
+    """What finds the user's name, looked up once per process: `(anywhere, in prose)`. Whole
+    words only (`pi` is not in `api`); in prose a common word also needs its context."""
+    anywhere: list[str] = []
+    prose: list[str] = []
+    for name in _personal_words():
+        word = rf"(?<![^\W_]){re.escape(name)}(?![^\W_])"
+        anywhere.append(word)
+        if name in _COMMON_NAMES:
+            prose += [
+                rf"(?<=[\\/~]){word}",
+                rf"{word}(?=[\\/]|'s\b)",
+                rf"\b(?:for|by|user|f\u00fcr|von|benutzer) ['\"]?{word}",
+            ]
+        else:
+            prose.append(word)
+    never = r"(?!)"
+    return re.compile("|".join(anywhere) or never), re.compile("|".join(prose) or never)
+
+
+def _is_personal(text: str, *, prose: bool = True) -> bool:
     """Whether `text` holds the user's name - a message can name them without any path mark
-    (`Access denied for Example`)."""
-    folded = text.casefold()
-    return any(word in folded for word in _personal_words())
+    (`Access denied for Example`). Not `prose` (a file name): the word alone is enough."""
+    anywhere, in_prose = _personal_patterns()
+    return (in_prose if prose else anywhere).search(_fold(text)) is not None
 
 
 def _file_name(path: object) -> str:
@@ -83,7 +122,7 @@ def _loggable_file_name(path: object) -> str:
     """The name of a *file* in `path`, or "" when it is more likely a folder (no extension: the
     last part of a `mkdir` is the folder the user chose) or it holds the user's name."""
     name = _file_name(path)
-    if not _FILE_EXTENSION.search(name) or _is_personal(name):
+    if not _FILE_EXTENSION.search(name) or _is_personal(name, prose=False):
         return ""
     return name
 
@@ -93,18 +132,39 @@ def _clean(text: str, mark: re.Pattern[str] = _PATH_MARK) -> bool:
     return bool(text) and not mark.search(text) and not _is_personal(text)
 
 
+def _field(part: int | str) -> str:
+    if isinstance(part, int):
+        return str(part)
+    return part if _FIELD_NAME.fullmatch(part) and not _is_personal(part) else "?"
+
+
+def _invalid_fields(exc: ValidationError) -> str:
+    """`tts.engine (literal_error)` per error: where and what kind. Never the value, the message
+    or the context, which all repeat the input."""
+    errors = exc.errors(include_url=False, include_context=False, include_input=False)
+    return ", ".join(
+        f"{'.'.join(_field(part) for part in e['loc']) or '(root)'} ({e['type']})" for e in errors
+    )
+
+
 def loggable_error(exc: BaseException) -> str:
     """An exception as the voice worker's log - and a tile's `detail` - may carry it: its class,
     for an `OSError` the system's own words and the *file name* (never the folder: it says where
     the user keeps things; and no name that is more likely a folder), and for any other exception
     its message only when that message holds nothing path-like and not the user's name. A refused
-    speech model is its fixed code and nothing else. At most 200 characters.
+    speech model is its fixed code and nothing else, a refused HTTP request its status (not the
+    address), an invalid config the fields and kinds of error. At most 200 characters.
 
     The message of an `OSError` is not parsed for paths - it repeats the path (doubled backslashes
     on Windows, spaces in a folder name) in ways a pattern does not cut reliably - it is dropped."""
     name = type(exc).__name__
     if isinstance(exc, WhisperModelError):
         return f"{name}: {exc.code}"
+    if isinstance(exc, httpx.HTTPStatusError):
+        status = exc.response.status_code
+        return f"{name}: HTTP {status} {httpx.codes.get_reason_phrase(status)}".rstrip()
+    if isinstance(exc, ValidationError):
+        return f"{name}: {_invalid_fields(exc)}"[:_ERROR_TEXT_MAX]
     parts: list[str] = []
     if isinstance(exc, OSError) and (exc.strerror or exc.filename):
         if exc.strerror and _clean(str(exc.strerror)):
