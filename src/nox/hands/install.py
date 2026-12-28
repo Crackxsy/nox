@@ -244,6 +244,8 @@ def capture_indicator_state(privacy: Any, kind: str, active: bool) -> Any:
     `kind` as on only where the privacy state allows it: a kind forced to `True` beyond that would
     open the microphone or screen gates of every worker until the next change."""
     state = privacy.effective_capture()
+    # Changes nothing today: the state in force already shows every allowed kind as on. It stays
+    # as the one place where the indicator may mark a kind, and only an allowed one.
     if active and kind in ("microphone", "camera", "screen") and privacy.allows_capture(kind):
         state = state.model_copy(update={kind: True})
     return state
