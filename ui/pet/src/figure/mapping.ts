@@ -43,6 +43,14 @@ export const EXPRESSION_LOOKS: Readonly<Record<Expression, Look>> = {
   smug: { face: { froh: 0.45, zu: 0.45 }, tilt: -0.11 },
 };
 
+/** Posture on top of an ordinary state. Unsure: head to the side, a little smaller and slower, as if
+ * about to say "hm?". Asking back: upright and attentive, tilted a little, eyes wide. Both come
+ * with a word (the badge) - the posture only backs it up. */
+export const POSTURE_LOOKS = {
+  unsure: { face: { nachdenklich: 0.55, ueberrascht: 0.15 }, tilt: 0.26, lift: -0.015, speed: 0.7 },
+  asking: { face: { ueberrascht: 0.4 }, tilt: 0.14, lift: 0.03, speed: 1 },
+} as const;
+
 /** The states that are spelled out next to the figure, never carried by the face alone. */
 export type Badge =
   | 'offline'
@@ -51,6 +59,8 @@ export type Badge =
   | 'error'
   | 'muted'
   | 'privacy'
+  | 'unsure'
+  | 'asking'
   | 'mic_off'
   | 'quiet_hours';
 
@@ -66,9 +76,9 @@ export interface Directive {
   talking: boolean;
   blink: boolean;
   badge: Badge | null;
-  /** A second word next to the badge, when two things must both stay readable (offline mode and
-   * a microphone that is off); null otherwise. */
-  extra: Badge | null;
+  /** More words next to the badge, when several things must all stay readable (a posture, the
+   * offline mode, a microphone that is off); empty otherwise. */
+  extra: Badge[];
   /** Asleep: eyes shut, slow breath. Waking from it is the stretch (`animator.ts`). */
   asleep: boolean;
   /** 0..1 how much colour is taken out of the picture. */
@@ -115,7 +125,7 @@ export function directiveFor(input: PetInput): Directive {
     talking: false,
     blink: expression !== 'sleeping',
     badge: null,
-    extra: null,
+    extra: [],
     asleep: expression === 'sleeping' && input.functional === 'idle',
     dim: 0,
     glow: expression === 'sleeping' ? 0.35 : 1,
@@ -159,11 +169,12 @@ export function directiveFor(input: PetInput): Directive {
       if (input.sleep === 'offline') d.badge = 'offline_mode';
       if (input.rest) {
         // Nothing to hear with, or the user's quiet hours: asleep, and the reason in words. The
-        // offline mode keeps its word: both are written, neither hides the other.
-        sleep();
+        // offline mode keeps its word: both are written, neither hides the other. A posture (an
+        // open question) keeps the figure awake, but the reason stays written next to it.
+        if (!input.posture) sleep();
         const reason: Badge = input.rest === 'microphone_off' ? 'mic_off' : 'quiet_hours';
         if (d.badge === null) d.badge = reason;
-        else d.extra = reason;
+        else d.extra.push(reason);
       } else if (input.quiet) {
         calm(d);
       }
@@ -211,6 +222,28 @@ export function directiveFor(input: PetInput): Directive {
       d.dim = 0.6;
       d.glow = 0.2;
       break;
+  }
+  // A posture never overrides a state that has a pose and a word of its own (error, muted,
+  // privacy, unavailable), and it never changes what the mouth does: Nox goes on speaking.
+  if (input.posture && !['error', 'muted', 'privacy', 'unavailable'].includes(input.functional)) {
+    const look = POSTURE_LOOKS[input.posture];
+    for (const [name, weight] of Object.entries(look.face)) {
+      atLeast(d.face, name as MorphName, weight);
+    }
+    d.tilt = Math.max(d.tilt, look.tilt);
+    d.lift = look.lift;
+    d.speed = Math.min(d.speed, look.speed);
+    d.bounce = 0;
+    // An open question (or doubt) outranks sleep: awake, eyes open, and the word says why.
+    d.asleep = false;
+    d.blink = true;
+    d.face.zu = 0;
+    d.face.schlaefrig = 0;
+    d.glow = Math.max(d.glow, 0.9);
+    // The posture's word comes first and is never hidden; the words that were already there (the
+    // offline mode, a microphone that is off) stay next to it.
+    if (d.badge !== null && d.badge !== input.posture) d.extra.unshift(d.badge);
+    d.badge = input.posture;
   }
   return d;
 }
