@@ -9,12 +9,14 @@ value (the capture permissions, or the privacy mode) by these rules:
 
 - It starts at the strictest value. Until the first registration reply of a connection has been
   applied, nothing can loosen it: an event before the reply may only tighten. The newest such
-  event is kept, though, because it may be newer than the reply.
+  event of each core instance is kept, though, because one of the instance that answers may be
+  newer than its reply (events of an old connection can still run after a reconnect). An
+  unstamped event before the reply has no age; it keeps tightening after the reply too.
 - The reply and events do not arrive in a fixed order. The reply resolves a waiting request while
   each event runs as its own task, so an event the core sent right after the reply (seq N+1) can be
   applied before the reply (seq N). So the reply is not applied blindly either: of the reply and
-  the newest event seen before it (same epoch), the newer one is the state in force; and a reply
-  that is older than the state a live session already holds changes nothing.
+  the newest event of the same epoch seen before it, the newer one is the state in force; and a
+  reply that is older than the state a live session already holds changes nothing.
 - After the reply, an event is applied when it is newer than the state held (same epoch, higher
   `seq`). An event without a usable stamp, or from another core instance than the one that
   answered the registration, cannot prove it is newer: it may only tighten. (After an unnumbered
@@ -63,14 +65,23 @@ class Ordered[T]:
         self.value: T = strictest
         self._stamp: Stamp | None = None
         self._registered = False
-        self._pending: tuple[Stamp, T] | None = None
+        # Before the reply: the newest stamped event per core instance (an event of the old
+        # connection can still run after a reconnect), and what unstamped events tightened.
+        self._pending: dict[str | None, tuple[Stamp, T]] = {}
+        self._unordered: T | None = None
 
     def event(self, value: T, stamp: Stamp | None) -> bool:
         """Apply an announced change; False when it was ignored as overtaken."""
         if not self._registered:
-            # No reply yet on this connection: tighten only, but remember the newest one.
-            if stamp is not None and (self._pending is None or _newer(stamp, self._pending[0])):
-                self._pending = (stamp, value)
+            # No reply yet on this connection: tighten only, but remember the newest one of each
+            # core instance; the reply decides which instance counts.
+            if stamp is None:
+                held = self._unordered
+                self._unordered = value if held is None else self._tighten(held, value)
+            else:
+                known = self._pending.get(stamp[0])
+                if known is None or _newer(stamp, known[0]):
+                    self._pending[stamp[0]] = (stamp, value)
             self.value = self._tighten(self.value, value)
             return True
         if stamp is None or (self._stamp is not None and stamp[0] != self._stamp[0]):
@@ -87,22 +98,29 @@ class Ordered[T]:
         """Apply the state from a registration reply, unless something newer is already known."""
         if stamp is None:
             # An unnumbered reply is the baseline only if nothing is known yet; else it tightens.
-            known = self._registered or self._pending is not None
+            known = self._registered or bool(self._pending) or self._unordered is not None
             self.value = self._tighten(self.value, value) if known else value
         elif self._registered and self._stamp is not None and _newer(self._stamp, stamp):
             pass  # a live session already holds a newer state than this reply
-        elif self._pending is not None and _newer(self._pending[0], stamp):
-            self._stamp, self.value = self._pending  # the newer event that ran first
         else:
+            # Only an event of the instance that answered can be newer than its reply; events of
+            # another instance (an old connection's, still running) do not count.
+            ran_first = self._pending.get(stamp[0])
+            if ran_first is not None and _newer(ran_first[0], stamp):
+                stamp, value = ran_first  # the newer event that ran first
+            if self._unordered is not None:
+                value = self._tighten(value, self._unordered)  # no age known: it only closes
             self._stamp, self.value = stamp, value
         self._registered = True
-        self._pending = None
+        self._pending = {}
+        self._unordered = None
 
     def close(self) -> None:
         self.value = self._strictest
         self._stamp = None
         self._registered = False
-        self._pending = None
+        self._pending = {}
+        self._unordered = None
 
 
 def _capture_of(payload: Any) -> dict[str, bool]:
