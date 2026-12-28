@@ -67,6 +67,9 @@ installer/_requirements.filtered.txt
 # Claude Code working state: per-task git worktrees live here and must never be committed.
 .claude/
 
+# Personal note vaults (Obsidian) hold private planning; they never belong in this public repo.
+.obsidian/
+
 # Recordings and clips (voice tests, OBS replays, renders) are personal and large; never tracked.
 *.wav
 *.mp3
