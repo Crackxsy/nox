@@ -275,7 +275,11 @@ class CoreHandlers:
                 pet = getattr(core, "pet", None)
                 if pet is not None:
                     now = pet.snapshot()
-                    shown["pet_rest"] = {"rest": now.rest, "quiet": now.quiet}
+                    shown["pet_rest"] = {
+                        "rest": now.rest,
+                        "quiet": now.quiet,
+                        "posture": now.posture,
+                    }
             return shown
         public = {root: snapshot[root] for root in PUBLIC_STATE_ROOTS}
         if ctx.role == "plugin" and p.path:

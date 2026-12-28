@@ -81,6 +81,16 @@ describe('the 3D figure in the app', () => {
     expect(document.querySelector('[data-badge="privacy"]')?.textContent).toContain('Privatsphäre');
   });
 
+  it('says in words when it is unsure or waits for an answer, never by posture alone', async () => {
+    const { unmount } = render(app({ stillExpression: 'unsure' }));
+    await waitFor(() => expect(screen.getByRole('img', { name: /unsicher/ })).toBeDefined());
+    expect(document.querySelector('[data-badge="unsure"]')?.textContent).toContain('unsicher');
+    unmount();
+    render(app({ stillExpression: 'asking' }));
+    await waitFor(() => expect(screen.getByRole('img', { name: /wartet auf Antwort/ })).toBeDefined());
+    expect(document.querySelector('[data-badge="asking"]')?.textContent).toContain('wartet auf Antwort');
+  });
+
   it('says in words why the figure sleeps', async () => {
     const { unmount } = render(app({ stillExpression: 'microphone_off' }));
     await waitFor(() => expect(screen.getByRole('img', { name: /Mikrofon aus/ })).toBeDefined());
@@ -111,6 +121,34 @@ describe('the 3D figure in the app', () => {
     const chip = document.querySelector('[data-badge="offline_mode"]');
     expect(chip?.getAttribute('data-extra')).toBe('mic_off');
     expect(chip?.textContent).toContain('Offline-Modus · Mikrofon aus');
+  });
+
+  it('writes the posture, the offline mode and the resting reason, and the question wins over sleep', async () => {
+    const figure = getFigure('funzel')!;
+    const input = toInput({
+      ...INITIAL_STATE,
+      connected: true,
+      sleep: 'offline',
+      rest: 'microphone_off',
+      posture: 'asking',
+    });
+    render(
+      <FigurePet
+        figure={figure}
+        baseUrl="/"
+        input={input}
+        params={deriveAnim(input)}
+        interactive={false}
+        onInteract={() => {}}
+        t={petTranslator('de')}
+        still
+        onUnavailable={() => {}}
+      />,
+    );
+    expect(screen.getByRole('img', { name: /wartet auf Antwort · Offline-Modus · Mikrofon aus/ })).toBeDefined();
+    const chip = document.querySelector('[data-badge="asking"]');
+    expect(chip?.getAttribute('data-extra')).toBe('offline_mode mic_off');
+    expect(chip?.textContent).toContain('Mikrofon aus');
   });
 
   it('falls back to the 2D pet without WebGL', async () => {

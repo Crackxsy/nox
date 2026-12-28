@@ -8,7 +8,7 @@ import pytest
 from nox.core.config import QuietHoursConfig
 from nox.core.events import E, Event
 from nox.core.state import EXPRESSIONS, Mood, PetFunctional
-from nox.pet.service import PetService, expression_for
+from nox.pet.service import ASKING_MAX_S, PetService, expression_for
 from tests.unit.fakes import FakeBus, FakeState, wait_until
 
 
@@ -141,6 +141,138 @@ async def test_no_flash_for_an_unknown_expression_or_while_muted(pet):
     await _pub(bus, E.VOICE_MUTED, muted=True)
     assert await svc.flash("happy", 0.9, 1) is False
     assert svc.snapshot().expression != "happy"
+
+
+# ---- posture: unsure and asking, shown with a word, never instead of one ------------------------
+
+
+async def _transcript(bus: FakeBus, confidence: float, *, addressed: bool = True, text: str = "x"):
+    await _pub(
+        bus,
+        E.VOICE_TRANSCRIPT_READY,
+        text=text,
+        language="de",
+        confidence=confidence,
+        addressed_to_nox=addressed,
+        duration_ms=900,
+        latency_ms=200,
+    )
+
+
+def _posture(bus: FakeBus) -> str:
+    return bus.of(E.PET_STATE_CHANGED)[-1].payload["posture"]
+
+
+async def test_the_figure_is_unsure_after_a_poorly_recognised_sentence_until_the_answer(pet):
+    svc, bus, _ = pet
+    assert _posture(bus) == ""
+    await _pub(bus, E.VOICE_INPUT_STARTED)
+    await _pub(bus, E.VOICE_INPUT_STOPPED)
+    await _transcript(bus, 0.3)
+    assert _posture(bus) == "unsure"
+    await _pub(
+        bus, E.AI_REQUEST_STARTED, request_id="r", provider="p", role="chat", mode="companion"
+    )
+    assert svc.snapshot().posture == "unsure"  # still thinking about what it heard
+    await _pub(bus, E.TTS_STARTED, text="hi", channel="private", engine="e", utterance_id="u")
+    assert svc.snapshot().posture == ""  # the answer settles it
+    await _pub(bus, E.TTS_FINISHED, utterance_id="u")
+    assert svc.snapshot().posture == ""  # and it does not come back
+
+
+async def test_a_clearly_recognised_sentence_leaves_the_figure_sure(pet):
+    svc, bus, _ = pet
+    await _transcript(bus, 0.9)
+    assert svc.snapshot().posture == ""
+    await _transcript(bus, 0.2)
+    assert svc.snapshot().posture == "unsure"
+    await _transcript(bus, 0.95)
+    assert svc.snapshot().posture == ""
+
+
+async def test_what_was_not_meant_for_nox_changes_nothing(pet):
+    svc, bus, _ = pet
+    before = len(bus.of(E.PET_STATE_CHANGED))
+    await _transcript(bus, 0.1, addressed=False)
+    assert svc.snapshot().posture == ""
+    assert len(bus.of(E.PET_STATE_CHANGED)) == before
+
+
+@pytest.mark.parametrize("confidence", [None, "low", -1, 1.5, float("nan"), True, False])
+async def test_a_confidence_that_is_not_a_probability_is_not_doubt(pet, confidence):
+    svc, bus, _ = pet
+    await _pub(bus, E.VOICE_TRANSCRIPT_READY, addressed_to_nox=True, confidence=confidence)
+    assert svc.snapshot().posture == ""
+
+
+async def test_doubt_ends_by_itself_and_a_new_sentence_ends_it_at_once():
+    bus, state = FakeBus(), FakeState()
+    svc = PetService(bus, state, tick_seconds=1000, unsure_for_s=0.02)
+    await svc.start()
+    await _transcript(bus, 0.2)
+    assert svc.snapshot().posture == "unsure"
+    await wait_until(lambda: svc.snapshot().posture == "", what="the doubt to pass")
+    assert _posture(bus) == ""
+
+    long = PetService(FakeBus(), FakeState(), tick_seconds=1000, unsure_for_s=60)
+    await long.start()
+    await _transcript(long._bus, 0.2)
+    await _pub(long._bus, E.VOICE_INPUT_STARTED)
+    assert long.snapshot().posture == ""
+    await long.stop()
+    await svc.stop()
+
+
+async def test_a_question_waiting_for_an_answer_is_asking_until_it_is_answered(pet):
+    svc, bus, _ = pet
+    await _pub(bus, E.SECURITY_PERMISSION_REQUESTED, request_id="q1", tool="t", action="a")
+    assert _posture(bus) == "asking"
+    await _pub(bus, E.SECURITY_PERMISSION_REQUESTED, request_id="q2", tool="t", action="a")
+    await _pub(bus, E.SECURITY_PERMISSION_DECIDED, request_id="q1", decision="allow")
+    assert svc.snapshot().posture == "asking"  # one question is still open
+    await _pub(bus, E.SECURITY_PERMISSION_DECIDED, request_id="q2", decision="deny")
+    assert _posture(bus) == ""
+    await _pub(bus, E.SECURITY_PERMISSION_DECIDED, request_id="never-asked", decision="allow")
+    assert svc.snapshot().posture == ""
+
+
+async def test_asking_shows_while_thinking_and_speaking_the_question(pet):
+    svc, bus, _ = pet
+    await _pub(
+        bus, E.AI_REQUEST_STARTED, request_id="r", provider="p", role="chat", mode="companion"
+    )
+    await _pub(bus, E.SECURITY_PERMISSION_REQUESTED, request_id="q1", tool="t", action="a")
+    assert svc.snapshot().posture == "asking"
+    await _pub(
+        bus, E.TTS_STARTED, text="Darf ich?", channel="private", engine="e", utterance_id="u"
+    )
+    assert svc.functional is PetFunctional.SPEAKING
+    assert svc.snapshot().posture == "asking"
+
+
+@pytest.mark.parametrize("functional", ["error", "muted", "privacy", "unavailable"])
+async def test_a_state_with_a_pose_of_its_own_keeps_it(pet, functional):
+    svc, bus, _ = pet
+    await _pub(bus, E.SECURITY_PERMISSION_REQUESTED, request_id="q1", tool="t", action="a")
+    await _transcript(bus, 0.1)
+    await svc.set_functional(PetFunctional(functional))
+    assert svc.snapshot().posture == ""
+
+
+async def test_the_kill_switch_ends_every_posture(pet):
+    svc, bus, _ = pet
+    await _pub(bus, E.SECURITY_PERMISSION_REQUESTED, request_id="q1", tool="t", action="a")
+    await _transcript(bus, 0.1)
+    await _pub(bus, E.SECURITY_KILL_SWITCH, by="hotkey")
+    await _pub(bus, E.SYSTEM_STARTED)
+    assert svc.snapshot().posture == ""
+
+
+async def test_the_posture_never_carries_words(pet):
+    """It is a word like "unsure", chosen from a number: what was said never reaches it."""
+    _, bus, _ = pet
+    await _transcript(bus, 0.1, text="the secret plan")
+    assert "secret" not in str(bus.of(E.PET_STATE_CHANGED)[-1].payload)
 
 
 # ---- rest: a sleeping figure for a microphone that is off and for quiet hours --------------------
@@ -315,4 +447,83 @@ async def test_the_push_to_talk_key_does_not_pretend_a_microphone_that_is_off_is
     await svc.start()
     await bus.publish(Event(name=E.VOICE_PTT_PRESSED, payload={}))
     assert svc.snapshot().rest == "microphone_off"
+    await svc.stop()
+
+
+async def test_an_open_question_outranks_sleep_and_the_reason_stays_known():
+    svc, bus, _, _ = _resting_pet(hour=14, mic=[False], quiet=False)
+    await svc.start()
+    assert svc.snapshot().rest == "microphone_off"
+    await bus.publish(
+        Event(name=E.SECURITY_PERMISSION_REQUESTED, payload={"request_id": "q1", "tool": "t"})
+    )
+    shown = bus.of(E.PET_STATE_CHANGED)[-1].payload
+    # the page keeps the figure awake with the word "asking", and still writes why it would sleep
+    assert (shown["posture"], shown["rest"]) == ("asking", "microphone_off")
+    await bus.publish(
+        Event(name=E.SECURITY_PERMISSION_DECIDED, payload={"request_id": "q1", "decision": "allow"})
+    )
+    shown = bus.of(E.PET_STATE_CHANGED)[-1].payload
+    assert (shown["posture"], shown["rest"]) == ("", "microphone_off")
+    await svc.stop()
+
+
+async def test_quiet_hours_stay_known_while_a_question_is_open():
+    svc, bus, _, _ = _resting_pet(hour=23, quiet=True)
+    await svc.start()
+    assert svc.snapshot().rest == "quiet_hours"
+    await bus.publish(
+        Event(name=E.SECURITY_PERMISSION_REQUESTED, payload={"request_id": "q1", "tool": "t"})
+    )
+    snap = svc.snapshot()
+    assert (snap.posture, snap.rest, snap.quiet) == ("asking", "quiet_hours", True)
+    await svc.stop()
+
+
+def _question(request_id: str, *, expires_in_s: float | None, wall: _Wall) -> Event:
+    payload: dict[str, object] = {"request_id": request_id, "tool": "t"}
+    if expires_in_s is not None:
+        payload["expires_at"] = (wall() + timedelta(seconds=expires_in_s)).isoformat()
+    return Event(name=E.SECURITY_PERMISSION_REQUESTED, payload=payload)
+
+
+async def test_an_open_question_ends_at_the_time_the_core_gave_it():
+    # An aborted turn leaves a question nobody can answer; the core said when it lapses (about a
+    # minute), so the figure must not wait for the ten-minute ceiling.
+    svc, bus, wall, _ = _resting_pet(hour=14, mic=[False], quiet=False)
+    await svc.start()
+    await bus.publish(_question("q1", expires_in_s=0.05, wall=wall))
+    assert svc.snapshot().posture == "asking"
+    await asyncio.sleep(0.2)
+    assert svc.snapshot().posture == ""
+    shown = bus.of(E.PET_STATE_CHANGED)[-1].payload
+    assert (shown["posture"], shown["rest"]) == ("", "microphone_off")  # asleep again, in words
+    await svc.stop()
+
+
+async def test_the_time_the_core_gave_never_extends_the_ceiling():
+    svc, bus, wall, _ = _resting_pet(hour=14, quiet=False)
+    await svc.start()
+    for raw, expect in (
+        (None, ASKING_MAX_S),
+        ("not a time", ASKING_MAX_S),
+        ((wall() + timedelta(days=2)).isoformat(), ASKING_MAX_S),
+        ((wall() - timedelta(seconds=5)).isoformat(), 0.0),
+    ):
+        got = svc._question_lifetime({"expires_at": raw} if raw is not None else {})
+        assert got == pytest.approx(expect, abs=1.0), raw
+    await svc.stop()
+
+
+async def test_a_question_that_lapsed_unanswered_does_not_hold_the_posture_of_the_next():
+    svc, bus, wall, _ = _resting_pet(hour=14, quiet=False)
+    await svc.start()
+    await bus.publish(_question("q1", expires_in_s=0.05, wall=wall))
+    await bus.publish(_question("q2", expires_in_s=30, wall=wall))
+    await asyncio.sleep(0.2)
+    assert svc.snapshot().posture == "asking"  # q2 is still open
+    await bus.publish(
+        Event(name=E.SECURITY_PERMISSION_DECIDED, payload={"request_id": "q2", "decision": "deny"})
+    )
+    assert svc.snapshot().posture == ""
     await svc.stop()
