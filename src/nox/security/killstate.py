@@ -3,8 +3,11 @@
 Two records say whether the kill switch is engaged: a small file in the data folder, and the audit
 log (`kill_switch.kept*` / `kill_switch.released`). Stopped if either says so, and the stricter
 flags win; so neither a lost file nor an outdated "released" one lifts a stop. A file that cannot
-be read or parsed, a log that cannot be asked, and the marker left when an outdated file could not
-be removed all count as a security stop (PIN where one is set). Only the core's resume releases.
+be read or parsed, a log that cannot be asked, and the marker left when a stop could not be written
+all count as a security stop (PIN where one is set). Only the core's resume releases.
+
+A stop goes into the file first and into the log afterwards, so it never waits for the database; a
+release goes into the log first. A stored stop is never deleted.
 """
 
 from __future__ import annotations
@@ -52,7 +55,8 @@ def _closed(origin: str, reason: str) -> KillRecord:
 
 class KillStateStore:
     """`history` answers with the newest unreleased `kept` action of the audit log, or None;
-    `note` writes such an entry (actor, action) at once. The supervisor has neither."""
+    `note` records such an entry (actor, action): a kept one without waiting, a release before it
+    returns. The supervisor has neither."""
 
     def __init__(
         self,
@@ -62,7 +66,7 @@ class KillStateStore:
         note: Callable[[str, str], None] | None = None,
     ) -> None:
         self.path = path
-        #: Says "stopped" when the file could neither be written nor removed.
+        #: Says "stopped" when a stop could not be written to the file.
         self.marker = path.with_suffix(".stop")
         self._history = history
         self._note = note
@@ -71,7 +75,9 @@ class KillStateStore:
         """What holds, or None when there never was a stop to keep. Never raises."""
         record = self._read()
         if self.marker.exists():
+            panic = record is not None and record.panic
             record = _closed("unwritten-state", "a stop could not be written")
+            record = record.model_copy(update={"panic": panic})
         kept = self._kept()
         if kept is None:
             return record
@@ -117,26 +123,42 @@ class KillStateStore:
         )
 
     def save(self, record: KillRecord, *, by: str = "") -> None:
-        """Log first, then the file, atomically. Raises `OSError` when the file cannot be written;
-        the outdated one is then removed, or for a stop the marker is left beside it."""
-        self._log_entry(record, by or record.origin or "system")
+        """Atomically, and logged: a stop file first, a release log first. Raises `OSError` when
+        the file cannot be written."""
+        actor = by or record.origin or "system"
+        if not record.engaged:
+            self._log_entry(record, actor)
+        try:
+            self._replace(record)
+        finally:
+            if record.engaged:
+                self._log_entry(record, actor)
+        with contextlib.suppress(OSError):
+            self.marker.unlink(missing_ok=True)
+
+    def _replace(self, record: KillRecord) -> None:
         for attempt in range(_ATTEMPTS):
             try:
                 self._write(record)
-                break
+                return
             except OSError:
                 if attempt + 1 < _ATTEMPTS:
                     time.sleep(0.02)
                     continue
-                try:
-                    self.path.unlink(missing_ok=True)
-                except OSError:
-                    if record.engaged:
-                        with contextlib.suppress(OSError):
-                            self.marker.touch()
+                if record.engaged:
+                    self._mark_unwritten()
                 raise
-        with contextlib.suppress(OSError):
-            self.marker.unlink(missing_ok=True)
+
+    def _mark_unwritten(self) -> None:
+        """A stop that is not in the file: the marker says it. Without a marker the file is damaged
+        where it lies (which reads as a security stop), unless it already holds one."""
+        try:
+            self.marker.touch()
+        except OSError:
+            held = self._read()
+            if held is None or not (held.engaged and held.security_path):
+                with contextlib.suppress(OSError):
+                    self.path.write_bytes(b"a stop could not be written")
 
     def _log_entry(self, record: KillRecord, actor: str) -> None:
         if self._note is None:

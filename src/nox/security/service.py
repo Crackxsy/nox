@@ -28,6 +28,7 @@ from nox.core.events import E, Event, EventBus
 from nox.security._logging import get_logger
 from nox.security.audit import ChainVerification, SqliteAuditLog
 from nox.security.audit_sink import QueuedAuditLog
+from nox.security.constants import KILL_RELEASED_ACTION
 from nox.security.egress import EgressGuard
 from nox.security.gate import SecurityChangeGate
 from nox.security.killstate import KillStateStore
@@ -128,8 +129,8 @@ class SecurityContext:
         audit.private_session = lambda: privacy.private_session
 
         def note_stop(actor: str, action: str) -> None:
-            # Past the queue: written when this returns.
-            audit_store.append(
+            # Queued, so that a stop never waits for the database lock.
+            audit.append(
                 actor=actor,
                 tool="killswitch",
                 action=action,
@@ -137,6 +138,8 @@ class SecurityContext:
                 decision="allow",
                 result="ok",
             )
+            if action == KILL_RELEASED_ACTION:
+                audit.flush()  # in the log before the file says so
 
         kept = (
             KillStateStore(kill_state_path, history=audit_store.stop_left_in_force, note=note_stop)

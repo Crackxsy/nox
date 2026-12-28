@@ -170,11 +170,12 @@ permission.self_elevate
   `dashboard`). A resume request from `pet`, `worker`, `plugin`, `remote`, or anything originating
   in the AI layer is rejected outright.
 - **A restart lifts nothing.** An engagement is recorded twice: in the audit log and in
-  `kill_switch.json` in the data folder, both before the stop hooks run (the supervisor writes the
-  file too, for a core that hangs). The core starts stopped if either record says so, with the
+  `kill_switch.json` in the data folder; the file comes first, so a stop never waits for the
+  database, and the supervisor writes it too, for a core that hangs. The core starts stopped if
+  either record says so, with the
   stricter flags of the two; a panic comes back as a panic, privacy OFFLINE included. A file that
   cannot be read or parsed, an audit log that cannot be asked and the marker `kill_switch.stop`
-  (an outdated file could not be replaced or removed) count as a security stop, which needs the PIN
+  (a stop could not be written to the file) count as a security stop, which needs the PIN
   where one is set. To leave: **Resume** ("Fortsetzen") in the dashboard on this computer; nothing
   else releases, the supervisor's resume only restarts the core. If Nox is stopped again after
   every restart, the file or the database cannot be written: fix the data folder (or delete

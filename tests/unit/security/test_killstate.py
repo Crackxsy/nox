@@ -2,16 +2,25 @@
 
 from __future__ import annotations
 
+import sqlite3
+import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+import yaml
 
+from nox.core.config import NoxConfig
 from nox.security import killstate
 from nox.security.audit import SqliteAuditLog
 from nox.security.killstate import KillRecord, KillStateStore
 from nox.security.killswitch import KillSwitchService
+from nox.security.secrets import InMemorySecretStore
+from nox.security.service import SecurityContext
 from tests.unit.fakes import FakeBus
+
+from .conftest import DEFAULTS_YAML, PROFILES_DIR
 
 
 @pytest.fixture
@@ -213,3 +222,80 @@ async def test_a_restored_stop_is_written_back(path: Path, audit: SqliteAuditLog
 
     record = KillRecord.model_validate_json(path.read_bytes())  # noqa: ASYNC240
     assert record.engaged and record.origin == "unreadable-state"
+
+
+def _no_replace(*_args: object) -> None:
+    raise OSError("locked")
+
+
+@pytest.mark.parametrize("engaged", [False, True])
+def test_a_failed_write_never_loses_a_stop_without_a_log(
+    path: Path, monkeypatch: pytest.MonkeyPatch, engaged: bool
+) -> None:
+    KillStateStore(path).save(KillRecord(engaged=engaged))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(killstate.os, "replace", _no_replace)
+        with pytest.raises(OSError, match="locked"):
+            KillStateStore(path).keep("hotkey", "stop", security_path=False)
+
+    record = KillStateStore(path).load()
+    assert record is not None and record.engaged
+
+
+def test_without_a_marker_the_outdated_release_is_damaged_in_place(
+    path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    KillStateStore(path).save(KillRecord(engaged=False))
+
+    def no_marker(*_args: object, **_kwargs: object) -> None:
+        raise OSError("locked")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(killstate.os, "replace", _no_replace)
+        patch.setattr(Path, "touch", no_marker)
+        with pytest.raises(OSError, match="locked"):
+            KillStateStore(path).keep("hotkey", "stop", security_path=False)
+
+    record = KillStateStore(path).load()
+    assert record is not None and record.engaged and record.security_path
+
+
+async def test_a_held_database_lock_does_not_delay_the_stop(
+    tmp_path: Path,
+    conn: sqlite3.Connection,
+    build_security: Callable[..., SecurityContext],
+) -> None:
+    defaults = DEFAULTS_YAML.read_text(encoding="utf-8")  # noqa: ASYNC240
+    config = NoxConfig.model_validate(yaml.safe_load(defaults))
+    lock = threading.RLock()
+    context = build_security(
+        config,
+        connection_lock=lock,
+        profiles_dir=PROFILES_DIR,
+        secret_store=InMemorySecretStore(),
+        kill_state_path=tmp_path / "kill_switch.json",
+    )
+    held, release = threading.Event(), threading.Event()
+
+    def hold() -> None:
+        with lock:
+            held.set()
+            release.wait(3)
+
+    holder = threading.Thread(target=hold)
+    holder.start()
+    held.wait(3)
+    try:
+        started = time.monotonic()
+        await context.killswitch.engage("hotkey", "stop")
+        elapsed = time.monotonic() - started
+        record = KillStateStore(tmp_path / "kill_switch.json").load()
+    finally:
+        release.set()
+        holder.join(5)
+
+    assert elapsed < 1.5 and record is not None and record.engaged
+    assert await context.killswitch.resume(pin_ok=False)
+    context.audit.flush()
+    assert context.audit_store.stop_left_in_force() is None
