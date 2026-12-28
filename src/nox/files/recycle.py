@@ -47,6 +47,9 @@ FLAGS = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI | FOF_WA
 DRIVE_FIXED = 3
 #: The shell's file operations know no longer paths (`MAX_PATH`, with its terminator).
 MAX_SHELL_PATH = 260
+#: The reparse tag bit of a name surrogate: a link (junction, mount point, symbolic link) that
+#: stands for another path. Cloud folders or deduplication are reparse points without it.
+_NAME_SURROGATE = 0x20000000
 _POLICY = r"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer"
 _VOLUMES = r"Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume"
 
@@ -139,9 +142,17 @@ def _content_refusal(path: str, limit: int) -> str | None:
         if len(current) >= MAX_SHELL_PATH:
             return "a path in it is too long for the Recycle Bin"
         info = os.lstat(current)
-        # A link or junction is recycled as itself; what it points at is not part of it.
-        attributes = getattr(info, "st_file_attributes", 0)
-        is_link = stat.S_ISLNK(info.st_mode) or attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
+        # A link or junction is recycled as itself; what it points at is not part of it. Any
+        # other reparse point holds its own contents and is looked through like any folder.
+        is_link = stat.S_ISLNK(info.st_mode)
+        if (
+            not is_link
+            and getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+        ):
+            tag = getattr(info, "st_reparse_tag", 0)
+            if not tag:
+                return "its contents cannot be checked for the Recycle Bin"
+            is_link = bool(tag & _NAME_SURROGATE)
         if stat.S_ISDIR(info.st_mode) and not is_link:
             with os.scandir(current) as children:
                 pending.extend(child.path for child in children)

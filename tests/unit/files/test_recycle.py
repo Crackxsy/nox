@@ -179,3 +179,56 @@ def test_a_folder_that_cannot_be_looked_through_is_refused(
     monkeypatch.setattr(recycle.os, "scandir", denied)
 
     assert "cannot be checked" in str(recycle.bin_refusal(str(tmp_path)))
+
+
+def _fake_reparse_point(monkeypatch: pytest.MonkeyPatch, folder: Path, tag: int) -> None:
+    """`lstat` reports `folder` as a reparse point with this tag; nothing is created for it."""
+    real = os.lstat
+
+    def lstat(path: Any, *args: Any, **kwargs: Any) -> Any:
+        info = real(path, *args, **kwargs)
+        if str(path) != str(folder):
+            return info
+        return SimpleNamespace(
+            st_mode=info.st_mode,
+            st_size=info.st_size,
+            st_file_attributes=0x400,  # FILE_ATTRIBUTE_REPARSE_POINT
+            st_reparse_tag=tag,
+        )
+
+    monkeypatch.setattr(recycle.os, "lstat", lstat)
+
+
+@pytest.fixture
+def big_folder(machine: FakeMachine, tmp_path: Path) -> Path:
+    folder = tmp_path / "wolke"
+    folder.mkdir()
+    (folder / "gross.bin").write_bytes(b"\0" * (2 * MB))
+    machine.values[("HKCU", VOLUME_KEY, "MaxCapacity")] = 1
+    return folder
+
+
+@pytest.mark.parametrize("tag", [0x9000001A, 0x80000013])  # a cloud folder, deduplication
+def test_a_reparse_point_that_is_no_link_is_looked_through(
+    big_folder: Path, monkeypatch: pytest.MonkeyPatch, tag: int
+) -> None:
+    _fake_reparse_point(monkeypatch, big_folder, tag)
+
+    assert "too large" in str(recycle.bin_refusal(str(big_folder)))
+
+
+def test_a_reparse_point_without_a_known_tag_is_refused(
+    big_folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _fake_reparse_point(monkeypatch, big_folder, 0)
+
+    assert "cannot be checked" in str(recycle.bin_refusal(str(big_folder)))
+
+
+@pytest.mark.parametrize("tag", [0xA0000003, 0xA000000C])  # a junction, a symbolic link
+def test_a_link_is_recycled_as_itself(
+    big_folder: Path, monkeypatch: pytest.MonkeyPatch, tag: int
+) -> None:
+    _fake_reparse_point(monkeypatch, big_folder, tag)
+
+    assert recycle.bin_refusal(str(big_folder)) is None
