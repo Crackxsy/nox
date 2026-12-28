@@ -75,9 +75,9 @@ Befunde des Reviews werden im selben PR behoben oder als eigener Folge-PR mit Ve
 - **Vorher prüfen, ob ein Spiel läuft** (unter Windows mit `tasklist` nach dem Prozess des Spiels suchen).
   Läuft eines, lokal nichts rechnen und nur die CI nutzen.
 - Lokal gezielt testen (die betroffene Datei oder der betroffene Bereich), die volle Suite übernimmt
-  die CI. Ist der Rechner ausgelastet, rechnet höchstens ein Agent gleichzeitig: vorher eine
-  gemeinsame Sperre als Verzeichnis anlegen (`mkdir ../tmp/heavy.lock`, atomar; existiert es, warten),
-  danach sofort wieder entfernen, auch bei Fehler.
+  die CI. Schwere Läufe (volle Suite, UI-Builds, Browser-Tests) laufen nur nacheinander: vorher
+  eine gemeinsame Sperre als Verzeichnis anlegen (`mkdir -p ../tmp`, dann `mkdir ../tmp/heavy.lock`,
+  atomar; existiert es, warten), danach sofort wieder entfernen, auch bei Fehler.
 - Im PR ehrlich schreiben, was lokal lief und was nur die CI geprüft hat.
 
 ## 5. Commits
@@ -116,6 +116,7 @@ Diese Grundsätze gelten für jede Änderung, auch wenn ein PR sie nur am Rand b
 - Jeder Agent bekommt einen klaren Auftrag: Ziel, Worktree-Name, Zweig, was nicht angefasst wird,
   welche Prüfungen, und die Regeln dieser Seite (vor allem: headless, fiktive Daten, keine
   Zuschreibung, kein Merge ohne Review).
+- **Modell:** Unteragenten mit `sonnet` starten (spart Tokens).
 - **Nutzungslimit beachten:** Bricht ein Agent wegen des Limits ab, nicht neu starten, sondern den
   vorhandenen Agenten mit `SendMessage` fortsetzen, damit sein Kontext erhalten bleibt.
 - Netzfehler (gh, git, Downloads) höchstens zweimal wiederholen, dann melden.

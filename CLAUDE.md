@@ -2,9 +2,13 @@
 
 ## Weitermachen
 
-Wenn der Besitzer „mach weiter“ sagt: lies [docs/dev/HANDOVER.md](docs/dev/HANDOVER.md), prüfe
-`gh pr list`, arbeite die Warteschlange ab. Wie gearbeitet wird (Worktree je Aufgabe, Entwurfs-PR,
-Review vor jedem Merge, Merge-Bedingungen): [docs/dev/WORKFLOW.md](docs/dev/WORKFLOW.md).
+Wenn der Besitzer „mach weiter“ sagt: hole den Stand (`git fetch origin`), lies
+[docs/dev/HANDOVER.md](docs/dev/HANDOVER.md) (Stand, „Aktuelles Programm“, Warteschlange), prüfe
+`gh pr list` und arbeite die Warteschlange ab. Nachgefragt wird bei dem, was unter „Nur der
+Besitzer“ steht, nicht beim nächsten Schritt. Wie gearbeitet wird (Worktree je Aufgabe,
+Entwurfs-PR, Review vor jedem Merge, Merge-Bedingungen):
+[docs/dev/WORKFLOW.md](docs/dev/WORKFLOW.md). Unteragenten laufen mit dem Modell `sonnet`, schwere
+Testläufe nur nacheinander.
 
 ## Grundregeln
 

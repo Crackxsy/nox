@@ -10,7 +10,8 @@ die Wahrheit ist immer `gh pr list` und `git log origin/develop`.
 
 ## So machst du weiter
 
-1. `git clone https://github.com/Crackxsy/nox.git && cd nox && git switch develop`
+1. `git clone https://github.com/Crackxsy/nox.git && cd nox && git switch develop` (ist der Klon
+   schon da: `git fetch origin`, dann auf `develop` `git pull --ff-only`).
 2. Voraussetzungen: Python 3.13 (unter Windows von python.org, nicht aus dem Store), Node.js 20+, Git, `gh` (angemeldet).
 3. `python -m pip install uv` und `python -m uv sync --extra dev` (unter Windows zusätzlich `--extra shell`; bei Bedarf `--extra voice`).
 4. UI-Abhängigkeiten: `cd ui/pet && npm ci`, danach `cd ui/dashboard && npm ci`.
@@ -53,7 +54,7 @@ vollständige Liste dessen, was die CI ausführt, steht in [CONTRIBUTING.md](../
 
 ## Stand
 
-Momentaufnahme vom 22.12.2026, `develop` auf `f4912c20`.
+Momentaufnahme vom 28.12.2026, `develop` auf `67a646d2`.
 
 - **Version:** Der letzte Tag ist `v0.5.0` (ein Release ohne Dateien). `develop` trägt
   `0.6.0.dev0`. Der Weg zu 0.6.0 ist „Welle 0 + Welle 1, danach Feature-Stopp“: nach dem Merge von
@@ -71,7 +72,7 @@ Momentaufnahme vom 22.12.2026, `develop` auf `f4912c20`.
   Sprachmodell-Dateien per Größe und SHA-256 festgelegt #288 und die Prüfung außerhalb der
   Ereignisschleife #295, Sprach-Worker startet taub, bis der Kern das Mikrofon erlaubt #294.
 - **Figur:** Funzel als 3D-Figur #263, Untertitel unter der Figur, ab Werk aus #290, Schlafen und
-  Aufwachen #291.
+  Aufwachen #291, Körpersprache bei Unsicherheit und Rückfrage, immer mit Text dazu #292.
 - **Erster Start:** Nox spricht nach der Einrichtung oder sagt, warum nicht #262, bietet Stimme und
   Hörmodell mit Zustimmung an #266.
 - **Sicherheit und Datenschutz:** lesbare Rückfragen und PIN #267, Privatmodus #260, Löschfristen
@@ -83,18 +84,17 @@ Momentaufnahme vom 22.12.2026, `develop` auf `f4912c20`.
 - **Abhängigkeiten:** av 18.1.1 statt der zurückgezogenen 18.1.0 #289, filelock #268,
   cross-spawn #255, Untergrenzen #252, mehrere Dependabot-Updates.
 
-### Offene PRs (Stand 22.12.2026)
+### Offene PRs (Stand 28.12.2026)
 
 | PR | Zweck | Status | Was fehlt |
 |---|---|---|---|
 | #299 | Erweiterungen starten geschlossen; Datenschutz-Zustände können sich nicht mehr überholen | Entwurf, CI grün | unabhängiges Sicherheits-Review, dann Merge |
 | #301 | keine Ordner und Benutzernamen in Sprach-Logs und Kachel-Details (Folge zu #295) | Entwurf, CI grün | Review, Merge (#300 war ein geschlossenes Duplikat) |
 | #298 | Geräteansichten, Komponentennamen und Detail-Log nach den festen Codes (Folge zu #293) | Entwurf, CI grün | Review, Merge |
-| #250 | Datenbank-Backups vor Migration, kein stiller Leerstart, tolerante fail-closed-Konfiguration | Entwurf, CI grün, älter | develop hineinmergen, Review, Upgrade-Test mit einer 0.5.0-Datenbank in CI prüfen oder ergänzen, Merge |
-| #292 | Körpersprache für Unsicherheit und Rückfrage, immer zusätzlich als Text | Entwurf, CI grün | Review, Sicht- und Hörprobe durch den Besitzer, Merge |
+| #250 | Datenbank-Backups vor Migration, kein stiller Leerstart, tolerante fail-closed-Konfiguration | Entwurf, CI grün, älter | develop hineinmergen, Review (samt Upgrade-Test von 0.5.0), Merge |
 | #142 | Release-Vorbereitung 0.6.0 vom Oktober | Entwurf, veraltet | nicht mergen; schließen und nach Welle 0 und 1 neu schneiden (Besitzer gibt frei) |
-| #257, #258 | minimatch in beiden UIs | Dependabot | CI prüfen, mergen |
-| #274, #275, #282, #283, #284, #285, #296, #297 | Dev-Werkzeuge der UIs (globals, user-event, typescript-eslint, jsdom, Gruppen) | Dependabot | CI prüfen, mergen; zusammengehörige Paare (pet/dashboard) gemeinsam |
+| #257, #258 | minimatch in beiden UIs | Dependabot, CI grün | mergen |
+| #274, #275, #282, #283, #284, #285, #296, #297 | Dev-Werkzeuge der UIs (globals, user-event, typescript-eslint, jsdom, Gruppen) | Dependabot; rot: #274 (Node-Installer unter Linux), #296 und #297 (macOS-Job nach 15 Minuten abgebrochen), Rest grün | rote Jobs neu anstoßen oder Ursache klären, dann mergen; zusammengehörige Paare (pet/dashboard) gemeinsam |
 | #277, #278, #279, #280, #281 | Python-Untergrenzen (piper-tts, numpy, starlette, icalendar, pyside6) | Dependabot | Dependabot hebt nur `pyproject.toml`: `uv.lock` und `installer/requirements.lock` müssen mitgezogen werden (wie in #252, #268, #289), sonst ersetzen |
 
 ## Aktuelles Programm: Überarbeitung aller Funktionen
@@ -113,6 +113,10 @@ Neben dem Weg zu 0.6.0 läuft eine große Überarbeitung. **Ziel:** jede Funktio
 | Werkzeuge & Erweiterung | Dateien, Fenster, Presets, Plugins, Skills, Selbsterweiterung |
 | Erste Erfahrung, Installation & Qualität | erster Start, Installer, Updates, Doku, Tests, CI |
 
+Dateinamen für die Ergebnisse, in der Reihenfolge der Tabelle: `kern.md`, `sicherheit.md`,
+`sprache.md`, `gedaechtnis.md`, `figur-ui.md`, `welt.md`, `werkzeuge.md`, `erlebnis.md`, dazu
+`musik.md` für den neuen Bereich unten.
+
 **Vorgehen** je Bereich, in dieser Reihenfolge:
 
 1. **Audit:** Jede Schwäche wird mit Beleg festgehalten (`Datei:Zeile`, was falsch ist, was
@@ -123,11 +127,33 @@ Neben dem Weg zu 0.6.0 läuft eine große Überarbeitung. **Ziel:** jede Funktio
    Test, der ohne sie fehlschlägt.
 4. **Unabhängiges Review** vor dem Merge, bei Sicherheit und Datenschutz ohne Ausnahme.
 
-**Wo die Ergebnisse liegen:** Die bisherigen Audit-Ergebnisse liegen noch in den privaten Notizen
-des Besitzers. Sie kommen später, bereinigt und ohne Persönliches, als `docs/dev/audit/<bereich>.md`
-ins Repo. Bis dahin gilt: Fehlt ein Audit im Repo, wird es für den Bereich neu erstellt, bevor
+**Wo die Ergebnisse liegen:** Jeder Bereich bekommt eine Datei `docs/dev/audit/<bereich>.md`; der
+Ordner existiert noch nicht und wird mit dem ersten Audit angelegt. Die bisherigen Audit-Ergebnisse liegen noch in den privaten Notizen
+des Besitzers. Sie kommen später, bereinigt und ohne Persönliches, dorthin ins Repo. Bis dahin gilt: Fehlt ein Audit im Repo, wird es für den Bereich neu erstellt, bevor
 gebaut wird. Die Pakete der Überarbeitung reihen sich hinter die Blocker für 0.6.0 ein (Warteschlange
-unten); nach dem Feature-Stopp nur Fehlerbehebungen daraus.
+unten); nach dem Feature-Stopp nur Fehlerbehebungen daraus. Audits ändern keinen Code und können
+schon vorher laufen.
+
+### Neuer Bereich: Musik
+
+Nox soll mit **jeder Musikplattform** arbeiten. Reihenfolge:
+
+1. **Systemebene zuerst:** Steuern über die Medienschnittstellen des Betriebssystems (Windows: SMTC
+   und Core Audio; Linux: MPRIS und PipeWire/PulseAudio). Das erreicht jeden Abspieler, der sich
+   dort meldet, ohne Konto und ohne Netz.
+2. **Danach je Plattform,** nur wo die Systemebene nicht reicht (etwa Suche und Wiedergabelisten):
+   eigene Anbindung mit Zustimmung, ausgehend nur über den Egress-Wächter; Zugangsdaten nie ins
+   Repo, ins Log oder ans Modell.
+
+Ausgangspunkt: `media.control` (Abspielen, Pause, Weiter, Lautstärke) gibt es für gekoppelte Nodes
+(`src/nox/node/device/world/media.py`). Vorgehen wie oben, beginnend mit dem Audit
+(`docs/dev/audit/musik.md`). Verwandte Ideen in [IDEAS.md](IDEAS.md): 81, 190, 224.
+
+### Arbeitsregeln im Programm
+
+- **Unteragenten mit dem Modell `sonnet`** starten (spart Tokens).
+- **Schwere Testläufe nur nacheinander,** nie parallel (volle Suite, UI-Builds, Browser-Tests); die
+  Sperre dafür steht in [WORKFLOW.md](WORKFLOW.md), Abschnitt 4.
 
 ## Warteschlange
 
@@ -135,16 +161,18 @@ Reihenfolge von oben nach unten. Vor jedem Paket `gh pr list` prüfen, ob es sch
 
 ### Jetzt: Rest von Welle 0 (Blocker für 0.6.0)
 
-1. Die offenen Entwurfs-PRs oben reviewen und mergen (Sicherheit zuerst: #299, #301, #298, dann #250, #292).
+1. Die offenen Entwurfs-PRs oben reviewen und mergen (Sicherheit zuerst: #299, #301, #298, dann #250).
 2. **„Erlauben“ pro Ziel:** Ein gemerktes „Erlauben“ gilt heute bei den meisten Werkzeugen für
    jedes Ziel. Es soll nur für genau dieses Ziel gelten (Datei, Gerät, Empfänger). Sicherheitsrelevant.
 3. **Coding-Sitzung:** Die Coding-Sitzung lädt noch Projekteinstellungen
    (`--setting-sources project`); sie darf nur die eigenen, festen Einstellungen laden.
 4. **Rückfrage bei Smarthome-Aktionen nachprüfen:** Szene, Schalter und Rollladen müssen wie die
    übrigen Aktionen mit Folgen nachfragen.
-5. Verbleibende Sicherheitsbefunde als Issues mit Label `security` und Milestone 0.6.0 anlegen.
+5. Verbleibende Sicherheitsbefunde als Issues mit Label `security` und Milestone 0.6.0 anlegen
+   (den Meilenstein bei Bedarf erst anlegen; vorhandene Issues vorher mit `gh issue list` prüfen).
 6. CI ergänzen: `pip-audit` und `npm audit`.
-7. Upgrade-Test mit einer 0.5.0-Datenbank in CI (gehört zu #250).
+7. Upgrade-Test mit einer 0.5.0-Datenbank in CI (liegt in #250:
+   `tests/unit/data/test_upgrade_from_0_5_0.py`; im Review bestätigen, dass er reicht).
 8. PIN auf jedem Weg anlegen, ändern und zurücksetzen.
 9. Ehrliche Statuspunkte: Grün nur bei frisch geprüften Daten, sonst „unbekannt“ mit Grund.
 10. Installer als Release-Datei mit SHA-256 und Trockenlauf; Linux-Update und Rückfall prüfen;
@@ -156,8 +184,8 @@ Reihenfolge von oben nach unten. Vor jedem Paket `gh pr list` prüfen, ob es sch
 
 ### Danach: Rest von Welle 1, dann Release
 
-- Körpersprache (#292) fertig machen; „Stil pro Satz“ (ruhig bei Warnungen, leise nachts) bauen.
-  Wird es knapp, reichen Untertitel und Schlafen für 0.6.0; der Rest folgt in 0.6.1.
+- „Stil pro Satz“ (ruhig bei Warnungen, leise nachts) bauen. Wird es knapp, reichen Untertitel,
+  Schlafen und Körpersprache (alle gemergt) für 0.6.0; der Rest folgt in 0.6.1.
 - Feature-Stopp, rc1 vorbereiten (neuer Release-PR statt #142), Handtest durch den Besitzer,
   Fehlerrunde, 0.6.0. Ablauf: [RELEASES.md](../RELEASES.md) und [RELEASE_CHECKLIST.md](../RELEASE_CHECKLIST.md).
 
@@ -169,7 +197,7 @@ Welle stehen in [IDEAS.md](IDEAS.md). Ab Welle 10 werden Bündel nach Wahl gebau
 | Welle | Thema | Wichtigste Punkte | Braucht |
 |---|---|---|---|
 | 0 | Blocker und Auslieferung | Sicherheitsbefunde, Backups, ehrliche Zustände, Installer als Release-Datei, rc1 | – |
-| 1 | Figur-Feinschliff | Untertitel (gemergt), Schlafen/Aufwachen (gemergt), Körpersprache, Stil pro Satz | Funzel |
+| 1 | Figur-Feinschliff | Untertitel (gemergt), Schlafen/Aufwachen (gemergt), Körpersprache (gemergt), Stil pro Satz | Funzel |
 | 2 | Vertrauen und Modellwahl | Rechte an einer Stelle, „die Leine“ (vier Bereiche: Geld, Nachrichten nach außen, private Daten, Eingriffe in die reale Welt; ab Werk „fragen“ oder „nie“), Eigeninitiative-Stufen, Plausibilitätsprüfer, Quittung und Rückweg, Aufgaben-Dirigent (lokal zuerst), Token-Sparbuch, Modell nachladen, Sofort-Antworten, Update mit Selbstprobe | Welle 0 („Erlauben“ pro Ziel), Eval-Harness |
 | 3 | Figur und Gespräch | Figur hält Dinge und läuft zum Fenster, ein gemeinsames Aussehen, fließender Satz, Gesprächs-Prüfstand, Nachfragen statt raten, Gesprächsfaden, „die Fläche“, Zeigen, Erststart als Szene | Welle 1; Prüfstand vor fließendem Satz; Fläche vor Zeigen |
 | 4 | Gedächtnis, Personen, Privatsphäre | Gedächtnis als Karten, „vergiss das“ in allen Speichern, Verschlüsselung auf der Platte, Geheimniskanal, Datenfluss-Fenster, Profile in Sätzen, Partner, Gäste, Kinder, getrennte Köpfe | Rechte-Schicht aus Welle 2, Backups |
@@ -203,4 +231,5 @@ höchstens vor und fragt nach.
 - **Produktentscheidungen:** Release-Form, Piper/GPL im Installer, Funzel als Standard, Standardstufen
   der Leine, Cloud-Grenze, Profile für andere Personen, Kamera und Mikrofone, Bewertung der Ideen
   im „Ideenbord“.
-- **Handtests auf echter Hardware:** Vollinstallation in einem sauberen Windows-Konto, Sicht- und Hörprobe.
+- **Handtests auf echter Hardware:** Vollinstallation in einem sauberen Windows-Konto, Sicht- und
+  Hörprobe (auch für die Körpersprache aus #292).

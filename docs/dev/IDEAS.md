@@ -52,10 +52,10 @@ einen eigenen Entwurf mit Tests.
 
 **1A Figur zeigt Zustand**
 
-- **12 Untertitel an der Figur**: Was Nox sagt und was er verstanden hat, erscheint kurz als Sprechzeile bei der Figur, abschaltbar und in groß.
+- **12 Untertitel an der Figur**: Was Nox sagt und was er verstanden hat, erscheint kurz als Sprechzeile bei der Figur, abschaltbar und in groß. *Stand: Nox' eigene Sätze sind gemergt (#290), das Verstandene noch nicht.*
 - **25 Stil pro Satz**: Die vorhandene Stil-Angabe je Satz wird genutzt: ruhig bei Warnungen, leise nachts, lebhafter beim Spiel.
-- **33 Körpersprache für Ehrlichkeit**: Unsicher heißt Kopf schief, nicht gehört heißt Hand am Gesicht, privat heißt sie dreht sich weg und hält die Augen zu.
-- **35 Schlafen und Aufwachen**: Nachts oder bei ausgeschaltetem Mikrofon liegt sie sichtbar schlafend, beim Wecken reckt sie sich kurz, ohne die Antwort zu verzögern.
+- **33 Körpersprache für Ehrlichkeit**: Unsicher heißt Kopf schief, nicht gehört heißt Hand am Gesicht, privat heißt sie dreht sich weg und hält die Augen zu. *Stand: Unsicherheit und wartende Rückfrage sind gemergt (#292).*
+- **35 Schlafen und Aufwachen**: Nachts oder bei ausgeschaltetem Mikrofon liegt sie sichtbar schlafend, beim Wecken reckt sie sich kurz, ohne die Antwort zu verzögern. *Stand: gemergt (#291).*
 
 ## Welle 2: Fundament Vertrauen und Modellwahl
 
