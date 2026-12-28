@@ -327,7 +327,11 @@ class DefaultVoicePipeline:
 
     def capture_health(self) -> tuple[HealthStatus, str]:
         """Whether the capture path works: `unavailable`, with a code (`nox.core.health_reasons`),
-        from the moment the microphone fails until audio flows again."""
+        from the moment the microphone fails until audio flows again; `limited`
+        (`mic_not_allowed`) while the core has not allowed the microphone, so the voice tile never
+        says Nox listens while it is deaf (permission off, or not known after a reconnect)."""
+        if not self._capture_allowed():
+            return HealthStatus.LIMITED, "mic_not_allowed"
         if self._capture.failing:
             return self._capture.health()
         if not self._started:
