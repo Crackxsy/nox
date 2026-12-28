@@ -98,3 +98,49 @@ async def test_a_connection_that_flaps_during_the_first_registration_registers_a
     assert client.register_calls == 2
     assert not worker.capture_allowed() and audio_in.opens == 0
     await _stop(worker, task)
+
+
+@pytest.mark.parametrize("ready_fails", [False, True])
+@pytest.mark.parametrize("flaps", [1, REREGISTER_ATTEMPTS + 2])
+async def test_a_connection_that_flaps_after_the_reply_is_registered_again(
+    flaps: int, ready_fails: bool
+) -> None:
+    """The reply was current, but the connection flaps while the worker still acts on it: the
+    running re-registration is the only one, so it has to ask again for the new connection."""
+    client = _DropsDuringRegister(flap=True, after={**ALLOWED, "seq": 2})
+    worker, audio_in = _worker(client, reregister_backoff_s=0.001)
+    client.worker = worker
+    task = asyncio.create_task(worker.run())
+    await settle(10)
+    worker.on_connection_change(False)
+    await settle(10)
+
+    refresh_gate, request = worker.pipeline.refresh_gate, client.request
+    flaps_left, lose_ready = flaps, ready_fails
+
+    async def flapping_refresh_gate() -> None:
+        nonlocal flaps_left
+        # Not the gate-closing task a disconnect starts, which calls `refresh_gate` too.
+        if flaps_left and asyncio.current_task() is worker._reregister_task:
+            flaps_left -= 1
+            worker.on_connection_change(False)
+            worker.on_connection_change(True)
+        await refresh_gate()
+
+    async def ready_lost_once(
+        name: str, payload: Any = None, *, timeout: float | None = None
+    ) -> dict[str, Any]:
+        nonlocal lose_ready
+        if name == "worker.ready" and lose_ready:
+            lose_ready = False
+            raise RuntimeError("connection lost")
+        return await request(name, payload, timeout=timeout)
+
+    worker.pipeline.refresh_gate = flapping_refresh_gate
+    client.request = ready_lost_once
+    worker.on_connection_change(True)
+    await _wait_for(lambda: worker._reregister_task is not None and worker._reregister_task.done())
+    await settle(10)
+    assert client.register_calls == 1 + 1 + flaps
+    assert worker.capture_allowed() and audio_in.enabled
+    await _stop(worker, task)

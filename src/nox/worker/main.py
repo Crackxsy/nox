@@ -540,6 +540,7 @@ class VoiceWorker:
         attempt, seen = 0, self._link.generation
         while True:
             attempt += 1
+            asked_on = self._link.generation
             try:
                 await self.client.subscribe(
                     ["security.*", "privacy.*", "system.stopping", "system.mode_changed"]
@@ -569,7 +570,10 @@ class VoiceWorker:
                 log.info("worker.reregistered", service=self.service, attempt=attempt)
             except Exception as exc:  # noqa: BLE001 - registered; the next reconnect reports again
                 log.warning("worker.ready_after_reregister_failed", error=loggable_error(exc))
-            return
+            if self._link.generation == asked_on:
+                return
+            # The connection changed meanwhile, and this task covers the new one too.
+            seen, attempt = self._link.generation, 0
 
     async def _connect_with_retry(self) -> None:
         """The core spawns us while it is still booting (extensions import OpenCV and friends
