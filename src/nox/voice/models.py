@@ -318,6 +318,8 @@ def download_files(
     """
     import httpx
 
+    from nox.voice.engine_status import loggable_error  # noqa: PLC0415 - it imports this module
+
     target_dir.mkdir(parents=True, exist_ok=True)
     todo: list[tuple[str, ModelFile]] = []
     for name, source in files.items():
@@ -373,11 +375,11 @@ def download_files(
                 raise ValueError(f"received {done} bytes, expected {source.size}; file discarded")
         except DownloadAbortedError as exc:
             tmp.unlink(missing_ok=True)
-            echo(f"aborted  {name}: {exc}")
+            echo(f"aborted  {name}: {loggable_error(exc)}")
             return EXIT_ABORTED
         except Exception as exc:  # noqa: BLE001 - a CLI download reports, it does not traceback
             tmp.unlink(missing_ok=True)
-            echo(f"failed   {name}: {type(exc).__name__}: {exc}")
+            echo(f"failed   {name}: {loggable_error(exc)}")
             return EXIT_FAILED
         tmp.replace(target)
         finished += done

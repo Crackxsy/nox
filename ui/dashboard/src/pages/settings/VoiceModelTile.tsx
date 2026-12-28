@@ -37,6 +37,18 @@ const OUTCOME_KEYS: Record<string, Key> = {
 
 const OK_OUTCOMES = new Set(['done', 'already_present']);
 
+/** What to do after a failed download, by what the download said (first match wins). */
+const NEXT_STEPS: readonly (readonly [RegExp, Key])[] = [
+  [/HTTP (401|403|404|410)\b/, 'voicemodel_next_update'],
+  [/HTTP (408|429|5\d\d)\b/, 'voicemodel_next_later'],
+  [/Connect|Timeout|NetworkError|ProtocolError|ReadError/, 'voicemodel_next_network'],
+  [/PermissionError|OSError/, 'voicemodel_next_disk'],
+];
+
+function nextStepKey(detail: string): Key {
+  return NEXT_STEPS.find(([pattern]) => pattern.test(detail))?.[1] ?? 'voicemodel_next_retry';
+}
+
 type Kind = 'voice' | 'hearing';
 
 interface Copy {
@@ -250,6 +262,9 @@ export function VoiceModelTile({ t, lang, client, kind = 'voice' }: VoiceModelTi
       {!running && outcomeKey && (
         <p role={ok ? 'status' : 'alert'} className={ok ? 'hint' : 'alert'}>
           {fill(t(outcomeKey), current.detail || '–')}
+          {current.outcome === 'failed' &&
+            current.files > 0 &&
+            ` ${t(nextStepKey(current.detail))}`}
         </p>
       )}
       {error && (

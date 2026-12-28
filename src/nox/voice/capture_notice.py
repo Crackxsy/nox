@@ -19,6 +19,7 @@ from nox.core.speech_policy import SpeechKind
 from nox.voice._logging import get_logger
 from nox.voice.base import Channel, TtsRequest
 from nox.voice.capture_health import CaptureNotice, notice_text
+from nox.voice.engine_status import loggable_error
 
 log = get_logger(__name__)
 
@@ -45,7 +46,7 @@ class CaptureNoticeSpeaker:
         try:
             payload = VoiceCaptureNotice.model_validate(event.payload)
         except ValueError as exc:
-            log.warning("voice.capture_notice_invalid", error=str(exc))
+            log.warning("voice.capture_notice_invalid", error=loggable_error(exc))
             return
         allowed, reason = self._policy.may_speak("proactive")
         if not allowed:
@@ -62,4 +63,4 @@ class CaptureNoticeSpeaker:
                 )
             )
         except Exception as exc:  # noqa: BLE001 - speech is a bonus; health already says it
-            log.warning("voice.capture_notice_failed", error=f"{type(exc).__name__}: {exc}")
+            log.warning("voice.capture_notice_failed", error=loggable_error(exc))
