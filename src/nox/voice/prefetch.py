@@ -31,6 +31,7 @@ from collections.abc import AsyncIterator, Callable
 
 from nox.util.aio import aclose
 from nox.voice._logging import get_logger
+from nox.voice.engine_status import loggable_error
 
 log = get_logger(__name__)
 
@@ -200,7 +201,7 @@ class ResourceGate:
         try:
             load = self._sample()
         except Exception as exc:  # noqa: BLE001 - a broken probe must not silence the look-ahead
-            log.debug("voice.prefetch_probe_failed", error=f"{type(exc).__name__}: {exc}")
+            log.debug("voice.prefetch_probe_failed", error=loggable_error(exc))
             return True
         return load is None or load < self._ceiling
 

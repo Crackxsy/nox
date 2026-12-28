@@ -806,6 +806,16 @@ export const deMore = {
     'Eingestellt ist {0}. Dafür liegen Nox keine Stimmdateien bei, und es kann keine laden. Lade hier Supertonic und stelle „Stimme erzeugen mit“ auf Supertonic.',
   voicemodel_blocked: 'Im Privatsphäre-Modus „{0}“ lädt Nox nichts herunter.',
   voicemodel_download: 'Herunterladen',
+  voicemodel_next_update:
+    'Nächster Schritt: Nox auf die neueste Version bringen und erneut „Herunterladen“ klicken.',
+  voicemodel_next_later:
+    'Nächster Schritt: ein paar Minuten warten und erneut „Herunterladen“ klicken.',
+  voicemodel_next_network:
+    'Nächster Schritt: die Internetverbindung prüfen und erneut „Herunterladen“ klicken.',
+  voicemodel_next_disk:
+    'Nächster Schritt: freien Speicherplatz und Schreibrechte im Modellordner prüfen, dann erneut „Herunterladen“ klicken.',
+  voicemodel_next_retry:
+    'Nächster Schritt: erneut „Herunterladen“ klicken. Bleibt der Fehler, steht die Ursache in Noxs Protokoll.',
   voicemodel_running: 'Lade die Sprachdateien …',
   voicemodel_progress_label: 'Fortschritt des Downloads',
   voicemodel_progress: '{0} % von {1} MB – Datei {2} von {3}',

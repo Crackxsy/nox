@@ -15,16 +15,17 @@ Two things this module knows that the catalogue cannot:
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any, Protocol
 
 from nox.ai.tooluse import OfferedTool, Unavailable
 from nox.capabilities.catalog import DEFAULT_AGENT, build_report
 from nox.capabilities.ipc import register_capability_ipc
-from nox.capabilities.model import CapabilityReport, CapabilityState, GapReason
+from nox.capabilities.model import Capability, CapabilityReport, CapabilityState, GapReason
 from nox.capabilities.tools import register_capability_tools
 from nox.core.config import NoxConfig
 from nox.core.extension import ExtensionRuntime
+from nox.core.health_reasons import shown_plugin_id
 from nox.core.logging import get_logger
 from nox.core.toolloop import ToolLoop
 from nox.day.install import CALENDAR_SECRETS
@@ -110,6 +111,15 @@ class CapabilitiesRuntime:
         return None
 
 
+def _device_capability(capability: Capability, renamed: Mapping[str, str]) -> Capability:
+    """A plugin's tool as a paired device sees it: under the plugin's shown id."""
+    plugin_id, _, rest = capability.name.partition(".")
+    shown = renamed.get(plugin_id)
+    if shown is None or shown == plugin_id:
+        return capability
+    return capability.model_copy(update={"name": f"{shown}.{rest}"})
+
+
 def install(core: CoreLike) -> ExtensionRuntime:
     def probe(tool_name: str) -> tuple[CapabilityState, str] | None:
         # Probes of other extensions (`nox.node`: a tool only nodes have is not offered while no
@@ -125,30 +135,40 @@ def install(core: CoreLike) -> ExtensionRuntime:
                 return CapabilityState.UNAVAILABLE, detail
         return None
 
-    def report() -> CapabilityReport:
+    def report(*, owner: bool = True) -> CapabilityReport:
+        """The live report. `owner=False` is what a paired device sees: a plugin's id only in the
+        shape `/health` shows (`shown_plugin_id`) and no plugin's own failure text - those name
+        folders and exceptions on the computer Nox runs on."""
         statuses = _plugin_status(core)
-        sources = {tool: status.plugin_id for status in statuses for tool in status.tools}
+        shown = (lambda plugin_id: plugin_id) if owner else shown_plugin_id
+        sources = {tool: shown(status.plugin_id) for status in statuses for tool in status.tools}
         #: Enabled but not running is its own answer. The tools are simply absent from the registry
         #: in that state, so without this row the capability would vanish without explanation.
         stalled: Iterable[tuple[str, str]] = [
             (
-                f"{status.plugin_id}.*",
+                f"{shown(status.plugin_id)}.*",
                 f"the plugin is enabled but {status.state}"
-                + (f": {status.reason}" if status.reason else ""),
+                + (f": {status.reason}" if owner and status.reason else ""),
             )
             for status in statuses
             if status.enabled and status.state is not PluginState.RUNNING
         ]
-        return build_report(
+        built = build_report(
             tools=core.tool_registry,
             engine=core.security.engine,
             mode=_mode(core),
             privacy_mode=core.security.privacy.mode.value,
             sources=sources,
             probe=probe,
-            installed_plugins=[status.plugin_id for status in statuses],
-            enabled_plugins=[status.plugin_id for status in statuses if status.enabled],
+            installed_plugins=[shown(status.plugin_id) for status in statuses],
+            enabled_plugins=[shown(status.plugin_id) for status in statuses if status.enabled],
             missing_prerequisites=stalled,
+        )
+        if owner:
+            return built
+        renamed = {status.plugin_id: shown(status.plugin_id) for status in statuses}
+        return built.model_copy(
+            update={"capabilities": [_device_capability(c, renamed) for c in built.capabilities]}
         )
 
     #: The report the current offer was built from, so the caveats below come from the same
@@ -235,7 +255,7 @@ def install(core: CoreLike) -> ExtensionRuntime:
         return service is not None and service.builder.unavailable() is None
 
     register_capability_tools(core.tool_registry, report, learnable)
-    register_capability_ipc(core.registry, report)
+    register_capability_ipc(core.registry, report, device_report=lambda: report(owner=False))
 
     engine = getattr(core.security, "engine", None)
 

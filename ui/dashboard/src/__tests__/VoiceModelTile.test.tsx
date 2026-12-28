@@ -141,6 +141,21 @@ describe('VoiceModelTile', () => {
     expect(alert.textContent).toContain('bleibt Nox stumm');
   });
 
+  it.each([
+    ['onnx/vocoder.onnx: HTTPStatusError: HTTP 404 Not Found', 'voicemodel_next_update'],
+    ['onnx/vocoder.onnx: HTTPStatusError: HTTP 503 Service Unavailable', 'voicemodel_next_later'],
+    ['onnx/vocoder.onnx: ConnectError: no route', 'voicemodel_next_network'],
+    ['onnx/vocoder.onnx: ReadTimeout', 'voicemodel_next_network'],
+    ['onnx/vocoder.onnx: PermissionError: Access is denied', 'voicemodel_next_disk'],
+    ['exit code 3', 'voicemodel_next_retry'],
+  ] as const)('names the next step after "%s"', async (detail, key) => {
+    const failed = { ...MISSING, outcome: 'failed', detail };
+    const { client } = fakeClient({ 'voice.model.status': [failed] });
+    render(<VoiceModelTile t={t} lang="de" client={client} />);
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain(t(key));
+  });
+
   it('says which engine is selected when it is not Supertonic', async () => {
     const piper = { ...MISSING, configured_engine: 'piper' };
     const { client } = fakeClient({ 'voice.model.status': [piper] });

@@ -102,7 +102,7 @@ async def test_missing_models_are_unavailable_with_an_actionable_reason(tmp_path
     engine = SupertonicTts(models_dir=tmp_path / "nowhere")
     status, reason = await engine.health()
     assert status is HealthStatus.UNAVAILABLE
-    assert "nowhere" in reason
+    assert "nowhere" not in reason  # the folder is the user's: the reason names the files only
     assert "onnx/vocoder.onnx" in reason
     assert "voice_styles/F3.json" in reason
     assert "nox voice setup" in reason
