@@ -250,6 +250,22 @@ jobs:
             sudo journalctl -u nox --no-pager | grep "extension.failed"; exit 1
           fi
 
+      # A restarted core may answer on another port than 47801 (one of its two ports was taken
+      # for a moment). runtime/ipc.json names the port it took, and the installer asks there; the
+      # checks after a restart do the same, and print the journal's reason when it moved.
+      - name: Health check helper for the steps after a restart
+        run: |
+          cat > "$RUNNER_TEMP/nox-health" <<'SH'
+          set -eu
+          port="$(sudo sed -n 's/^ *"http_port": *\([0-9]*\),* *$/\1/p' /var/lib/nox/runtime/ipc.json || true)"
+          port="${port:-47801}"
+          if [ "$port" != 47801 ]; then
+            echo "the core answers on port $port, not 47801"
+            sudo journalctl -u nox --no-pager | grep "_port_busy" || true
+          fi
+          curl -fsS "http://127.0.0.1:$port/health"
+          SH
+
       - name: Paired devices reach it over HTTPS, nothing else does
         run: |
           # The installer turns network access on for a server; the listener is up within seconds.
@@ -354,7 +370,7 @@ jobs:
         run: |
           sudo env NOX_SOURCE="$PWD" bash scripts/install-linux.sh
           test "$(sudo find /var/backups/nox -name 'nox-*.tar.gz' 2>/dev/null | wc -l)" = 0
-          curl -fsS http://127.0.0.1:47801/health
+          bash "$RUNNER_TEMP/nox-health"
 
       - name: Update to a new version (built aside, snapshot, switch)
         run: |
@@ -367,7 +383,7 @@ jobs:
           test "$second" != "$first"
           test -d "/opt/nox/releases/$first"
           test "$(sudo find /var/backups/nox -name 'nox-*.tar.gz' | wc -l)" = 1
-          curl -fsS http://127.0.0.1:47801/health
+          bash "$RUNNER_TEMP/nox-health"
 
       - name: Same version again keeps the way back
         run: |
@@ -385,7 +401,7 @@ jobs:
           ! sudo test -e /var/lib/nox/written-by-second
           # The data that were replaced are kept aside, not deleted.
           sudo sh -c 'ls -d /var/lib/nox.vor-wiederherstellung-*'
-          curl -fsS http://127.0.0.1:47801/health
+          bash "$RUNNER_TEMP/nox-health"
           nox snapshots
           # Once: a second rollback must not put the same old data back over what came since.
           sudo -u nox touch /var/lib/nox/written-after-rollback
@@ -402,7 +418,7 @@ jobs:
           sudo -u nox touch /var/lib/nox/written-before-restore
           nox restore "$snap"
           ! sudo test -e /var/lib/nox/written-before-restore
-          curl -fsS http://127.0.0.1:47801/health
+          bash "$RUNNER_TEMP/nox-health"
           nox doctor || true
 
       - name: A broken version rolls itself back
@@ -414,7 +430,7 @@ jobs:
             echo "the installer accepted a version that does not start"; exit 1
           fi
           test "$(basename "$(readlink /opt/nox/current)")" = "$before"
-          curl -fsS http://127.0.0.1:47801/health
+          bash "$RUNNER_TEMP/nox-health"
           git reset -q --hard HEAD~1
 
       - name: The UI bundle check refuses what a release never contains
