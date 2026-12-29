@@ -685,13 +685,14 @@ def test_household_journey(journey: Journey) -> None:  # noqa: PLR0915 - one jou
     page.goto(f"{ORIGIN}/dashboard/?ws={WS_PORT}&lang=de#token=e2e-token")
     expect(page.locator(".app[data-conn=online]")).to_have_count(1, timeout=UI_TIMEOUT_MS)
 
-    # 1. First run: name, privacy (Standard preselected), voice, the two downloads.
+    # 1. First run: name, what Nox thinks with, voice, the two downloads, privacy (Standard
+    # preselected), how to talk.
     first = page.get_by_role("dialog", name="Wie heißt du?")
     expect(first).to_be_visible(timeout=UI_TIMEOUT_MS)
     journey.shot("01-first-run")
     first.get_by_label("Dein Name").fill("Mila")
     page.get_by_role("button", name="Weiter").click()
-    expect(page.get_by_role("radio", name=re.compile("^Standard"))).to_be_checked()
+    expect(page.get_by_role("heading", level=1, name="So denkt Nox")).to_be_visible()
     page.get_by_role("button", name="Weiter").click()
     page.get_by_role("radio", name=re.compile("Supertonic", re.I)).check()
     page.get_by_role("button", name="Weiter").click()
@@ -700,6 +701,10 @@ def test_household_journey(journey: Journey) -> None:  # noqa: PLR0915 - one jou
     journey.shot("01b-first-run-downloads")
     journey.axe("first-run-downloads")
     journey.no_sideways_scroll()
+    page.get_by_role("button", name="Weiter").click()
+    expect(page.get_by_role("radio", name=re.compile("^Standard"))).to_be_checked()
+    page.get_by_role("button", name="Weiter").click()
+    expect(page.get_by_role("heading", level=1, name="So sprichst du mit Nox")).to_be_visible()
     page.get_by_role("button", name="Fertig").click()
     expect(page.locator(".first")).to_have_count(0, timeout=UI_TIMEOUT_MS)
     expect(page.get_by_role("heading", level=1, name=re.compile(r"Mila\.$"))).to_be_visible(
