@@ -58,6 +58,10 @@ ERR_CANCELLED = "tool.cancelled"
 ERR_FAILED = "tool.error"
 
 
+#: Which of two answers about one call wins: the larger number.
+_STRICTNESS = {Decision.ALLOW: 0, Decision.CONFIRM: 1, Decision.DENY: 2}
+
+
 class ConfirmingPermissionEngine(Protocol):
     """The subset of `DefaultPermissionEngine` the executor needs: `check()` plus the confirmation
     round-trip (`request_confirmation`/`await_confirmation`). Kept local rather than widening the
@@ -260,6 +264,10 @@ class ToolExecutor:
         )
 
         result = self._permission_engine.check(request)
+        for other in scope.other_targets if spec.scope is not None else ():
+            second = self._permission_engine.check(request.model_copy(update={"target": other}))
+            if _STRICTNESS[second.decision] > _STRICTNESS[result.decision]:
+                result = second
         decision = result.decision
         decided_by = "grant" if result.grant_id else "profile"
         if not interactive and (decision is Decision.CONFIRM or result.grant_id):

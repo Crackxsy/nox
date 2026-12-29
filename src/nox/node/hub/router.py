@@ -319,6 +319,15 @@ def _max_risk(a: Risk, b: str) -> Risk:
     return a if order.index(a.value) >= order.index(other.value) else other
 
 
+def _core_scope(core: ToolSpec, payload: dict[str, Any], device_name: str) -> CallScope:
+    """The core tool's own scope. A routed spec has no `targets` of its own, so a scope that
+    names none takes the core tool's: the rules must see what the call touches."""
+    assert core.scope is not None
+    own = core.scope(payload)
+    target = own.target or (core.targets(payload) if core.targets is not None else "")
+    return dataclasses.replace(own, target=target, device_name=device_name)
+
+
 def routed_spec(
     *,
     name: str,
@@ -389,8 +398,7 @@ def routed_spec(
         if resolution.device == CORE:
             assert core is not None
             if core.scope is not None:
-                own_scope = core.scope(inner(payload))
-                return dataclasses.replace(own_scope, device_name=core_where(registry))
+                return _core_scope(core, inner(payload), core_where(registry))
             target = core.targets(inner(payload)) if core.targets is not None else ""
             return CallScope(
                 action=action, risk=core.risk, target=target, device_name=core_where(registry)
@@ -570,7 +578,7 @@ def core_only_spec(core: ToolSpec, registry: NodeRegistry) -> ToolSpec:
             }
             return CallScope(action=action, risk=Risk.READ, target="device:none")
         if core.scope is not None:
-            return dataclasses.replace(core.scope(inner(payload)), device_name=core_where(registry))
+            return _core_scope(core, inner(payload), core_where(registry))
         target = core.targets(inner(payload)) if core.targets is not None else ""
         return CallScope(
             action=action, risk=core.risk, target=target, device_name=core_where(registry)

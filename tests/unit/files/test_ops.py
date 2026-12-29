@@ -15,6 +15,7 @@ import pytest
 from nox.files import ops
 from nox.files.recycle import RecycleError
 from nox.files.roots import OutsideRootsError
+from tests.unit.files.support import fake_bin
 
 
 @pytest.fixture
@@ -28,6 +29,12 @@ def root(tmp_path: Path) -> Path:
     (inside / "bild.png").write_bytes(b"\x89PNG\r\n\x1a\n\x00\x00binary")
     (inside / "unterordner").mkdir()
     return inside
+
+
+@pytest.fixture(autouse=True)
+def _no_real_bin(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """A replaced file goes to the Recycle Bin; never the user's real one in a test."""
+    fake_bin(monkeypatch, tmp_path)
 
 
 def roots(root: Path) -> list[str]:

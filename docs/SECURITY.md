@@ -244,6 +244,19 @@ target:
   interrupted combination are not sent into a game that came to the foreground; the session ends
   instead.
 
+  The same two windows (and the target point of a move) are matched against the user's privacy
+  zones and against terminals: nothing is sent into a banking, password-manager, mail or chat
+  window, a console, a terminal or a shell, or a window whose program or class cannot be read
+  (no window, or its program has ended, counts as unreadable).
+  Shift+Delete and Ctrl+Enter are never pressed. A native, Delphi or WinForms button that says
+  send, pay, order or delete is not clicked, nor pressed with Enter or Space while it has the
+  focus (also by typed text with a space or `press_enter`), and on a checkout page or in a delete
+  dialog only Escape and navigation keys work; the user does that step. **What this does not cover:** buttons inside web
+  pages and apps that draw their own controls cannot be read, a checkout or zone is recognised by
+  its title or program name only, and a terminal inside an editor is not recognised. A button that
+  does not have the focus can still be reached without the pointer: by its Alt+letter shortcut, or
+  as a dialog's default button that Enter presses from a text field.
+
 `game.input.send` remains in the immutable hard-prohibition list, which no profile, configuration,
 plugin or model can lift.
 

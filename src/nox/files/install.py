@@ -13,18 +13,43 @@ the wrong answer to "why can't you look in my Downloads folder".
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, Protocol
 
 from nox.core.config import NoxConfig
 from nox.core.extension import ExtensionRuntime
 from nox.core.logging import get_logger
 from nox.files.recycle import available as recycle_available
+from nox.files.roots import Protection, default_protection
 from nox.files.tools import register_file_tools
 from nox.tools.registry import ToolRegistry
 
 log = get_logger(__name__)
 
 __all__ = ["install"]
+
+#: The `paths` settings that name a folder of Nox's own; each one can be moved on its own.
+OWN_PATHS = (
+    "data_dir",
+    "index_dir",
+    "database_dir",
+    "cache_dir",
+    "backups_dir",
+    "logs_dir",
+    "runtime_dir",
+)
+
+
+def _protection(core: CoreLike) -> Protection:
+    paths = getattr(core.config, "paths", None)
+    folders = [Path(value) for key in OWN_PATHS if (value := getattr(paths, key, None))]
+    vault = getattr(paths, "vault_dir", None)
+    privacy = getattr(getattr(core, "security", None), "privacy", None)
+    return default_protection(
+        folders=folders,
+        open_folders=[Path(vault)] if vault else [],
+        zone_of=privacy.path_zone if privacy is not None else None,
+    )
 
 
 class CoreLike(Protocol):
@@ -41,7 +66,7 @@ def install(core: CoreLike) -> ExtensionRuntime:
         return None
 
     settings: Any = lambda: core.config.files  # noqa: E731 - read per call, so a live apply lands
-    register_file_tools(core.tool_registry, settings)
+    register_file_tools(core.tool_registry, settings, lambda: _protection(core))
     log.info(
         "files.installed",
         roots=len(config.roots),

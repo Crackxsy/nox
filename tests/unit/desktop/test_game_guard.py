@@ -196,6 +196,7 @@ def _computer(machine: Machine, hands: Hands) -> ComputerUse:
         sender=lambda: hands,
         audit=lambda *_args: None,
         lock_cause=guard.cause,
+        process_name=lambda _pid: "editor.exe",
     )
 
 

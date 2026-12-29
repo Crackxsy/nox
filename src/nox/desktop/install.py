@@ -83,6 +83,7 @@ def _install_computer_use(core: CoreLike) -> ComputerUse:
     """The second input-synthesis module (`nox.desktop.computer_use`); off until enabled."""
     settings = core.config.desktop.computer_use
     engine = core.security.engine
+    privacy = getattr(core.security, "privacy", None)
     # The same fail-closed lock a node uses: processes, anti-cheat services and drivers, the
     # program in front and full-screen state. The list is read on every question, so a game added
     # to it while Nox runs counts at once.
@@ -121,6 +122,8 @@ def _install_computer_use(core: CoreLike) -> ComputerUse:
         nox_process=is_nox_process,
         confirmation_pending=lambda: bool(engine.pending()),
         lock_cause=guard.cause,
+        # The zones the user configured; the shipped ones without a privacy service.
+        zone_of=privacy.match_zone if privacy is not None else None,
     )
     registry = getattr(core, "registry", None)
     if registry is not None:

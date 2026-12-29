@@ -47,6 +47,18 @@ The combination blocklist (anything with Win, Ctrl+Esc, Alt+Tab, Alt+Esc, Alt+Sp
 Ctrl+Alt+Del, Ctrl+Shift+Esc, the stop hotkey, Alt+F4 on Nox) only keeps the obvious ways of
 handing control to something else out; it is not the boundary.
 
+**Not into privacy zones or terminals.** Before every event the same two windows are matched
+against the user's privacy zones (banking, password manager, mail, chats, ...) and against console
+hosts, terminals and shells - typing a command there would sidestep the shell tool's sandbox and
+permissions. A window whose program cannot be read is treated as off limits.
+
+**Steps that cannot be taken back stay with the user.** Shift+Delete and the send shortcut
+Ctrl+Enter are never pressed; a button that says send, pay, order or delete is not activated, no
+text goes into a focused button; and
+on a checkout page or in a delete dialog only Escape and navigation keys work. A button's label can
+only be read on native Windows controls, so this narrows the risk inside web pages (by their
+title) and does not close it.
+
 **Releasing keys respects the game rule too.** Keys that were pressed are released in a `finally`,
 but not into a game: if a game came to the foreground or started meanwhile, the key-ups are
 skipped and logged, and the session ends (the user's next physical key press clears the state).
@@ -55,6 +67,7 @@ skipped and logged, and the session ends (the user's next physical key press cle
 from __future__ import annotations
 
 import ctypes
+import re
 import sys
 import time
 from collections.abc import Callable, Sequence
@@ -62,7 +75,9 @@ from ctypes import wintypes
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
+from nox.core.globbing import value_matches
 from nox.core.logging import get_logger
+from nox.security.privacy import BUILTIN_ZONES
 
 log = get_logger(__name__)
 
@@ -73,6 +88,7 @@ __all__ = [
     "GameRunningError",
     "PointerAction",
     "foreground_pid",
+    "is_button_class",
     "parse_combo",
     "stop_hotkey_vks",
     "terminal_runs_nox",
@@ -99,6 +115,7 @@ _ALIASES = {
     "control": "ctrl",
     "strg": "ctrl",
     "option": "alt",
+    "umschalt": "shift",
     "windows": "win",
     "super": "win",
     "cmd": "win",
@@ -154,9 +171,129 @@ CONFIRMATION_QUIET_S = 3.0
 BLOCKED_ON_NOX: frozenset[frozenset[str]] = frozenset({frozenset({"alt", "f4"})})
 MAX_KEYS = 4
 
+#: Window classes of a console and of Windows Terminal, whatever program owns the window.
+TERMINAL_CLASSES = frozenset({"consolewindowclass", "cascadia_hosting_window_class"})
+#: Titles of a page or window where the next step pays or orders.
+_PAY_TITLE = re.compile(
+    r"(?i)\b(kasse|checkout|check out|bezahlen|zahlung|payment|place order|"
+    r"bestellung abschlie(?:ß|ss)en)\b"
+)
+#: Titles of a Windows dialog (class `#32770`) that asks before deleting.
+_DELETE_TITLE = re.compile(
+    r"(?i)\b(löschen|delete|entfernen|remove|papierkorb leeren|recycle bin)\b"
+)
+#: Button labels whose effect cannot be taken back.
+_COMMIT_LABEL = re.compile(
+    r"(?i)\b(senden|absenden|send|abschicken|bezahlen|pay|kaufen|buy|bestellen|place order|"
+    r"order now|überweisen|transfer|löschen|delete|endgültig|empty recycle bin|"
+    r"papierkorb leeren)\b"
+)
+#: A code file's name may hold a payment word. Excused only in a code editor: elsewhere, and in a
+#: browser above all, the title is whatever the content says.
+_SOURCE_FILE = re.compile(
+    r"(?i)\b[\w-]+\.(?:py|js|jsx|ts|tsx|java|cs|pas|md|json|ya?ml|sql|rb|go|rs)\b"
+)
+_CODE_EDITORS = frozenset(
+    {
+        "code.exe",
+        "code - insiders.exe",
+        "vscodium.exe",
+        "cursor.exe",
+        "windsurf.exe",
+        "zed.exe",
+        "devenv.exe",
+        "bds.exe",
+        "idea64.exe",
+        "pycharm64.exe",
+        "webstorm64.exe",
+        "rider64.exe",
+        "clion64.exe",
+        "goland64.exe",
+        "phpstorm64.exe",
+        "rubymine64.exe",
+        "rustrover64.exe",
+        "datagrip64.exe",
+        "studio64.exe",
+        "sublime_text.exe",
+        "notepad++.exe",
+    }
+)
+#: The CI step of that name, in exactly this form.
+_CI_CHECKOUT = "actions/checkout@"
+#: Keys that move around or back out, the only ones pressed where a step would commit.
+_SAFE_KEYS = frozenset(
+    {"escape", "tab", "up", "down", "left", "right", "pageup", "pagedown", "home", "end"}
+)
+
+
+def commit_refusal(title: str, klass: str, label: str = "", *, process: str = "") -> str | None:
+    """Why activating something here is left to the user, or None. `process`: the executable
+    name of the window's program."""
+    if label and _COMMIT_LABEL.search(label.replace("&", "")):
+        return "that button cannot be taken back; press it yourself"
+    named = title.replace(_CI_CHECKOUT, " ")
+    if process.lower() in _CODE_EDITORS:
+        named = _SOURCE_FILE.sub(" ", named)
+    if _PAY_TITLE.search(named):
+        return "this is a payment or checkout step; do it yourself"
+    if klass == "#32770" and _DELETE_TITLE.search(title):
+        return "this dialog deletes something; answer it yourself"
+    return None
+
 
 class ComputerUseError(Exception):
     """Nothing was sent; the message says why."""
+
+
+_UNREADABLE = "which window or control that is cannot be read; nothing was sent"
+_ON_BUTTON = "a button has the focus; Nox does not type into buttons"
+
+
+def is_button_class(klass: str) -> bool:
+    """Whether a window class is a push button: native, Delphi (`TButton`, `TBitBtn` and the
+    like) or WinForms."""
+    name = klass.lower()
+    if name == "button" or name.startswith("windowsforms10.button."):
+        return True
+    return name.startswith("t") and name.endswith(("button", "btn"))
+
+
+def _window_class(handle: int) -> str:
+    """The window class of a handle; "" when it cannot be read."""
+    if sys.platform != "win32" or not hasattr(ctypes, "windll"):
+        return ""
+    buffer = ctypes.create_unicode_buffer(256)
+    if not ctypes.windll.user32.GetClassNameW(handle, buffer, 256):
+        return ""
+    return buffer.value
+
+
+def _button_text(handle: int) -> str | None:
+    """The label of the button `handle` ("" without one); None for any other control or none."""
+    if not handle:
+        return None
+    klass = _window_class(handle)
+    if not klass:
+        raise ComputerUseError(_UNREADABLE)
+    if not is_button_class(klass):
+        return None
+    if sys.platform != "win32" or not hasattr(ctypes, "windll"):
+        raise ComputerUseError(_UNREADABLE)
+    buffer = ctypes.create_unicode_buffer(256)
+    ctypes.windll.user32.GetWindowTextW(handle, buffer, 256)
+    return buffer.value
+
+
+def _focused_button() -> str | None:
+    """The label of the button that has the keyboard focus; None for any other control."""
+    if sys.platform != "win32" or not hasattr(ctypes, "windll"):
+        raise ComputerUseError(_UNREADABLE)
+    user32 = ctypes.windll.user32
+    thread = user32.GetWindowThreadProcessId(user32.GetForegroundWindow(), None)
+    info = _GuiThreadInfo(cbSize=ctypes.sizeof(_GuiThreadInfo))
+    if not user32.GetGUIThreadInfo(thread, ctypes.byref(info)):
+        raise ComputerUseError(_UNREADABLE)
+    return _button_text(int(info.hwndFocus or 0))
 
 
 class GameRunningError(ComputerUseError):
@@ -181,7 +318,10 @@ def parse_combo(combo: str) -> tuple[list[str], str]:
 
 def combo_refusal(mods: Sequence[str], key: str, *, nox_in_front: bool) -> str | None:
     pressed = frozenset([*mods, key])
-    if pressed in BLOCKED_COMBOS or "win" in pressed:
+    # Shift+Delete deletes past the Recycle Bin; Ctrl+Enter sends in mail and chat programs.
+    deletes = {"shift", "delete"} <= pressed
+    sends = {"ctrl", "enter"} <= pressed
+    if pressed in BLOCKED_COMBOS or "win" in pressed or deletes or sends:
         return f"{'+'.join([*mods, key])} is never sent"
     if nox_in_front and pressed in BLOCKED_ON_NOX:
         return "Nox is in front; it does not close itself"
@@ -242,6 +382,20 @@ class _Input(ctypes.Structure):
     _fields_ = (("type", wintypes.DWORD), ("union", _Union))
 
 
+class _GuiThreadInfo(ctypes.Structure):
+    _fields_ = (
+        ("cbSize", wintypes.DWORD),
+        ("flags", wintypes.DWORD),
+        ("hwndActive", wintypes.HWND),
+        ("hwndFocus", wintypes.HWND),
+        ("hwndCapture", wintypes.HWND),
+        ("hwndMenuOwner", wintypes.HWND),
+        ("hwndMoveSize", wintypes.HWND),
+        ("hwndCaret", wintypes.HWND),
+        ("rcCaret", wintypes.RECT),
+    )
+
+
 class Win32Sender:
     """`SendInput` for one event at a time, plus the reads the guards need."""
 
@@ -271,15 +425,21 @@ class Win32Sender:
         self._user32.GetWindowThreadProcessId(root, ctypes.byref(pid))
         buffer = ctypes.create_unicode_buffer(512)
         self._user32.GetWindowTextW(root, buffer, 512)
-        klass = ctypes.create_unicode_buffer(256)
-        self._user32.GetClassNameW(root, klass, 256)
-        return int(pid.value), buffer.value, klass.value
+        return int(pid.value), buffer.value, _window_class(root)
 
     def window_at(self, x: int, y: int) -> tuple[int, str, str]:
         return self._describe(int(self._user32.WindowFromPoint(wintypes.POINT(x, y))))
 
     def foreground(self) -> tuple[int, str, str]:
         return self._describe(int(self._user32.GetForegroundWindow()))
+
+    def button_at(self, x: int, y: int) -> str:
+        """The label of the button at a point; "" for anything else."""
+        handle = int(self._user32.WindowFromPoint(wintypes.POINT(x, y)) or 0)
+        return _button_text(handle) or ""
+
+    def focused_button(self) -> str | None:
+        return _focused_button()
 
     def cursor(self) -> tuple[int, int]:
         point = wintypes.POINT()
@@ -304,6 +464,10 @@ class Win32Sender:
         self._send(_Input(type=INPUT_KEYBOARD, union=_Union(ki=ki)))
 
 
+#: The process id of the imaginary window the dry run acts on; no real process has it.
+DRY_RUN_PID = 0x7FFFFFF0
+
+
 class DryRunSender:
     """Sends nothing: for the benchmark world (`NOX_COMPUTER_USE_DRY_RUN`). It can only make this
     module do less - every guard runs exactly as with the real sender."""
@@ -314,11 +478,11 @@ class DryRunSender:
     def screen(self) -> tuple[int, int, int, int]:
         return (0, 0, 1920, 1080)
 
-    def window_at(self, x: int, y: int) -> tuple[int, str]:
-        return (0, "")
+    def window_at(self, x: int, y: int) -> tuple[int, str, str]:
+        return (DRY_RUN_PID, "Dry run", "DryRunWindow")
 
-    def foreground(self) -> tuple[int, str]:
-        return (0, "")
+    def foreground(self) -> tuple[int, str, str]:
+        return (DRY_RUN_PID, "Dry run", "DryRunWindow")
 
     def cursor(self) -> tuple[int, int]:
         return (0, 0)
@@ -365,6 +529,10 @@ class ComputerUse:
         confirmation_pending: Callable[[], bool] = lambda: False,
         terminal_nox: Callable[[int], bool] | None = None,
         lock_cause: Callable[[], str] = lambda: "",
+        zone_of: Callable[[str, str], str | None] | None = None,
+        process_name: Callable[[int], str] | None = None,
+        window_class: Callable[[int], str] | None = None,
+        focused_button: Callable[[], str | None] | None = None,
     ) -> None:
         self._enabled = enabled
         self._game_running = game_running
@@ -385,6 +553,11 @@ class ComputerUse:
         #: Whether the window's process is a terminal with Nox running in it (a node's own
         #: commands); None: not checked (the core's own terminals are not its windows).
         self._terminal_nox = terminal_nox
+        #: The privacy zone of a window (title, process name); the shipped zones without one.
+        self._zone_of = zone_of or _builtin_zone
+        self._process_name = process_name or _process_name
+        self._window_class = window_class or _window_class
+        self._focused_button = focused_button or _focused_button
         self._last_event: float | None = None
 
     # -- sessions ------------------------------------------------------------------------------
@@ -473,19 +646,37 @@ class ComputerUse:
         last = self._last_event
         return last is not None and self._clock() - last < CONFIRMATION_QUIET_S
 
-    def typing_refusal(self, pid: int, title: str) -> str | None:
+    def typing_refusal(
+        self, pid: int, title: str, handle: int | None = None, *, in_front: bool = False
+    ) -> str | None:
         """`desktop.type_text`'s half of the lock (`nox.desktop.tools.InputGuard`): typing is
         refused into Nox's windows by the same check as a click, while a confirmation waits, and -
-        like a click - never while a game runs or is in front."""
+        like a click - never while a game runs or is in front. `handle` is the window to type
+        into; `in_front` says it now is the foreground window, so the focused control is where
+        the text goes - a button gets none of it."""
         if self._game_running() or self._game_in_foreground():
             return self._locked("a game is running or in front; Nox does not send input anywhere")
         if self._confirmation_pending():
             return (
                 "a Nox confirmation is waiting for your answer; nothing is typed until it is given"
             )
-        if self._is_nox((pid, title)):
-            return "that is a Nox window; Nox does not type into itself"
-        return None
+        window: tuple[Any, ...] = (pid, title)
+        try:
+            if handle is not None:
+                window = (pid, title, self._window_class(handle))
+            if self._is_nox(window):
+                return "that is a Nox window; Nox does not type into itself"
+            # Typing may end in Enter, so a payment step is refused here as a whole.
+            on_button = in_front and self._focused_button() is not None
+        except Exception:  # noqa: BLE001 - what is there cannot be read: nothing is typed
+            return _UNREADABLE
+        klass = str(window[2]) if len(window) > 2 else ""
+        refusal = self._off_limits(window) or commit_refusal(
+            title, klass, process=self._program(pid)
+        )
+        if refusal is None and on_button:
+            return _ON_BUTTON
+        return refusal
 
     def mark_input(self) -> None:
         """Typed input counts as Nox's last event: `blocks_confirmation` holds after it too."""
@@ -507,6 +698,48 @@ class ComputerUse:
         # A Qt window whose process could not be read is treated as Nox's shell.
         return klass.startswith("Qt") and not pid
 
+    def _off_limits(self, window: tuple[Any, ...]) -> str | None:
+        """Why nothing is sent to this window: a privacy zone or a terminal."""
+        pid, title = int(window[0]), str(window[1])
+        klass = str(window[2]) if len(window) > 2 else ""
+        if len(window) > 2 and not klass:
+            return _UNREADABLE
+        unknown = "which program that window belongs to cannot be read; nothing was sent"
+        try:
+            if pid == DRY_RUN_PID and isinstance(self._sender, DryRunSender):
+                process = "dry-run"
+            else:
+                process = self._process_name(pid).lower() if pid else ""
+        except Exception:  # noqa: BLE001 - what it is cannot be read: off limits (fail closed)
+            return unknown
+        if not process:
+            return unknown  # no window, or its program has ended
+        zone = self._zone_of(title, process)
+        if zone is not None:
+            return f"that window is in your privacy zone {zone!r}; nothing was sent"
+        if klass.lower() in TERMINAL_CLASSES or process in TERMINAL_HOSTS:
+            return "that is a terminal; commands run through the shell tool, not by typing"
+        return None
+
+    def _refuse_off_limits(self, window: tuple[Any, ...]) -> None:
+        refusal = self._off_limits(window)
+        if refusal is not None:
+            raise ComputerUseError(refusal)
+
+    def _program(self, pid: int) -> str:
+        """The window's executable name; "" when unknown, which excuses nothing."""
+        try:
+            return self._process_name(pid).lower() if pid else ""
+        except Exception:  # noqa: BLE001 - unknown gets no exception
+            return ""
+
+    def _refuse_commit(self, window: tuple[Any, ...], label: str) -> None:
+        klass = str(window[2]) if len(window) > 2 else ""
+        process = self._program(int(window[0]))
+        refusal = commit_refusal(str(window[1]), klass, label, process=process)
+        if refusal is not None:
+            raise ComputerUseError(refusal)
+
     def _event_guard(self, *, pointer: bool) -> Sender:
         """Everything that must hold right before one single input event."""
         sender = self._guard()
@@ -514,10 +747,15 @@ class ComputerUse:
             raise ComputerUseError(
                 "a Nox confirmation is waiting for your answer; nothing is sent until it is given"
             )
-        if self._is_nox(sender.foreground()):
+        front = sender.foreground()
+        if self._is_nox(front):
             raise ComputerUseError("a Nox window is in front; Nox does not click itself")
-        if pointer and self._is_nox(sender.window_at(*sender.cursor())):
-            raise ComputerUseError("the pointer is on a Nox window; Nox does not click itself")
+        self._refuse_off_limits(front)
+        if pointer:
+            under = sender.window_at(*sender.cursor())
+            if self._is_nox(under):
+                raise ComputerUseError("the pointer is on a Nox window; Nox does not click itself")
+            self._refuse_off_limits(under)
         self._last_event = self._clock()
         return sender
 
@@ -538,6 +776,7 @@ class ComputerUse:
             if self._is_nox(sender.window_at(x, y)):
                 # Not even a move: a pointer resting on a Nox dialog is one click from "Allow".
                 raise ComputerUseError("that point is on a Nox window; Nox does not click itself")
+            self._refuse_off_limits(sender.window_at(x, y))
             ax = round((x - left) * 65535 / max(1, width - 1))
             ay = round((y - top) * 65535 / max(1, height - 1))
             self._event_guard(pointer=False).mouse(
@@ -552,8 +791,14 @@ class ComputerUse:
         }[action]
         for flags, data in steps:
             # Before every down, up and wheel event: game, stop key, Nox under the cursor, Nox in
-            # front, a confirmation waiting.
-            self._event_guard(pointer=True).mouse(0, 0, flags, data)
+            # front, a confirmation waiting, a privacy zone or a terminal.
+            guarded = self._event_guard(pointer=True)
+            if flags == MOUSEEVENTF_LEFTDOWN:
+                point = guarded.cursor()
+                button = getattr(guarded, "button_at", None)
+                label = button(*point) if button is not None else ""
+                self._refuse_commit(guarded.window_at(*point), label)
+            guarded.mouse(0, 0, flags, data)
         self._spend()
         target = "" if x is None else f"{x},{y}"
         self._audit(f"pointer.{action}", target, "ok")
@@ -569,6 +814,15 @@ class ComputerUse:
             raise ComputerUseError(refusal)
         if nox_in_front:
             raise ComputerUseError("a Nox window is in front; Nox does not send keys to itself")
+        if key not in _SAFE_KEYS:
+            focused = getattr(sender, "focused_button", None)
+            # A character without Ctrl or Alt is typing; on a button it is its mnemonic.
+            types = len(key) == 1 and set(mods) <= {"shift"}
+            reads = types or key in ("enter", "space")
+            label = focused() if focused is not None and reads else None
+            if types and label is not None:
+                raise ComputerUseError(_ON_BUTTON)
+            self._refuse_commit(sender.foreground(), label or "")
         vks = [MODIFIERS[m] for m in mods] + [MODIFIERS.get(key) or KEYS[key]]
         pressed: list[int] = []
         try:
@@ -668,6 +922,26 @@ def terminal_runs_nox(pid: int, *, is_nox: Callable[[int], bool]) -> bool:
     except Exception:  # noqa: BLE001 - a tree that cannot be read: Nox's (fail closed)
         return True
     return False
+
+
+def _builtin_zone(title: str, process: str) -> str | None:
+    """The zone of a window by the shipped patterns, for a caller without a privacy service."""
+    for zone in BUILTIN_ZONES.values():
+        if (title and any(value_matches(title, p) for p in zone.window_titles)) or (
+            process and any(value_matches(process, p) for p in zone.processes)
+        ):
+            return zone.id
+    return None
+
+
+def _process_name(pid: int) -> str:
+    """The executable name of a process; "" when it is gone, raises when it cannot be read."""
+    import psutil  # noqa: PLC0415
+
+    try:
+        return str(psutil.Process(pid).name())
+    except psutil.NoSuchProcess:
+        return ""
 
 
 def foreground_pid() -> int:
