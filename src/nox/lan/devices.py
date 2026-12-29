@@ -6,15 +6,20 @@ redeemed code yields. A device gets a 256-bit token, shown to it exactly once, a
 keeps only `sha256(salt + "lan:" + token)` - the same rule the phone companion uses for a sender.
 Recognising a device is therefore a constant-time comparison against every non-revoked row, and
 revoking one takes effect on its very next connection.
+
+A device that has not been seen for `MAX_IDLE` is removed like any other (reason `expired`) and has
+to be paired again. It is checked whenever a token is verified, the list is read or a code is
+redeemed.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from nox.core.events import EventBus
+from nox.core.logging import get_logger
 from nox.ipc.roles import DEVICE_ROLE
 from nox.ipc.tokens import DEVICE_CLIENT_PREFIX, generate_token
 from nox.remote.models import DeviceRow, PairingResult, PairingStart
@@ -22,13 +27,17 @@ from nox.remote.pairing import PairingService
 from nox.remote.repo import RemoteRepository
 from nox.security.model import AuditLog
 
-__all__ = ["CHANNEL", "CLIENT_PREFIX", "ROLE", "LanDevices", "Redeemed"]
+log = get_logger(__name__)
+
+__all__ = ["CHANNEL", "CLIENT_PREFIX", "MAX_IDLE", "ROLE", "LanDevices", "Redeemed"]
 
 CHANNEL = "lan"
 ROLE = DEVICE_ROLE
 #: A device connects as `device:<device id>`, so the hub, the audit trail and the permission prompts
 #: name the device that acted.
 CLIENT_PREFIX = DEVICE_CLIENT_PREFIX
+#: How long a device may go unused before its token stops working.
+MAX_IDLE = timedelta(days=90)
 
 
 @dataclass(frozen=True)
@@ -68,6 +77,7 @@ class LanDevices:
     async def redeem(self, code: str, *, name: str = "", fallback_name: str = "") -> Redeemed:
         """`name` is what the person typed on the new device, `fallback_name` what the device
         guesses it is ("iPhone"); a name chosen on the PC when the code was made sits between."""
+        self._expire_idle()  # an expired device must not count against `max_devices`
         token = generate_token()
         result = await self.pairing.redeem(
             code, sender_id=token, name=name, fallback_name=fallback_name or "Device"
@@ -78,6 +88,7 @@ class LanDevices:
         """The paired, non-revoked device this token belongs to; records that it was seen."""
         if not token:
             return None
+        self._expire_idle()
         device = self._repo.find_device_for_sender(CHANNEL, token)
         if device is None:
             return None
@@ -88,7 +99,15 @@ class LanDevices:
         return await self.pairing.revoke(device_id, reason=reason)
 
     def devices(self) -> list[DeviceRow]:
+        self._expire_idle()
         return self.pairing.devices()
+
+    def _expire_idle(self) -> None:
+        now = self._clock()
+        for device in self.pairing.devices():
+            if not device.revoked and now - (device.last_seen_at or device.paired_at) > MAX_IDLE:
+                if self._repo.revoke_device(device.id, reason="expired", when=now):
+                    log.info("lan.device_expired", device_id=device.id)
 
     def get(self, device_id: str) -> DeviceRow | None:
         device = self._repo.get_device(device_id)

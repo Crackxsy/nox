@@ -354,7 +354,8 @@ def test_the_limiter_forgets_after_a_minute_and_not_a_moment_before() -> None:
     limiter = PairLimiter(per_address=2, total=3, clock=lambda: now[0])
     assert limiter.allow("a") and limiter.allow("a") and not limiter.allow("a")
     assert limiter.allow("b")
-    assert not limiter.allow("c")  # the total cap
+    assert limiter.allow("c")  # past the total cap: a new address gets one attempt
+    assert not limiter.allow("c")
     now[0] = 59.9
     assert not limiter.allow("a")
     now[0] = 60.0  # the window is exactly one minute
@@ -435,3 +436,73 @@ def test_silent_websockets_are_capped_per_address(
             with client.websocket_connect("/ws", headers=_ws_headers()) as ws:
                 ws.receive_text()
         assert refused.value.code == 1013
+
+
+# ---- bodies without a declared length --------------------------------------------------------
+
+
+@pytest.mark.parametrize("path", ["/api/pair", "/api/node/pair"])
+async def test_an_undeclared_body_is_not_read_past_the_limit(
+    devices: LanDevices, tls: TlsMaterial, limiter: PairLimiter, path: str
+) -> None:
+    async def node_pair(_body: object) -> tuple[int, dict[str, object]]:
+        return 201, {}
+
+    app = create_lan_app(
+        devices=devices,
+        tls=lambda: tls,
+        hub_url=lambda: "ws://127.0.0.1:1/ws",
+        bridge_secret=lambda: "secret",
+        dashboard_dist=None,
+        limiter=limiter,
+        node_pair=lambda: node_pair,
+    )
+    headers = [(b"host", b"noxpi.local:47843"), (b"transfer-encoding", b"chunked")]
+    if path == "/api/pair":
+        headers.append((b"origin", BASE.encode()))
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "scheme": "https",
+        "path": path,
+        "raw_path": path.encode(),
+        "query_string": b"",
+        "root_path": "",
+        "headers": headers,
+        "client": HOME_PEER,
+        "server": ("noxpi.local", 47843),
+    }
+    read = 0
+    sent: list[dict[str, object]] = []
+
+    async def receive() -> dict[str, object]:
+        nonlocal read
+        read += 1
+        return {"type": "http.request", "body": b"x" * 1024, "more_body": read < 1000}
+
+    async def send(message: dict[str, object]) -> None:
+        sent.append(message)
+
+    await app(scope, receive, send)  # type: ignore[arg-type]
+    assert sent[0]["status"] == 413
+    assert read <= 10  # the node's limit is 8 KB
+
+
+# ---- a flood from others ---------------------------------------------------------------------
+
+
+def test_a_full_total_still_gives_a_new_address_one_attempt() -> None:
+    limiter = PairLimiter(per_address=5, total=10, clock=lambda: 1000.0)
+    others = [f"10.0.0.{i}" for i in range(20)]
+    for other in others:
+        for _ in range(5):
+            limiter.allow(other)
+    assert limiter.allow(HOME_PEER[0])
+    assert not limiter.allow(HOME_PEER[0])
+    assert not limiter.allow(others[0])
+
+
+def test_the_first_attempts_beyond_the_total_are_bounded_too() -> None:
+    limiter = PairLimiter(per_address=5, total=3, reserve=4, clock=lambda: 1000.0)
+    allowed = sum(limiter.allow(f"10.0.{i // 250}.{i % 250}") for i in range(100))
+    assert allowed == 7

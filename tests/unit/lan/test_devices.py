@@ -3,6 +3,8 @@ and the network's never mix although they share one table."""
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
+
 import pytest
 
 from nox.data.db import Database
@@ -121,3 +123,54 @@ def test_without_network_access_no_device_authenticates() -> None:
     tokens = TokenStore()
     decision = tokens.authenticate("good-token", "device", "device:abc123", via_lan=True)
     assert not decision.ok and "off" in decision.reason
+
+
+# ---- idle devices ----------------------------------------------------------------------------
+
+
+@pytest.fixture
+def now() -> list[datetime]:
+    return [datetime(2026, 1, 1, tzinfo=UTC)]
+
+
+@pytest.fixture
+def timed(repo: RemoteRepository, now: list[datetime]) -> LanDevices:
+    return LanDevices(repo, max_devices=1, clock=lambda: now[0])
+
+
+async def _pair(devices: LanDevices) -> str:
+    redeemed = await devices.redeem((await devices.start()).code)
+    assert redeemed.token is not None
+    return redeemed.token
+
+
+async def test_a_device_in_use_never_expires(timed: LanDevices, now: list[datetime]) -> None:
+    token = await _pair(timed)
+    for _ in range(4):
+        now[0] += timedelta(days=89)
+        assert timed.verify(token) is not None
+
+
+async def test_an_idle_device_is_refused_and_listed_as_expired(
+    timed: LanDevices, now: list[datetime]
+) -> None:
+    token = await _pair(timed)
+    now[0] += timedelta(days=91)
+    assert timed.verify(token) is None
+    [device] = timed.devices()
+    assert device.revoked and device.revoked_reason == "expired"
+
+
+async def test_the_list_shows_expiry_without_a_connection_attempt(
+    timed: LanDevices, now: list[datetime]
+) -> None:
+    await _pair(timed)
+    now[0] += timedelta(days=91)
+    [device] = timed.devices()
+    assert device.revoked_reason == "expired"
+
+
+async def test_an_expired_device_frees_its_place(timed: LanDevices, now: list[datetime]) -> None:
+    await _pair(timed)
+    now[0] += timedelta(days=91)
+    await _pair(timed)

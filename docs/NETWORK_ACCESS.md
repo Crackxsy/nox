@@ -126,6 +126,9 @@ removes *other* devices only with the PIN.
 A **lost or stolen phone**: remove it from the computer Nox runs on, or on a server without a
 screen with `nox devices` (lists them) and `nox unpair <name or id>`.
 
+A device that has not connected for **90 days** is removed by itself and shown as removed in the
+list. Pair it again to keep using it.
+
 ## Troubleshooting
 
 - **The browser warns on first opening.** Expected - see "Pairing a device", step 3. Installing the
