@@ -342,7 +342,15 @@ Append-only, hash-chained (`prev_hash`/`hash`, SHA-256 over the canonical JSON o
 the previous hash) — `verify_chain()` runs at boot and on demand from the dashboard, so tampering
 is detectable, not just discouraged. Logged: every security decision, mode/privacy change,
 kill/panic event, config change, tool execution with side effects, memory deletion, and plugin
-lifecycle event. The audit log itself is designed to never contain secrets or raw private content.
+lifecycle event. The audit log itself is designed to never contain secrets or raw private content:
+a target is stored without URL user info, parameters and anything shaped like a secret.
+
+Retention removes expired entries and records each removed stretch (first and last number, the hash
+before and after), so the chain still verifies and a row missing for any other reason still breaks
+it. Routine entries (a request let through, an allowed read) have the short period
+(`security.audit.retention_days_normal`), everything else the long one
+(`retention_days_security`). The newest entry and the newest kill switch state are never removed.
+The record of a removed stretch is protected like the log itself, not by a key.
 
 A write that fails is not silent: the health entry `security.audit_write` reports it. A tool call of
 medium risk or higher is recorded *before* it runs and is refused when that record cannot be
@@ -578,13 +586,13 @@ results are labelled the same way. A call whose arguments name a lock, alarm, va
 is refused before the server sees it, and a server that uses the network is not called in the
 privacy modes private and offline. The client offers servers nothing - no sampling, no roots, no
 elicitation. Where the sandbox can be built, a local server runs inside it (`Sandbox.start`,
-its own private work folder, no egress unless it declares network, then public hosts only through
-its own proxy, with the same network guard as a shell command - the Home Assistant host and its
+its own private work folder, no egress unless it declares network and lists its targets in
+`hosts` (`host` means port 443, or `host:port`; public hosts only, through its own proxy, with the same network guard as a shell command - the Home Assistant host and its
 addresses refused, every egress decision audited). Where it cannot (no backend, `bwrap` missing
 or not the pinned build, the user-namespace probe failing, any other error), local servers fail
 closed: none is started and its status says why (`blocked`). Only `mcp.allow_unsandboxed: true`,
 set by the user in `user.yaml` (not a dashboard setting, not reachable by any tool), runs them
-without the sandbox - with the plugin workers' environment allow-list, inside the core's job
+without the sandbox and without the `hosts` limit - with the plugin workers' environment allow-list, inside the core's job
 object, without a console window: process hygiene, not isolation; the dashboard says
 `sandboxed: false`. Every tool of a remote server, and of a local server that declares network,
 is a network tool for the permission engine: refused in private and offline, and asked again in a

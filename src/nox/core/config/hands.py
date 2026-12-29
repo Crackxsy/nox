@@ -50,6 +50,9 @@ class McpServerConfig(StrictSection):
     #: Whether a local server needs the network. A server that does is not used in the privacy
     #: modes OFFLINE and PRIVATE. Remote servers always do.
     network: bool = True
+    #: What a sandboxed local server may connect to: `host` (port 443) or `host:port`,
+    #: `*.example.com` for every name below one. Empty means no connection at all.
+    hosts: list[str] = Field(default_factory=list, max_length=32)
     #: Tools the *user* declared read-only (by their name on the server). Only these may back a
     #: watcher. What the server itself claims about a tool is shown, never trusted.
     read_only_tools: list[str] = Field(default_factory=list, max_length=64)

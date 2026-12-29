@@ -21,6 +21,7 @@ import asyncio
 import contextlib
 import importlib
 import json
+import re
 import subprocess
 import sys
 from collections import deque
@@ -29,6 +30,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from nox.core.logging import get_logger
+from nox.core.netloc import NetlocError, split_netloc
 from nox.mcp.client import MAX_MESSAGE_BYTES, McpClientError, StdioTransport, Transport
 
 log = get_logger(__name__)
@@ -44,6 +46,28 @@ __all__ = [
 
 #: Characters of stderr kept for the status line; a server's log is not Nox's to store.
 STDERR_TAIL_CHARS = 600
+
+#: A named host, or every name below one with a domain of its own. Never `*` or `*.org`.
+_TARGET_HOST = re.compile(r"(?:\*\.(?:[a-z0-9_\-]+\.)+|(?:[a-z0-9_\-]+\.)*)[a-z0-9\-]+")
+
+
+def egress_targets(entries: Iterable[str]) -> tuple[str, ...]:
+    """A server's `hosts` as the proxy's allow-list: always with a port, 443 when none is given.
+    An entry that does not name one host and one port is dropped, so it opens nothing."""
+    targets: list[str] = []
+    for entry in entries:
+        text = entry.strip().lower()
+        try:
+            host, port = split_netloc(text)
+        except NetlocError:
+            host, port = "", ""
+        if port == "*" and not text.endswith(":*"):
+            port = "443"
+        if text == "none" or port in ("", "*") or not _TARGET_HOST.fullmatch(host):
+            log.warning("mcp.egress_target_ignored", entry=entry[:120])
+            continue
+        targets.append(f"{host}:{port}")
+    return tuple(targets)
 
 
 class JobLike(Protocol):
@@ -79,6 +103,7 @@ class ServerLauncher(Protocol):
         env: Mapping[str, str],
         network: bool,
         server_id: str,
+        hosts: Sequence[str] = (),
     ) -> LaunchedServer: ...
 
 
@@ -158,8 +183,9 @@ class ProcessLauncher:
         env: Mapping[str, str],
         network: bool,
         server_id: str,
+        hosts: Sequence[str] = (),
     ) -> LaunchedServer:
-        del network, server_id  # without the sandbox there is no way to take the network away
+        del network, server_id, hosts  # without the sandbox the network cannot be limited
         await asyncio.to_thread(cwd.mkdir, parents=True, exist_ok=True)
         kwargs: dict[str, Any] = {}
         if sys.platform == "win32":
@@ -251,8 +277,9 @@ class _SandboxedServer:
 class SandboxLauncher:
     """Local MCP servers inside `nox.sandbox`, through `Sandbox.start(argv, *, env, egress,
     limits)` -> `SandboxProcess`. The sandbox owns the server's work folder (a private one per
-    start; nothing under `<nox home>` is shared with it). A server that declares no network gets
-    no egress at all; one that does goes through its own egress proxy (`*`: public hosts only)."""
+    start; nothing under `<nox home>` is shared with it). A server that declares no network or
+    lists no hosts gets no egress at all; otherwise its own egress proxy lets the listed targets
+    through and nothing else."""
 
     sandboxed = True
 
@@ -268,11 +295,13 @@ class SandboxLauncher:
         env: Mapping[str, str],
         network: bool,
         server_id: str,
+        hosts: Sequence[str] = (),
     ) -> LaunchedServer:
         # The sandbox's private work folder is used, not `cwd` (a folder under <nox home>). Each
         # server runs in a sandbox container of its own, keyed by its configured id.
         del cwd
-        egress = self._module.EgressDecl(hosts=("*",)) if network else self._module.EgressDecl()
+        targets = egress_targets(hosts) if network else ()
+        egress = self._module.EgressDecl(hosts=targets)
         process = await self._sandbox.start(
             list(argv),
             env=dict(env),
@@ -301,8 +330,9 @@ class RefusingLauncher:
         env: Mapping[str, str],
         network: bool,
         server_id: str,
+        hosts: Sequence[str] = (),
     ) -> LaunchedServer:
-        del argv, cwd, env, network, server_id
+        del argv, cwd, env, network, server_id, hosts
         raise McpClientError(self.refusal)
 
 

@@ -613,7 +613,8 @@ mcp:                             # other people's MCP servers, as tools named mc
                                  # first; a server's first start is approved in the dashboard.
   enabled: true
   servers: []                    # e.g. {id: weather, command: ["npx", "-y", "pkg@1.2.3"],
-                                 #       version: "1.2.3", env: {API_KEY: "secret:nox/mcp/weather/key"}}
+                                 #       version: "1.2.3", env: {API_KEY: "secret:nox/mcp/weather/key"},
+                                 #       hosts: ["api.example.org"]}  # no list, no connection
   start_timeout_s: 30.0
   call_timeout_s: 60.0
   max_tools_per_server: 64

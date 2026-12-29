@@ -36,6 +36,7 @@ from nox.ai.providers.ollama_tools import (
 )
 from nox.ai.providers.ollama_tools import native_tools as native_tools_payload
 from nox.core.events import HealthStatus
+from nox.core.netloc import is_loopback
 
 PROVIDER_ID = "ollama"
 ClientFactory = Callable[[], httpx.AsyncClient]
@@ -47,13 +48,25 @@ PRELOAD_TIMEOUT_S = 120.0
 log = get_logger(__name__)
 
 
+async def _this_machine_only(request: httpx.Request) -> None:
+    host = request.url.host
+    if not is_loopback(host):
+        raise PermissionError(f"{host} is not this machine; that needs the egress guard")
+
+
 def default_client_factory() -> httpx.AsyncClient:
-    """Plain httpx client (doctor, wizard, tests); production wiring passes the egress guard's
-    factory. Shares the process-wide SSL context: a fresh context per request costs ~250 ms of
-    synchronous CA-bundle loading and starved the event loop (2026-09-15)."""
+    """Client for the callers without an egress guard (wizard, tests): this machine only, no
+    proxy from the environment. Production wiring passes the egress guard's factory. Shares the
+    process-wide SSL context: a fresh context per request costs ~250 ms of synchronous CA-bundle
+    loading and starved the event loop (2026-09-15)."""
     from nox.security.egress import shared_ssl_context  # noqa: PLC0415 - avoids an import cycle
 
-    return httpx.AsyncClient(verify=shared_ssl_context(), timeout=httpx.Timeout(10.0, connect=5.0))
+    return httpx.AsyncClient(
+        verify=shared_ssl_context(),
+        timeout=httpx.Timeout(10.0, connect=5.0),
+        trust_env=False,
+        event_hooks={"request": [_this_machine_only]},
+    )
 
 
 def _refuse_thinking_only(message: dict[str, object]) -> None:

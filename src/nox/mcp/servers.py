@@ -444,6 +444,7 @@ class McpServerManager:
                     "version": cfg.version,
                     "enabled": cfg.enabled,
                     "network": cfg.network if cfg.command else True,
+                    "hosts": list(cfg.hosts),
                     "state": server.state.value,
                     "reason": server.reason,
                     "sandboxed": self.sandboxed if cfg.command else False,
@@ -658,6 +659,7 @@ class McpServerManager:
                 env=env,
                 network=cfg.network,
                 server_id=cfg.id,
+                hosts=cfg.hosts,
             )
             self._check_still_wanted(server)
             transport: Transport = server.process.transport()

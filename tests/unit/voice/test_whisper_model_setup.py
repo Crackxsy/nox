@@ -367,7 +367,7 @@ class FakeResponse:
 
 @pytest.fixture
 def served(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
-    """What `httpx.stream` serves for each file name; a name not in `bodies` is 404."""
+    """What `httpx.Client.stream` serves for each file name; a name not in `bodies` is 404."""
     state: dict[str, Any] = {"bodies": dict(FAKE_BYTES), "urls": []}
 
     @contextmanager
@@ -378,7 +378,7 @@ def served(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
             raise httpx.ConnectError("no route to models.invalid")
         yield FakeResponse(body)
 
-    monkeypatch.setattr(httpx, "stream", fake_stream)
+    monkeypatch.setattr(httpx.Client, "stream", lambda _, *a, **kw: fake_stream(*a, **kw))
     return state
 
 

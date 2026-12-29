@@ -1,5 +1,6 @@
 """Model downloads with progress: the byte counts, the worker's JSON lines, `nox voice setup` and
-the onboarding step. Nothing here reaches the network: `httpx.stream` is replaced in every test."""
+the onboarding step. Nothing here reaches
+the network: `httpx.Client.stream` is replaced in every test."""
 
 from __future__ import annotations
 
@@ -56,7 +57,7 @@ def served(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         state["urls"].append(url)
         yield FakeResponse(state["chunks"])
 
-    monkeypatch.setattr(httpx, "stream", fake_stream)
+    monkeypatch.setattr(httpx.Client, "stream", lambda _, *a, **kw: fake_stream(*a, **kw))
     return state
 
 
@@ -64,7 +65,10 @@ def test_progress_reports_the_file_and_the_whole_run(
     tmp_path: Path, served: dict[str, Any]
 ) -> None:
     seen: list[DownloadProgress] = []
-    files = {"a.bin": ModelFile("https://h/a", 4), "b.bin": ModelFile("https://h/b", 4)}
+    files = {
+        "a.bin": ModelFile("https://huggingface.co/a", 4),
+        "b.bin": ModelFile("https://huggingface.co/b", 4),
+    }
     assert download_files(tmp_path, files, echo=lambda _l: None, progress=seen.append) == 0
     assert [(p.file, p.file_done, p.done, p.total) for p in seen] == [
         ("a.bin", 2, 2, 8),
@@ -80,7 +84,10 @@ def test_present_files_do_not_count_towards_the_total(
 ) -> None:
     (tmp_path / "a.bin").write_bytes(b"already")
     seen: list[DownloadProgress] = []
-    files = {"a.bin": ModelFile("https://h/a", 4), "b.bin": ModelFile("https://h/b", 4)}
+    files = {
+        "a.bin": ModelFile("https://huggingface.co/a", 4),
+        "b.bin": ModelFile("https://huggingface.co/b", 4),
+    }
     assert download_files(tmp_path, files, echo=lambda _l: None, progress=seen.append) == 0
     assert {p.total for p in seen} == {4} and {p.count for p in seen} == {1}
 

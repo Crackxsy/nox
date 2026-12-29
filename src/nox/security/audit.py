@@ -6,7 +6,12 @@ schema change - which `verify_chain()` then detects, because every later row's h
 one before it.
 
 Details are redacted before they are stored: any key that names a secret is replaced, at every
-nesting level, and a nested structure is stored as redacted JSON rather than as `str(dict)`.
+nesting level, and a nested structure is stored as redacted JSON rather than as `str(dict)`. A
+target loses its URL parameters and anything that looks like a secret before it is hashed.
+
+`purge_expired()` forgets entries past their retention period. What was removed leaves a segment
+behind (first and last seq, the hash before and after), so the chain still verifies across the gap
+and a row that disappeared any other way still breaks it.
 
 Verification comes in two shapes. `verify_chain_detailed()` walks every row and is what a
 user-triggered check runs. Boot uses `verify_since_checkpoint()`, which walks forward from the last
@@ -19,16 +24,18 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import sqlite3
 import threading
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, ClassVar
 
 from pydantic import BaseModel, ConfigDict
 
 from nox.core.events import AuditEntry, E, EventBus
+from nox.core.redact import mask_secrets
 from nox.security._events import publish_nowait
 from nox.security._logging import get_logger
 from nox.security.constants import (
@@ -52,6 +59,16 @@ _MAX_REDACT_DEPTH = 6
 #: so a walk over a long history does not stop every other database access for its whole length.
 VERIFY_CHUNK_ROWS = 500
 
+#: Most rows one retention run removes; the next run takes the rest.
+PURGE_BATCH_ROWS = 5000
+
+_URL = re.compile(r"(?i)\b[a-z][a-z0-9+.\-]{0,63}://[^\s\"'<>]+")
+_QUERY = re.compile(r"([?#]).+")
+
+#: Restored by the purge in the same transaction that had to take it away.
+_NO_DELETE_TRIGGER = """CREATE TRIGGER IF NOT EXISTS audit_log_no_delete BEFORE DELETE ON audit_log
+BEGIN SELECT RAISE(ABORT, 'audit_log is append-only'); END"""
+
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS audit_log (
     seq          INTEGER PRIMARY KEY,
@@ -69,8 +86,13 @@ CREATE TABLE IF NOT EXISTS audit_log (
 );
 CREATE TRIGGER IF NOT EXISTS audit_log_no_update BEFORE UPDATE ON audit_log
 BEGIN SELECT RAISE(ABORT, 'audit_log is append-only'); END;
-CREATE TRIGGER IF NOT EXISTS audit_log_no_delete BEFORE DELETE ON audit_log
-BEGIN SELECT RAISE(ABORT, 'audit_log is append-only'); END;
+CREATE TABLE IF NOT EXISTS audit_log_segment (
+    first_seq INTEGER PRIMARY KEY,
+    last_seq  INTEGER NOT NULL,
+    prev_hash TEXT    NOT NULL,
+    last_hash TEXT    NOT NULL,
+    purged_at TEXT    NOT NULL
+);
 CREATE TABLE IF NOT EXISTS audit_verify_checkpoint (
     id          INTEGER PRIMARY KEY CHECK (id = 1),
     seq         INTEGER NOT NULL,
@@ -150,6 +172,7 @@ class SqliteAuditLog:
         self._lock = lock or threading.RLock()
         with self._lock:
             self._conn.executescript(_SCHEMA)
+            self._conn.execute(_NO_DELETE_TRIGGER)
             self._conn.commit()
 
     @contextmanager
@@ -220,6 +243,20 @@ class SqliteAuditLog:
         """A deterministic JSON rendering of one already-redacted detail value."""
         return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
+    @staticmethod
+    def safe_target(target: str) -> str:
+        """A target as it is stored: no user info, URL parameters or secrets. Which host and path
+        an action went to stays readable."""
+
+        def shorten(match: re.Match[str]) -> str:
+            scheme, _, rest = match.group(0).partition("://")
+            cut = _QUERY.sub(r"\1...", rest)
+            authority = re.match(r"[^/?#]*", cut)
+            end = authority.end() if authority else 0
+            return f"{scheme}://{cut[:end].rpartition('@')[2]}{cut[end:]}"
+
+        return mask_secrets(_URL.sub(shorten, target))
+
     def _last(self) -> tuple[int, str]:
         row = self._conn.execute(
             "SELECT seq, hash FROM audit_log ORDER BY seq DESC LIMIT 1"
@@ -243,6 +280,7 @@ class SqliteAuditLog:
         details: dict[str, str] | None = None,
     ) -> int:
         safe_details = self.redact(details)
+        target = self.safe_target(target)
         with self._lock:
             last_seq, prev_hash = self._last()
             seq = last_seq + 1
@@ -340,6 +378,8 @@ class SqliteAuditLog:
             for row in rows:
                 entry = dict(zip(_COLUMNS, row, strict=True))
                 seq = int(entry["seq"])
+                if seq > expected_seq:
+                    expected_seq, prev_hash = self._skip_purged(expected_seq, prev_hash, seq)
                 if (
                     seq != expected_seq
                     or entry["prev_hash"] != prev_hash
@@ -352,6 +392,116 @@ class SqliteAuditLog:
                 checked += 1
             if len(rows) < VERIFY_CHUNK_ROWS:
                 return ChainVerification(ok=True, first_bad_seq=None, checked=checked), head
+
+    def _skip_purged(self, expected_seq: int, prev_hash: str, until: int) -> tuple[int, str]:
+        """Step over the segments retention removed between `expected_seq` and row `until`, as
+        far as each one continues the chain exactly."""
+        while expected_seq < until:
+            with self._lock:
+                row = self._conn.execute(
+                    "SELECT last_seq, prev_hash, last_hash FROM audit_log_segment"
+                    " WHERE first_seq = ?",
+                    (expected_seq,),
+                ).fetchone()
+            if row is None or row[1] != prev_hash or not expected_seq <= int(row[0]) < until:
+                break
+            expected_seq, prev_hash = int(row[0]) + 1, str(row[2])
+        return expected_seq, prev_hash
+
+    # ---- retention ------------------------------------------------------------------------------
+
+    def purge_expired(self, *, security_days: int, normal_days: int) -> int:
+        """Remove entries past their period and return how many went.
+
+        Routine entries - a request that was let through, an allowed read - are kept
+        `normal_days`; everything else (refusals, failures, changes) `security_days`. Nothing is
+        removed from a chain that does not verify, and the newest entry and the newest kill
+        switch state always stay.
+        """
+        if not self.verify_since_checkpoint().ok:
+            return 0
+        now = self._clock()
+        normal_before = now - timedelta(days=normal_days)
+        security_before = now - timedelta(days=security_days)
+        with self._lock:
+            checkpoint = self._checkpoint()
+            if checkpoint is None or self._conn.in_transaction:
+                return 0
+            verified_seq = checkpoint[1] - 1
+            stop = self._conn.execute(
+                "SELECT MAX(seq) FROM audit_log WHERE tool = 'killswitch' AND action IN (?,?,?,?)",
+                (
+                    KILL_KEPT_ACTION,
+                    KILL_KEPT_SECURE_ACTION,
+                    KILL_KEPT_PANIC_ACTION,
+                    KILL_RELEASED_ACTION,
+                ),
+            ).fetchone()[0]
+            # _COLUMNS is a module constant, never caller input.
+            rows = self._conn.execute(
+                "SELECT " + ", ".join(_COLUMNS) + " FROM audit_log"  # noqa: S608
+                " WHERE seq < ? AND seq != ? AND ((ts < ? AND (tool = 'network' OR"
+                ' details_json LIKE \'%"risk":"read"%\')) OR ts < ?)'
+                " ORDER BY seq ASC LIMIT ?",
+                (
+                    verified_seq,
+                    stop or 0,
+                    normal_before.isoformat(),
+                    security_before.isoformat(),
+                    PURGE_BATCH_ROWS,
+                ),
+            ).fetchall()
+            doomed = [
+                entry
+                for entry in (dict(zip(_COLUMNS, row, strict=True)) for row in rows)
+                if self.compute_hash(entry, str(entry["prev_hash"])) == entry["hash"]
+                and datetime.fromisoformat(str(entry["ts"]))
+                < (normal_before if self._is_routine(entry) else security_before)
+            ]
+            if doomed:
+                self._remove(doomed, now.isoformat())
+        return len(doomed)
+
+    @staticmethod
+    def _is_routine(entry: Mapping[str, Any]) -> bool:
+        if entry["decision"] != "allow" or entry["result"] != "ok":
+            return False
+        if entry["tool"] == "network":
+            return True
+        return bool(json.loads(str(entry["details_json"])).get("risk") == "read")
+
+    def _remove(self, doomed: list[dict[str, Any]], purged_at: str) -> None:
+        """Delete `doomed` (ascending by seq) and record their segments, all or nothing. The
+        caller holds the lock."""
+        conn = self._conn
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            conn.execute("DROP TRIGGER IF EXISTS audit_log_no_delete")
+            for entry in doomed:
+                seq = int(entry["seq"])
+                before = conn.execute(
+                    "SELECT first_seq, prev_hash FROM audit_log_segment WHERE last_seq = ?",
+                    (seq - 1,),
+                ).fetchone()
+                after = conn.execute(
+                    "SELECT last_seq, last_hash FROM audit_log_segment WHERE first_seq = ?",
+                    (seq + 1,),
+                ).fetchone()
+                first, prev_hash = before or (seq, entry["prev_hash"])
+                last, last_hash = after or (seq, entry["hash"])
+                conn.execute(
+                    "DELETE FROM audit_log_segment WHERE first_seq IN (?, ?)", (first, seq + 1)
+                )
+                conn.execute(
+                    "INSERT INTO audit_log_segment VALUES (?,?,?,?,?)",
+                    (first, last, prev_hash, last_hash, purged_at),
+                )
+                conn.execute("DELETE FROM audit_log WHERE seq = ?", (seq,))
+            conn.execute(_NO_DELETE_TRIGGER)
+            conn.commit()
+        except BaseException:
+            conn.rollback()
+            raise
 
     def _checkpoint(self) -> tuple[str, int] | None:
         """`(hash, next_seq)` to resume verification from, or None when nothing is recorded."""

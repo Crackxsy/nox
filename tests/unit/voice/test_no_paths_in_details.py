@@ -239,7 +239,7 @@ def test_a_refused_download_keeps_the_status_and_not_the_address(
     status: int, text: str, tmp_path: Path
 ) -> None:
     out: list[str] = []
-    files = {"onnx/a.onnx": ModelFile("https://h/a", 5, "")}
+    files = {"onnx/a.onnx": ModelFile("https://huggingface.co/a", 5, "")}
     with _failing_stream(_status_error(status)):
         assert download_files(tmp_path, files, echo=out.append) == models.EXIT_FAILED
     failed = next(line for line in out if line.startswith("failed"))
@@ -419,7 +419,7 @@ def _failing_stream(error: BaseException) -> Iterator[None]:
         raise error
         yield  # pragma: no cover
 
-    patch.setattr(httpx, "stream", stream)
+    patch.setattr(httpx.Client, "stream", lambda _, *a, **kw: stream(*a, **kw))
     try:
         yield
     finally:
@@ -431,7 +431,7 @@ def test_the_downloader_says_why_it_failed_without_a_folder(
     folder: str, secrets: tuple[str, ...], tmp_path: Path
 ) -> None:
     out: list[str] = []
-    files = {"onnx/a.onnx": ModelFile("https://h/a", 5, "")}
+    files = {"onnx/a.onnx": ModelFile("https://huggingface.co/a", 5, "")}
     error = OSError(13, "Access is denied", f"{folder}\\a.onnx.part")
     with _failing_stream(error):
         assert download_files(tmp_path, files, echo=out.append) == models.EXIT_FAILED
