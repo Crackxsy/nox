@@ -14,6 +14,13 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   (`pet.subtitles_private`, off by default) captions those answers as well, with the same limits:
   never in private mode, on a stream or during a game. The figure is visible in screen shares and
   recordings, which is why it is a switch of its own.
+- **Funzel is livelier.** It waves when it appears, ducks and smiles at a click, looks towards the
+  pointer and now and then looks around, stretches, yawns or wonders while idle. A saved clip, a
+  finished or failed coding session, a reminder, a security or data-loss warning and a raid, sub or bits in
+  Twitch chat show on its face for four seconds (not in the quiet hours or with the microphone
+  off). It **dances only when asked**: double click, or T on the
+  focused figure. A happy state is one burst of hops instead of bouncing for as long as it lasts.
+  Muted, in a privacy zone, stopped or asleep it holds still; so it does under reduced motion.
 - **Music and sound on this PC (Windows).** "Play", "Pause", "nächstes Lied", "Lautstärke auf 30"
   or "was läuft gerade?", said or typed in German or English, controls whatever player reports to
   Windows, without an account or a key. The model gets the same through `media.control` and the new
