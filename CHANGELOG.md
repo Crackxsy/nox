@@ -9,6 +9,8 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 ## [Unreleased]
 
 ### Added
+- **Forgotten PIN.** `nox pin reset` removes it, only at the computer Nox runs on: in a terminal,
+  with Nox stopped, after a typed confirmation, and written to the audit log.
 - **Private mode.** A switch for one conversation ("Nox, privat" at this computer's microphone,
   or the dashboard's privacy menu; off after every start). While it is on, Nox uses local
   providers only (it runs as the privacy mode PRIVATE: no cloud model, no web request that carries

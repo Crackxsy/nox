@@ -413,7 +413,9 @@ def rl_calibrate() -> None:
     raise typer.Exit(code=1)
 
 
-pin_app = typer.Typer(help="Set, change or remove the security PIN (Nox must be running).")
+pin_app = typer.Typer(
+    help="Set, change or remove the security PIN (Nox must be running; reset needs it stopped)."
+)
 app.add_typer(pin_app, name="pin")
 
 
@@ -447,6 +449,19 @@ def pin_set() -> None:
 def pin_remove() -> None:
     """Remove the security PIN (asks for it first)."""
     _pin(remove=True)
+
+
+@pin_app.command("reset")
+def pin_reset() -> None:
+    """Forgot the PIN: remove it. Only at this computer, in a terminal, with Nox stopped."""
+    from nox.pin_reset import PinResetError, reset_pin  # noqa: PLC0415
+
+    config = _config()
+    try:
+        reset_pin(config, language=config.identity.ui_language, ask=typer.prompt, say=typer.echo)
+    except PinResetError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from exc
 
 
 secrets_app = typer.Typer(help="Manage secrets in the Windows Credential Manager (never in files).")

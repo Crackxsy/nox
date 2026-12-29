@@ -98,7 +98,8 @@ time to change these answers.
   The stop stays after a restart of Nox or of the computer, until you press **Resume**
   ("Fortsetzen") in the dashboard or in the menu of the tray icon (shown only while stopped), or
   run `nox resume` in a terminal on that computer. After a kill that needs your PIN, the tray
-  opens the dashboard, where you type it.
+  opens the dashboard, where you type it. Forgot the PIN? Quit Nox and run `nox pin reset` in a
+  terminal on that computer.
   A kill you triggered yourself resumes with a normal click/hotkey. A kill the security layer
   triggered on its own (tamper detection, a broken audit chain, panic mode) requires your PIN to
   resume — this is deliberate, not a bug. Set that PIN with `nox pin set` while Nox is running;

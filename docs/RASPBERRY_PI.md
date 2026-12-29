@@ -114,7 +114,8 @@ acts less reliably; to use it anyway, set `ai.providers.ollama.model: "qwen3:1.7
 
 **A stop stays until you lift it**, also across a restart. On the Pi there is no tray: run
 `nox resume` in a terminal or over SSH (`ssh -t` for a one-line command). After a panic or a
-security stop it asks for the PIN. A phone or tablet can stop Nox, never start it again.
+security stop it asks for the PIN. A phone or tablet can stop Nox, never start it again. Forgot
+the PIN? `sudo systemctl stop nox`, then `nox pin reset`, then `sudo systemctl start nox`.
 
 **Updates can be undone.** Every version is a complete folder of its own under
 `/opt/nox/releases`, and `/opt/nox/current` points at the one that runs. `nox update` builds the new

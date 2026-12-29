@@ -101,8 +101,9 @@ MESSAGES: dict[str, dict[str, str]] = {
         "resume_not_stopped": "Nox ist nicht gestoppt.",
         "resume_done": "Nox läuft wieder.",
         "resume_refused": "Nicht fortgesetzt: die PIN stimmt nicht, oder ein neuer Stopp kam "
-        "dazwischen.",
-        "resume_locked": "Zu viele falsche PIN-Versuche. In 15 Minuten noch einmal.",
+        "dazwischen. PIN vergessen? nox pin reset",
+        "resume_locked": "Zu viele falsche PIN-Versuche. In 15 Minuten noch einmal. PIN "
+        "vergessen? nox pin reset",
         "resume_failed": "Fortsetzen geht gerade nicht: {error}",
     },
     "en": {
@@ -156,8 +157,10 @@ MESSAGES: dict[str, dict[str, str]] = {
         "nox), then try again. Nox starts stopped.",
         "resume_not_stopped": "Nox is not stopped.",
         "resume_done": "Nox is running again.",
-        "resume_refused": "Not resumed: the PIN is not right, or a new stop came in between.",
-        "resume_locked": "Too many wrong PIN attempts. Try again in 15 minutes.",
+        "resume_refused": "Not resumed: the PIN is not right, or a new stop came in between. "
+        "Forgot the PIN? nox pin reset",
+        "resume_locked": "Too many wrong PIN attempts. Try again in 15 minutes. Forgot the PIN? "
+        "nox pin reset",
         "resume_failed": "Resuming is not possible right now: {error}",
     },
 }

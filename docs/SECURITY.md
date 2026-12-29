@@ -343,6 +343,13 @@ minute lockout, itself audited, and a correct PIN starts the count again. A new 
 old PIN, and wrong ones count towards the lockout). A shorter one set earlier keeps working; after it is used, the health entry
 `security.pin` suggests a longer one.
 
+**Forgotten PIN.** `nox pin reset` removes it without the old one, and only at the computer Nox runs
+on: there is no IPC request for it (no dashboard, phone, plugin, tool or model can ask), it needs a
+terminal somebody types in, Nox stopped, and a typed confirmation. The audit entry `pin.reset` is
+written first; if it cannot be written, the PIN stays. It lifts no stop. This adds nothing an
+account that can already edit the secret store and the data folder could not do by hand; it makes
+that way visible in the log.
+
 ## Command sandbox on Linux
 
 Commands, self-built skills and foreign MCP servers run in `nox.sandbox`; on Linux and the
