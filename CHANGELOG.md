@@ -8,6 +8,10 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 
 ## [Unreleased]
 
+### Fixed
+- The desktop's permission dialog closes as soon as the question is decided elsewhere (the
+  dashboard, a paired device or the timeout) instead of staying on screen.
+
 ### Added
 - **Private mode.** A switch for one conversation ("Nox, privat" at this computer's microphone,
   or the dashboard's privacy menu; off after every start). While it is on, Nox uses local

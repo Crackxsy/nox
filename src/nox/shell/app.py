@@ -146,6 +146,8 @@ class ShellApp:
         self._supervisor_stop = supervisor_stop or self._default_supervisor_stop
         self._open_url = open_url
         self.calls: list[tuple[str, dict[str, Any]]] = []  # last requests (debug/tests)
+        #: The permission dialogs on screen, by the id of their question.
+        self._open_dialogs: dict[str, PermissionDialog] = {}
 
         self._signals = _Signals()
         self._signals.event_received.connect(self._on_event_main)
@@ -377,6 +379,11 @@ class ShellApp:
         if name == "security.permission_requested":
             self._handle_permission(payload)
             return
+        if name == "security.permission_decided":
+            # Answered in the dashboard, on a phone or by the timeout: nothing left to ask.
+            dialog = self._open_dialogs.get(str(payload.get("request_id", "")))
+            if dialog is not None:
+                dialog.dismiss()
         if name == "settings.changed":
             self._apply_settings_changed(payload)
         if name == "health.report":
@@ -483,9 +490,15 @@ class ShellApp:
 
     def _native_permission_dialog(self, payload: dict[str, Any]) -> dict[str, Any] | None:
         try:
-            return PermissionDialog(
+            dialog = PermissionDialog(
                 payload, language=self.language, node_control=bool(self.model.node_control)
-            ).run()
+            )
+            key = str(payload.get("request_id") or payload.get("grant_id") or "")
+            self._open_dialogs[key] = dialog
+            try:
+                return dialog.run()  # modal, but events keep arriving
+            finally:
+                self._open_dialogs.pop(key, None)
         except ValueError:
             log.warning("shell.permission_request_invalid")
             return None
