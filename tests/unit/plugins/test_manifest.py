@@ -186,9 +186,10 @@ def test_discovery_lists_only_directories_with_a_manifest(plugins_dir: Path) -> 
     [
         {"events": {"emits": ["desktop.computer_use"]}},
         {"events": {"emits": ["desktop.other"]}},
+        {"events": {"emits": ["node.computer.status"]}},
         {"id": "desktop", "permissions": [], "secrets": [], "events": {}},
     ],
 )
-def test_the_desktop_namespace_belongs_to_the_core(change: dict[str, object]) -> None:
+def test_the_cores_namespaces_are_reserved(change: dict[str, object]) -> None:
     with pytest.raises(ManifestError, match="reserved"):
         parse_manifest({**VALID_MANIFEST, **change})

@@ -27,7 +27,7 @@ SUPPORTED_API_VERSIONS: frozenset[int] = frozenset({1})
 API_VERSION = 1
 MANIFEST_FILE = "manifest.yaml"
 #: Namespaces the core alone speaks for: the desktop shows what Nox is doing from their events.
-RESERVED_NAMESPACES: frozenset[str] = frozenset({"desktop"})
+RESERVED_NAMESPACES: frozenset[str] = frozenset({"desktop", "node"})
 
 _ID_RE = re.compile(r"^[a-z][a-z0-9_]{1,31}$")
 #: Dotted lowercase names (tools, events): at least two segments, e.g. `echo.ping`.
