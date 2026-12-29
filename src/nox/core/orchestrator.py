@@ -15,10 +15,10 @@ import re
 import time
 import uuid
 from collections import deque
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import NamedTuple, Protocol
+from typing import Any, NamedTuple, Protocol
 from weakref import WeakSet
 
 from nox.ai.base import AiRequest, AiRole, Message, Router, ToolCallRequest, ToolDefinition
@@ -255,13 +255,34 @@ class _Conversation:
 #: inside the turn that is just expiring, and a stop in that moment would be lost.
 _cancelled_turns: WeakSet[asyncio.Task[Turn]] = WeakSet()
 
+#: Why a turn is cancelled when it must not go on: these cancel it again even if it was cancelled
+#: before and is still running.
+_STOP_REASONS = frozenset({"kill_switch", "stopping", "private_mode_off"})
+
 
 def _cancel_once(task: asyncio.Task[Turn]) -> None:
-    """Cancel `task` unless it already was: a turn that is tidying up after one cancellation must
-    not have that cut short by the next stop, barge-in or caller that gives up."""
+    """Cancel `task` unless it already was: a turn that is unwinding after one cancellation must
+    not have that cut short by the next barge-in or caller that gives up."""
     if not task.done() and task not in _cancelled_turns:
         _cancelled_turns.add(task)
         task.cancel()
+
+
+async def _to_completion(work: Coroutine[Any, Any, None]) -> None:
+    """Run `work` to its end however often the caller is cancelled meanwhile; the cancellation
+    goes up afterwards."""
+    task = asyncio.ensure_future(work)
+    cancelled = False
+    while not task.done():
+        try:
+            await asyncio.wait({task})
+        except asyncio.CancelledError:
+            cancelled = True
+    if cancelled:
+        if not task.cancelled():
+            task.exception()  # retrieved: the caller's cancellation is what goes up
+        raise asyncio.CancelledError
+    task.result()
 
 
 async def _unwound(task: asyncio.Task[Turn]) -> Turn:
@@ -568,15 +589,26 @@ class Orchestrator:
             self._slot.release()
             await asyncio.sleep(0.01)
 
-    async def cancel(self, *, reason: str) -> None:
+    async def cancel(self, *, reason: str, end_tools: bool = False) -> None:
+        """Cancel the running turn and wait until it is over. `end_tools` ends every open tool
+        turn before that wait."""
         task = self._active
-        if task and not task.done():
-            _cancel_once(task)
+        running = task if task is not None and not task.done() else None
+        if running is not None:
+            if reason in _STOP_REASONS:
+                _cancelled_turns.add(running)
+                running.cancel()
+            else:
+                _cancel_once(running)
+        # After the turn was told to stop, so it does not take a tool that ended for a result.
+        if end_tools and self.tool_loop is not None:
+            await self.tool_loop.end_all()
+        if running is not None:
             # `wait`, not `await task`: when this caller is cancelled meanwhile (a barge-in whose
             # caller gave up) the error goes up - it must not take the slot and start a turn
             # nobody waits for - and the turn's own clean-up goes on.
-            await asyncio.wait({task})
-            error = None if task.cancelled() else task.exception()
+            await asyncio.wait({running})
+            error = None if running.cancelled() else running.exception()
             log.debug("orchestrator.cancelled", reason=reason, error=str(error or "cancelled"))
         if self.speaker is not None:
             try:
@@ -744,9 +776,7 @@ class Orchestrator:
 
     async def _on_kill(self, _: Event) -> None:
         self._safe_mode = True
-        await self.cancel(reason="kill_switch")
-        if self.tool_loop is not None:
-            await self.tool_loop.end_all()
+        await self.cancel(reason="kill_switch", end_tools=True)
 
     async def _on_started(self, _: Event) -> None:
         self._safe_mode = False
@@ -973,12 +1003,16 @@ class Orchestrator:
             unsub()
             speech.cancel_sign()
             speech.cancel_filler()
-            if not turn.recorded:
-                # The turn failed or was cancelled: the question still belongs in the history.
-                await self._record_turn(turn, answer=False)
-            if tools is not None and self.tool_loop is not None:
-                turn.tools_used = list(tools.used)
-                await self.tool_loop.end(tools)
+            await _to_completion(self._close_turn(turn, tools))
+
+    async def _close_turn(self, turn: Turn, tools: ActiveTurn | None) -> None:
+        """The end of every model turn, cancelled or not."""
+        if not turn.recorded:
+            # The turn failed or was cancelled: the question still belongs in the history.
+            await self._record_turn(turn, answer=False)
+        if tools is not None and self.tool_loop is not None:
+            turn.tools_used = list(tools.used)
+            await self.tool_loop.end(tools)
 
     def _is_shortcut(self, text: str) -> bool:
         """Whether `text` asks for a new conversation or is the command of a shortcut."""

@@ -368,6 +368,21 @@ class ToolExecutor:
                 data = await self._run(spec, payload)
             finally:
                 CALL_DECISION.reset(reset)
+        except asyncio.CancelledError:
+            self._finish(
+                agent=actor,
+                tool=tool,
+                action=action,
+                target=target,
+                device=device,
+                task_id=task_id,
+                decision=Decision.ALLOW,
+                started=started,
+                result="aborted",
+                ok=False,
+                error=ERR_CANCELLED,
+            )
+            raise
         except ToolCancelledError:
             return self._finish(
                 agent=actor,
@@ -462,8 +477,19 @@ class ToolExecutor:
             return handler_task.result()
 
         handler_task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await handler_task
+        current = asyncio.current_task()
+        assert current is not None
+        requested = current.cancelling()
+        try:
+            # The suppressed error is the handler's. A cancellation of this call that arrives
+            # while it waits looks the same, so it is counted and passed on afterwards.
+            with contextlib.suppress(asyncio.CancelledError):
+                await handler_task
+        finally:
+            if current.cancelling() > requested:
+                if kill_task is not None:
+                    kill_task.cancel()
+                raise asyncio.CancelledError
         if kill_task is not None and kill_task in done:
             raise ToolCancelledError("kill switch engaged")
         if kill_task is not None:
