@@ -9,6 +9,8 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 ## [Unreleased]
 
 ### Fixed
+- A coding session now runs with its own fixed settings only. The workspace's Claude Code
+  settings and project instructions (`CLAUDE.md`) are no longer loaded.
 - The desktop's permission dialog closes as soon as the question is decided elsewhere (the
   dashboard, a paired device or the timeout) instead of staying on screen.
 
