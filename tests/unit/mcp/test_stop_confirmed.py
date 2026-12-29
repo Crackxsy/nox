@@ -10,10 +10,11 @@ from typing import Any
 import pytest
 
 from nox.mcp.launch import LaunchedServer, ProcessLauncher
-from nox.mcp.servers import McpServerManager, ServerState
+from nox.mcp.policy import fingerprint
+from nox.mcp.servers import ApprovalStore, McpServerManager, ServerState
 from nox.tools.registry import ToolRegistry
 
-from .test_servers import Holder, manager, server
+from .test_servers import Audit, Holder, manager, server
 
 
 class Launcher(ProcessLauncher):
@@ -162,3 +163,29 @@ async def test_two_stops_at_once_both_succeed(
     await asyncio.gather(mgr.halt(), mgr.halt())
 
     assert launcher.launched[0].returncode is not None
+
+
+async def test_a_removal_that_could_not_stop_the_process_is_lasting(
+    tmp_path: Path, registry: ToolRegistry, launcher: Launcher
+) -> None:
+    holder, audit, revoked = Holder([server()]), Audit(), []
+    mgr = manager(tmp_path, registry, holder, launcher=launcher, audit=audit, revoked=revoked)
+    await mgr.start()
+    launcher.refuse = 1
+
+    answer = await mgr.remove("fake", by="dashboard")
+
+    assert answer["ok"] is False
+    assert [s.enabled for s in holder.config.servers] == [False]
+    approvals = ApprovalStore(tmp_path / "approved.json")
+    assert not approvals.approved("fake", fingerprint(server()))
+    assert "session:mcp/fake." in revoked
+    assert (audit.rows[-1]["action"], audit.rows[-1]["result"]) == ("server.remove", "failed")
+
+    restarted = manager(tmp_path, registry, holder, launcher=launcher, approve=False)
+    await restarted.start()
+    assert restarted.status()[0]["state"] == ServerState.DISABLED.value
+    assert len(launcher.launched) == 1 and registry.names() == []
+
+    assert (await mgr.remove("fake", by="dashboard"))["ok"] is True
+    assert holder.config.servers == [] and launcher.launched[0].returncode is not None

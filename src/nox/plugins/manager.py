@@ -322,6 +322,8 @@ class PluginState(StrEnum):
 
 
 #: States in which a plugin worker process is expected to exist.
+#: How long a stop waits for a sandbox start under way; the stop hook it runs in has 2 s.
+START_WAIT_S = 1.0
 _LIVE_STATES = frozenset(
     {PluginState.SPAWNED, PluginState.REGISTERED, PluginState.RUNNING, PluginState.STOPPING}
 )
@@ -516,6 +518,9 @@ class PluginManager:
         self._clock = clock
         self._records: dict[str, PluginRecord] = {}
         self._closing = False
+        #: How often `stop_all` ran; a sandbox start that sees it change gives up.
+        self._halts = 0
+        self._starting: dict[str, asyncio.Future[None]] = {}
         self._handlers_registered = False
         self._unsubscribe: Callable[[], None] | None = None
 
@@ -704,6 +709,8 @@ class PluginManager:
     ) -> None:
         """Kill-switch hook: `plugin.stop` to every worker, then terminate what has not stopped.
         Every plugin is tried; `PluginStopError` when one failed or its process still runs."""
+        self._halts += 1
+        starting = dict(self._starting)
         live = [rec for rec in self._records.values() if rec.state in _LIVE_STATES]
         results = await asyncio.gather(
             *(self._stop_plugin(rec, reason, ack_timeout_s) for rec in live),
@@ -714,6 +721,10 @@ class PluginManager:
             for rec, result in zip(live, results, strict=True)
             if isinstance(result, BaseException)
         }
+        # A start still under way has no process yet: wait a moment for it to give up.
+        if starting:
+            await asyncio.wait(starting.values(), timeout=START_WAIT_S)
+            left |= {plugin_id for plugin_id, done in starting.items() if not done.done()}
         left |= {
             rec.plugin_id
             for rec in self._records.values()
@@ -885,6 +896,9 @@ class PluginManager:
             if spawner is None or reason is not None:
                 await self._fail(rec, f"self-built skills run only in the sandbox: {reason}")
                 return
+            halts = self._halts
+            done: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+            self._starting[rec.plugin_id] = done
             try:
                 rec.process = await spawner.spawn(
                     plugin_id=rec.plugin_id,
@@ -893,9 +907,18 @@ class PluginManager:
                     hub_url=self._hub.url,
                     token=self._tokens.worker_env(client_id)[WORKER_TOKEN_ENV],
                 )
+                # Stopped or switched off while the sandbox came up: it does not stay.
+                if self._halts != halts or self._closing or rec.stopping or not rec.enabled:
+                    await self._terminate(rec)
+                    self._transition(rec, PluginState.STOPPED, "stopped while starting")
+                    return
             except Exception as exc:  # noqa: BLE001 - nothing runs; the record says why
                 await self._fail(rec, f"sandboxed spawn failed: {type(exc).__name__}: {exc}")
                 return
+            finally:
+                done.set_result(None)
+                if self._starting.get(rec.plugin_id) is done:
+                    del self._starting[rec.plugin_id]
             self._transition(rec, PluginState.SPAWNED)
             log.info("plugin.spawned", plugin=rec.plugin_id, pid=rec.process.pid, sandboxed=True)
             rec.monitor = asyncio.create_task(

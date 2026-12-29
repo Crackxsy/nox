@@ -21,8 +21,9 @@ brings a panic back early, and `reassert()` fires the stop again once everything
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Coroutine
 from datetime import UTC, datetime
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -94,6 +95,8 @@ class KillSwitchService:
         self._restored = False
         #: How often `engage` ran, so a resume can tell that a stop arrived while it waited.
         self._stops = 0
+        #: Stops under way; held so that one outlives a caller that is cancelled.
+        self._running: set[asyncio.Task[KillReport]] = set()
         record = state.load() if state is not None else None
         if record is not None and record.engaged:
             self._engaged = self._restored = True
@@ -177,6 +180,19 @@ class KillSwitchService:
         )
         # Written first, without awaiting anything: a crash in the lines below must not lose it.
         failure = self._keep()
+        return await self._outliving_the_caller(self._stop_everything(report, failure))
+
+    async def _outliving_the_caller(self, stop: Coroutine[Any, Any, KillReport]) -> KillReport:
+        """Run a stop in its own task. One of the hooks may end whoever asked - a plugin that
+        sent the kill is stopped by it - and that must not cancel the rest of the stop."""
+        task = asyncio.get_running_loop().create_task(stop)
+        self._running.add(task)
+        task.add_done_callback(self._running.discard)
+        return await asyncio.shield(task)
+
+    async def _stop_everything(self, report: KillReport, failure: str) -> KillReport:
+        origin, reason = report.origin, report.reason
+        already = report.already_engaged
         # The event goes out first: the permission engine, the UI and the workers all react to it,
         # and every millisecond here is a millisecond in which something may still act.
         try:
@@ -378,6 +394,9 @@ class KillSwitchService:
         return self._stops == seen
 
     async def panic(self, *, by: str = "user", reason: str = "panic") -> KillReport:
+        return await self._outliving_the_caller(self._panic_now(by, reason))
+
+    async def _panic_now(self, by: str, reason: str) -> KillReport:
         report = await self.engage(by, reason, security_path=True, panic=True)
         try:
             if self._privacy is not None:

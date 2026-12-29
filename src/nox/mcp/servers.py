@@ -503,6 +503,7 @@ class McpServerManager:
             stopped = await self._stop_server(server, "disabled by the user")
             self._forget_grants(server_id)
             if not stopped:
+                self._record(by, "server.disable", server_id, "allow", "failed", reason=NOT_STOPPED)
                 return {"ok": False, "reason": NOT_STOPPED, "state": server.state.value}
             server.state, server.reason = ServerState.DISABLED, "switched off"
         return {"ok": True, "state": server.state.value}
@@ -517,14 +518,18 @@ class McpServerManager:
         server = self._servers.get(server_id)
         if server is None:
             return {"ok": False, "reason": "unknown server"}
-        # Off first, so a start under way gives up; kept until its process is confirmed gone.
-        server.config = server.config.model_copy(update={"enabled": False})
-        if not await self._stop_server(server, "removed"):
-            self._forget_grants(server_id)
-            return {"ok": False, "reason": NOT_STOPPED}
-        self._servers.pop(server_id, None)
+        # Withdrawn for good before anything is stopped: switched off in the settings, no approval,
+        # no grant. That holds after a restart, and makes a start under way give up. The entry
+        # itself stays until the process is confirmed gone.
+        off = server.config.model_copy(update={"enabled": False})
+        server.config = off
         self._approvals.forget(server_id)
         self._forget_grants(server_id)
+        await self._persist([off if s.id == server_id else s for s in self._config().servers])
+        if not await self._stop_server(server, "removed"):
+            self._record(by, "server.remove", server_id, "allow", "failed", reason=NOT_STOPPED)
+            return {"ok": False, "reason": NOT_STOPPED}
+        self._servers.pop(server_id, None)
         await self._persist([s for s in self._config().servers if s.id != server_id])
         self._record(by, "server.remove", server_id, "allow", "ok")
         return {"ok": True}
