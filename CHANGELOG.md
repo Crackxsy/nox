@@ -9,6 +9,8 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 ## [Unreleased]
 
 ### Fixed
+- Smart home: a scene, a switch or a cover that Nox decides on now asks first. A click on this
+  computer's dashboard and a step of your own preset run as before.
 - The desktop's permission dialog closes as soon as the question is decided elsewhere (the
   dashboard, a paired device or the timeout) instead of staying on screen.
 
