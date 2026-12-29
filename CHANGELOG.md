@@ -11,6 +11,18 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 ### Fixed
 - A coding session now runs with its own fixed settings only. The workspace's Claude Code
   settings and project instructions (`CLAUDE.md`) are no longer loaded.
+- First start: "Next" on the privacy step no longer loosens a level that was tightened elsewhere
+  while the step was open.
+- First start: the last page says how to talk to Nox, with the push-to-talk key that is set, and
+  says when speaking will not work yet (microphone off, files missing, restart needed).
+- Switching to "Local only" or "Offline" now stops a local model download that is already
+  running, as it does for the voice downloads.
+- First start: a new step says what Nox can think with. A signed-in Claude Code or a local model
+  is recognised; without one the local setup is offered with its download size and starts only on
+  a click, and a privacy level that leaves only fixed sentences says so.
+- First start: the privacy choice now comes after the downloads, so a strict level no longer
+  blocks the voice and speech recognition before they could be fetched; choosing such a level
+  with something still missing says so and leads back.
 - The desktop's permission dialog closes as soon as the question is decided elsewhere (the
   dashboard, a paired device or the timeout) instead of staying on screen.
 

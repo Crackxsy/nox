@@ -624,4 +624,6 @@ export type MoreKey = keyof typeof import('./de.more').deMore;
 export type NodeKey = keyof typeof import('./de.nodes').deNodes;
 /** The health codes' sentences: fetched with the views that show them (`de.health.ts`). */
 export type HealthKey = keyof typeof import('./de.health').deHealth;
-export type Key = CoreKey | MoreKey | NodeKey | HealthKey;
+/** What only the first start says: fetched with it (`de.first.ts`). */
+export type FirstKey = keyof typeof import('./de.first').deFirst;
+export type Key = CoreKey | MoreKey | NodeKey | HealthKey | FirstKey;

@@ -9,6 +9,9 @@ Clicking "Einrichten" is the consent to the download, so a dashboard run answers
 question with yes. Installing Ollama needs `install_ollama: true` on top, and even then it goes
 through `package.install` and the `ToolExecutor`, where the permission engine asks once more.
 Only one run at a time; a second `start` while one is running is refused, not queued.
+
+A switch to a privacy mode that allows no download cancels a pull that is under way: hanging up is
+what makes Ollama stop fetching.
 """
 
 from __future__ import annotations
@@ -19,10 +22,20 @@ from typing import Any
 
 from pydantic import BaseModel
 
+from nox.core.events.names import E
 from nox.core.logging import get_logger
+from nox.core.state import PrivacyMode
 from nox.ipc.dispatch import EmptyPayload, RequestContext, RequestRegistry
 from nox.ipc.roles import LOCAL_UI_ROLES
-from nox.localai.setup import Question, SetupDeps, SetupState, run_setup
+from nox.localai.ollama_setup import pull_allowed
+from nox.localai.setup import (
+    Phase,
+    Question,
+    SetupDeps,
+    SetupState,
+    run_setup,
+    stopped_for_privacy,
+)
 
 log = get_logger(__name__)
 
@@ -42,6 +55,23 @@ class LocalAiService:
         self._deps = deps
         self.state = SetupState()
         self._task: asyncio.Task[SetupState] | None = None
+        self._unsubs: list[Callable[[], None]] = []
+
+    def watch(self, bus: Any) -> None:
+        """Stop a running download as soon as the privacy mode no longer allows one."""
+        self._unsubs.append(bus.subscribe(E.PRIVACY_MODE_CHANGED, self._on_privacy_mode))
+
+    async def _on_privacy_mode(self, event: Any) -> None:
+        payload = getattr(event, "payload", None) or {}
+        mode = PrivacyMode(str(payload.get("current")))
+        task = self._task
+        if pull_allowed(mode) or task is None or task.done() or self.state.phase is not Phase.PULL:
+            return  # before the pull the flow checks the mode itself; after it, nothing leaves
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        if task.cancelled():
+            stopped_for_privacy(self.state, mode)
+            log.info("localai.pull_stopped", privacy_mode=mode.value)
 
     @property
     def running(self) -> bool:
@@ -80,6 +110,9 @@ class LocalAiService:
         return {"ok": True, **self.status()}
 
     async def stop(self) -> None:
+        for unsub in self._unsubs:
+            unsub()
+        self._unsubs.clear()
         if self._task is not None and not self._task.done():
             self._task.cancel()
             await asyncio.gather(self._task, return_exceptions=True)
