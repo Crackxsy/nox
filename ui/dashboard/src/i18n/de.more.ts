@@ -967,6 +967,10 @@ export const deMore = {
   ux_first_download_title: 'Sprechen und hören',
   ux_first_download_hint:
     'Beides ist freiwillig und kann auch später unter Einstellungen › Stimme geladen werden. Nach dem Download Nox über das Tray-Symbol beenden und neu starten.',
+  ux_first_privacy_blocks:
+    'In dieser Stufe lädt Nox nichts herunter. Noch nicht da: {0}. Ohne diese Dateien kann Nox nicht sprechen oder zuhören.',
+  ux_first_privacy_stops_download: 'Ein laufender Download wird dabei abgebrochen.',
+  ux_first_back_downloads: 'Zurück zu den Downloads',
   ux_first_later: 'Alles lässt sich später unter Einstellungen ändern.',
   ux_first_next: 'Weiter',
   ux_first_done: 'Fertig',

@@ -143,19 +143,19 @@ describe('the first run', () => {
     fireEvent.change(screen.getByLabelText(t('ux_first_name_label')), { target: { value: 'Mila' } });
     await act(async () => screen.getByRole('button', { name: t('ux_first_next') }).click());
     expect(calls.find((c) => c.name === 'config.set')?.payload).toEqual({ values: { 'identity.user_display_name': 'Mila' } });
-    // Privacy: Standard is preselected; skipping sends nothing.
-    expect((screen.getByRole('radio', { name: /^Standard/ }) as HTMLInputElement).checked).toBe(true);
-    await act(async () => screen.getByRole('button', { name: t('ux_first_skip') }).click());
-    expect(calls.some((c) => c.name === 'privacy.set')).toBe(false);
     await waitFor(() => expect(screen.getByRole('radio', { name: /Supertonic/i })).toBeTruthy());
     fireEvent.click(screen.getByRole('radio', { name: /Supertonic/i }));
     await act(async () => screen.getByRole('button', { name: t('ux_first_next') }).click());
     expect(calls.filter((c) => c.name === 'config.set')[1]?.payload).toEqual({ values: { 'voice.tts.engine': 'supertonic' } });
-    // The last step offers both downloads and starts neither by itself.
+    // The downloads are offered and neither starts by itself.
     await waitFor(() => expect(calls.some((c) => c.name === 'voice.hearing.status')).toBe(true));
     expect(calls.some((c) => c.name === 'voice.model.status')).toBe(true);
     expect(calls.some((c) => c.name.endsWith('.download'))).toBe(false);
+    await act(async () => screen.getByRole('button', { name: t('ux_first_next') }).click());
+    // Privacy: Standard is preselected; finishing without a change sends nothing.
+    expect((screen.getByRole('radio', { name: /^Standard/ }) as HTMLInputElement).checked).toBe(true);
     await act(async () => screen.getByRole('button', { name: t('ux_first_done') }).click());
+    expect(calls.some((c) => c.name === 'privacy.set')).toBe(false);
     expect(done).toHaveBeenCalled();
     expect(firstRunDone()).toBe(true);
   });
@@ -166,13 +166,15 @@ describe('the first run', () => {
     await act(async () => {
       render(<FirstRun t={t} lang="de" client={client} currentPrivacy="private" onDone={vi.fn()} />);
     });
-    await act(async () => screen.getByRole('button', { name: t('ux_first_next') }).click());
+    for (let i = 0; i < 3; i += 1) {
+      await act(async () => screen.getByRole('button', { name: t('ux_first_next') }).click());
+    }
     expect((screen.getByRole('radio', { name: /^Nur lokal/ }) as HTMLInputElement).checked).toBe(true);
     expect(screen.queryByRole('radio', { name: /^Alles erlaubt/ })).toBeNull();
     // Never a less strict level than the one in force.
     expect(screen.queryByRole('radio', { name: /^Standard/ })).toBeNull();
     expect(screen.getByRole('radio', { name: /^Offline/ })).toBeTruthy();
-    await act(async () => screen.getByRole('button', { name: t('ux_first_next') }).click());
+    await act(async () => screen.getByRole('button', { name: t('ux_first_done') }).click());
     expect(calls.some((c) => c.name === 'privacy.set')).toBe(false);
   });
 });

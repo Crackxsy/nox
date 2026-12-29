@@ -1,9 +1,9 @@
 /**
- * The first start: four full-screen steps - the person's name, how private
- * Nox should be (Standard preselected), which voice engine speaks, and the two downloads
- * (voice and speech recognition) it needs to talk and listen, each with its size and its own
- * button. Every step can be skipped and everything can be changed later in Einstellungen;
- * nothing is written or fetched before a click.
+ * The first start: full-screen steps - the person's name, which voice engine speaks, the two
+ * downloads (voice and speech recognition) it needs to talk and listen, each with its size and its
+ * own button, and how private Nox should be (Standard preselected). Privacy comes after the
+ * downloads because a strict level allows none. Every step can be skipped and everything can be
+ * changed later in Einstellungen; nothing is written or fetched before a click.
  *
  * Shown once, on the machine Nox runs on, while no name is set; finishing or skipping remembers
  * that in this browser (`nox.firstRun`), so it never comes back uninvited.
@@ -12,9 +12,9 @@
 import { useEffect, useId, useRef, useState } from 'react';
 
 import { errorText } from '../../../shared/errors';
-import { type Key, type Lang, type T, optionLabel, privacyLabel } from '../i18n';
+import { type Key, type Lang, type T, fill, optionLabel, privacyLabel } from '../i18n';
 import { type IpcClient, api } from '../ipc';
-import { PRIVACY_MODES, parseEditableConfig } from '../model';
+import { PRIVACY_MODES, parseEditableConfig, parseVoiceModelStatus } from '../model';
 import { VoiceModelTile } from '../pages/settings/VoiceModelTile';
 import { StopButton } from '../shell/stop';
 import { markFirstRunDone } from './firstRunFlag';
@@ -25,6 +25,55 @@ const PRIVACY_DESC: Record<string, Key> = {
   private: 'ux_privacy_desc_private',
   offline: 'ux_privacy_desc_offline',
 };
+
+/** The levels in which the core downloads nothing (`BLOCKING_PRIVACY_MODES`). */
+const NO_DOWNLOADS: readonly string[] = ['private', 'offline'];
+
+const STEPS = ['name', 'voice', 'download', 'privacy'] as const;
+
+const TITLES: Record<(typeof STEPS)[number], Key> = {
+  name: 'ux_first_name_title',
+  voice: 'ux_first_voice_title',
+  download: 'ux_first_download_title',
+  privacy: 'ux_first_privacy_title',
+};
+
+/** What a level without downloads would leave missing, said before it is saved. */
+function DownloadWarning({ t, client, onBack }: { t: T; client: IpcClient; onBack: () => void }) {
+  const [state, setState] = useState<{ missing: Key[]; running: boolean }>({ missing: [], running: false });
+
+  useEffect(() => {
+    let cancelled = false;
+    const read = (request: Promise<unknown>) =>
+      request.then(parseVoiceModelStatus).catch(() => null);
+    void Promise.all([read(api.voiceModelStatus(client)), read(api.voiceHearingStatus(client))]).then((found) => {
+      if (cancelled) return;
+      const titles: Key[] = ['voicemodel_title', 'voicehearing_title'];
+      setState({
+        // No answer counts as missing: better one warning too many than a silent dead end.
+        missing: titles.filter((_, i) => {
+          const s = found[i];
+          return !s || (!s.present && !s.checking && s.files > 0);
+        }),
+        running: found.some((s) => s?.running),
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [client]);
+
+  if (state.missing.length === 0) return null;
+  return (
+    <div role="alert" className="alert">
+      <p>{fill(t('ux_first_privacy_blocks'), state.missing.map((key) => t(key)).join(', '))}</p>
+      {state.running && <p>{t('ux_first_privacy_stops_download')}</p>}
+      <button type="button" className="link" onClick={onBack}>
+        {t('ux_first_back_downloads')}
+      </button>
+    </div>
+  );
+}
 
 export interface FirstRunProps {
   t: T;
@@ -37,7 +86,8 @@ export interface FirstRunProps {
 
 export default function FirstRun({ t, lang, client, currentPrivacy, onDone }: FirstRunProps) {
   const base = useId();
-  const [step, setStep] = useState(0);
+  const [index, setStep] = useState(0);
+  const step = STEPS[index]!;
   const [name, setName] = useState('');
   const startPrivacy = currentPrivacy && (PRIVACY_MODES as readonly string[]).includes(currentPrivacy) ? currentPrivacy : 'balanced';
   const [privacy, setPrivacy] = useState<string>(startPrivacy);
@@ -45,7 +95,7 @@ export default function FirstRun({ t, lang, client, currentPrivacy, onDone }: Fi
   // privacy belongs in Einstellungen, where the core can ask for the PIN and "Alles erlaubt" for
   // an explicit yes.
   const strictness = (PRIVACY_MODES as readonly string[]).indexOf(startPrivacy);
-  const privacyModes = PRIVACY_MODES.filter((_, index) => index >= strictness);
+  const privacyModes = PRIVACY_MODES.filter((_, i) => i >= strictness);
   const [engine, setEngine] = useState('');
   const [engines, setEngines] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
@@ -72,12 +122,14 @@ export default function FirstRun({ t, lang, client, currentPrivacy, onDone }: Fi
 
   useEffect(() => {
     headingRef.current?.focus();
-  }, [step]);
+  }, [index]);
 
   const finish = () => {
     markFirstRunDone();
     onDone();
   };
+
+  const last = index === STEPS.length - 1;
 
   /** Saves this step's answer, then moves on; a failure stays on the step and says why. */
   const next = async (save: boolean) => {
@@ -85,9 +137,9 @@ export default function FirstRun({ t, lang, client, currentPrivacy, onDone }: Fi
       setBusy(true);
       setError('');
       try {
-        if (step === 0 && name.trim()) await api.configSet(client, { 'identity.user_display_name': name.trim() });
-        if (step === 1 && privacy !== startPrivacy) await api.setPrivacy(client, privacy, '', false);
-        if (step === 2 && engine) await api.configSet(client, { 'voice.tts.engine': engine });
+        if (step === 'name' && name.trim()) await api.configSet(client, { 'identity.user_display_name': name.trim() });
+        if (step === 'privacy' && privacy !== startPrivacy) await api.setPrivacy(client, privacy, '', false);
+        if (step === 'voice' && engine) await api.configSet(client, { 'voice.tts.engine': engine });
       } catch (e) {
         setError(errorText(t('error_prefix'), e));
         setBusy(false);
@@ -95,16 +147,9 @@ export default function FirstRun({ t, lang, client, currentPrivacy, onDone }: Fi
       }
       setBusy(false);
     }
-    if (step >= 3) finish();
-    else setStep(step + 1);
+    if (last) finish();
+    else setStep(index + 1);
   };
-
-  const titles: Key[] = [
-    'ux_first_name_title',
-    'ux_first_privacy_title',
-    'ux_first_voice_title',
-    'ux_first_download_title',
-  ];
 
   return (
     <div className="first" role="dialog" aria-modal="true" aria-labelledby={`${base}-h`}>
@@ -116,13 +161,13 @@ export default function FirstRun({ t, lang, client, currentPrivacy, onDone }: Fi
         <span className="brand-word">Nox</span>
         </p>
         <div className="progress" aria-hidden="true">
-          {[0, 1, 2, 3].map((i) => (
-            <span key={i} className={i <= step ? 'on' : undefined} />
+          {STEPS.map((id, i) => (
+            <span key={id} className={i <= index ? 'on' : undefined} />
           ))}
         </div>
-        <p className="hint">{`${t('ux_first_step')} ${step + 1} / 4`}</p>
+        <p className="hint">{`${t('ux_first_step')} ${index + 1} / ${STEPS.length}`}</p>
         <h1 id={`${base}-h`} ref={headingRef} tabIndex={-1}>
-          {t(titles[step]!)}
+          {t(TITLES[step])}
         </h1>
         <form
           onSubmit={(e) => {
@@ -130,7 +175,7 @@ export default function FirstRun({ t, lang, client, currentPrivacy, onDone }: Fi
             void next(true);
           }}
         >
-          {step === 0 && (
+          {step === 'name' && (
             <div className="field">
               <label htmlFor={`${base}-name`} className="label">
                 {t('ux_first_name_label')}
@@ -145,7 +190,7 @@ export default function FirstRun({ t, lang, client, currentPrivacy, onDone }: Fi
               <p className="hint">{t('ux_first_name_hint')}</p>
             </div>
           )}
-          {step === 1 && (
+          {step === 'privacy' && (
             <fieldset className="choice">
               <legend className="sr-only">{t('ux_first_privacy_title')}</legend>
               {privacyModes.map((mode) => (
@@ -166,7 +211,7 @@ export default function FirstRun({ t, lang, client, currentPrivacy, onDone }: Fi
               ))}
             </fieldset>
           )}
-          {step === 2 &&
+          {step === 'voice' &&
             (engines.length > 0 ? (
               <fieldset className="choice">
                 <legend className="sr-only">{t('ux_first_voice_title')}</legend>
@@ -186,7 +231,15 @@ export default function FirstRun({ t, lang, client, currentPrivacy, onDone }: Fi
             ) : (
               <p className="muted">{t('ux_first_voice_unknown')}</p>
             ))}
-          {step === 3 && (
+          {step === 'privacy' && client && NO_DOWNLOADS.includes(privacy) && (
+            <DownloadWarning
+              key={privacy}
+              t={t}
+              client={client}
+              onBack={() => setStep(STEPS.indexOf('download'))}
+            />
+          )}
+          {step === 'download' && (
             <>
               <p className="hint">{t('ux_first_download_hint')}</p>
               <VoiceModelTile t={t} lang={lang} client={client} />
@@ -201,7 +254,7 @@ export default function FirstRun({ t, lang, client, currentPrivacy, onDone }: Fi
           )}
           <div className="btns first-btns">
             <button type="submit" className="btn btn--primary" disabled={busy || !client}>
-              {step === 3 ? t('ux_first_done') : t('ux_first_next')}
+              {last ? t('ux_first_done') : t('ux_first_next')}
             </button>
             <button type="button" className="btn btn--plain" disabled={busy} onClick={() => void next(false)}>
               {t('ux_first_skip')}
