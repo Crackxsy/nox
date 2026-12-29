@@ -837,6 +837,7 @@ export const enMore: Record<MoreKey, string> = {
     'The project has not measured this model yet; the check after the download decides.',
   localai_has_model: 'The model is already there; nothing will be downloaded.',
   localai_start_ollama: 'Start the Ollama app or "ollama serve", then check again.',
+  localai_install_download: 'Or download the installer:',
   localai_install_how: 'How to install Ollama:',
   localai_pull_blocked: 'In the privacy mode "{0}" Nox downloads nothing.',
   localai_setup: 'Set up',
@@ -946,6 +947,10 @@ export const enMore: Record<MoreKey, string> = {
   ux_first_download_title: 'Speaking and hearing',
   ux_first_download_hint:
     'Both are optional and can be downloaded later under Settings › Voice. After a download, quit Nox from the tray icon and start it again.',
+  ux_first_privacy_blocks:
+    'In this level Nox downloads nothing. Not there yet: {0}. Without these files Nox cannot speak or listen.',
+  ux_first_privacy_stops_download: 'A running download is stopped by it.',
+  ux_first_back_downloads: 'Back to the downloads',
   ux_first_later: 'You can change everything later in Settings.',
   ux_first_next: 'Next',
   ux_first_done: 'Done',

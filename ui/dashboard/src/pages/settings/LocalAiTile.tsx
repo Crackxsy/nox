@@ -62,6 +62,10 @@ const OUTCOME_KEYS: Record<string, Key> = {
 
 const OK_OUTCOMES = new Set(['done']);
 
+/** The core's one install line that is a sentence, not a command ("or the installer from …"). */
+const DOWNLOAD_PAGE = 'https://ollama.com/download';
+const isCommand = (line: string) => !line.includes(DOWNLOAD_PAGE);
+
 function gb(value: number, lang: string): string {
   return value.toLocaleString(lang, { maximumFractionDigits: 1 });
 }
@@ -196,12 +200,20 @@ export function LocalAiTile({ t, lang, client }: LocalAiTileProps) {
         <>
           <p className="hint">{t('localai_install_how')}</p>
           <ul className="list">
-            {ollama.instructions.map((line) => (
+            {ollama.instructions.filter(isCommand).map((line) => (
               <li key={line}>
                 <code className="break">{line}</code>
               </li>
             ))}
           </ul>
+          {!ollama.instructions.every(isCommand) && (
+            <p className="hint">
+              {t('localai_install_download')}{' '}
+              <a href={DOWNLOAD_PAGE} target="_blank" rel="noreferrer">
+                ollama.com/download
+              </a>
+            </p>
+          )}
         </>
       )}
       {rec?.model && current.pullBlocked && !ollama?.hasModel && (
