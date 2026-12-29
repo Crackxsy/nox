@@ -9,6 +9,12 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 ## [Unreleased]
 
 ### Security
+- **The local server is stricter.** It answers only requests addressed to this computer and
+  WebSocket upgrades from its own pages or from programs. The pet and the dashboard are served
+  with a content security policy and cannot be framed. Connections that have not logged in,
+  requests in progress per client and repeated warnings in the log are capped. A worker or plugin
+  that sends events too fast has the surplus dropped and is disconnected only if it keeps going,
+  and answers the core asked for no longer count against the rate limit.
 - **The dashboard asks for the security PIN.** A security or privacy setting, a preset change and
   adding, approving or switching on an MCP server were refused with a PIN set, because no PIN could
   be entered. A dialog now asks after the refusal and says when the PIN is wrong or locked, or that
