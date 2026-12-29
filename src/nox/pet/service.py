@@ -13,6 +13,7 @@ from nox.core.events import E, Event, EventBus, PetStateChanged
 from nox.core.logging import get_logger
 from nox.core.speech_policy import in_quiet_hours
 from nox.core.state import EXPRESSIONS, Mood, PetFunctional, StateManager
+from nox.proactive.models import INTERRUPT_ELIGIBLE
 
 log = get_logger(__name__)
 
@@ -367,7 +368,8 @@ class PetService:
         expression, only = REACTIONS[ev.name]
         if only is not None and ev.payload.get(only[0]) not in only[1]:
             return
-        if ev.name == E.PROACTIVE_NOTIFICATION and ev.payload.get("kind") == "urgent":
+        # only what may break into anything is a fright; a reminder or a finished task is not
+        if ev.name == E.PROACTIVE_NOTIFICATION and ev.payload.get("priority") in INTERRUPT_ELIGIBLE:
             expression = "scared"
         if self._in_quiet_hours() or self.rest() == "microphone_off":
             return

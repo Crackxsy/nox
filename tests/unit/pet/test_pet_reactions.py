@@ -24,7 +24,11 @@ MOMENTS = [
     (E.STREAM_FUNKEN_AWARDED, {"reason": "raid"}, "hype"),
     (E.STREAM_FUNKEN_AWARDED, {"reason": "bit"}, "hype"),
     (E.PROACTIVE_NOTIFICATION, {"kind": "proactive"}, "curious"),
-    (E.PROACTIVE_NOTIFICATION, {"kind": "urgent"}, "scared"),
+    (E.PROACTIVE_NOTIFICATION, {"kind": "urgent", "priority": "security"}, "scared"),
+    (E.PROACTIVE_NOTIFICATION, {"kind": "urgent", "priority": "data_loss"}, "scared"),
+    (E.PROACTIVE_NOTIFICATION, {"kind": "urgent", "priority": "reminder"}, "curious"),
+    (E.PROACTIVE_NOTIFICATION, {"kind": "urgent", "priority": "task_result"}, "curious"),
+    (E.PROACTIVE_NOTIFICATION, {"kind": "urgent", "priority": "resources"}, "curious"),
 ]
 
 

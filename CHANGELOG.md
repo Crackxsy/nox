@@ -11,7 +11,7 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 ### Added
 - **Funzel is livelier.** It waves when it appears, ducks and smiles at a click, looks towards the
   pointer and now and then looks around, stretches, yawns or wonders while idle. A saved clip, a
-  finished or failed coding session, a reminder, an urgent notice and a raid, sub or bits in
+  finished or failed coding session, a reminder, a security or data-loss warning and a raid, sub or bits in
   Twitch chat show on its face for four seconds (not in the quiet hours or with the microphone
   off). It **dances only when asked**: double click, or T on the
   focused figure. A happy state is one burst of hops instead of bouncing for as long as it lasts.
