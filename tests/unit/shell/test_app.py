@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from concurrent.futures import Future
 from pathlib import Path
 from typing import Any
 
@@ -282,7 +283,7 @@ def test_hotkeys_map_to_requests(qapp: Any, tmp_path: Path, fake_bridge_factory:
     reqs = [
         c
         for c in created[0].calls
-        if c[0] not in ("ipc.subscribe", "ipc.ping", "node.computer.status")
+        if c[0] not in ("ipc.subscribe", "ipc.ping", "node.computer.status", "state.get")
     ]
     assert reqs == [
         ("voice.ptt", {"pressed": True}),
@@ -554,3 +555,91 @@ def test_the_configured_default_monitor_reaches_the_pet_window(
     assert built[0]["default_monitor"] == "right"
     assert isinstance(app.pet, FakeWindow)
     assert app.pet.frames[-1] == {"fpsTarget": 75, "fpsInGame": 12, "gameActive": False}
+
+
+def test_the_tray_offers_resume_only_while_stopped(
+    qapp: Any, tmp_path: Path, fake_bridge_factory: Any
+) -> None:
+    factory, created = fake_bridge_factory
+    app = make_app(make_runtime(tmp_path), factory)
+    app.start()
+    qapp.processEvents()
+    assert not app.tray.action_resume.isVisible()
+
+    created[0].emit("security.kill_switch", {"by": "hotkey", "reason": ""})
+    qapp.processEvents()
+    assert app.tray.action_resume.isVisible()
+    app.tray.action_resume.trigger()
+
+    assert ("security.resume", {}) in created[0].calls
+    created[0].emit("system.started", {"resumed": True})
+    qapp.processEvents()
+    assert not app.tray.action_resume.isVisible()
+    app.quit()
+
+
+def test_a_resume_that_needs_the_pin_opens_the_dashboard(
+    qapp: Any, tmp_path: Path, fake_bridge_factory: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    factory, created = fake_bridge_factory
+    app = make_app(make_runtime(tmp_path), factory)
+    app.start()
+    qapp.processEvents()
+    opened: list[bool] = []
+    said: list[str] = []
+    monkeypatch.setattr(app, "open_dashboard", lambda: opened.append(True))
+    monkeypatch.setattr(app.tray, "notify", lambda _t, text, **_k: said.append(text))
+
+    def refused(name: str, payload: dict[str, Any]) -> Future[Any]:
+        fut: Future[Any] = Future()
+        fut.set_result({"ok": False})
+        return fut
+
+    monkeypatch.setattr(created[0], "call", refused)
+    app.resume_after_stop()
+    qapp.processEvents()
+
+    assert opened == [True] and "PIN" in said[-1]
+    app.quit()
+
+
+def test_a_core_that_started_stopped_is_shown_as_stopped(
+    qapp: Any, tmp_path: Path, fake_bridge_factory: Any
+) -> None:
+    factory, created = fake_bridge_factory
+    app = make_app(make_runtime(tmp_path), factory)
+    app.start()
+    qapp.processEvents()
+    assert ("state.get", {"path": "system.level"}) in created[0].calls
+
+    app.handle_event({"name": "shell.system_level", "payload": {"value": "safe_mode"}})
+
+    assert app.tray.action_resume.isVisible()
+    app.quit()
+
+
+@pytest.mark.parametrize("reply", [{"payload": {"ok": True}}, {"payload": {"ok": False}}, {}])
+def test_resume_without_a_core_asks_the_supervisor_to_start_it(
+    qapp: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reply: dict[str, Any]
+) -> None:
+    sent: list[tuple[str, int, str]] = []
+
+    def sup_resume(host: str, port: int, token: str) -> dict[str, Any]:
+        sent.append((host, port, token))
+        return reply
+
+    def factory(*_a: Any) -> Any:
+        raise BridgeUnavailableError("no client")
+
+    # The supervisor relaunches the shell like this after it had to terminate the core.
+    monkeypatch.setenv("NOX_SAFE_MODE", "1")
+    app = make_app(make_runtime(tmp_path), factory, supervisor_resume=sup_resume)
+    app.start()
+    assert app.tray.action_resume.isVisible()
+    assert "Fortsetzen" not in app.tray.tray.toolTip()  # this shell speaks English
+    assert "Resume" in app.tray.tray.toolTip()
+
+    app.tray.action_resume.trigger()
+
+    assert sent == [("127.0.0.1", 47799, "sup-token")]
+    app.quit()

@@ -96,7 +96,9 @@ time to change these answers.
   - the spoken phrase **"Nox, Notaus"** (matched locally by the voice worker, never routed through
     the AI).
   The stop stays after a restart of Nox or of the computer, until you press **Resume**
-  ("Fortsetzen") in the dashboard.
+  ("Fortsetzen") in the dashboard or in the menu of the tray icon (shown only while stopped), or
+  run `nox resume` in a terminal on that computer. After a kill that needs your PIN, the tray
+  opens the dashboard, where you type it.
   A kill you triggered yourself resumes with a normal click/hotkey. A kill the security layer
   triggered on its own (tamper detection, a broken audit chain, panic mode) requires your PIN to
   resume — this is deliberate, not a bug. Set that PIN with `nox pin set` while Nox is running;
@@ -316,8 +318,9 @@ All of this is under Settings → *Voice* (in German: *Stimme*), and most of it 
 - **Logs**: `%APPDATA%\Nox\logs` (structured JSON, PII-filtered, rotated daily).
 - **Runtime state**: `%APPDATA%\Nox\runtime` (session tokens, IPC config, supervisor token) — safe
   to delete while Nox is fully stopped if something looks stuck.
-- **Nothing responds**: use the kill switch, then restart via the supervisor. Nox starts stopped;
-  press **Resume** ("Fortsetzen") in the dashboard. If the core keeps
+- **Nothing responds**: use the kill switch. If the supervisor had to terminate the core,
+  right-click the tray icon and choose **Resume** ("Fortsetzen"): Nox starts again, still stopped;
+  choose **Resume** once more. If the core keeps
   crash-looping, check `%APPDATA%\Nox\logs` for the boot error `nox doctor` would also have
   caught.
 - **AI backend shows "unavailable"**: `nox doctor` tells you why (not logged in, model not pulled,

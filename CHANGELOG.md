@@ -61,7 +61,8 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 
 ### Security
 - **A restart no longer lifts a stop or a panic.** Both are written down and stay until you resume
-  them, also when the stored file is damaged or gone. The dashboard says how: "Resume".
+  them, also when the stored file is damaged or gone. Resume in the dashboard or the tray menu, or
+  run `nox resume` on a machine without a screen.
 - Events to everyone but the shell and the dashboard are an allow-list, field by field: a
   paired device, a plugin or a worker no longer receives failure texts or file paths, and
   unknown events and fields are not sent.

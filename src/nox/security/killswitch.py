@@ -275,7 +275,7 @@ class KillSwitchService:
         log.warning(
             "security.kill_switch_still_engaged",
             by=self._origin,
-            how="press Resume (Fortsetzen) in the dashboard on this computer",
+            how="Resume (Fortsetzen) in the dashboard or tray menu, or nox resume",
         )
 
     async def _run_hooks(self) -> dict[str, str]:

@@ -43,6 +43,11 @@ def build_kill_message(*, reason: str, origin: str) -> dict[str, Any]:
     return _envelope("sup.kill", {"reason": reason, "origin": origin})
 
 
+def build_resume_message() -> dict[str, Any]:
+    """`sup.resume`: restart a core the supervisor terminated. The new core starts stopped."""
+    return _envelope("sup.resume", {"by": "shell"})
+
+
 def build_stop_message(*, reason: str) -> dict[str, Any]:
     """Envelope-shaped `sup.stop` request: the supervisor stops core, shell and itself."""
     return _envelope("sup.stop", {"reason": reason})
@@ -90,6 +95,13 @@ def send_supervisor_kill(
     return _send_after_handshake(
         host, port, token, build_kill_message(reason=reason, origin=origin), timeout=timeout
     )
+
+
+def send_supervisor_resume(
+    host: str, port: int, token: str, *, timeout: float = 2.0
+) -> dict[str, Any]:
+    """Authenticate, then send `sup.resume`; returns the supervisor's first reply line."""
+    return _send_after_handshake(host, port, token, build_resume_message(), timeout=timeout)
 
 
 def send_supervisor_stop(

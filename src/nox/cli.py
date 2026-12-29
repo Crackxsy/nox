@@ -130,6 +130,24 @@ def pair(
 
 
 @app.command()
+def resume() -> None:
+    """Lift a stop or a panic on this computer (asks for the PIN when it is needed)."""
+    from nox.lan.terminal import PairingError, resume_in_terminal  # noqa: PLC0415
+
+    config = _config()
+    try:
+        resume_in_terminal(
+            Path(config.paths.runtime_dir),
+            ask_pin=lambda prompt: typer.prompt(prompt, hide_input=True),
+            language=config.identity.ui_language,
+            say=typer.echo,
+        )
+    except PairingError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from exc
+
+
+@app.command()
 def devices() -> None:
     """List the phones, tablets and PCs paired with this Nox."""
     from nox.lan.terminal import PairingError, devices_in_terminal  # noqa: PLC0415

@@ -10,12 +10,16 @@ fingerprint. Nothing here talks to the network; the phone does that. The text fo
 over SSH: removing only narrows, and it ends that node's computer-use lock at once.
 `nox node release` lifts a lock a node left behind, with the security PIN; over SSH too, because
 only the owner knows the PIN.
+
+`nox resume` lifts a stop or a panic on a machine without a screen. It needs a terminal somebody
+types in, so no program can start it unattended, and the PIN after a security stop.
 """
 
 from __future__ import annotations
 
 import asyncio
 import io
+import sys
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
@@ -33,12 +37,14 @@ __all__ = [
     "MESSAGES",
     "PairingError",
     "devices_in_terminal",
+    "interactive_terminal",
     "pair_in_terminal",
     "pair_node_in_terminal",
     "release_in_terminal",
     "render_node",
     "pin_in_terminal",
     "render",
+    "resume_in_terminal",
     "unpair_in_terminal",
 ]
 
@@ -88,6 +94,16 @@ MESSAGES: dict[str, dict[str, str]] = {
         "pin_removed": "Die PIN ist entfernt.",
         "pin_missing": "Es ist keine PIN gesetzt.",
         "pin_failed": "Die PIN lässt sich gerade nicht ändern: {error}",
+        "resume_no_terminal": "nox resume braucht ein Terminal, in dem du selbst tippst "
+        "(über SSH: ssh -t).",
+        "resume_not_running": "Nox läuft gerade nicht. Starten (auf dem Pi: sudo systemctl start "
+        "nox), dann noch einmal. Nox startet dabei gestoppt.",
+        "resume_not_stopped": "Nox ist nicht gestoppt.",
+        "resume_done": "Nox läuft wieder.",
+        "resume_refused": "Nicht fortgesetzt: die PIN stimmt nicht, oder ein neuer Stopp kam "
+        "dazwischen.",
+        "resume_locked": "Zu viele falsche PIN-Versuche. In 15 Minuten noch einmal.",
+        "resume_failed": "Fortsetzen geht gerade nicht: {error}",
     },
     "en": {
         "not_running": "Nox is not running. Start it: sudo systemctl start nox",
@@ -134,6 +150,15 @@ MESSAGES: dict[str, dict[str, str]] = {
         "pin_removed": "The PIN is removed.",
         "pin_missing": "No PIN is set.",
         "pin_failed": "The PIN cannot be changed right now: {error}",
+        "resume_no_terminal": "nox resume needs a terminal you type into yourself "
+        "(over SSH: ssh -t).",
+        "resume_not_running": "Nox is not running. Start it (on the Pi: sudo systemctl start "
+        "nox), then try again. Nox starts stopped.",
+        "resume_not_stopped": "Nox is not stopped.",
+        "resume_done": "Nox is running again.",
+        "resume_refused": "Not resumed: the PIN is not right, or a new stop came in between.",
+        "resume_locked": "Too many wrong PIN attempts. Try again in 15 minutes.",
+        "resume_failed": "Resuming is not possible right now: {error}",
     },
 }
 
@@ -366,6 +391,59 @@ def pin_in_terminal(
         message = text[key] if key else text["pin_failed"].format(error=exc.message)
         raise PairingError(message) from exc
     say(text["pin_removed" if remove else "pin_saved"])
+
+
+def interactive_terminal() -> bool:
+    """Whether a person can be typing here: stdin and stdout are a terminal, not a pipe or file."""
+    streams = (sys.stdin, sys.stdout)
+    if not all(stream is not None and stream.isatty() for stream in streams):
+        return False
+    if sys.platform != "win32":
+        return True
+    # Windows calls the null device a tty too; only a console has a console mode.
+    import ctypes  # noqa: PLC0415
+    import msvcrt  # noqa: PLC0415
+
+    mode = ctypes.c_ulong()
+    return all(
+        ctypes.windll.kernel32.GetConsoleMode(
+            ctypes.c_void_p(msvcrt.get_osfhandle(stream.fileno())), ctypes.byref(mode)
+        )
+        for stream in streams
+    )
+
+
+def resume_in_terminal(
+    runtime_dir: Path,
+    *,
+    ask_pin: Callable[[str], str],
+    language: str = "de",
+    say: Callable[[str], None] = print,
+    interactive: Callable[[], bool] = interactive_terminal,
+) -> None:
+    """`nox resume`: through the running core (`security.resume`), which decides whether the PIN is
+    needed, checks it, counts wrong attempts and writes the audit entry."""
+    text = dict(_text(language))
+    text["not_running"] = text["resume_not_running"]
+    if not interactive():
+        raise PairingError(text["resume_no_terminal"])
+
+    def call(request: str, payload: dict[str, Any]) -> dict[str, Any]:
+        return asyncio.run(_call(runtime_dir, request, payload, text))
+
+    try:
+        if call("state.get", {"path": "system.level"}).get("value") == "running":
+            say(text["resume_not_stopped"])
+            return
+        answer = call("security.resume", {})
+        if answer.get("ok") is not True:  # refused without it: a security stop, and a PIN is set
+            answer = call("security.resume", {"pin": ask_pin(text["pin_prompt"])})
+    except IpcError as exc:
+        raise PairingError(text["resume_failed"].format(error=exc.message)) from exc
+    if answer.get("ok") is not True:
+        locked = answer.get("reason") == "locked"
+        raise PairingError(text["resume_locked" if locked else "resume_refused"])
+    say(text["resume_done"])
 
 
 def _when(value: object, text: dict[str, str]) -> str:

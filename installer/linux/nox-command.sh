@@ -23,6 +23,7 @@
 #   nox pair               pair a phone, tablet or PC (as everywhere; QR code and link)
 #   nox devices            the paired devices;  nox unpair <name>  removes one (a lost phone)
 #   nox onboard            as everywhere, then restart the service so the answers take effect
+#   nox resume             (as everywhere) lift a stop or a panic - the way without a screen
 #
 # Language of this script's own messages: German when the system language is German (LC_ALL,
 # LC_MESSAGES or LANG starting with "de"), English otherwise; NOX_LANG=de|en overrides it. The
