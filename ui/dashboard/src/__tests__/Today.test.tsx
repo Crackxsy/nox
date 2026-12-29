@@ -112,7 +112,7 @@ describe('Heute', () => {
   it('when nothing is connected yet, says what appears here and offers sentences and connections', async () => {
     const { client } = fake({ 'day.today': { configured: false, events: [], reminders: [], later: [], calendars: [] } });
     const { navigate, onAsk } = await renderToday(INITIAL_STATE, data(), client);
-    expect(await screen.findByText(t('ux_today_empty_title'))).toBeTruthy();
+    expect(await screen.findByText(t('ux_today_quiet_title'))).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: t('ux_today_example_2') }));
     expect(onAsk).toHaveBeenCalledWith(t('ux_today_example_2'));
     fireEvent.click(screen.getByRole('button', { name: t('ux_connect_home') }));

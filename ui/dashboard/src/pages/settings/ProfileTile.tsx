@@ -15,7 +15,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { errorText } from '../../../../shared/errors';
 import type { T } from '../../i18n';
 import { type IpcClient, api } from '../../ipc';
-import { type ProfileFact, isNewlyLearned, parseProfileFacts } from '../../model/profile';
+import { type ProfileFact, isNewlyLearned, parseProfileFacts, refused } from '../../model/profile';
 import { Tile } from '../../ui';
 
 export { NEW_FOR_MS, isNewlyLearned, parseProfileFacts } from '../../model/profile';
@@ -53,7 +53,8 @@ export function ProfileTile({ t, lang, client }: ProfileTileProps) {
     if (!client || busy) return;
     setBusy(true);
     try {
-      await api.profileForget(client, id);
+      if (refused(await api.profileForget(client, id))) return setError(t('profile_forget_refused'));
+      setError('');
       setFacts((list) => (list ? list.filter((f) => f.id !== id) : list));
     } catch (e) {
       setError(errorText(t('error_prefix'), e));
@@ -66,7 +67,8 @@ export function ProfileTile({ t, lang, client }: ProfileTileProps) {
     if (!client || busy) return;
     setBusy(true);
     try {
-      await api.profileConfirm(client, id);
+      if (refused(await api.profileConfirm(client, id))) return setError(t('profile_confirm_refused'));
+      setError('');
       setFacts((list) =>
         list ? list.map((f) => (f.id === id ? { ...f, unconfirmed: false } : f)) : list,
       );

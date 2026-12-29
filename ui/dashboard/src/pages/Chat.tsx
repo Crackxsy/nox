@@ -154,7 +154,9 @@ export function ChatPage({
         <button
           type="button"
           className="btn btn--sm btn--plain"
-          onClick={() => onMessages(() => [])}
+          onClick={() => {
+            if (window.confirm(t('chat_clear_confirm'))) onMessages(() => []);
+          }}
           disabled={messages.length === 0 || pending}
         >
           {t('chat_clear')}

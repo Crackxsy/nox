@@ -459,6 +459,8 @@ export const enMore: Record<MoreKey, string> = {
   providers_failed: 'The provider list could not be loaded.',
   providers_retry: 'Try again',
   chat_clear: 'Clear transcript',
+  chat_clear_confirm: 'Clear the transcript shown here? It cannot be brought back here.',
+  settings_leave_confirm: 'Your changes are not saved yet. Leave the page and discard them?',
   audit_reset: 'Reset filters',
   jump_kill: 'To Stop',
   jump_privacy: 'To the privacy scene',

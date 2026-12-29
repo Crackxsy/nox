@@ -26,6 +26,7 @@ import {
   type SettingSpec,
   parseConfigSetResult,
 } from "../../model";
+import { useUnsaved } from "../../shell/unsaved";
 import { HotkeyField, MultiChoice } from "./ChoiceFields";
 import { PetPreview } from "./PetPreview";
 
@@ -129,6 +130,7 @@ export function ConfigForm({
   );
   const dirty = Object.keys(draft).length > 0;
   const disabled = client === null;
+  useUnsaved(dirty, t("settings_leave_confirm"));
 
   const setValue = (path: string, value: unknown) => {
     setDraft((d) => ({ ...d, [path]: value }));
