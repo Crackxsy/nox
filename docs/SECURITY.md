@@ -259,7 +259,9 @@ target:
   from the button styles and held to the same rule; a dialog whose default button cannot be read
   gets no Enter, and a default button without a label counts as unreadable. A self-drawn button
   (owner-drawn, WinForms, Delphi `TBitBtn`) does not show whether it is the default, so Enter is
-  refused while a visible, enabled one of them says send, pay, order or delete.
+  refused while a visible, enabled one of them says send, pay, order or delete, or has no label
+  and takes the tab focus (an unlabelled one without tab focus, such as a toolbar icon, is not
+  looked at, although a program could make it the default).
   `desktop.type_text` also types nothing into a dialog (class `#32770`) outside its text fields. On
   a checkout page or in a delete dialog only Escape and navigation keys work; the user does that
   step.

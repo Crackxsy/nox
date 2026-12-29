@@ -576,6 +576,24 @@ def test_a_self_drawn_button_that_commits_stops_enter(
     assert _default_button() is None
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Win32 callback types")
+@pytest.mark.parametrize(
+    ("klass", "style"),
+    [("WindowsForms10.BUTTON.app.0.141b42a_r6_ad1", 0xB), ("TBitBtn", 0), ("Button", 0xB)],
+)
+def test_a_self_drawn_button_without_a_label_stops_enter(
+    monkeypatch: pytest.MonkeyPatch, klass: str, style: int
+) -> None:
+    tabstop = 0x00010000  # WS_TABSTOP
+    fake = FakeUser32("TForm", {2: (klass, style | tabstop, "")})
+    monkeypatch.setattr("ctypes.windll", SimpleNamespace(user32=fake))
+    with pytest.raises(ComputerUseError, match="default button"):
+        _default_button()
+    # An icon button that takes no tab focus (a toolbar) does not stop Enter.
+    fake.children = {2: (klass, style, "")}
+    assert _default_button() is None
+
+
 def test_a_default_button_without_a_label_counts_as_unreadable() -> None:
     with pytest.raises(ComputerUseError, match="default button"):
         enter_target([""], dialog=False)
