@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
-from nox.ai.base import AiRole
+from nox.ai.base import AiChunk, AiRequest, AiRole
 from nox.ai.config import RouterConfig
 from nox.ai.errors import (
     BudgetExceededError,
@@ -246,6 +246,54 @@ async def test_stream_cancellation_propagates(bus: FakeBus) -> None:
     assert [e.payload for e in bus.of(E.AI_REQUEST_CANCELLED)] == [
         {"request_id": "req-1", "provider": "ollama"}
     ]
+
+
+class SlowToClose(FakeProvider):
+    """Says one word, then hangs; letting go of its stream takes a moment."""
+
+    def __init__(self) -> None:
+        super().__init__("ollama")
+        self.closing = asyncio.Event()
+        self.release = asyncio.Event()
+        self.closed = False
+
+    async def stream(self, request: AiRequest) -> AsyncIterator[AiChunk]:
+        try:
+            yield AiChunk(request_id=request.request_id, delta="a")
+            await asyncio.sleep(30)
+        finally:
+            self.closing.set()
+            await self.release.wait()
+            self.closed = True
+
+
+async def test_a_second_cancel_still_closes_the_stream_and_announces_it(bus: FakeBus) -> None:
+    provider = SlowToClose()
+    router = build(bus, provider)
+    delivering = asyncio.Event()
+
+    async def slow_listener(_event: object) -> None:
+        delivering.set()
+        await asyncio.sleep(30)
+
+    bus.subscribe(E.AI_RESPONSE_CHUNK, slow_listener)
+
+    async def consume() -> None:
+        async for _chunk in router.stream(make_request()):
+            pass
+
+    task = asyncio.create_task(consume())
+    await asyncio.wait_for(delivering.wait(), 1.0)
+    task.cancel()
+    await asyncio.wait_for(provider.closing.wait(), 1.0)
+    task.cancel()
+    await asyncio.sleep(0)
+    provider.release.set()
+
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(task, 1.0)
+    assert provider.closed
+    assert len(bus.of(E.AI_REQUEST_CANCELLED)) == 1
 
 
 async def test_explain_unknown_and_history_limit(bus: FakeBus) -> None:

@@ -89,6 +89,27 @@ async def test_a_cancel_during_the_timeout_clean_up_reaches_the_caller(
     assert [entry.result for entry in audit.entries()][-1] == "aborted"
 
 
+async def test_a_failing_audit_log_does_not_turn_a_cancel_into_a_tool_error(
+    executor: ToolExecutor,
+    handler: SlowToStop,
+    audit: SqliteAuditLog,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def broken(**_entry: Any) -> None:
+        raise RuntimeError("audit store gone")
+
+    monkeypatch.setattr(audit, "append", broken)
+    executor._timeout_s = 5.0
+    handler.release.set()
+    caller = asyncio.create_task(executor.call("core", NAME, {}, mode="normal"))
+    await asyncio.sleep(0.02)
+
+    caller.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(caller, 1.0)
+
+
 @pytest.fixture
 def orch_with_tool(executor: ToolExecutor):
     orch, bus, _router, speaker, _turns = make_orchestrator(speak=False)
@@ -142,8 +163,11 @@ async def test_the_kill_switch_after_a_barge_in_during_the_clean_up_ends_the_tur
     await orch.stop()
 
 
-@pytest.mark.parametrize("stop", ["kill_switch", "stopping", "private_mode_off"])
-async def test_a_stop_ends_a_turn_that_outlived_an_earlier_cancel(stop: str) -> None:
+@pytest.mark.parametrize("earlier", ["barge_in", "new_input"])
+@pytest.mark.parametrize(
+    "stop", ["kill_switch", "kill", "stopping", "stop", "user_stop", "private_mode_off"]
+)
+async def test_a_stop_ends_a_turn_that_outlived_an_earlier_cancel(stop: str, earlier: str) -> None:
     orch, bus, router, _speaker, _turns = make_orchestrator(speak=False)
     router.delay = 30.0
     survived = asyncio.Event()
@@ -160,20 +184,27 @@ async def test_a_stop_ends_a_turn_that_outlived_an_earlier_cancel(stop: str) -> 
     await orch.start()
     turn = asyncio.create_task(orch.handle_text("erzähl mir etwas", channel="chat:a"))
     await asyncio.sleep(0.02)
-    barge = asyncio.create_task(orch.cancel(reason="barge_in"))
+    barge = asyncio.create_task(orch.cancel(reason=earlier))
     await asyncio.wait_for(survived.wait(), 1.0)
 
     if stop == "kill_switch":
         await asyncio.wait_for(bus.fire(E.SECURITY_KILL_SWITCH, {}), 1.0)
     elif stop == "stopping":
         await asyncio.wait_for(bus.fire(E.SYSTEM_STOPPING, {}), 1.0)
+    elif stop == "kill":
+        await asyncio.wait_for(orch.cancel(reason="kill"), 1.0)
+    elif stop == "stop":
+        await asyncio.wait_for(orch.stop(), 1.0)
+    elif stop == "user_stop":
+        await asyncio.wait_for(orch.handle_text("stopp", channel="chat:a"), 1.0)
     else:
         await asyncio.wait_for(orch.end_private_session(), 1.0)
 
     await wait_until(turn.done, what="the turn ends")
     assert turn.cancelled()
     await asyncio.wait_for(barge, 1.0)
-    await orch.stop()
+    if stop != "stop":
+        await orch.stop()
 
 
 async def test_the_kill_switch_ends_the_tools_before_it_waits_for_the_turn() -> None:
