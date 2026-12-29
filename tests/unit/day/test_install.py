@@ -16,6 +16,7 @@ from nox.core.events import HealthStatus
 from nox.data.db import Database
 from nox.day.install import CALENDAR_SECRETS, install
 from nox.ipc.dispatch import RequestRegistry
+from nox.proactive.models import AttentionDecision
 from nox.tools.registry import ToolRegistry
 from tests.unit.fakes import record_health_details
 
@@ -39,8 +40,26 @@ class _Proactive:
     def __init__(self) -> None:
         self.calls: list[tuple[str, str, str]] = []
 
-    async def notify(self, kind: str, priority: str, text: str, **_kw: Any) -> None:
+        self.channel = "speech+toast"
+
+    async def notify(self, kind: str, priority: str, text: str, **_kw: Any) -> AttentionDecision:
         self.calls.append((kind, priority, text))
+        return AttentionDecision(allowed=True, channel=self.channel)
+
+
+class _Policy:
+    allowed = True
+
+    def may_speak(self, _kind: str) -> tuple[bool, str]:
+        return self.allowed, "ok" if self.allowed else "muted"
+
+
+class _Hub:
+    def __init__(self) -> None:
+        self.roles: list[str] = []
+
+    def clients(self) -> list[Any]:
+        return [SimpleNamespace(role=role) for role in self.roles]
 
 
 @pytest.fixture
@@ -57,6 +76,9 @@ def core(tmp_path: Path) -> Iterator[Any]:
         extensions={"proactive": SimpleNamespace(service=proactive)},
         health=_Health(),
         proactive=proactive,
+        speaker=object(),
+        speech_policy=_Policy(),
+        hub=_Hub(),
     )
     db.close()
 
@@ -130,5 +152,47 @@ async def test_a_failing_reminder_loop_shows_in_the_health_check(
         assert (status, detail) == (HealthStatus.LIMITED, "reminders_failing")
         # What failed, and how often, is in the local log - not in `/health`.
         assert "OperationalError" in details.text() and "3" in details.text()
+    finally:
+        await runtime.stop()
+
+
+async def test_a_muted_reminder_waits_until_somebody_can_see_it(core: Any) -> None:
+    core.speech_policy.allowed = False
+    core.hub.roles = ["shell", "pet"]  # neither of them shows notifications
+    runtime = install(core)
+    assert runtime is not None
+    try:
+        runtime.reminders.add(text="Tee", due_at=datetime.now(UTC) - timedelta(seconds=5))
+        assert await runtime.scheduler.tick() == [] and core.proactive.calls == []
+        assert len(runtime.reminders.list_open()) == 1
+        core.hub.roles = ["dashboard"]
+        core.proactive.channel = "toast"
+        assert len(await runtime.scheduler.tick()) == 1
+    finally:
+        await runtime.stop()
+
+
+async def test_a_reminder_whose_voice_failed_with_no_screen_stays_open(core: Any) -> None:
+    core.proactive.channel = "toast"
+    runtime = install(core)
+    assert runtime is not None
+    try:
+        runtime.reminders.add(text="Tee", due_at=datetime.now(UTC) - timedelta(seconds=5))
+        assert await runtime.scheduler.tick() == []
+        assert len(core.proactive.calls) == 1 and len(runtime.reminders.list_open()) == 1
+    finally:
+        await runtime.stop()
+
+
+async def test_the_purge_forgets_old_reminders_and_notices(core: Any) -> None:
+    purged: list[bool] = []
+    core.proactive.purge_expired = lambda: purged.append(True)
+    runtime = install(core)
+    assert runtime is not None
+    try:
+        row = runtime.reminders.add(text="alt", due_at=datetime.now(UTC) - timedelta(days=40))
+        runtime.reminders.mark_fired(row.id)
+        runtime.purge()
+        assert runtime.reminders.get(row.id) is None and purged == [True]
     finally:
         await runtime.stop()

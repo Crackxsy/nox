@@ -113,3 +113,26 @@ def test_db_backed_store_purge_expired_removes_old_dismissed_rows(db: Database) 
 
     assert removed == 1
     assert [r.text for r in store.list_recent()] == ["fresh"]
+
+
+def test_the_purge_removes_old_rows_nobody_dismissed(tmp_path: Path) -> None:
+    db = Database(tmp_path / "nox.db")
+    db.migrate()
+    try:
+        store = NotificationStore(db=db)
+        now = datetime.now(UTC)
+        for name, age in (("old", 31), ("young", 29)):
+            store.add(
+                NotificationRecord(
+                    id=name,
+                    created_at=now - timedelta(days=age),
+                    kind="urgent",
+                    priority="resources",
+                    text=name,
+                    channel="toast",
+                )
+            )
+        assert store.purge_expired(now=now, retention_days=30) == 1
+        assert [r.id for r in store.list_recent()] == ["young"]
+    finally:
+        db.close()

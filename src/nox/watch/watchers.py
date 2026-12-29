@@ -2,7 +2,8 @@
 
 Built like the reminders next to it (`nox.day.reminders`): a table rather than a task, so a watcher
 survives a restart; a poll rather than a timer per watcher, so a laptop that slept is simply late;
-and the record is written *before* Nox speaks, so a crash mid-sentence never repeats a report.
+and the record is written *before* Nox speaks, so a crash mid-sentence never repeats a report
+(a report that fails is taken back and tried again at the next check).
 
 What a watcher may call is the part that matters. It runs unattended, for days, so it gets exactly
 one tool, and only one that cannot change anything: an explicit allow-list, not a risk ceiling. A
@@ -240,6 +241,15 @@ class WatcherRepository:
         )
         return cur.rowcount == 1
 
+    def unmark_fired(self, before: WatcherRow) -> None:
+        """Take back `mark_fired` for a report that failed; `before` is the row as it was."""
+        fired_at = None if before.last_fired_at is None else _utc(before.last_fired_at)
+        self._db.execute(
+            "UPDATE watchers SET last_fired_at = ?, last_fired_hash = ?, fired = fired - 1 "
+            "WHERE id = ?",
+            (fired_at, before.last_fired_hash, before.id),
+        )
+
 
 class CallResult(Protocol):
     ok: bool
@@ -382,8 +392,10 @@ class WatcherScheduler:
             return False
         try:
             await self._report(watcher, shown)
-        except Exception as exc:  # noqa: BLE001 - the report is recorded; a voice failure is logged
+        except Exception as exc:  # noqa: BLE001 - nothing arrived: the next check reports again
+            self._repo.unmark_fired(watcher)
             log.warning("watch.report_failed", id=watcher.id, error=type(exc).__name__)
+            return False
         return True
 
     async def _loop(self) -> None:

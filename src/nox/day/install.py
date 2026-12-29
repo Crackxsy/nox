@@ -10,6 +10,7 @@ proactive extension was restarted in between.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Protocol, cast
@@ -27,6 +28,13 @@ from nox.day.reminders import ReminderRepository, ReminderRow, ReminderScheduler
 from nox.day.tools import register_day_tools
 
 log = get_logger(__name__)
+
+#: Roles that show `proactive.notification` on a screen (the shell and the pet do not).
+_NOTICE_VIEWERS = frozenset({"dashboard", "device"})
+
+#: First retention run after boot, then the interval between runs.
+_PURGE_DELAY_S = 60.0
+_PURGE_INTERVAL_S = 6 * 3600.0
 
 __all__ = ["CALENDAR_SECRETS", "DayRuntime", "GOOGLE_URL_SECRET", "SCHOOL_URL_SECRET", "install"]
 
@@ -63,12 +71,16 @@ class DayRuntime:
     calendar: CalendarService
     reminders: ReminderRepository
     scheduler: ReminderScheduler
+    purge: Callable[[], None]
     refresh_task: asyncio.Task[None] | None = None
+    purge_task: asyncio.Task[None] | None = None
 
     async def stop(self) -> None:
-        if self.refresh_task is not None and not self.refresh_task.done():
-            self.refresh_task.cancel()
-            await asyncio.gather(self.refresh_task, return_exceptions=True)
+        for task in (self.refresh_task, self.purge_task):
+            if task is not None and not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+        await self.calendar.aclose()
         await self.scheduler.stop()
 
 
@@ -104,20 +116,48 @@ def install(core: _Core) -> DayRuntime | None:
     )
     repo = ReminderRepository(core.db)
 
-    async def fire(reminder: ReminderRow) -> None:
+    def on_screen() -> bool:
+        hub = getattr(core, "hub", None)
+        return hub is not None and any(c.role in _NOTICE_VIEWERS for c in hub.clients())
+
+    def can_speak() -> bool:
+        speaker = getattr(core, "speaker", None)
+        policy = getattr(core, "speech_policy", None)
+        return speaker is not None and policy is not None and policy.may_speak("proactive")[0]
+
+    async def fire(reminder: ReminderRow) -> bool:
         proactive = core.extensions.get("proactive") if core.extensions else None
         text = f"{cfg.reminder_prefix} {reminder.text}".strip()
         if proactive is None:
             log.warning("day.reminder_unspoken", id=reminder.id, reason="proactive not installed")
-            return
-        await proactive.service.notify(
+            return False
+        decision = await proactive.service.notify(
             "urgent", "reminder", text, context_key=f"reminder:{reminder.id}"
         )
+        return bool(decision.allowed and ("speech" in decision.channel or on_screen()))
 
     def deliverable() -> bool:
         """Whether a reminder fired now would be heard or seen at all."""
         proactive = core.extensions.get("proactive") if core.extensions else None
-        return proactive is not None and bool(core.config.proactive.enabled)
+        if proactive is None or not core.config.proactive.enabled:
+            return False
+        return can_speak() or on_screen()
+
+    def purge() -> None:
+        """Retention for old reminders and notices; neither has another caller."""
+        repo.purge()
+        proactive = core.extensions.get("proactive") if core.extensions else None
+        if proactive is not None:
+            proactive.service.purge_expired()
+
+    async def purge_loop() -> None:
+        await asyncio.sleep(_PURGE_DELAY_S)
+        while True:
+            try:
+                purge()
+            except Exception as exc:  # noqa: BLE001 - retried at the next interval
+                log.warning("day.purge_failed", error=type(exc).__name__)
+            await asyncio.sleep(_PURGE_INTERVAL_S)
 
     scheduler = ReminderScheduler(
         repo, fire=fire, poll_s=cfg.reminder_poll_s, deliverable=deliverable
@@ -125,7 +165,8 @@ def install(core: _Core) -> DayRuntime | None:
     register_day_tools(core.tool_registry, calendar=calendar, reminders=repo, clock=_local_now)
     register_day_ipc(core.registry, calendar=calendar, reminders=repo, clock=_local_now)
 
-    runtime = DayRuntime(calendar=calendar, reminders=repo, scheduler=scheduler)
+    runtime = DayRuntime(calendar=calendar, reminders=repo, scheduler=scheduler, purge=purge)
+    runtime.purge_task = asyncio.get_running_loop().create_task(purge_loop(), name="nox-day-purge")
     if cfg.reminders_enabled:
         scheduler.start()
     runtime.refresh_task = asyncio.get_running_loop().create_task(

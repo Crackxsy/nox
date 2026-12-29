@@ -4,12 +4,18 @@ proactive-hint quiet-hours/budget gating."""
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
+
+import pytest
 
 from nox.core.config import NoxConfig
 from nox.core.speech_policy import SpeechPolicy
+from nox.data.db import Database
+from nox.proactive.models import NotificationRecord
 from nox.proactive.service import ProactiveService
+from nox.proactive.store import NotificationStore
 from tests.unit.fakes import FakeState
 
 
@@ -292,3 +298,46 @@ async def test_toast_only_notice_is_never_spoken_even_when_speech_is_allowed() -
     assert decision.allowed is True and decision.channel == "toast"
     assert speaker.calls == []
     assert events[0][0] == "proactive.notification"
+
+
+class BrokenSpeaker(FakeSpeaker):
+    async def say(self, text: str, *, language: str = "de") -> None:
+        raise RuntimeError("voice worker gone")
+
+
+@pytest.mark.parametrize(
+    ("kind", "priority"),
+    [("urgent", "security"), ("urgent", "resources"), ("proactive", "normal")],
+)
+async def test_a_failing_voice_never_swallows_the_notice(kind: Any, priority: str) -> None:
+    config = NoxConfig.model_validate({"proactive": {"timing_learner_enabled": False}})
+    service, events, _state = make_service(speaker=BrokenSpeaker(), config=config)
+    decision = await service.notify(kind, priority, "Notice")
+    assert decision.allowed and decision.channel == "toast"
+    assert [name for name, _ in events] == ["proactive.notification"]
+    assert service.store.list_recent(1)[0].text == "Notice"
+
+
+async def test_old_notices_are_purged_by_the_configured_age_without_a_restart(
+    tmp_path: Path,
+) -> None:
+    db = Database(tmp_path / "nox.db")
+    db.migrate()
+    try:
+        config = NoxConfig.model_validate({"proactive": {"notifications_retention_days": 5}})
+        service, _events, _state = make_service(config=config)
+        service._store = NotificationStore(db=db)
+        service.store.add(
+            NotificationRecord(
+                id="old",
+                created_at=datetime.now(UTC) - timedelta(days=6),
+                kind="urgent",
+                priority="resources",
+                text="old",
+                channel="toast",
+            )
+        )
+        await service.notify("urgent", "resources", "new")
+        assert [r.text for r in service.store.list_recent()] == ["new"]
+    finally:
+        db.close()

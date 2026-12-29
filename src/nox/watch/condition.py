@@ -41,7 +41,8 @@ class _Missing:
 
 MISSING: Final = _Missing()
 
-_NUMBER = re.compile(r"[-+]?\d+(?:[.,]\d+)?")
+#: Digits with any grouping and decimal marks between them; `_parse_number` decides which is which.
+_NUMBER = re.compile("[-+]?\\d+(?:[.,'\u2019\u00a0\u202f]\\d+)*")
 _SEGMENT = re.compile(r"^[A-Za-z0-9_\-]{1,64}$")
 
 
@@ -81,8 +82,33 @@ def resolve(data: Any, path: str, near: str = "") -> Any:
     return current
 
 
+def _parse_number(token: str, *, english: bool) -> float | None:
+    """German reading unless the text says otherwise: comma decimal, dot groups thousands.
+    `None` for anything that is neither (a date, broken grouping) - better silent than wrong."""
+    sign = -1.0 if token.startswith("-") else 1.0
+    body = re.sub("['\u2019\u00a0\u202f]", " ", token.lstrip("+-"))
+    marks = [c for c in body if c in ".,"]
+    decimal = ""
+    if len(set(marks)) == 2:
+        decimal = marks[-1]
+        if marks.count(decimal) > 1:
+            return None
+    elif len(marks) == 1:
+        head, tail = body.split(marks[0])
+        grouped = len(tail) == 3 and head.lstrip("0 ") != "" and len(head) <= 3
+        if not (grouped and (marks[0] == "." or english)):
+            decimal = marks[0]
+    whole, _, fraction = body.partition(decimal) if decimal else (body, "", "")
+    groups = re.split("[ .,]", whole)
+    if len(groups) > 1 and (len(groups[0]) > 3 or any(len(g) != 3 for g in groups[1:])):
+        return None
+    if not fraction.isdigit() and fraction:
+        return None
+    return sign * float("".join(groups) + "." + (fraction or "0"))
+
+
 def number(value: Any) -> float | None:
-    """A number, or the first number written in a text (`"12,99 EUR"` -> 12.99)."""
+    """A number, or the first number written in a text (`"1.299,00 EUR"` -> 1299.0)."""
     if isinstance(value, bool) or value is None:
         return None
     if isinstance(value, int | float):
@@ -90,7 +116,7 @@ def number(value: Any) -> float | None:
     if isinstance(value, str):
         match = _NUMBER.search(value)
         if match is not None:
-            return float(match.group(0).replace(",", "."))
+            return _parse_number(match.group(0), english="$" in value or "\u00a3" in value)
     return None
 
 
