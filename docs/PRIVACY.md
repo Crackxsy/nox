@@ -172,8 +172,11 @@ longer), and later requests with the name do not get the sentence back as histor
 The pet page never receives the words Nox says: its mouth follows a loudness number. The one
 exception is the setting *Captions under the figure* (`pet.subtitles`), **off by default**. Switched
 on, the core sends the pet page the sentence Nox is saying, as one event only the pet page may
-receive. It is only Nox's own sentences, only those routed to both outputs (never speech meant for
-your headphones alone), with secret values, e-mail addresses and user names in paths masked. Nothing
+receive. It is only Nox's own sentences, only those routed to both outputs, with secret values,
+e-mail addresses and user names in paths masked. Speech meant for your headphones alone is
+captioned only if you also switch on *Captions for headphone answers too*
+(`pet.subtitles_private`, off by default): the figure is visible in screen shares and recordings,
+and Nox cannot tell whether one is running unless it is its own stream. Nothing
 is shown, and a caption already up is taken down at once, in private mode, in the PRIVATE privacy
 mode, while Nox is muted or stopped, in stream mode or while a stream is live, while any game runs
 or a program owns the screen. The stream overlay never receives it. Nothing is stored.

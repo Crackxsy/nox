@@ -76,6 +76,7 @@ EDITABLE_PATHS: dict[str, str] = {
     "pet.variant": "pet",
     "pet.greeting_enabled": "pet",
     "pet.subtitles": "pet",
+    "pet.subtitles_private": "pet",
     "stream.twitch.channel": "integrations",
     # #26: the Twitch bot's own knobs, moved out of `plugins/twitch/manifest.yaml`. The plugin
     # reads them from the configuration, so editing them here is what changes its behaviour -
@@ -134,6 +135,7 @@ LIVE_APPLY_PATHS: frozenset[str] = frozenset(
         "pet.variant",
         # Read before every sentence; switching it off takes the caption down at once.
         "pet.subtitles",
+        "pet.subtitles_private",
         # The voice worker switches devices for the next utterance (`voice.devices.set`), and the
         # orchestrator reads the routing per utterance.
         "voice.channels.private_device",
