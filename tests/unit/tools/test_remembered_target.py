@@ -28,7 +28,8 @@ class DeviceArgs(BaseModel):
 
 class MessageArgs(BaseModel):
     chat_id: str
-    text: str
+    text: str = ""
+    message: str = ""
 
 
 async def _done(_payload: dict[str, Any]) -> dict[str, Any]:
@@ -47,7 +48,8 @@ def executor(
     for name, model, targets in (
         ("file.write", FileArgs, lambda payload: str(payload.get("path") or "")),
         ("home.light", DeviceArgs, None),
-        ("mail.send", MessageArgs, None),
+        ("telegram.send", MessageArgs, None),
+        ("dice.send", MessageArgs, None),  # a made-up self-built tool
     ):
         registry.register(
             ToolSpec(
@@ -103,10 +105,23 @@ async def _asked(
             {"entity_ids": ["light.desk", "light.shelf", "light.hall"]},
         ),
         (
-            "mail.send",
+            "telegram.send",
             {"chat_id": "club", "text": "hello"},
             {"chat_id": "club", "text": "see you"},
             {"chat_id": "boss", "text": "hello"},
+        ),
+        # Nothing is known about a foreign tool's arguments: each of them counts.
+        (
+            "dice.send",
+            {"chat_id": "club", "text": "hello"},
+            {"chat_id": "club", "text": "hello"},
+            {"chat_id": "club", "text": "see you"},
+        ),
+        (
+            "dice.send",
+            {"chat_id": "club", "message": "hello"},
+            {"chat_id": "club", "message": "hello"},
+            {"chat_id": "club", "message": "see you"},
         ),
     ],
 )

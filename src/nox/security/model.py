@@ -37,36 +37,34 @@ class AutonomyLevel(int):
     """How much Nox may do on its own: L0 answers only, L5 runs long tasks unattended."""
 
 
-#: Arguments that say what is written or how strong, never which file, device or recipient.
-_VALUE_ARGUMENTS = frozenset(
-    {
-        "text",
-        "content",
-        "body",
-        "message",
-        "brightness_pct",
-        "brightness_step_pct",
-        "color_temp_kelvin",
-        "transition_s",
-        "volume_pct",
-        "position_pct",
-        "temperature_c",
-    }
-)
-#: Tools whose argument names nobody here chose: every argument counts.
-_FOREIGN_TOOL_PREFIXES = ("mcp.", "skill.")
+#: Nox's own tools and their arguments that say what is written or how strong, never which file,
+#: device or recipient. Listed by exact name: for every other tool all arguments count.
+_VALUE_ARGUMENTS: Mapping[str, frozenset[str]] = {
+    "desktop.type_text": frozenset({"text"}),
+    "file.write": frozenset({"text"}),
+    "home.climate": frozenset({"temperature_c"}),
+    "home.cover": frozenset({"position_pct"}),
+    "home.light": frozenset(
+        {"brightness_pct", "brightness_step_pct", "color_temp_kelvin", "transition_s"}
+    ),
+    "home.media": frozenset({"volume_pct"}),
+    "memory.write": frozenset({"text"}),
+    "telegram.send": frozenset({"text"}),
+    "twitch.chat.send": frozenset({"text"}),
+    "vault.append_inbox": frozenset({"body"}),
+}
 
 
 def argument_binding(tool: str, arguments: Mapping[str, Any]) -> str:
     """A hash of the arguments that say what a call acts on (`PermissionRequest.binding`).
 
-    An argument counts unless it is known to be a mere value, so an unknown one narrows a
-    remembered answer and never widens it."""
-    foreign = tool.startswith(_FOREIGN_TOOL_PREFIXES)
+    An argument counts unless `_VALUE_ARGUMENTS` names it for this tool, so an unknown tool or
+    argument narrows a remembered answer and never widens it."""
+    values = _VALUE_ARGUMENTS.get(tool, frozenset())
     bound = {
         key: sorted(value) if key == "entity_ids" and isinstance(value, list) else value
         for key, value in arguments.items()
-        if value is not None and (foreign or key not in _VALUE_ARGUMENTS)
+        if value is not None and key not in values
     }
     encoded = json.dumps(bound, sort_keys=True, default=str)
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()[:32]
