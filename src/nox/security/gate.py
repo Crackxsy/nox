@@ -102,8 +102,9 @@ class SecurityChangeGate:
         return self._required
 
     def has_pin(self) -> bool:
-        """Whether a PIN exists; an unreadable store counts as one (`PinManager.is_set`)."""
-        return self._pin.is_set()
+        """Whether a PIN is known to exist; an unreadable store does not count
+        (`PinManager.is_proven`, unlike `is_required`)."""
+        return self._pin.is_proven()
 
     def is_required(self) -> bool:
         """Whether a relaxing change needs a PIN right now."""

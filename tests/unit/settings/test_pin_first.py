@@ -10,6 +10,7 @@ import pytest
 
 from nox.core.config import NoxConfig
 from nox.security.gate import SecurityChangeGate
+from nox.security.secret_names import SecretStoreError
 from nox.security.secrets import InMemorySecretStore, PinManager
 from nox.settings.editor import ConfigEditor
 from tests.unit.fakes import FakeBus
@@ -90,5 +91,37 @@ async def test_the_plugin_list_needs_the_pin(
 
     with pytest.raises(PermissionError):
         await editor.apply({"plugins.enabled": value})
+
+    assert not file_exists(user_config)
+
+
+class Unreadable(InMemorySecretStore):
+    def get(self, name: str) -> str | None:
+        raise SecretStoreError("locked")
+
+
+class Garbled(InMemorySecretStore):
+    def get(self, name: str) -> str | None:
+        return ""
+
+
+@pytest.mark.parametrize("required", [True, False])
+@pytest.mark.parametrize("store", [Unreadable, Garbled])
+@pytest.mark.parametrize("path", SWITCHES)
+async def test_a_pin_that_cannot_be_shown_to_exist_does_not_count(
+    config: NoxConfig,
+    defaults_path: Path,
+    user_config: Path,
+    path: str,
+    store: type[InMemorySecretStore],
+    required: bool,
+) -> None:
+    gate = SecurityChangeGate(PinManager(store(), prefer_argon2=False), required=required)
+    editor = ConfigEditor(
+        config=config, defaults_path=defaults_path, user_config_path=user_config, gate=gate
+    )
+
+    with pytest.raises(PermissionError, match="nox pin set"):
+        await editor.apply({path: True}, pin=PIN)
 
     assert not file_exists(user_config)

@@ -359,6 +359,16 @@ class PinManager:
             log.error("security.pin_store_unreadable", error=str(exc))
             return True
 
+    def is_proven(self) -> bool:
+        """Whether the store was read and holds a PIN hash. The strict twin of `is_set`, for
+        what only a PIN that is known to exist may open."""
+        try:
+            stored = self._store.get(PIN_SECRET_NAME)
+        except SecretStoreError as exc:
+            log.error("security.pin_store_unreadable", error=str(exc))
+            return False
+        return stored is not None and stored.startswith(("argon2id$", "pbkdf2_sha256$"))
+
     def is_locked(self) -> bool:
         with self._lock:
             state = self._attempts.load()
