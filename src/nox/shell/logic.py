@@ -116,6 +116,9 @@ class ShellModel(BaseModel):
             self._apply_state_change(payload)
         elif name == "desktop.computer_use":
             self._apply_node_control(payload)
+        elif name == "desktop.computer.status":
+            if isinstance(payload.get("active"), bool):
+                self.own_control = payload["active"]
         elif name == "node.computer.status":
             sessions = payload.get("sessions")
             self.node_control = sorted(

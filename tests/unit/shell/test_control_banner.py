@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from concurrent.futures import Future
 from pathlib import Path
 from typing import Any
 
@@ -143,3 +144,53 @@ def test_quit_takes_the_notice_away(qapp: Any, tmp_path: Path, fake_bridge_facto
     control(app, True)
     app.quit()
     assert banners() == []
+
+
+def answering(factory: Any, status: dict[str, Any]) -> Any:
+    """Bridges whose core answers the local session status with `status` as it is at that time."""
+
+    def build(*args: Any) -> Any:
+        bridge = factory(*args)
+        plain = bridge.call
+
+        def call(name: str, payload: dict[str, Any]) -> Any:
+            future = plain(name, payload)
+            if name != "desktop.computer.status":
+                return future
+            answer: Future[Any] = Future()
+            answer.set_result(dict(status))
+            return answer
+
+        bridge.call = call
+        return bridge
+
+    return build
+
+
+def test_a_shell_that_starts_during_a_session_shows_it(
+    qapp: Any, tmp_path: Path, fake_bridge_factory: Any
+) -> None:
+    app = make_app(tmp_path, answering(fake_bridge_factory[0], {"active": True}))
+    qapp.processEvents()
+    assert banner_text() == "Nox is controlling mouse and keyboard."
+    app.quit()
+
+
+def test_a_reconnect_takes_the_cores_word_for_the_session(
+    qapp: Any, tmp_path: Path, fake_bridge_factory: Any
+) -> None:
+    status = {"active": False}
+    app = make_app(tmp_path, answering(fake_bridge_factory[0], status))
+    qapp.processEvents()
+    assert banners() == []
+    status["active"] = True  # it started while nobody was listening
+    app._drop_bridge()
+    app._retry_bridge()
+    qapp.processEvents()
+    assert len(banners()) == 1
+    status["active"] = False  # and ended the same way
+    app._drop_bridge()
+    app._retry_bridge()
+    qapp.processEvents()
+    assert banners() == []
+    app.quit()

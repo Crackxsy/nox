@@ -12,6 +12,7 @@ from __future__ import annotations
 import webbrowser
 from collections.abc import Callable, Iterable
 from concurrent.futures import Future, ThreadPoolExecutor
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -81,8 +82,10 @@ SUBSCRIPTIONS = [
     # variant so the setting takes effect without restarting Nox.
     "settings.changed",
 ]
-#: The answer to `node.computer.status`, fed through the event path (`_on_node_status`).
+#: The answer to `node.computer.status`, fed through the event path (`_on_status`).
 NODE_STATUS = "node.computer.status"
+#: The same question about this PC, asked of the desktop tools.
+OWN_STATUS = "desktop.computer.status"
 PING_INTERVAL_MS = 5000
 RECONNECT_INTERVAL_MS = 3000
 PING_FAILURES_BEFORE_RECONNECT = 2
@@ -313,17 +316,18 @@ class ShellApp:
     def _subscribe(self) -> None:
         self._request("ipc.subscribe", {"patterns": SUBSCRIPTIONS})
         # Which paired PCs Nox controls right now; later changes arrive as events.
-        fut = self._request("node.computer.status", {})
-        if fut is not None:
-            fut.add_done_callback(self._on_node_status)
+        for status in (NODE_STATUS, OWN_STATUS):
+            fut = self._request(status, {})
+            if fut is not None:
+                fut.add_done_callback(partial(self._on_status, status))
 
-    def _on_node_status(self, fut: Future[Any]) -> None:
+    def _on_status(self, name: str, fut: Future[Any]) -> None:
         """Bridge thread: hand the answer to the main thread like an event."""
         if fut.exception() is not None:
             return
         result = fut.result()
         if isinstance(result, dict):
-            self._signals.event_received.emit({"name": NODE_STATUS, "payload": result})
+            self._signals.event_received.emit({"name": name, "payload": result})
 
     def _load_pet_page(self) -> None:
         assert self.pet is not None

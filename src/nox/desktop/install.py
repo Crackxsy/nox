@@ -38,6 +38,8 @@ from nox.desktop.game_guard import GameGuard
 from nox.desktop.process_probe import is_nox_process, nox_pids
 from nox.desktop.tools import register_desktop_tools
 from nox.desktop.win32 import RealWindowProbe
+from nox.ipc.dispatch import EmptyPayload, RequestContext
+from nox.ipc.roles import LOCAL_UI_ROLES
 from nox.security._events import publish_nowait
 from nox.security.access import InputLock
 from nox.security.model import Risk, TemporaryGrant
@@ -125,6 +127,13 @@ def _install_computer_use(core: CoreLike) -> ComputerUse:
     if registry is not None:
         # The core refuses "allow" answers and privileged UI requests while this could click.
         registry.policy.add_condition(InputLock(computer.blocks_confirmation))
+
+        async def status(_ctx: RequestContext, _payload: EmptyPayload) -> dict[str, Any]:
+            # For a shell that starts or reconnects while a session is open. Calm by its
+            # name (`.status`), so the input lock lets it through.
+            return {"active": computer.active}
+
+        registry.register("desktop.computer.status", EmptyPayload, status, roles=LOCAL_UI_ROLES)
 
     def grant(minutes: int) -> str:
         grant_id = f"computer-{uuid.uuid4().hex[:12]}"

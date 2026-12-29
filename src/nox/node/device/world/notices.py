@@ -42,6 +42,9 @@ COMPUTER_NOTICE_OFF_EN = "Nox no longer controls mouse and keyboard."
 
 #: In the node's folder while a computer-use session runs here (`World.mark_session`).
 SESSION_MARKER = "computer-session.json"
+#: How long the marker outlives its session: the last keystrokes Nox sent may still be on their
+#: way into a terminal, and must not answer a command there once the session counts as over.
+SESSION_MARKER_GRACE_S = 5.0
 
 
 def _german() -> bool:
@@ -60,14 +63,14 @@ def computer_notice(active: bool, stop_hotkey: str) -> str:
 
 
 def write_session_marker(path: Path, active: bool, *, minutes: int) -> None:
-    """The marker of a running session, or none: written before anyone is told it started,
-    removed when it ended. A marker that cannot be written leaves the old one (fail closed)."""
-    if not active:
-        with contextlib.suppress(FileNotFoundError):
-            path.unlink()
+    """The marker of a running session: written before anyone is told it started. When the
+    session ends it stays for `SESSION_MARKER_GRACE_S` and then counts as none. A marker that
+    cannot be written leaves the old one (fail closed)."""
+    if not active and not path.exists():
         return
     now = time.time()
-    record = {"since": now, "until": now + max(minutes, 1) * 60.0, "pid": os.getpid()}
+    lasts = max(minutes, 1) * 60.0 if active else SESSION_MARKER_GRACE_S
+    record = {"since": now, "until": now + lasts, "pid": os.getpid()}
     try:
         path.write_text(json.dumps(record), encoding="utf-8")
     except OSError as exc:
