@@ -159,7 +159,7 @@ async def test_remember_covers_only_that_request_type(
     sent: list[str],
 ) -> None:
     await call_answering(executor, stream_engine, bus, "CreateScene", remember=True, sceneName="A")
-    again = await call(executor, "CreateScene", sceneName="B")
+    again = await call(executor, "CreateScene", sceneName="A")
     assert again.ok is True  # remembered: no question this time
     # Another type is asked about (answering waits for the question), and "no" holds.
     other, _ = await call_answering(

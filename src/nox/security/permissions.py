@@ -16,6 +16,8 @@ session-scoped grant for that tool and action - except for high risk, which is a
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import posixpath
 import re
 import uuid
@@ -412,15 +414,25 @@ def is_scoped_prefix(value: str, prefix: str) -> bool:
 _DEVICE_SCOPE = re.compile(r"^device:(?P<id>[0-9a-f]{32})\|(?P<rest>.+)$", re.DOTALL)
 
 
+#: A remembered answer: `session:<tool>/<action>#<target digest>`.
+_BOUND_SESSION = re.compile(r"^(?P<head>.*)#(?P<digest>[0-9a-f]{32})\Z", re.DOTALL)
+
+
+def target_digest(request: PermissionRequest) -> str:
+    """What a remembered answer for this request is bound to: its target and its arguments."""
+    encoded = json.dumps([request.target, request.binding])
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()[:32]
+
+
 def split_device_scope(scope: str) -> tuple[str | None, str]:
     match = _DEVICE_SCOPE.match(scope)
     return (match["id"], match["rest"]) if match else (None, scope)
 
 
 def grant_matches(grant: TemporaryGrant, request: PermissionRequest, now: datetime) -> bool:
-    """Scope grammar: task:<id> | project:<id> | repo:<path> | session:<tool-glob>/<action-glob>
-    | cmd:<path>#<digest> argv=<digest> | site:<browser action>@<origin>, each optionally
-    bound to one node as `device:<id>|<scope>`.
+    """Scope grammar: task:<id> | project:<id> | repo:<path> | session:<tool-glob>/*
+    | session:<tool>/<action>#<target digest> | cmd:<path>#<digest> argv=<digest>
+    | site:<browser action>@<origin>, each optionally bound to one node as `device:<id>|<scope>`.
 
     Device-scoped both ways: a grant remembered for a call on the laptop covers only the laptop,
     and a grant remembered on the core never covers a node."""
@@ -449,7 +461,14 @@ def _grant_matches(grant: TemporaryGrant, request: PermissionRequest, now: datet
     if kind == "repo":
         return looks_like_path(request.target) and under_roots(request.target, [value])
     if kind == "session":
-        tool_glob, _, action_glob = value.partition("/")
+        bound = _BOUND_SESSION.match(value)
+        tool_glob, _, action_glob = (bound["head"] if bound else value).partition("/")
+        if bound is None:
+            # Without a target only a consent for the whole tool counts.
+            if action_glob not in ("", "*"):
+                return False
+        elif bound["digest"] != target_digest(request):
+            return False
         return value_matches(request.tool, tool_glob) and value_matches(
             request.action, action_glob or "*"
         )
@@ -1274,9 +1293,10 @@ class DefaultPermissionEngine:
         `shell.run` remembers one exact command (`cmd:<path>#<digest> argv=<digest>`, see
         `shell_grant_scope`) and only for a SIMPLE one, never the whole tool - a complex command
         (target `complex:...`), a curated read-only one (`readonly:...`) or any other `cmd:` shape
-        produces no grant. Every other rememberable tool gets the
-        session scope. A tool marked `rememberable=False` (`package.*`, `mic.record_long`,
-        `skill.*`) never produces one.
+        produces no grant. Every other rememberable tool gets a
+        session scope bound to this target (`target_digest`): that file, device or recipient.
+        A tool marked `rememberable=False` (`package.*`, `mic.record_long`, `skill.*`) never
+        produces one.
         """
         if not request.rememberable:
             return None
@@ -1292,7 +1312,7 @@ class DefaultPermissionEngine:
             if not request.target.startswith("origin:") or origin in ("", "invalid"):
                 return None
             return f"site:{request.action}@{origin}"
-        return f"session:{request.tool}/{request.action or '*'}"
+        return f"session:{request.tool}/{request.action or '*'}#{target_digest(request)}"
 
     def _may_remember(self, pending: _Pending) -> bool:
         """A "remember" for this question: allowed when it was asked and still now (fail closed)."""

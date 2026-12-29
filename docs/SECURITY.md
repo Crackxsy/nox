@@ -108,6 +108,11 @@ Evaluation order, first match wins:
 6. **Default by risk**: `read` → allow, `low` → allow, `medium` → ask for confirmation,
    `high` → ask for confirmation, `critical` → deny.
 
+A remembered answer covers one tool and action on exactly the target it was given for: the file,
+device or recipient, and every argument. Only for Nox's own tools listed in
+`nox.security.model.argument_binding` may a mere value, such as the text to write or a brightness,
+differ. Anything else is asked again.
+
 "Remember for this session" never applies to high risk, with one narrow exception: a
 `shell.run` command that the strict allowlist classified SIMPLE (`nox.hands.shell.SIMPLE_ALLOWLIST`:
 exact program, subcommand and flag spellings). Its target is
