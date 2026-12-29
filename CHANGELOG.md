@@ -60,6 +60,9 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   captions on only for a real `true` (`bool("false")` is `True`).
 
 ### Security
+- A voice or plugin worker no longer applies a registration reply of a connection that was lost
+  before the reply was processed. Such a reply could open microphone, camera, screen or cloud
+  again, or leave the private mode, although the worker had just closed everything.
 - Events to everyone but the shell and the dashboard are an allow-list, field by field: a
   paired device, a plugin or a worker no longer receives failure texts or file paths, and
   unknown events and fields are not sent.

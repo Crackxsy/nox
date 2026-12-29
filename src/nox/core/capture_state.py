@@ -23,7 +23,9 @@ value (the capture permissions, or the privacy mode) by these rules:
   reply, which only an older core or a test sends, the first stamped event sets the baseline.)
 - `close()` (the connection is lost) returns to the strictest value and forgets the baseline, so
   the next registration, from the same or a restarted core, starts afresh. A restarted core counts
-  from one again under a new epoch; within a connection there is only ever one core instance.
+  from one again under a new epoch; within a connection there is only ever one core instance. A
+  reply that was asked on a connection lost since must not reach `registration` at all: the workers
+  discard it (`nox.worker.link`).
 
 `CaptureState` and `ModeState` are the two uses.
 """
