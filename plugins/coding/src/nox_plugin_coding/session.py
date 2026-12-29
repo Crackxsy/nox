@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import shutil
 import uuid
 from collections.abc import Awaitable, Callable, Mapping, Sequence
@@ -44,6 +45,8 @@ log = get_logger(__name__)
 #: cross-session messaging. Nox's own tool layer mediates everything else (spec).
 DEFAULT_ALLOWED_TOOLS: tuple[str, ...] = ("Read", "Edit", "Write", "Glob", "Grep")
 DEFAULT_PERMISSION_MODE = "acceptEdits"
+#: The only settings a session gets, passed on the command line; no settings file is loaded.
+SESSION_SETTINGS: Mapping[str, Any] = {"autoMemoryEnabled": False}
 DEFAULT_MAX_TURNS = 30
 MAX_REPAIR_ATTEMPTS = 3
 #: The manifest's `session_timeout_s` when a configuration leaves it out.
@@ -160,11 +163,13 @@ def build_session_args(
         "--max-turns",
         str(max_turns),
         "--strict-mcp-config",
-        # The workspace's own settings and nothing else. A session runs unattended, so it must not
-        # depend on how the person's own Claude Code is set up: their personal hooks and
-        # permissions answered questions nobody was there to see, and the edits never happened.
+        # Fixed settings and nothing else. A session runs unattended, so it must not depend on
+        # settings, hooks, plugins or memory of the person or of the workspace.
         "--setting-sources",
-        "project",
+        "",
+        "--settings",
+        json.dumps(dict(SESSION_SETTINGS), separators=(",", ":")),
+        "--disable-slash-commands",
     ]
     if model:
         args += ["--model", model]
@@ -512,6 +517,9 @@ class SessionRunner:
             record.stage = SessionStage.REVIEW
 
     async def _spawn(self, args: list[str], *, cwd: str) -> asyncio.subprocess.Process:
+        # The setting alone does not keep a project's auto-memory out of the prompt.
+        env = dict(self._env if self._env is not None else os.environ)
+        env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1"
         try:
             return await asyncio.create_subprocess_exec(
                 *args,
@@ -519,7 +527,7 @@ class SessionRunner:
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 cwd=cwd,
-                env=self._env if self._env is not None else None,
+                env=env,
                 limit=STDOUT_LINE_LIMIT,
                 creationflags=creation_flags(),
             )

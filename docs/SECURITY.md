@@ -554,6 +554,13 @@ is a network tool for the permission engine: refused in private and offline, and
 conversation that holds untrusted content, even when the user marked it read-only. Removing or switching off a server and approving a changed command revoke
 every "remember" for its tools (`session:mcp/<id>.`).
 
+## Coding sessions
+
+A coding session is a Claude Code session with `--tools Read,Edit,Write,Glob,Grep` - no shell - on
+one workspace. It gets its own fixed settings only (`--setting-sources ""`, `--settings`,
+`--disable-slash-commands`): no settings file, hooks, plugins, project instructions or auto-memory,
+neither the user's nor the workspace's.
+
 ## Self-built skills
 
 `skill.learn` (risk high) lets Nox build a missing capability as a plugin under `<nox home>`, never
