@@ -15,6 +15,8 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   dashboard, a paired device or the timeout) instead of staying on screen.
 
 ### Added
+- **Forgotten PIN.** `nox pin reset` removes it, only at the computer Nox runs on: in a terminal,
+  with Nox stopped, after a typed confirmation, and written to the audit log.
 - **Private mode.** A switch for one conversation ("Nox, privat" at this computer's microphone,
   or the dashboard's privacy menu; off after every start). While it is on, Nox uses local
   providers only (it runs as the privacy mode PRIVATE: no cloud model, no web request that carries
@@ -66,6 +68,9 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   captions on only for a real `true` (`bool("false")` is `True`).
 
 ### Security
+- **A restart no longer lifts a stop or a panic.** Both are written down and stay until you resume
+  them, also when the stored file is damaged or gone. Resume in the dashboard or the tray menu, or
+  run `nox resume` on a machine without a screen.
 - A voice or plugin worker no longer applies a registration reply of a connection that was lost
   before the reply was processed. Such a reply could open microphone, camera, screen or cloud
   again, or leave the private mode, although the worker had just closed everything.

@@ -410,17 +410,22 @@ class CoreHandlers:
             raise IpcError(ERR_PERMISSION, f"role {ctx.role!r} may not resume from safe mode")
         killswitch = core.security.killswitch
         pin = core.security.pin
+        asked = killswitch.stops  # a stop arriving from here on wins over this resume
+        locked = False
         if killswitch.security_path and pin.is_set():
             status = await pin.verify_pin_async(p.pin, by=ctx.role) if p.pin else None
             pin_ok = status is not None and status.ok
+            locked = status is not None and status.locked
         else:
             pin_ok = True
-        ok = await killswitch.resume(pin_ok=pin_ok, by=ctx.role)
-        if ok:
+        ok = await killswitch.resume(pin_ok=pin_ok, by=ctx.role, since=asked)
+        if ok and killswitch.stops == asked:
             await core.state.update("system.level", SystemLevel.RUNNING.value, reason="resume")
+        ok = ok and killswitch.stops == asked
+        if ok:
             await core.bus.publish(Event(name=E.SYSTEM_STARTED, payload={"resumed": True}))
             core.ensure_voice_worker()
-        return {"ok": ok}
+        return {"ok": ok, "reason": "locked"} if locked else {"ok": ok}
 
     async def pin_set(self, ctx: RequestContext, p: SecurityPinSet) -> dict[str, Any]:
         """The first PIN needs no proof; changing or removing one needs the old one, with the

@@ -18,6 +18,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import winreg
 from pathlib import Path
@@ -241,12 +242,22 @@ def install(setup: Path, log: Path, *extra: str, limited: bool = False) -> None:
     check(code == 0, f"setup exited with {code}")
 
 
+def on_user_path() -> bool:
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as key:
+            value = str(winreg.QueryValueEx(key, "Path")[0])
+    except FileNotFoundError:
+        return False
+    return str(APP).lower() in value.lower().split(";")
+
+
 def check_installed() -> int:
     for rel in (
         "runtime/python.exe",
         "runtime/pythonw.exe",
         "app/nox/__init__.py",
         "app/start_nox.pyw",
+        "nox.cmd",
         "sandbox/nox-sandbox-rules.ps1",
         "LICENSE",
         "COPYING",
@@ -279,6 +290,17 @@ def check_installed() -> int:
         ["git", "rev-parse", "HEAD"], cwd=REPO_ROOT, capture_output=True, text=True, check=True
     ).stdout.strip()
     check(f"(commit {built_from[:12]})" in doctor.stdout, "the install says which commit it is")
+    command = subprocess.run(
+        ["cmd.exe", "/d", "/c", str(APP / "nox.cmd"), "pin", "reset", "--help"],
+        cwd=tempfile.gettempdir(),
+        capture_output=True,
+        text=True,
+        timeout=300,
+        check=False,
+    )
+    print(command.stdout, command.stderr, sep="\n", flush=True)  # noqa: T201
+    check(command.returncode == 0 and "PIN" in command.stdout, "nox.cmd from another folder")
+    check(on_user_path(), "the install folder is on the user's PATH")
     assert status is not None
     sequence = status["Sequence"]
     return sequence if isinstance(sequence, int) else 0
@@ -304,6 +326,7 @@ def check_removed() -> None:
     check(status_key() is None, "status key removed")
     check(not PROTECTED.exists(), "protected helper folder removed")
     check(not rules_present(), "no filter of Nox's provider left")
+    check(not (APP / "nox.cmd").exists() and not on_user_path(), "nox command and PATH removed")
 
 
 NODE_TASK = "Nox Node"

@@ -30,6 +30,7 @@ from nox.security.audit import ChainVerification, SqliteAuditLog
 from nox.security.audit_sink import QueuedAuditLog
 from nox.security.egress import EgressGuard
 from nox.security.gate import SecurityChangeGate
+from nox.security.killstate import KillStateStore
 from nox.security.killswitch import KillSwitchService, PanicModeService
 from nox.security.model import SecretStore
 from nox.security.permissions import DefaultPermissionEngine, GrantStore, InMemoryGrantStore
@@ -110,7 +111,9 @@ class SecurityContext:
         clock: Callable[[], datetime] | None = None,
         global_egress_allowlist: Sequence[str] = (),
         session_id: str | None = None,
+        kill_state_path: Path | None = None,
     ) -> SecurityContext:
+        """`kill_state_path`: where a stop is kept across restarts (the core always passes it)."""
         security = config.security
         hard = effective_hard_prohibitions(security.hard_prohibitions)
 
@@ -123,7 +126,31 @@ class SecurityContext:
         # one-element list closed over as a mutable cell.
         privacy = PrivacyService.from_config(config.privacy, bus=bus, audit=audit, clock=clock)
         audit.private_session = lambda: privacy.private_session
-        killswitch = KillSwitchService(bus=bus, audit=audit, privacy=privacy, clock=clock)
+
+        def note_stop(actor: str, action: str) -> None:
+            # Queued, so that neither a stop nor a release ever waits for the database lock.
+            audit.append(
+                actor=actor,
+                tool="killswitch",
+                action=action,
+                target="",
+                decision="allow",
+                result="ok",
+            )
+
+        kept = (
+            KillStateStore(
+                kill_state_path,
+                history=audit_store.stop_left_in_force,
+                note=note_stop,
+                settle=audit.flush,
+            )
+            if kill_state_path is not None
+            else None
+        )
+        killswitch = KillSwitchService(
+            bus=bus, audit=audit, privacy=privacy, clock=clock, state=kept
+        )
         privacy.set_safe_mode_source(killswitch.is_engaged)
         panic = PanicModeService(killswitch)
 
