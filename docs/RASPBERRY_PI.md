@@ -116,6 +116,9 @@ acts less reliably; to use it anyway, set `ai.providers.ollama.model: "qwen3:1.7
 `nox resume` in a terminal or over SSH (`ssh -t` for a one-line command). After a panic or a
 security stop it asks for the PIN. A phone or tablet can stop Nox, never start it again. Forgot
 the PIN? `sudo systemctl stop nox`, then `nox pin reset`, then `sudo systemctl start nox`.
+Removing or resetting the PIN also switches off network access, so the dashboard is gone from your
+other devices. To open it again: `nox pin set`, then set `ipc: / lan: / enabled: true` in
+`/var/lib/nox/user.yaml` and run `sudo systemctl restart nox`.
 
 **Updates can be undone.** Every version is a complete folder of its own under
 `/opt/nox/releases`, and `/opt/nox/current` points at the one that runs. `nox update` builds the new

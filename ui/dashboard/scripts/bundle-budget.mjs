@@ -15,7 +15,7 @@
  * added to that section. The views that show health reasons (`HealthParts`, `HealthHistoryTable`)
  * fetch the health copy (`de.health` / `en.health`): the larger is added to each of them. The first
  * start fetches its own copy (`de.first` / `en.first`), added to `FirstRun`; the PIN dialog
- * (`PinDialog`) its own (`de.pin` / `en.pin`).
+ * (`PinDialog`) and the PIN settings (`PinManage`) their own (`de.pin` / `en.pin`).
  * Exits non-zero over budget; prints the table either way, so CI logs show the trend.
  *
  * Usage: node scripts/bundle-budget.mjs [distDir]
@@ -86,7 +86,7 @@ const lazy = [...lazyKeys]
       (name === 'Nodes' ? nodeCopy : 0) +
       (HEALTH_VIEWS.has(name) ? healthCopy : 0) +
       (name === 'FirstRun' ? firstCopy : 0) +
-      (name === 'PinDialog' ? pinCopy : 0);
+      (name === 'PinDialog' || name === 'PinManage' ? pinCopy : 0);
     return { name, size: size + areaCopy + extra };
   })
   .sort((a, b) => b.size - a.size);

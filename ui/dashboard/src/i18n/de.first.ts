@@ -29,4 +29,6 @@ export const deFirst = {
   first_talk_mic_off: 'Das Mikrofon ist ausgeschaltet. Du schaltest es unter Einstellungen › Privatsphäre und Sicherheit ein.',
   first_talk_mic_trouble: 'Das Mikrofon antwortet gerade nicht. Mehr dazu unter Einstellungen › System.',
   first_talk_voice_down: 'Die Sprachfunktion läuft gerade nicht. Mehr dazu unter Einstellungen › System.',
+  first_pin_title: 'Sicherheits-PIN (freiwillig)',
+  first_pin_unsaved: 'Die PIN ist noch nicht gespeichert: „PIN festlegen“ drücken oder „Überspringen“.',
 } as const;

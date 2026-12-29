@@ -40,7 +40,7 @@ async function toTalk(replies: Record<string, unknown> = {}) {
   await act(async () => {
     render(<FirstRun t={t} lang="de" client={client} onDone={vi.fn()} />);
   });
-  for (let i = 0; i < 5; i += 1) {
+  for (let i = 0; i < 6; i += 1) {
     await act(async () => screen.getByRole('button', { name: t('ux_first_next') }).click());
   }
 }

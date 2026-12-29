@@ -98,15 +98,18 @@ time to change these answers.
   The stop stays after a restart of Nox or of the computer, until you press **Resume**
   ("Fortsetzen") in the dashboard or in the menu of the tray icon (shown only while stopped), or
   run `nox resume` in a terminal on that computer. After a kill that needs your PIN, the tray
-  opens the dashboard, where you type it. Forgot the PIN? Quit Nox and run `nox pin reset` in a
-  terminal on that computer.
+  opens the dashboard, where you type it. Forgot the PIN? Quit Nox (tray icon, Quit), open
+  "Nox - reset the PIN" in the Start menu and follow it (or run `nox pin reset` in a terminal on that
+  computer). Network access and computer control are off afterwards.
   The Windows installer puts `nox` on your PATH (open a new terminal after installing). Without the
   PATH entry, write the call out in PowerShell:
   `& "$env:LOCALAPPDATA\Programs\Nox\runtime\python.exe" -I -m nox.cli resume`.
   A kill you triggered yourself resumes with a normal click/hotkey. A kill the security layer
   triggered on its own (tamper detection, a broken audit chain, panic mode) requires your PIN to
-  resume — this is deliberate, not a bug. Set that PIN with `nox pin set` while Nox is running;
-  without one, a click is enough.
+  resume — this is deliberate, not a bug. Set that PIN at the first start, or later in the
+  dashboard under Settings, "Privacy and security" (or with `nox pin set`); without one, a click is
+  enough. You change and remove it in the same place. Removing it also switches off network access
+  and computer control.
 
 ## 4. Privacy modes, zones, and the capture indicator
 

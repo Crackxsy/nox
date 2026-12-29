@@ -52,6 +52,8 @@ from nox.security.privacy import (
     PrivacyNotSavedError,
     privacy_state_for_workers,
 )
+from nox.settings.layers import UserConfigError
+from nox.settings.pin_removal import SWITCHED_OFF_PATHS, save_switched_off
 from nox.voice.engine_status import HearingState, SpeechState
 
 if TYPE_CHECKING:
@@ -274,8 +276,9 @@ class CoreHandlers:
         reg("security.kill", SecurityKill, self.kill, roles=(*ui, "supervisor"))
         reg("security.panic", SecurityPanic, self.panic, roles=(*ui, "supervisor"))
         reg("security.resume", SecurityResume, self.resume, roles=(*LOCAL_UI_ROLES, "supervisor"))
-        # `nox pin` on this computer only: whoever sets the PIN decides what it protects.
-        reg("security.pin.set", SecurityPinSet, self.pin_set, roles=("shell",))
+        # `nox pin` and the dashboard on this computer, never a paired device: whoever sets the
+        # PIN decides what it protects.
+        reg("security.pin.set", SecurityPinSet, self.pin_set, roles=LOCAL_UI_ROLES)
         reg(
             "security.permission.reply",
             PermissionReply,
@@ -457,7 +460,7 @@ class CoreHandlers:
 
     async def pin_set(self, ctx: RequestContext, p: SecurityPinSet) -> dict[str, Any]:
         """The first PIN needs no proof; changing or removing one needs the old one, with the
-        same lockout as everywhere else."""
+        same lockout as everywhere else. Removing it switches off what may only be on with one."""
         assert self._core.security is not None
         pin = self._core.security.pin
         if pin.is_set():
@@ -468,6 +471,7 @@ class CoreHandlers:
                     ERR_PERMISSION, "the current PIN is not right", details={"reason": reason}
                 )
         if not p.new_pin:
+            await self._switch_off_without_pin()
             await asyncio.to_thread(pin.clear_pin, by=ctx.role)
             return {"ok": True}
         try:
@@ -475,6 +479,32 @@ class CoreHandlers:
         except ValueError as exc:
             raise IpcError(ERR_VALIDATION, str(exc), details={"reason": "too_short"}) from exc
         return {"ok": True}
+
+    async def _switch_off_without_pin(self) -> None:
+        """Network access and computer control, saved and in effect at once; the PIN stays if
+        they cannot be saved."""
+        core = self._core
+        try:
+            await asyncio.to_thread(save_switched_off)
+        except (OSError, UserConfigError) as exc:
+            raise IpcError(
+                ERR_UNAVAILABLE,
+                "the settings cannot be saved, so the PIN stays",
+                details={"reason": "not_saved"},
+            ) from exc
+        core.config.ipc.lan.enabled = False
+        core.config.ipc.lan.allow_public_clients = False
+        # Read before every input event, so a running session ends here.
+        core.config.desktop.computer_use.enabled = False
+        # The nodes first: their listener builds on the network listener's certificates.
+        nodes = (getattr(core, "extensions", None) or {}).get("node")
+        for listener in (nodes, getattr(core, "lan_runtime", None)):
+            if listener is not None:
+                listener.enabled = False
+                await listener.stop()
+        if core.bus is not None:
+            payload = {"paths": list(SWITCHED_OFF_PATHS)}
+            await core.bus.publish(Event(name=E.SETTINGS_CHANGED, payload=payload))
 
     async def permission_reply(self, ctx: RequestContext, p: PermissionReply) -> dict[str, Any]:
         """The first answer wins. A paired device answers this one request only: its "always" is

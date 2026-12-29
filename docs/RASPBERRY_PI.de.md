@@ -125,6 +125,9 @@ Tray: `nox resume` in einem Terminal oder über SSH ausführen (bei einem Einzei
 einer Panik oder einem Sicherheits-Stopp fragt es nach der PIN. Ein Handy oder Tablet kann Nox
 stoppen, aber nie wieder starten. PIN vergessen? `sudo systemctl stop nox`, dann
 `nox pin reset`, dann `sudo systemctl start nox`.
+Wird die PIN entfernt oder zurückgesetzt, geht auch der Netzwerkzugriff aus: Das Dashboard ist dann
+auf deinen anderen Geräten weg. Wieder öffnen: `nox pin set`, dann `ipc: / lan: / enabled: true` in
+`/var/lib/nox/user.yaml` eintragen und `sudo systemctl restart nox`.
 
 **Updates lassen sich zurücknehmen.** Jede Version ist ein vollständiger eigener Ordner unter
 `/opt/nox/releases`, und `/opt/nox/current` zeigt auf die, die läuft. `nox update` baut die neue

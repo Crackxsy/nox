@@ -23,6 +23,8 @@ from nox.security.model import SecretStore
 from nox.security.pin_attempts import SqlitePinAttemptStore
 from nox.security.secret_names import SecretStoreError
 from nox.security.secrets import PIN_SECRET_NAME, open_secret_store
+from nox.settings.layers import UserConfigError
+from nox.settings.pin_removal import save_switched_off
 
 __all__ = ["CONFIRM_WORD", "PinResetError", "nox_is_running", "reset_pin"]
 
@@ -37,14 +39,17 @@ _TEXT = {
         "none": "Es ist keine PIN gesetzt.",
         "warning": "WARNUNG: Die PIN wird ohne Abfrage der alten entfernt. Bis du eine neue "
         "setzt, kann jeder an diesem Rechner einen Sicherheits-Stopp aufheben und Einstellungen "
-        "ändern, die sonst die PIN verlangen. Der Vorgang steht im Audit-Protokoll.",
+        "ändern, die sonst die PIN verlangen. Netzwerkzugriff und Computersteuerung werden "
+        "ausgeschaltet. Der Vorgang steht im Audit-Protokoll.",
         "confirm": "Zum Bestätigen {word} eintippen",
         "aborted": "Nicht bestätigt. Nichts geändert.",
         "unrecorded": "Das lässt sich nicht im Audit-Protokoll festhalten ({error}). Nichts "
         "geändert.",
         "store": "Die PIN lässt sich nicht entfernen: {error}",
-        "done": "Die PIN ist entfernt. Jetzt Nox starten, bei Bedarf mit nox resume fortsetzen "
-        "und sofort eine neue PIN setzen: nox pin set",
+        "config": "Die Einstellungen lassen sich nicht speichern ({error}). Nichts geändert.",
+        "done": "Die PIN ist entfernt, Netzwerkzugriff und Computersteuerung sind aus. Jetzt Nox "
+        "starten, bei Bedarf fortsetzen und sofort eine neue PIN setzen: im Dashboard unter "
+        "Einstellungen, Privatsphäre und Sicherheit (oder nox pin set).",
     },
     "en": {
         "no_terminal": "nox pin reset only works in a terminal you type into yourself, on the "
@@ -53,13 +58,16 @@ _TEXT = {
         "none": "No PIN is set.",
         "warning": "WARNING: this removes the PIN without asking for the old one. Until you set a "
         "new one, anyone at this computer can lift a security stop and change settings that "
-        "otherwise ask for the PIN. It is written to the audit log.",
+        "otherwise ask for the PIN. Network access and computer control are switched off. It is "
+        "written to the audit log.",
         "confirm": "Type {word} to confirm",
         "aborted": "Not confirmed. Nothing changed.",
         "unrecorded": "This cannot be written to the audit log ({error}). Nothing changed.",
         "store": "The PIN cannot be removed: {error}",
-        "done": "The PIN is removed. Now start Nox, lift a stop with nox resume if there is one, "
-        "and set a new PIN at once: nox pin set",
+        "config": "The settings cannot be saved ({error}). Nothing changed.",
+        "done": "The PIN is removed; network access and computer control are off. Now start "
+        "Nox, lift a stop if there is one, and set a new PIN at once: in the dashboard under "
+        "Settings, Privacy and security (or nox pin set).",
     },
 }
 
@@ -141,6 +149,11 @@ def _remove(config: NoxConfig, store: SecretStore, text: dict[str, str]) -> None
             record(audit, "ok")  # before the PIN goes: without the entry there is no reset
         except sqlite3.Error as exc:
             raise PinResetError(text["unrecorded"].format(error=type(exc).__name__)) from exc
+        try:
+            save_switched_off()  # before the PIN goes: what needs one must not stay on
+        except (OSError, UserConfigError) as exc:
+            record(audit, "failed")
+            raise PinResetError(text["config"].format(error=type(exc).__name__)) from exc
         try:
             store.delete(PIN_SECRET_NAME)
         except SecretStoreError as exc:
