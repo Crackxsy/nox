@@ -296,15 +296,14 @@ class HomePlugin:
             if member in seen:
                 continue
             seen.add(member)
-            reason = self._inventory.hidden_reason(member) or forbidden_reason(member)
+            attributes = self._inventory.attributes.get(member)
+            reason = self._inventory.hidden_reason(member) or forbidden_reason(member, attributes)
+            if reason is None and attributes is None:
+                reason = "Home Assistant does not report it, so it cannot be checked"
             if reason is None and domain_of(member) in CONFIRMED_DOMAINS:
                 reason = "scripts and automations are only run when asked for by name"
-            row = self._inventory.by_id(member)
-            if (
-                reason is None
-                and allowed
-                and (row is None or row.area.strip().lower() not in allowed)
-            ):
+            room = self._inventory.rooms.get(member, "").strip().lower()
+            if reason is None and allowed and room not in allowed:
                 reason = "it is not known to be in a room of home.areas_allowed"
             if reason is not None:
                 raise ForbiddenEntityError(entity_id, f"it holds {member}: {reason}")

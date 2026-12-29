@@ -87,6 +87,13 @@ class Inventory:
     #: exposed or not: acting on the holder acts on them.
     members: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
+    #: `entity_id -> attributes` of every entity Home Assistant reports, to judge a member by.
+    #: Never reported upwards.
+    attributes: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
+
+    #: `entity_id -> room` of every entity that could be exposed, those Home Assistant hides too.
+    rooms: Mapping[str, str] = field(default_factory=dict)
+
     def by_id(self, entity_id: str) -> EntityRow | None:
         for row in self.entities:
             if row.entity_id == entity_id:
@@ -206,11 +213,14 @@ def build_inventory(
     used_areas: dict[str, None] = {}
     hidden: dict[str, str] = {}
     members: dict[str, tuple[str, ...]] = {}
+    known_attributes: dict[str, Mapping[str, Any]] = {}
+    rooms: dict[str, str] = {}
     for state in states:
         entity_id = str(state.get("entity_id", ""))
         attributes = state.get("attributes") or {}
         if not entity_id:
             continue
+        known_attributes[entity_id] = attributes
         if held := _members(attributes):
             members[entity_id] = held
         reason = forbidden_reason(entity_id, attributes)
@@ -251,6 +261,7 @@ def build_inventory(
         if reason is not None:
             hidden[entity_id] = reason
             continue
+        rooms[entity_id] = area
         if entry is not None and entry.out_of_sight:
             continue
         if area:
@@ -271,4 +282,6 @@ def build_inventory(
         areas_available=available,
         hidden=hidden,
         members=members,
+        attributes=known_attributes,
+        rooms=rooms,
     )

@@ -80,6 +80,9 @@ class PermissionRequest(BaseModel):
     target: str = ""  # path, scene name, repo, url ... used for zone/root matching
     task_id: str | None = None
     origin: str = "local"  # local | voice | telegram | chat | plugin
+    #: The targets of a call that has several, each checked on its own; a "remember" answer is one
+    #: grant for each. Never serialised: `target` is what is shown.
+    checked_targets: tuple[str, ...] = Field(default=(), exclude=True, repr=False)
     #: False for tools whose confirmation may never become a remembered grant (package.*,
     #: mic.record_long, skill.*). The executor copies it from the tool's `ToolSpec.rememberable`.
     rememberable: bool = True
