@@ -308,6 +308,10 @@ export interface VoiceCaptureNotice {
   reason?: string;
 }
 
+export interface VoiceStopPhrase {
+  language?: string;
+}
+
 export interface TtsStarted {
   text: string;
   channel: string;
@@ -345,6 +349,11 @@ export interface AiRequestFailed {
   provider: string;
   error: string;
   fallback_to?: string | null;
+}
+
+export interface AiRequestCancelled {
+  request_id: string;
+  provider: string;
 }
 
 export interface AiProviderLimited {
