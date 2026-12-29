@@ -440,6 +440,7 @@ class NoxCore:
         plugins_dir = Path(self.config.plugins.dir) if self.config.plugins.dir else PLUGINS_DIR
         self.plugins = PluginManager(
             tool_registry=self.tool_registry,
+            executor=self.tool_executor,
             plugins_dir=plugins_dir,
             bus=self.bus,
             hub=self.hub,

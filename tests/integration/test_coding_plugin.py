@@ -118,6 +118,10 @@ async def test_coding_plugin_runs_in_the_coding_profile_and_registers_its_tools(
         assert core.plugins.tools.get(name) is not None
 
 
+async def test_a_plugins_own_tool_calls_go_through_the_cores_executor(core: NoxCore) -> None:
+    assert core.plugins._executor is core.tool_executor
+
+
 async def test_coding_session_start_is_forwarded_to_the_worker_and_back(
     core: NoxCore, workspace: Path
 ) -> None:

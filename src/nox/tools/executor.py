@@ -47,6 +47,7 @@ ERR_AUDIT_UNAVAILABLE = "audit.unavailable"
 #: Risks whose calls are recorded before they run, and refused when that is not possible.
 _RECORDED_FIRST = frozenset({Risk.MEDIUM, Risk.HIGH, Risk.CRITICAL})
 ERR_PERMISSION_DENIED = "permission.denied"
+ERR_CONFIRM_REQUIRED = "permission.confirm_required"
 ERR_TIMEOUT = "tool.timeout"
 ERR_CANCELLED = "tool.cancelled"
 ERR_FAILED = "tool.error"
@@ -133,15 +134,23 @@ class ToolExecutor:
         mode: str,
         task_id: str | None = None,
         origin: str = "chat",
+        interactive: bool = True,
+        actor: str = "",
+        target_argument: str = "",
     ) -> ToolResult:
+        """Run one call for `agent`. A caller nobody can be asked for passes `interactive=False`:
+        a call that would need a confirmation is refused. `actor` names the caller in the audit
+        log where that is more precise than `agent` (which the rules see); `target_argument`
+        names the argument that is the permission target of a tool that declares none."""
         started = self._clock()
+        actor = actor or agent
         tool, action = split_tool_action(name)
 
         spec = self._registry.get(name)
         if spec is None:
             log.info("tools.call_refused", tool=name, reason="unknown")
             return self._finish(
-                agent=agent,
+                agent=actor,
                 tool=tool,
                 action=action,
                 target="",
@@ -158,7 +167,7 @@ class ToolExecutor:
         except ValidationError as exc:
             log.info("tools.call_invalid_input", tool=name, errors=exc.error_count())
             return self._finish(
-                agent=agent,
+                agent=actor,
                 tool=tool,
                 action=action,
                 target="",
@@ -184,7 +193,7 @@ class ToolExecutor:
             except ValueError as exc:
                 log.info("tools.call_unscoped", tool=name, reason=str(exc))
                 return self._finish(
-                    agent=agent,
+                    agent=actor,
                     tool=tool,
                     action=action,
                     target="",
@@ -202,6 +211,8 @@ class ToolExecutor:
         target = spec.targets(payload) if spec.targets is not None else ""
         if spec.scope is not None and scope.target:
             target = scope.target
+        if not target and target_argument:
+            target = str(payload.get(target_argument, ""))
         request = PermissionRequest(
             agent=agent,
             tool=tool,
@@ -223,6 +234,20 @@ class ToolExecutor:
         result = self._permission_engine.check(request)
         decision = result.decision
         decided_by = "grant" if result.grant_id else "profile"
+        if decision is Decision.CONFIRM and not interactive:
+            return self._finish(
+                agent=actor,
+                tool=tool,
+                action=action,
+                target=target,
+                device=device,
+                task_id=task_id,
+                decision=Decision.DENY,
+                started=started,
+                result="denied",
+                ok=False,
+                error=ERR_CONFIRM_REQUIRED,
+            )
         if decision is Decision.CONFIRM and delegated:
             # The node asks the person at the device itself and refuses without a yes there.
             log.info("tools.confirm_delegated_to_device", tool=name)
@@ -248,7 +273,7 @@ class ToolExecutor:
 
         if decision is not Decision.ALLOW:
             return self._finish(
-                agent=agent,
+                agent=actor,
                 tool=tool,
                 action=action,
                 target=target,
@@ -264,7 +289,7 @@ class ToolExecutor:
         def stopped() -> ToolResult:
             log.warning("tools.call_blocked_kill_switch", tool=name)
             return self._finish(
-                agent=agent,
+                agent=actor,
                 tool=tool,
                 action=action,
                 target=target,
@@ -284,11 +309,11 @@ class ToolExecutor:
             # Fail closed: nothing that changes things runs unless it can be written down first.
             # (Stopp, privacy and the kill switch never wait for the audit log.)
             try:
-                await self._record_start(agent, tool, action, target, task_id, device)
+                await self._record_start(actor, tool, action, target, task_id, device)
             except Exception as exc:  # noqa: BLE001 - whatever stopped the write, do not run
                 log.error("tools.call_blocked_audit", tool=name, error=type(exc).__name__)
                 return self._finish(
-                    agent=agent,
+                    agent=actor,
                     tool=tool,
                     action=action,
                     target=target,
@@ -317,7 +342,7 @@ class ToolExecutor:
                 CALL_DECISION.reset(reset)
         except ToolCancelledError:
             return self._finish(
-                agent=agent,
+                agent=actor,
                 tool=tool,
                 action=action,
                 target=target,
@@ -331,7 +356,7 @@ class ToolExecutor:
             )
         except ToolTimeoutError:
             return self._finish(
-                agent=agent,
+                agent=actor,
                 tool=tool,
                 action=action,
                 target=target,
@@ -346,7 +371,7 @@ class ToolExecutor:
         except Exception as exc:  # noqa: BLE001 - a failing handler is a tool error, not a crash
             log.error("tools.call_failed", tool=name, error=f"{type(exc).__name__}: {exc}")
             return self._finish(
-                agent=agent,
+                agent=actor,
                 tool=tool,
                 action=action,
                 target=target,
@@ -360,7 +385,7 @@ class ToolExecutor:
             )
 
         return self._finish(
-            agent=agent,
+            agent=actor,
             tool=tool,
             action=action,
             target=target,

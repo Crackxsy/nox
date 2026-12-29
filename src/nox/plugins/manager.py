@@ -9,8 +9,9 @@ kill switch stops every plugin (`plugin.stop`, two seconds, then terminate). One
 plugin never blocks another.
 
 Core request handlers, for the `plugin` role only: `plugin.register`, `plugin.secret.get`,
-`plugin.tool.call`. Registered tools are mirrored into the core's `ToolRegistry`; every call is
-checked by the permission engine first and then forwarded to the owning worker as a `tool.call`.
+`plugin.tool.call`. Registered tools are mirrored into the core's `ToolRegistry`; a call of one
+reaches the owning worker as a `tool.call`. A call a plugin makes itself runs through the
+`ToolExecutor` like every other call: validated, permission-checked, audited, stoppable.
 """
 
 from __future__ import annotations
@@ -36,7 +37,15 @@ from nox.core.events import E, Event, EventBus, HealthStatus, PluginLifecycle
 from nox.core.health import Check
 from nox.core.logging import get_logger
 from nox.ipc.dispatch import RequestContext, RequestRegistry
-from nox.ipc.errors import ERR_INTERNAL, ERR_NOT_FOUND, ERR_PERMISSION, ERR_UNAVAILABLE, IpcError
+from nox.ipc.errors import (
+    ERR_INTERNAL,
+    ERR_NOT_FOUND,
+    ERR_PERMISSION,
+    ERR_TIMEOUT,
+    ERR_UNAVAILABLE,
+    ERR_VALIDATION,
+    IpcError,
+)
 from nox.plugins.manifest import (
     ManifestError,
     PluginManifest,
@@ -46,8 +55,9 @@ from nox.plugins.manifest import (
     validate_tool_name,
 )
 from nox.plugins.scopes import scope_for
-from nox.security.model import Decision, PermissionRequest, Profile, Risk
+from nox.security.model import PermissionRequest, Profile, Risk
 from nox.security.privacy import privacy_state_for_workers
+from nox.tools import executor as tool_errors
 
 WORKER_TOKEN_ENV = "NOX_WORKER_TOKEN"  # noqa: S105 - an env var name, not a secret
 
@@ -85,6 +95,37 @@ class TokenIssuer(Protocol):
 class PermissionEngineLike(Protocol):
     def check(self, request: PermissionRequest) -> Any: ...
     def active_profile(self) -> Profile: ...
+
+
+class ToolCaller(Protocol):
+    """The part of `nox.tools.executor.ToolExecutor` a plugin's own tool call goes through."""
+
+    async def call(
+        self,
+        agent: str,
+        name: str,
+        arguments: dict[str, Any],
+        *,
+        mode: str,
+        origin: str = ...,
+        interactive: bool = ...,
+        actor: str = ...,
+        target_argument: str = ...,
+    ) -> tool_errors.ToolResult: ...
+
+
+#: A call that brought no answer from the tool: what the plugin is told.
+_CALL_ERRORS: dict[str, tuple[str, str]] = {
+    tool_errors.ERR_UNKNOWN_TOOL: (ERR_NOT_FOUND, "unknown tool"),
+    tool_errors.ERR_INVALID_INPUT: (ERR_VALIDATION, "invalid input"),
+    tool_errors.ERR_PERMISSION_DENIED: (ERR_PERMISSION, "not allowed"),
+    tool_errors.ERR_CONFIRM_REQUIRED: (
+        ERR_PERMISSION,
+        "requires confirmation; plugin-initiated confirmations are not implemented",
+    ),
+    tool_errors.ERR_TIMEOUT: (ERR_TIMEOUT, "timed out"),
+    tool_errors.ERR_CANCELLED: (ERR_UNAVAILABLE, "stopped by the kill switch"),
+}
 
 
 class SecretReader(Protocol):
@@ -460,6 +501,7 @@ class PluginManager:
         job: JobLike | None = None,
         health: HealthRegistrar | None = None,
         tool_registry: ToolRegistryLike | None = None,
+        executor: ToolCaller | None = None,
         worker_command: Sequence[str] | None = None,
         cwd: Path | None = None,
         mode: Callable[[], str] = lambda: "companion",
@@ -501,6 +543,8 @@ class PluginManager:
             tool_registry if tool_registry is not None else resolve_tool_registry()
         )
         self._spec_class = resolve_tool_spec()
+        #: Runs `plugin.tool.call`. Without one a plugin cannot call tools: never around it.
+        self._executor = executor
         self._worker_command = list(worker_command or [sys.executable, "-m", "nox.worker"])
         self._cwd = cwd
         self._mode = mode
@@ -1164,40 +1208,20 @@ class PluginManager:
             ) from exc
 
     async def _h_tool_call(self, ctx: RequestContext, p: PluginToolCall) -> dict[str, Any]:
-        self._record_for(ctx)  # only an authenticated plugin may reach the tool bus
-        spec = self.tools.get(p.name)
-        if spec is None:
-            raise IpcError(ERR_NOT_FOUND, f"unknown tool {p.name!r}")
-        tool, _, action = p.name.partition(".")
-        risk = Risk(spec.risk)
-        target = str(p.input.get("target", ""))
-        scope = getattr(spec, "scope", None)
-        if scope is not None:
-            try:
-                call_scope = scope(dict(p.input))
-            except ValueError as exc:
-                raise IpcError(ERR_PERMISSION, f"{p.name}: {exc}") from exc
-            action, risk = call_scope.action, call_scope.risk
-            target = call_scope.target or target
-        decision = self._engine.check(
-            PermissionRequest(
-                agent="plugin",
-                tool=tool,
-                action=action,
-                mode=self._mode(),
-                risk=risk,
-                target=target,
-                origin="plugin",
-            )
+        rec = self._record_for(ctx)  # only an authenticated plugin may reach the tool bus
+        if self._executor is None:
+            raise IpcError(ERR_UNAVAILABLE, "tool calls are not available in this core")
+        result = await self._executor.call(
+            "plugin",
+            p.name,
+            dict(p.input),
+            mode=self._mode(),
+            origin="plugin",
+            interactive=False,
+            actor=f"{PLUGIN_CLIENT_PREFIX}{rec.plugin_id}",
+            target_argument="target",
         )
-        if decision.decision is Decision.DENY:
-            raise IpcError(ERR_PERMISSION, f"{p.name}: {decision.reason or decision.rule_id}")
-        if decision.decision is Decision.CONFIRM:
-            # No plugin-initiated confirmation flow exists yet; reported honestly, never faked.
-            raise IpcError(
-                ERR_PERMISSION,
-                f"{p.name} requires confirmation ({decision.rule_id}); "
-                "plugin-initiated confirmations are not implemented",
-            )
-        result = await spec.handler(dict(p.input))
-        return {"ok": True, "result": dict(result or {})}
+        if result.ok or result.data is not None:
+            return {"ok": result.ok, "result": dict(result.data or {})}
+        code, text = _CALL_ERRORS.get(result.error or "", (ERR_INTERNAL, "the tool failed"))
+        raise IpcError(code, f"{p.name}: {text}")

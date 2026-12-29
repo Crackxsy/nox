@@ -15,6 +15,9 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   `media.now_playing`; titles count as untrusted text and are not read out in panic or safe mode.
 
 ### Fixed
+- **A tool call a plugin makes follows the same rules as every other one.** It went to the tool
+  directly after the permission check. It now has its input checked, is written to the audit log
+  under the plugin's name, has a time limit and is stopped by the kill switch.
 - **Home commands: a room, a question, a "not".** "Alle Lichter im Wohnzimmer aus" switched the
   whole home, "Ist das Licht in der Küche an" switched the light on, and "nicht ausmachen" switched
   it off. A sentence is now only executed when every word of it is accounted for: a named room
