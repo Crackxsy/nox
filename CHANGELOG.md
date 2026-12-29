@@ -15,6 +15,11 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   `media.now_playing`; titles count as untrusted text and are not read out in panic or safe mode.
 
 ### Fixed
+- **A model that hangs no longer takes the whole time with it.** The fallback now gets its share
+  of the time limit, a chat answer has to start within 20 seconds
+  (`ai.router.first_chunk_timeout_s`) before the next model is asked, and the fixed answers are
+  reached in any case. A cloud model is still never asked in the private or offline mode, and a
+  model that has already started a tool is not followed by a second one.
 - **Home commands: a room, a question, a "not".** "Alle Lichter im Wohnzimmer aus" switched the
   whole home, "Ist das Licht in der Küche an" switched the light on, and "nicht ausmachen" switched
   it off. A sentence is now only executed when every word of it is accounted for: a named room
