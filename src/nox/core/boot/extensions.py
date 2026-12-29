@@ -50,6 +50,8 @@ DEFAULT_EXTENSIONS: tuple[str, ...] = (
     "files",
     "hands",
     "desktop",
+    # Playback control of this computer; before "node", which routes `media.control`.
+    "media",
     "views",
     "extend",
     "presets",
