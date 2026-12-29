@@ -19,7 +19,11 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from nox.security.egress import NO_EGRESS, entry_matches, is_loopback, loopback_entry_matches
 from nox.security.model import Profile, Risk
-from nox.security.namespaces import CORE_NAMESPACES, plugin_may_emit
+from nox.security.namespaces import (
+    CORE_NAMESPACES,
+    SHARED_EMIT_NAMESPACES,
+    plugin_may_emit,
+)
 from nox.security.prohibitions import is_hard_prohibited
 from nox.security.secrets import SECRET_NAME_RE
 
@@ -156,6 +160,8 @@ class PluginManifest(BaseModel):
         for name in (*self.events.emits, *self.events.listens):
             if not _DOTTED_RE.match(name):
                 raise ValueError(f"event name {name!r} must be dotted lowercase")
+        if self.id in SHARED_EMIT_NAMESPACES:
+            raise ValueError(f"plugin id {self.id!r} is reserved for a shared namespace")
         for name in self.events.emits:
             if not plugin_may_emit(self.id, name):
                 raise ValueError(f"event {name!r} is outside the namespaces a plugin may emit into")

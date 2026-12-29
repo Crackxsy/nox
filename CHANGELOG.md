@@ -69,7 +69,8 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   PC also ends by itself when its time or action budget is used up, instead of only at the next
   action.
 - A plugin publishes only the events its manifest declares, in its own namespace or in one of
-  the shared ones (`clip`, `game`, `remote`, `stream`).
+  the shared ones (`clip`, `game`, `stream`). Remote messages are accepted from the Telegram
+  plugin only.
 - A voice or plugin worker no longer applies a registration reply of a connection that was lost
   before the reply was processed. Such a reply could open microphone, camera, screen or cloud
   again, or leave the private mode, although the worker had just closed everything.

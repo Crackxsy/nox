@@ -186,6 +186,7 @@ def test_discovery_lists_only_directories_with_a_manifest(plugins_dir: Path) -> 
         "health.report",
         "settings.changed",
         "voice.muted",
+        "remote.message",
         "other.thing",
     ],
 )
@@ -195,7 +196,7 @@ def test_a_plugin_emits_only_into_its_own_and_the_shared_namespaces(name: str) -
 
 
 def test_shared_namespaces_can_be_emitted_into() -> None:
-    emits = ["demo.pong", "clip.requested", "game.detected", "remote.message", "stream.started"]
+    emits = ["demo.pong", "clip.requested", "game.detected", "stream.started"]
     assert parse_manifest({**VALID_MANIFEST, "events": {"emits": emits}}).events.emits == emits
 
 
@@ -203,6 +204,20 @@ def test_shared_namespaces_can_be_emitted_into() -> None:
     "plugin_id", ["desktop", "node", "security", "privacy", "system", "state", "settings", "ipc"]
 )
 def test_a_core_namespace_is_no_plugin_id(plugin_id: str) -> None:
+    manifest = {**VALID_MANIFEST, "id": plugin_id, "permissions": [], "secrets": [], "events": {}}
+    with pytest.raises(ManifestError, match="reserved"):
+        parse_manifest(manifest)
+
+
+def test_remote_messages_come_from_the_telegram_plugin_alone() -> None:
+    telegram = {**VALID_MANIFEST, "id": "telegram", "permissions": [], "secrets": []}
+    parse_manifest({**telegram, "events": {"emits": ["remote.message"]}})
+    with pytest.raises(ManifestError, match="may emit into"):
+        parse_manifest({**telegram, "events": {"emits": ["remote.other"]}})
+
+
+@pytest.mark.parametrize("plugin_id", ["clip", "game", "remote", "stream"])
+def test_a_shared_namespace_is_no_plugin_id(plugin_id: str) -> None:
     manifest = {**VALID_MANIFEST, "id": plugin_id, "permissions": [], "secrets": [], "events": {}}
     with pytest.raises(ManifestError, match="reserved"):
         parse_manifest(manifest)

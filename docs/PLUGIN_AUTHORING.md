@@ -59,8 +59,9 @@ is never spawned:
   validation outright, it is never merely denied at runtime.
 - Every `events.emits`/`events.listens` entry is dotted lowercase.
 - Every `events.emits` entry starts with `<id>.` or with one of the shared namespaces `clip.`,
-  `game.`, `remote.` and `stream.`; the hub accepts exactly the declared names. The core's own
-  namespaces (`nox.security.namespaces`) cannot be used as a plugin id.
+  `game.` and `stream.`; `remote.message` belongs to the `telegram` plugin. The hub accepts exactly
+  the declared names. Core and shared namespaces (`nox.security.namespaces`) cannot be used as a
+  plugin id.
 - Every `secrets[]` entry matches `nox/<id>/<key>` — a name outside your own `nox/<id>/` prefix
   fails validation.
 - Every `network.egress[]` entry is `host:port` (no scheme wildcards, no bare hostnames) **and**
