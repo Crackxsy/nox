@@ -122,16 +122,29 @@ async def test_events_are_dispatched(obs_server) -> None:
 
 
 async def test_reconnects_with_backoff_after_the_server_drops(obs_server) -> None:
-    client = _make_client(obs_server, "s3cret")
+    connects: list[None] = []
+    drops: list[str] = []
+
+    async def on_connected() -> None:
+        connects.append(None)
+
+    async def on_disconnected(error: str) -> None:
+        drops.append(error)
+
+    client = _make_client(
+        obs_server, "s3cret", on_connected=on_connected, on_disconnected=on_disconnected
+    )
     client.start()
     try:
-        await _wait_until(lambda: client.identified)
-        first_identify_count = obs_server.identify_count
+        # Both sides: the server registers a client only after it has sent `Identified`.
+        await _wait_until(lambda: len(connects) == 1 and bool(obs_server._clients))
         # Force-close every live connection from the server side.
         for ws in list(obs_server._clients):
             await ws.close()
-        await _wait_until(lambda: client.identified is False)
-        await _wait_until(lambda: obs_server.identify_count > first_identify_count, timeout=5.0)
+        # The client's own state: the server counts an identify before the client has read the
+        # reply to it.
+        await _wait_until(lambda: len(connects) == 2)
+        assert len(drops) == 1
         assert client.identified is True
     finally:
         await client.stop()
