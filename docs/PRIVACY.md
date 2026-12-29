@@ -194,6 +194,12 @@ Switching to a *more* private mode (e.g. FULL → PRIVATE) is always immediate, 
 Switching back toward FULL always asks you to confirm first — Nox never silently becomes less
 private.
 
+**Your choice survives a restart.** The mode you picked, a capture device you switched off and
+private mode are kept in `privacy.json` in the data folder. At the next start the stricter of that
+file and your configuration applies, so the file can never open anything the configuration closes.
+A file that cannot be read counts as the strictest state (offline, private mode, nothing captured)
+until you choose again.
+
 ## Private mode
 
 Private mode is a switch you turn on for one conversation. While it is on, Nox uses **local
@@ -206,8 +212,8 @@ it grants Nox nothing in any mode: permissions, confirmations, kill and panic wo
 **Switching.** Only you can, in two ways: say it to this computer's microphone (the whole sentence,
 for example "Nox, privat" / "Nox, privat aus", or "Nox, private mode" / "Nox, private mode off"),
 or use the privacy menu of the dashboard on this computer. Typed chat, a paired device, the phone
-bridge, stream chat, a room satellite, the model and tools cannot switch it. It is off after every
-start. Choosing the level BALANCED or FULL in the dashboard, or with the hotkey, while it is on
+bridge, stream chat, a room satellite, the model and tools cannot switch it. It stays on across a
+restart until you end it (the conversation itself is forgotten). Choosing the level BALANCED or FULL in the dashboard, or with the hotkey, while it is on
 ends it. A sentence that only mentions it ("what is private mode?") switches nothing; Nox says how
 to switch it and does not ask a model.
 

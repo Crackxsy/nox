@@ -361,6 +361,7 @@ class CoreHandlers:
                 microphone=p.microphone, screen=p.screen, camera=p.camera, by=ctx.role
             )
         await core.state.update("privacy.mode", privacy.mode.value, reason="privacy.set")
+        await privacy.flush()  # answered only once the choice survives a restart
         result: dict[str, Any] = privacy.state.model_dump(mode="json")
         return result
 

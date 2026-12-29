@@ -1,0 +1,112 @@
+"""A privacy choice made while Nox runs is still in force after the next start."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from nox.app import DEFAULTS_PATH, PROFILES_DIR, NoxCore
+from nox.core.config import load_config
+from nox.core.logging import set_private_logging
+from nox.core.state import PrivacyMode
+from nox.ipc.handlers.core import CoreHandlers, PrivacySet
+from nox.private.install import install
+from tests._ports import free_port_base
+
+
+@pytest.fixture(autouse=True)
+def _plain_logging() -> Iterator[None]:
+    yield
+    set_private_logging(False)
+
+
+def _config(tmp_path: Path):
+    base = free_port_base()
+    overrides = {
+        "paths": {
+            name: str(tmp_path / name)
+            for name in (
+                "data_dir",
+                "vault_dir",
+                "index_dir",
+                "database_dir",
+                "cache_dir",
+                "backups_dir",
+                "runtime_dir",
+                "logs_dir",
+            )
+        },
+        "ipc": {"port": base, "http_port": base + 1},
+        "health": {"check_interval_s": 3600},
+        "logging": {"level": "WARNING"},
+    }
+    (tmp_path / "vault_dir").mkdir(exist_ok=True)
+    return load_config(DEFAULTS_PATH, None, None, overrides)
+
+
+def _core(tmp_path: Path) -> NoxCore:
+    return NoxCore(_config(tmp_path), voice=False, profiles_dir=PROFILES_DIR, extensions=False)
+
+
+async def test_a_stricter_mode_and_a_closed_microphone_survive_a_restart(tmp_path: Path) -> None:
+    core = _core(tmp_path)
+    await core.start()
+    try:
+        await CoreHandlers(core).privacy_set(
+            SimpleNamespace(role="dashboard"),  # type: ignore[arg-type]
+            PrivacySet(mode=PrivacyMode.OFFLINE, microphone=False),
+        )
+    finally:
+        await core.stop()
+
+    restarted = _core(tmp_path)
+    await restarted.start()
+    try:
+        assert restarted.security is not None and restarted.state is not None
+        assert restarted.security.privacy.mode is PrivacyMode.OFFLINE
+        assert restarted.security.privacy.capture_flags["microphone"] is False
+        assert restarted.state.get("privacy.mode") == "offline"
+    finally:
+        await restarted.stop()
+
+
+async def test_private_mode_stays_on_across_a_restart(tmp_path: Path) -> None:
+    core = _core(tmp_path)
+    await core.start()
+    try:
+        runtime = install(core)
+        assert runtime.reset is not None
+        await runtime.reset
+        await runtime.session.set(True, by="dashboard", language="en")
+    finally:
+        await core.stop()
+
+    restarted = _core(tmp_path)
+    await restarted.start()
+    try:
+        assert restarted.security is not None and restarted.state is not None
+        assert restarted.orchestrator is not None
+        privacy = restarted.security.privacy
+        assert privacy.private_session is True
+        assert privacy.allows_cloud() is False
+        assert privacy.allows_memory_write() is False
+        assert restarted.orchestrator.private_session() is True
+        assert restarted.state.get("privacy.private_session") is True
+        runtime = install(restarted)
+        assert runtime.reset is not None
+        await runtime.reset
+        assert restarted.state.get("privacy.private_session") is True
+        await runtime.session.set(False, by="dashboard", language="en")
+    finally:
+        await restarted.stop()
+
+    third = _core(tmp_path)
+    await third.start()
+    try:
+        assert third.security is not None
+        assert third.security.privacy.private_session is False
+    finally:
+        await third.stop()

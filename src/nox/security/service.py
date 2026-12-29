@@ -112,8 +112,10 @@ class SecurityContext:
         global_egress_allowlist: Sequence[str] = (),
         session_id: str | None = None,
         kill_state_path: Path | None = None,
+        privacy_state_path: Path | None = None,
     ) -> SecurityContext:
-        """`kill_state_path`: where a stop is kept across restarts (the core always passes it)."""
+        """`kill_state_path` and `privacy_state_path`: where a stop and the user's privacy choice
+        are kept across restarts (the core always passes both)."""
         security = config.security
         hard = effective_hard_prohibitions(security.hard_prohibitions)
 
@@ -124,7 +126,9 @@ class SecurityContext:
         # switch needs the privacy service to force offline mode. Building privacy first and
         # telling it about the switch afterwards keeps that dependency explicit; it used to be a
         # one-element list closed over as a mutable cell.
-        privacy = PrivacyService.from_config(config.privacy, bus=bus, audit=audit, clock=clock)
+        privacy = PrivacyService.from_config(
+            config.privacy, bus=bus, audit=audit, clock=clock, store_path=privacy_state_path
+        )
         audit.private_session = lambda: privacy.private_session
 
         def note_stop(actor: str, action: str) -> None:

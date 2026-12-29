@@ -27,6 +27,10 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   `media.now_playing`; titles count as untrusted text and are not read out in panic or safe mode.
 
 ### Fixed
+- **Privacy choices survive a restart.** A stricter privacy mode, a capture device switched off and
+  private mode are still in force after Nox starts again; a kept choice never relaxes the
+  configuration. The banking privacy zone knows more banks, brokers and banking programs, and a
+  zone takes effect even when storing the window sample fails.
 - **A stop ends a running answer reliably.** Also when a tool is just running into its time limit
   or the answer was interrupted before: "Stopp", the kill switch, quitting and ending private mode
   cancel it again, and the kill switch ends running tools without waiting for the answer first.

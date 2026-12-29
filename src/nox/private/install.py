@@ -26,7 +26,7 @@ class PrivateSet(BaseModel):
 
 @dataclass
 class PrivateRuntime:
-    """Nothing to stop: what private mode holds lives in memory and ends with the process."""
+    """Nothing to stop: the conversation lives in memory; the switch is kept by `PrivacyService`."""
 
     session: PrivateSession
     reset: asyncio.Task[Any] | None = None
@@ -64,8 +64,8 @@ def install(core: Any) -> PrivateRuntime:
     orchestrator.private_command = _spoken
     core.registry.register("privacy.private_session", PrivateSet, _set, roles=LOCAL_UI_ROLES)
 
-    # The restored state checkpoint may still say "on" from before the stop; the switch is off.
+    # The restored state checkpoint may be older than the last switch: the privacy service knows.
     runtime.reset = asyncio.get_running_loop().create_task(
-        core.state.update("privacy.private_session", False, reason="boot")
+        core.state.update("privacy.private_session", privacy.private_session, reason="boot")
     )
     return runtime

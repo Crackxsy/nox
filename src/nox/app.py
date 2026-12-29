@@ -108,7 +108,7 @@ from nox.plugins.manager import (
 from nox.security.access import AccessPolicy
 from nox.security.killstate import KILL_STATE_FILE
 from nox.security.killswitch import KillReport
-from nox.security.privacy import privacy_state_for_workers
+from nox.security.privacy import PRIVACY_STATE_FILE, privacy_state_for_workers
 from nox.security.service import SecurityContext
 from nox.settings.devices import voice_worker_request
 from nox.skills.worker_launch import SkillWorkerLauncher, sandbox_factory_for
@@ -356,10 +356,15 @@ class NoxCore:
             bus=self.bus,
             session_id=self.session_id,
             kill_state_path=Path(self.config.paths.data_dir) / KILL_STATE_FILE,
+            privacy_state_path=Path(self.config.paths.data_dir) / PRIVACY_STATE_FILE,
         )
         await self.security.killswitch.restore_privacy()
         verification = await asyncio.to_thread(self.security.verify_boot)
         await self.state.update("privacy.mode", self.security.privacy.mode.value, reason="boot")
+        # The restored checkpoint may be older than the last switch of private mode.
+        await self.state.update(
+            "privacy.private_session", self.security.privacy.private_session, reason="boot"
+        )
         if verification.ok:
             # A stop or panic from before this start stays until the owner resumes.
             stopped = self.security.killswitch.is_engaged()
@@ -578,6 +583,8 @@ class NoxCore:
             cloud_allowed=self.security.privacy.allows_cloud,
             on_conversation_end=self._end_permission_session,
         )
+        # Private mode may have been kept on: known before the first turn can arrive.
+        self.orchestrator.private_session = lambda: privacy.private_session
         policy = self.speech_policy
         self.orchestrator.failure_may_speak = lambda: policy.may_report_failure(
             self._current_mode()
@@ -858,6 +865,7 @@ class NoxCore:
             except Exception as exc:  # noqa: BLE001 - a lost checkpoint must not block shutdown
                 log.warning("core.state_close_failed", error=f"{type(exc).__name__}: {exc}")
         if self.security is not None:
+            await self._release("privacy", self.security.privacy.flush())
             try:
                 # The app session is over: no remembered grant outlives it, even in a grant store
                 # that persists.
