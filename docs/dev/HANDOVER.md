@@ -18,6 +18,7 @@ die Wahrheit ist immer `gh pr list` und `git log origin/develop`.
 5. [WORKFLOW.md](WORKFLOW.md) lesen: Worktree je Aufgabe, Entwurfs-PR, Review vor Merge, nur fiktive Daten.
 6. `gh pr list` ansehen: offene PRs zuerst fertig machen (siehe „Offene PRs“ unten).
 7. Danach das oberste Paket der „Warteschlange“ nehmen, Worktree anlegen, bauen, Entwurfs-PR öffnen.
+   Für die Überarbeitung vorher den Besitzer nach den Ergebnissen fragen (sie liegen nicht im Repo).
 8. Vor jedem Push: `python scripts/check_privacy.py --range origin/develop..HEAD`.
 9. Was der Besitzer selbst entscheidet, steht unten unter „Nur der Besitzer“: nicht anfassen, nachfragen.
 10. Am Ende: diese Seite aktualisieren (Stand, offene PRs, Warteschlange), wenn sich etwas Wesentliches geändert hat.
@@ -54,7 +55,7 @@ vollständige Liste dessen, was die CI ausführt, steht in [CONTRIBUTING.md](../
 
 ## Stand
 
-Momentaufnahme vom 28.12.2026, `develop` auf `67a646d2`.
+Momentaufnahme vom 29.12.2026, `develop` auf `7fb11c97`.
 
 - **Version:** Der letzte Tag ist `v0.5.0` (ein Release ohne Dateien). `develop` trägt
   `0.6.0.dev0`. Der Weg zu 0.6.0 ist „Welle 0 + Welle 1, danach Feature-Stopp“: nach dem Merge von
@@ -67,6 +68,12 @@ Momentaufnahme vom 28.12.2026, `develop` auf `67a646d2`.
 
 ### In dieser Phase gemergt (Dezember 2026)
 
+- **Zuletzt (28./29.12.):** Datenbank-Backups vor der Migration, kein stiller Leerstart, sicherere
+  Konfigurations- und Geheimnisdateien samt Upgrade-Test von 0.5.0 #250; korrekter Aufnahme- und
+  Datenschutzzustand nach der Anmeldung von Workern und Erweiterungen #299 und #303; Events und
+  Zustandsdetails für andere Rollen nur über eine Positivliste #298; keine Pfade und Benutzernamen
+  in Sprach-Details #301; Dateien werden nie endgültig gelöscht, wenn der Papierkorb sie nicht
+  aufnimmt #304; Rechtefenster der Figur #309; `develop` wieder grün #306; diese Übergabe #302.
 - **Sprache:** fließende Sprachausgabe mit echtem Ins-Wort-Fallen #232, Sprachdetektor und
   Echoschutz #234, lernende Pausen, Wartezeichen, leise Quittung und eigene Töne #270,
   Sprachmodell-Dateien per Größe und SHA-256 festgelegt #288 und die Prüfung außerhalb der
@@ -84,23 +91,26 @@ Momentaufnahme vom 28.12.2026, `develop` auf `67a646d2`.
 - **Abhängigkeiten:** av 18.1.1 statt der zurückgezogenen 18.1.0 #289, filelock #268,
   cross-spawn #255, Untergrenzen #252, mehrere Dependabot-Updates.
 
-### Offene PRs (Stand 28.12.2026)
+### Offene PRs (Stand 29.12.2026)
+
+Momentaufnahme; vor der Arbeit mit `gh pr list` und `gh pr view <nr>` neu prüfen.
 
 | PR | Zweck | Status | Was fehlt |
 |---|---|---|---|
-| #299 | Erweiterungen starten geschlossen; Datenschutz-Zustände können sich nicht mehr überholen | Entwurf, CI grün | unabhängiges Sicherheits-Review, dann Merge |
-| #301 | keine Ordner und Benutzernamen in Sprach-Logs und Kachel-Details (Folge zu #295) | Entwurf, CI grün | Review, Merge (#300 war ein geschlossenes Duplikat) |
-| #298 | Geräteansichten, Komponentennamen und Detail-Log nach den festen Codes (Folge zu #293) | Entwurf, CI grün | Review, Merge |
-| #250 | Datenbank-Backups vor Migration, kein stiller Leerstart, tolerante fail-closed-Konfiguration | Entwurf, CI grün, älter | develop hineinmergen, Review (samt Upgrade-Test von 0.5.0), Merge |
+| #305 | Not-Aus | Entwurf, CI grün | develop hineinziehen, unabhängiges Review, Merge |
+| #307 | Lichtbefehle | Entwurf, CI grün | develop hineinziehen, Review, Merge |
+| #308 | Nachfragen im Gespräch | Entwurf, Konflikt mit `develop` | Konflikt lösen, CI, Review, Merge |
+| #310 | Hinweis am Bildschirm, während Nox Maus und Tastatur steuert | Entwurf, Konflikt mit `develop` | Konflikt lösen, CI, Review, Merge |
 | #142 | Release-Vorbereitung 0.6.0 vom Oktober | Entwurf, veraltet | nicht mergen; schließen und nach Welle 0 und 1 neu schneiden (Besitzer gibt frei) |
-| #257, #258 | minimatch in beiden UIs | Dependabot, CI grün | mergen |
-| #274, #275, #282, #283, #284, #285, #296, #297 | Dev-Werkzeuge der UIs (globals, user-event, typescript-eslint, jsdom, Gruppen) | Dependabot; rot: #274 (Node-Installer unter Linux), #296 und #297 (macOS-Job nach 15 Minuten abgebrochen), Rest grün | rote Jobs neu anstoßen oder Ursache klären, dann mergen; zusammengehörige Paare (pet/dashboard) gemeinsam |
+| #257, #258, #275, #282, #283, #284, #285 | Dev-Werkzeuge und minimatch in den UIs | Dependabot, CI grün | mergen; zusammengehörige Paare (pet/dashboard) gemeinsam |
+| #274, #296, #297 | Dev-Werkzeuge der UIs | Dependabot, CI rot (#274: Node-Installer unter Linux; #296, #297: macOS-Job abgebrochen) | Job neu anstoßen oder Ursache klären, dann mergen |
 | #277, #278, #279, #280, #281 | Python-Untergrenzen (piper-tts, numpy, starlette, icalendar, pyside6) | Dependabot | Dependabot hebt nur `pyproject.toml`: `uv.lock` und `installer/requirements.lock` müssen mitgezogen werden (wie in #252, #268, #289), sonst ersetzen |
 
 ## Aktuelles Programm: Überarbeitung aller Funktionen
 
-Neben dem Weg zu 0.6.0 läuft eine große Überarbeitung. **Ziel:** jede Funktion komplett
-überarbeiten, insgesamt etwa 1000 belegte Verbesserungen. Sie ist in acht Bereiche geteilt:
+Neben dem Weg zu 0.6.0 läuft eine Komplett-Überarbeitung. **Ziel:** jede Funktion überarbeiten.
+Die Prüfung aller acht Bereiche ist fertig, mit rund 1170 Befunden. Als Nächstes werden die
+Ergebnisse bereichsweise abgearbeitet:
 
 | Bereich | Umfang (grob) |
 |---|---|
@@ -113,27 +123,26 @@ Neben dem Weg zu 0.6.0 läuft eine große Überarbeitung. **Ziel:** jede Funktio
 | Werkzeuge & Erweiterung | Dateien, Fenster, Presets, Plugins, Skills, Selbsterweiterung |
 | Erste Erfahrung, Installation & Qualität | erster Start, Installer, Updates, Doku, Tests, CI |
 
-Dateinamen für die Ergebnisse, in der Reihenfolge der Tabelle: `kern.md`, `sicherheit.md`,
-`sprache.md`, `gedaechtnis.md`, `figur-ui.md`, `welt.md`, `werkzeuge.md`, `erlebnis.md`, dazu
-`musik.md` für den neuen Bereich unten.
+**Reihenfolge:** 1. Gespräch, 2. Figur, 3. Einfachheit beim ersten Start, 4. Werkzeuge, danach die
+übrigen Bereiche.
 
-**Vorgehen** je Bereich, in dieser Reihenfolge:
+**Wo die Ergebnisse liegen:** nur lokal beim Besitzer, **nicht im Repo**, und dieses öffentliche Repo
+ist nicht der Ort dafür. Auf einem anderen Rechner zuerst den Besitzer um die Dateien bitten und sie
+außerhalb des Klons ablegen. Ohne sie nur die offenen PRs und die Warteschlange bearbeiten oder den
+Bereich neu prüfen; auch diese Ergebnisse bleiben außerhalb des Repos. Befunde nicht in Doku, Issues
+oder PR-Texte kopieren.
 
-1. **Audit:** Jede Schwäche wird mit Beleg festgehalten (`Datei:Zeile`, was falsch ist, was
-   besser wäre). Ohne Beleg kein Eintrag.
-2. **Bündelung:** Zusammengehörige Befunde werden zu PR-Paketen gebündelt (ein Paket, ein PR oder
-   eine kurze PR-Kette; Überschneidungen in zentralen Dateien nacheinander).
-3. **Bau mit Tests:** Jedes Paket nach [WORKFLOW.md](WORKFLOW.md), jede Verbesserung mit einem
+**Vorgehen** je Bereich:
+
+1. **Bündelung:** Zusammengehörige Befunde werden zu PR-Paketen gebündelt (ein Paket, ein PR oder
+   eine kurze PR-Kette; Überschneidungen in zentralen Dateien nacheinander). Vor dem Bau jeden
+   Befund am aktuellen Code nachprüfen, manches ist inzwischen erledigt.
+2. **Bau mit Tests:** Jedes Paket nach [WORKFLOW.md](WORKFLOW.md), jede Verbesserung mit einem
    Test, der ohne sie fehlschlägt.
-4. **Unabhängiges Review** vor dem Merge, bei Sicherheit und Datenschutz ohne Ausnahme.
+3. **Unabhängiges Review** vor dem Merge, bei Sicherheit und Datenschutz ohne Ausnahme.
 
-**Wo die Ergebnisse liegen:** Jeder Bereich bekommt eine Datei `docs/dev/audit/<bereich>.md`; der
-Ordner existiert noch nicht und wird mit dem ersten Audit angelegt. Die bisherigen Audit-Ergebnisse
-liegen noch in den privaten Notizen des Besitzers. Sie kommen später, bereinigt und ohne
-Persönliches, dorthin ins Repo. Bis dahin gilt: Fehlt ein Audit im Repo, wird es für den Bereich neu
-erstellt, bevor gebaut wird. Die Pakete der Überarbeitung reihen sich hinter die Blocker für 0.6.0
-ein (Warteschlange unten); nach dem Feature-Stopp nur Fehlerbehebungen daraus. Audits ändern keinen
-Code und können schon vorher laufen.
+Die Pakete reihen sich hinter die Blocker für 0.6.0 ein (Warteschlange unten); nach dem
+Feature-Stopp nur Fehlerbehebungen daraus.
 
 ### Neuer Bereich: Musik
 
@@ -147,41 +156,39 @@ Nox soll mit **jeder Musikplattform** arbeiten. Reihenfolge:
    Repo, ins Log oder ans Modell.
 
 Ausgangspunkt: `media.control` (Abspielen, Pause, Weiter, Lautstärke) gibt es für gekoppelte Nodes
-(`src/nox/node/device/world/media.py`). Vorgehen wie oben, beginnend mit dem Audit
-(`docs/dev/audit/musik.md`). Verwandte Ideen in [IDEAS.md](IDEAS.md): 81, 190, 224.
+(`src/nox/node/device/world/media.py`). Verwandte Ideen in [IDEAS.md](IDEAS.md): 81, 190, 224.
 
 ### Arbeitsregeln im Programm
 
-- **Unteragenten mit dem Modell `sonnet`** starten (spart Tokens).
-- **Schwere Testläufe nur nacheinander,** nie parallel (volle Suite, UI-Builds, Browser-Tests); die
+- **Vor jedem Merge** `develop` in den Zweig ziehen und die CI auf diesem Stand abwarten.
+- **Höchstens ein schwerer Testlauf gleichzeitig** (volle Suite, UI-Builds, Browser-Tests); die
   Sperre dafür steht in [WORKFLOW.md](WORKFLOW.md), Abschnitt 4.
+- **Keine Claude-Fußzeilen** oder sonstige Zuschreibung in Commits, PRs und Issues.
+- **Unteragenten mit dem Modell `sonnet`** starten (spart Tokens).
 
 ## Warteschlange
 
 Reihenfolge von oben nach unten. Vor jedem Paket `gh pr list` prüfen, ob es schon jemand macht.
 
-### Jetzt: Rest von Welle 0 (Blocker für 0.6.0)
+### Jetzt
 
-1. Die offenen Entwurfs-PRs oben reviewen und mergen (Sicherheit zuerst: #299, #301, #298, dann #250).
-2. **„Erlauben“ pro Ziel:** Ein gemerktes „Erlauben“ gilt heute bei den meisten Werkzeugen für
-   jedes Ziel. Es soll nur für genau dieses Ziel gelten (Datei, Gerät, Empfänger). Sicherheitsrelevant.
-3. **Coding-Sitzung:** Die Coding-Sitzung lädt noch Projekteinstellungen
-   (`--setting-sources project`); sie darf nur die eigenen, festen Einstellungen laden.
-4. **Rückfrage bei Smarthome-Aktionen nachprüfen:** Szene, Schalter und Rollladen müssen wie die
-   übrigen Aktionen mit Folgen nachfragen.
-5. Verbleibende Sicherheitsbefunde als Issues mit Label `security` und Milestone 0.6.0 anlegen
-   (den Meilenstein bei Bedarf erst anlegen; vorhandene Issues vorher mit `gh issue list` prüfen).
-6. CI ergänzen: `pip-audit` und `npm audit`.
-7. Upgrade-Test mit einer 0.5.0-Datenbank in CI (liegt in #250:
-   `tests/unit/data/test_upgrade_from_0_5_0.py`; im Review bestätigen, dass er reicht).
-8. PIN auf jedem Weg anlegen, ändern und zurücksetzen.
-9. Ehrliche Statuspunkte: Grün nur bei frisch geprüften Daten, sonst „unbekannt“ mit Grund.
-10. Installer als Release-Datei mit SHA-256 und Trockenlauf; Linux-Update und Rückfall prüfen;
-    **Installer nach den Merges neu bauen** (CI-Job `installer-windows.yml`).
-11. Doku: Reifestufen (unterstützt, Beta, experimentell) sichtbar, eine Seite Release-Notes,
-    Installationsanleitung klont den Tag statt `develop`.
-12. Dependabot-PRs abarbeiten (siehe Tabelle).
-13. Freie Zweitstimme statt Piper im Installer, sobald der Besitzer die Lizenzfrage entschieden hat.
+1. Die offenen Entwurfs-PRs #305, #307, #308 und #310 fertigstellen, unabhängig prüfen und
+   mergen.
+2. Ergebnisse der Komplett-Überarbeitung abarbeiten: Gespräch, Figur, Einfachheit beim ersten Start,
+   Werkzeuge (siehe oben). Was davon 0.6.0 blockiert, geht vor.
+3. Rest von Welle 0 (siehe unten).
+
+### Rest von Welle 0 (Blocker für 0.6.0)
+
+1. CI ergänzen: `pip-audit` und `npm audit`.
+2. PIN auf jedem Weg anlegen, ändern und zurücksetzen.
+3. Ehrliche Statuspunkte: Grün nur bei frisch geprüften Daten, sonst „unbekannt“ mit Grund.
+4. Installer als Release-Datei mit SHA-256 und Trockenlauf; Linux-Update und Rückfall prüfen;
+   **Installer nach den Merges neu bauen** (CI-Job `installer-windows.yml`).
+5. Doku: Reifestufen (unterstützt, Beta, experimentell) sichtbar, eine Seite Release-Notes,
+   Installationsanleitung klont den Tag statt `develop`.
+6. Dependabot-PRs abarbeiten (siehe Tabelle).
+7. Freie Zweitstimme statt Piper im Installer, sobald der Besitzer die Lizenzfrage entschieden hat.
 
 ### Danach: Rest von Welle 1, dann Release
 
@@ -197,9 +204,9 @@ Welle stehen in [IDEAS.md](IDEAS.md). Ab Welle 10 werden Bündel nach Wahl gebau
 
 | Welle | Thema | Wichtigste Punkte | Braucht |
 |---|---|---|---|
-| 0 | Blocker und Auslieferung | Sicherheitsbefunde, Backups, ehrliche Zustände, Installer als Release-Datei, rc1 | – |
+| 0 | Blocker und Auslieferung | Sicherheit, Backups (gemergt), ehrliche Zustände, Installer als Release-Datei, rc1 | – |
 | 1 | Figur-Feinschliff | Untertitel (gemergt), Schlafen/Aufwachen (gemergt), Körpersprache (gemergt), Stil pro Satz | Funzel |
-| 2 | Vertrauen und Modellwahl | Rechte an einer Stelle, „die Leine“ (vier Bereiche: Geld, Nachrichten nach außen, private Daten, Eingriffe in die reale Welt; ab Werk „fragen“ oder „nie“), Eigeninitiative-Stufen, Plausibilitätsprüfer, Quittung und Rückweg, Aufgaben-Dirigent (lokal zuerst), Token-Sparbuch, Modell nachladen, Sofort-Antworten, Update mit Selbstprobe | Welle 0 („Erlauben“ pro Ziel), Eval-Harness |
+| 2 | Vertrauen und Modellwahl | Rechte an einer Stelle, „die Leine“ (vier Bereiche: Geld, Nachrichten nach außen, private Daten, Eingriffe in die reale Welt; ab Werk „fragen“ oder „nie“), Eigeninitiative-Stufen, Plausibilitätsprüfer, Quittung und Rückweg, Aufgaben-Dirigent (lokal zuerst), Token-Sparbuch, Modell nachladen, Sofort-Antworten, Update mit Selbstprobe | Welle 0, Eval-Harness |
 | 3 | Figur und Gespräch | Figur hält Dinge und läuft zum Fenster, ein gemeinsames Aussehen, fließender Satz, Gesprächs-Prüfstand, Nachfragen statt raten, Gesprächsfaden, „die Fläche“, Zeigen, Erststart als Szene | Welle 1; Prüfstand vor fließendem Satz; Fläche vor Zeigen |
 | 4 | Gedächtnis, Personen, Privatsphäre | Gedächtnis als Karten, „vergiss das“ in allen Speichern, Verschlüsselung auf der Platte, Geheimniskanal, Datenfluss-Fenster, Profile in Sätzen, Partner, Gäste, Kinder, getrennte Köpfe | Rechte-Schicht aus Welle 2, Backups |
 | 5 | Ereignisse und Alltag | Ereignisbus („Wächter für alles“), Erinnern im richtigen Moment, Timer, Wetter mit Folgen, Kalender schreiben, Musik, Listen, Bedienen ohne Sprechen; Kern in kleinen Scheiben schneiden | Rückweg aus Welle 2 |
