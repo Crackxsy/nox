@@ -16,16 +16,20 @@ import { LocalAiTile } from '../pages/settings/LocalAiTile';
 const RECHECK_MS = 2000;
 /** The phases of a setup run that bring a model in (a dry run only measures). */
 const BRINGING = new Set(['install', 'pull', 'probe', 'write']);
+/** Of those, the ones that still have a download ahead: a strict privacy level ends them. */
+const DOWNLOADING = new Set(['install', 'pull']);
 
 export interface Thinking {
   known: boolean;
   claude: boolean;
   /** A local model answers now, is set up for the next start, or is on its way. */
   local: 'ready' | 'restart' | 'coming' | 'none';
+  /** The running setup has not finished downloading. */
+  downloading: boolean;
   error: string;
 }
 
-const UNKNOWN: Thinking = { known: false, claude: false, local: 'none', error: '' };
+const UNKNOWN: Thinking = { known: false, claude: false, local: 'none', downloading: false, error: '' };
 
 export function useThinking(t: T, client: IpcClient | null): [Thinking, () => void] {
   const [thinking, setThinking] = useState<Thinking>(UNKNOWN);
@@ -56,7 +60,13 @@ export function useThinking(t: T, client: IpcClient | null): [Thinking, () => vo
                 ? 'coming'
                 : 'none';
         const known = local !== 'none' || (claude !== undefined && ollama !== undefined);
-        setThinking({ known, claude: claude === 'available' || claude === 'limited', local, error: '' });
+        setThinking({
+          known,
+          claude: claude === 'available' || claude === 'limited',
+          local,
+          downloading: local === 'coming' && DOWNLOADING.has(run.phase),
+          error: '',
+        });
         if (!known) timer = window.setTimeout(() => void read(), RECHECK_MS);
       } catch (e) {
         if (!cancelled) setThinking({ ...UNKNOWN, error: errorText(t('first_think_failed'), e) });
@@ -106,10 +116,14 @@ export function ThinkStep({
       </p>
     );
   }
+  // Claude answers first wherever the level allows it: with a local model too, nothing may say
+  // that the questions stay here.
+  const claudeFirst = claude && !cloudBlocked && (local === 'ready' || local === 'restart');
   return (
     <>
-      {claude && <p>{t(cloudBlocked ? 'first_think_claude_blocked' : 'first_think_claude')}</p>}
-      {local === 'ready' && <p>{t('first_think_local')}</p>}
+      {claudeFirst && <p>{t('first_think_claude_first')}</p>}
+      {claude && !claudeFirst && <p>{t(cloudBlocked ? 'first_think_claude_blocked' : 'first_think_claude')}</p>}
+      {local === 'ready' && !claudeFirst && <p>{t('first_think_local')}</p>}
       {local === 'restart' && <p>{t('first_think_local_restart')}</p>}
       {local === 'none' && !claude && <p>{t('first_think_none')}</p>}
       {local === 'none' && claude && !cloudBlocked && <p className="hint">{t('first_think_optional')}</p>}

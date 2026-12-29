@@ -45,11 +45,13 @@ const TITLES: Record<(typeof STEPS)[number], Key> = {
 
 /** A level without cloud and downloads leaves only fixed sentences when there is no local model. */
 function ThinkingWarning({ t, client, onBack }: { t: T; client: IpcClient; onBack: () => void }) {
-  const [{ local }] = useThinking(t, client);
-  if (local !== 'none') return null;
+  const [{ local, downloading }] = useThinking(t, client);
+  const none = local === 'none' || downloading;
+  if (!none) return null;
   return (
     <div role="alert" className="alert">
       <p>{t('first_privacy_no_thinking')}</p>
+      {downloading && <p>{t('first_privacy_stops_model')}</p>}
       <button type="button" className="link" onClick={onBack}>
         {t('first_back_think')}
       </button>

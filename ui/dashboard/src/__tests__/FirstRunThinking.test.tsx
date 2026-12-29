@@ -113,4 +113,48 @@ describe('the first run: a model to think with', () => {
     await click(t('first_back_think'));
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(t('first_think_title'));
   });
+
+  it('with Claude and a local model, says Claude answers first and promises nothing else', async () => {
+    await toThinking({ 'health.get': health('available', 'available') });
+    expect(await screen.findByText(t('first_think_claude_first'))).toBeTruthy();
+    expect(screen.queryByText(t('first_think_claude'))).toBeNull();
+    expect(screen.queryByText(t('first_think_local'))).toBeNull();
+  });
+
+  it('keeps "stays on this computer" for a level that keeps Claude out', async () => {
+    await toThinking({ 'health.get': health('available', 'available') }, 'offline');
+    expect(await screen.findByText(t('first_think_local'))).toBeTruthy();
+    expect(screen.queryByText(t('first_think_claude_first'))).toBeNull();
+  });
+
+  it('warns that a strict level stops the running model download', async () => {
+    await toThinking({
+      'health.get': health('available', 'limited'),
+      'ai.setup.status': { ...LOCAL_AI, running: true, phase: 'pull', outcome: null },
+    });
+    for (let i = 0; i < 3; i += 1) await click(t('ux_first_next'));
+    await act(async () => screen.getByRole('radio', { name: /^Offline/ }).click());
+    const warning = await screen.findByRole('alert');
+    expect(warning.textContent).toContain(t('first_privacy_stops_model'));
+    expect(warning.textContent).toContain(t('first_privacy_no_thinking'));
+  });
+
+  it('offers the Ollama download as a link in the page language', async () => {
+    const missing = {
+      reachable: false,
+      installed: false,
+      instructions: [
+        'winget install --id Ollama.Ollama -e',
+        'or the installer from https://ollama.com/download',
+      ],
+    };
+    await toThinking({
+      'health.get': health('unavailable', 'unavailable'),
+      'ai.setup.status': { ...LOCAL_AI, ollama: missing },
+    });
+    const link = await screen.findByRole('link', { name: 'ollama.com/download' });
+    expect(link.getAttribute('href')).toBe('https://ollama.com/download');
+    expect(screen.queryByText(/or the installer from/)).toBeNull();
+    expect(screen.getByText(/winget install/)).toBeTruthy();
+  });
 });
