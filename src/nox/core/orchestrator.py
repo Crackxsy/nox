@@ -159,6 +159,8 @@ class Turn:
     provider: str = ""
     degraded: bool = False
     chunks: int = 0
+    #: Spoken without name or key right after an answer: possibly not the user's words.
+    follow_up: bool = False
     timings: TurnTimings = field(default_factory=TurnTimings)
     #: Fast-path intent that answered this turn without a language model; empty when a model did.
     fast_path: str = ""
@@ -704,6 +706,7 @@ class Orchestrator:
                 turn, reply, language, speak=speak_enabled, on_chunk=on_chunk, started=started
             )
         turn = Turn(request_id=request_id, text=text, conversation=self.conversation_for(channel))
+        turn.follow_up = follow_up
         if follow_up and self.tool_loop is not None:
             self.tool_loop.note_unvouched(turn.conversation, text)
         # Before the first await: words said in private mode stay unrecordable even when the
@@ -914,6 +917,7 @@ class Orchestrator:
                     tools.budget.wall_clock_s + TOOL_TURN_MARGIN_S if tools is not None else None
                 ),
                 conversation=turn.conversation,
+                follow_up=turn.follow_up,
             )
             produced, calls = await self._stream(request, turn, language, speech, on_chunk, started)
             if not calls:
@@ -1037,6 +1041,7 @@ class Orchestrator:
         tool_turn: str = "",
         timeout_s: float | None = None,
         conversation: str = "",
+        follow_up: bool = False,
     ) -> AiRequest:
         """One model request. Built per step, because the messages grow with every tool result.
 
@@ -1054,6 +1059,7 @@ class Orchestrator:
             context=context,
             tools=list(tools or []),
             tool_turn=tool_turn,
+            follow_up=follow_up,
             **({"timeout_s": timeout_s} if timeout_s is not None else {}),
         )
 

@@ -10,7 +10,6 @@ from typing import Any
 
 import pytest
 
-from nox.ai.base import ToolCallRequest
 from nox.ai.tooluse import OfferedTool
 from nox.core.orchestrator import NEEDS_NAME_REPLY, VOICE_CHANNEL
 from nox.core.toolloop import REFUSED_NEEDS_NAME, ToolLoop
@@ -134,11 +133,12 @@ async def test_the_words_of_a_follow_up_are_outside_content_not_the_owners() -> 
     assert world.said == []
     assert (turn.conversation, "und das Wetter in Springfield") in world.tainted
     assert learned == []
-    assert router.requests[0].tools, "the offer itself stays, so the model session is kept"
+    assert router.requests[0].tools, "the offer itself stays; the loop refuses what changes"
+    assert router.requests[0].follow_up, "the provider must know, for tools of its own"
 
 
 async def test_an_addressed_turn_still_counts_as_the_owners() -> None:
-    orch, _, _, _, _ = make()
+    orch, _, router, _, _ = make()
     world = World()
     orch.tool_loop = world.loop
     learned: list[str] = []
@@ -146,6 +146,7 @@ async def test_an_addressed_turn_still_counts_as_the_owners() -> None:
 
     await orch.handle_text("wie wird das Wetter", channel=VOICE_CHANNEL, speak=False)
 
+    assert not router.requests[0].follow_up
     assert world.said == ["wie wird das Wetter"]
     assert world.tainted == []
     assert learned == ["wie wird das Wetter"]

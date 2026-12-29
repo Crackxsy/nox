@@ -363,9 +363,13 @@ immediately and never becomes an event or reaches a language model.
 **Follow-up questions.** With hands-free listening, the sentence after Nox's answer needs no
 name when it starts within `voice.stt.conversation_window_s` (default 8 s) after the answer was
 heard. That is one sentence per answer and at most five in a row, never one spoken over Nox, never
-after a remark Nox made on its own, and not when the recogniser is unsure of the words. It cannot
-switch private mode off. Nox cannot tell voices apart: a television or a guest that speaks in that
-window is taken as a follow-up too. Set the value to 0 to require the name every time.
+after a remark Nox made on its own, and not when the recogniser is unsure of the words. Nox cannot
+tell voices apart, so a television or a guest that speaks in that window is taken as a follow-up
+too. Therefore a follow-up never counts as your words: it switches nothing (no mode, setting,
+private mode or new conversation; only presets marked `from_satellites` run), tools may only read
+on this computer, the model has no web search of its own, anything sent out asks first, and
+nothing is learned from it. For more, say the
+name or hold the key. Set the value to 0 to require the name every time.
 
 `voice.stt.listening_mode` chooses between `ptt_only` (the default: the microphone stays closed
 until you hold push-to-talk) and `continuous`, which keeps it open behind the wake-word gate for

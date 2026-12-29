@@ -252,6 +252,15 @@ only ever see the exact `nox/<their-id>/...` names their own manifest declares (
 a persistent handle to the store itself. Automated tests use an in-memory backend and never touch
 the real Windows Credential Manager or a real credential.
 
+## Follow-up questions without the wake word
+
+With hands-free listening, one sentence after Nox's answer needs no name. It may come from anybody
+in the room, so it never counts as the user's words. The rule: it runs no spoken command (only
+presets marked `from_satellites`), starts no new conversation and leaves private mode as it is;
+tools may only read on this computer; the provider's own web search is not started; the
+conversation is tainted with the sentence (below); no facts are learned from it. Anything else
+needs the name or the push-to-talk key.
+
 ## Untrusted content in a conversation (taint)
 
 Every tool result Nox did not compose itself (a web page, a file, a window title, an MCP result,

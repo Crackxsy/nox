@@ -131,7 +131,7 @@ def main() -> None:
         one_shot()
         return
     model = next((a for i, a in enumerate(sys.argv) if sys.argv[i - 1] == "--model"), "default")
-    log({"pid": os.getpid(), "model": model})
+    log({"pid": os.getpid(), "model": model, "argv": sys.argv[1:]})
     turns = 0
     inbox: queue.Queue[dict[str, object] | None] = queue.Queue()
     threading.Thread(target=_reader, args=(inbox,), daemon=True).start()

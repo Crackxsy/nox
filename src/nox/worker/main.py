@@ -52,6 +52,7 @@ from nox.voice.prefetch import ResourceGate, SystemLoad
 from nox.voice.stt.wake_gate import WakeGate
 from nox.voice.tones import CUES
 from nox.worker.heartbeat import heartbeat_loop
+from nox.worker.link import Link, register_first
 
 log = get_logger(__name__)
 
@@ -159,6 +160,7 @@ class VoiceWorker:
         self.connect_backoff_s = connect_backoff_s
         self._ran_once = False
         self._reregister_task: asyncio.Task[None] | None = None
+        self._link = Link()
         self.reregister_backoff_s = reregister_backoff_s
         #: The core's capture state as far as this worker knows: closed until the registration
         #: reply, ordered by `seq` after it (`nox.core.capture_state`).
@@ -390,7 +392,10 @@ class VoiceWorker:
             "capabilities": list(self.capabilities),
             "pid": os.getpid(),
         }
-        self.register_response = await self.client.request("worker.register", payload)
+        asked_on = self._link.generation
+        response = await self.client.request("worker.register", payload)
+        self._link.ensure_current(asked_on)  # a reply of a lost connection opens nothing
+        self.register_response = response
         # Not necessarily applied before every event: the reply resumes this waiting request while
         # each event runs as its own task, so an event sent right after the reply may already have
         # been applied. `CaptureState` keeps both in order by their stamp (epoch, seq): an older
@@ -463,7 +468,13 @@ class VoiceWorker:
         await self.client.subscribe(
             ["security.*", "privacy.*", "system.stopping", "system.mode_changed"]
         )
-        await self.register()
+        await register_first(
+            self._link,
+            self.register,
+            attempts=REREGISTER_ATTEMPTS,
+            backoff_s=self.reregister_backoff_s,
+            backoff_max_s=REREGISTER_BACKOFF_MAX_S,
+        )
         self._ran_once = True
         self._heartbeat_task = asyncio.create_task(self._heartbeat_loop(), name="worker-heartbeat")
         self.voice_config = self._resolve_config(self.register_response.get("config"))
@@ -488,6 +499,7 @@ class VoiceWorker:
         Without a core nobody can say whether the microphone is still allowed (the user may have
         switched it off while the core restarted), so a lost connection closes it until the new
         registration answers."""
+        self._link.changed(connected)
         if not connected:
             self._close_capture_while_disconnected()
             return
@@ -525,13 +537,19 @@ class VoiceWorker:
         `mic_not_allowed`). After the last attempt the worker stays deaf until the next reconnect
         instead of retrying forever against a core that keeps refusing."""
         delay = self.reregister_backoff_s
-        for attempt in range(1, REREGISTER_ATTEMPTS + 1):
+        attempt, seen = 0, self._link.generation
+        while True:
+            attempt += 1
+            asked_on = self._link.generation
             try:
                 await self.client.subscribe(
                     ["security.*", "privacy.*", "system.stopping", "system.mode_changed"]
                 )
                 await self.register()
             except Exception as exc:  # noqa: BLE001 - retried below, deaf meanwhile
+                if seen != self._link.generation:
+                    # This task also covers the newer connection, which gets its own tries.
+                    seen, attempt = self._link.generation, 0
                 last = attempt == REREGISTER_ATTEMPTS
                 log.warning(
                     "worker.reregister_failed",
@@ -552,7 +570,10 @@ class VoiceWorker:
                 log.info("worker.reregistered", service=self.service, attempt=attempt)
             except Exception as exc:  # noqa: BLE001 - registered; the next reconnect reports again
                 log.warning("worker.ready_after_reregister_failed", error=loggable_error(exc))
-            return
+            if self._link.generation == asked_on:
+                return
+            # The connection changed meanwhile, and this task covers the new one too.
+            seen, attempt = self._link.generation, 0
 
     async def _connect_with_retry(self) -> None:
         """The core spawns us while it is still booting (extensions import OpenCV and friends

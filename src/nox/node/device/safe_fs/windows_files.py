@@ -8,7 +8,6 @@ import contextlib
 import errno
 import functools
 import os
-import re
 import stat
 from pathlib import Path
 from typing import Any
@@ -47,9 +46,6 @@ _FILE_RENAME_INFO = 3
 _FILE_STANDARD_INFO = 1
 
 
-_DRIVE_FIXED = 3
-
-
 @functools.cache
 def _kernel32_more() -> Any:
     import ctypes  # noqa: PLC0415
@@ -63,16 +59,6 @@ def _kernel32_more() -> Any:
         ctypes.c_void_p,
         wintypes.DWORD,
     ]
-    k32.GetVolumePathNameW.restype = wintypes.BOOL
-    k32.GetVolumePathNameW.argtypes = [wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD]
-    k32.GetVolumeNameForVolumeMountPointW.restype = wintypes.BOOL
-    k32.GetVolumeNameForVolumeMountPointW.argtypes = [
-        wintypes.LPCWSTR,
-        wintypes.LPWSTR,
-        wintypes.DWORD,
-    ]
-    k32.GetDriveTypeW.restype = wintypes.UINT
-    k32.GetDriveTypeW.argtypes = [wintypes.LPCWSTR]
     return k32
 
 
@@ -206,53 +192,6 @@ def _win_move(
         os.close(folder_fd)
 
 
-def _win_volume(path: str) -> tuple[str, str]:
-    """The volume root of `path` (`D:\\`) and its GUID (`{...}`, empty when unknown)."""
-    import ctypes  # noqa: PLC0415
-
-    k32 = _kernel32_more()
-    buffer = ctypes.create_unicode_buffer(1024)
-    if not k32.GetVolumePathNameW(path, buffer, 1024):
-        return "", ""
-    root = buffer.value
-    guid = ctypes.create_unicode_buffer(128)
-    if not k32.GetVolumeNameForVolumeMountPointW(root, guid, 128):
-        return root, ""
-    found = re.search(r"\{[0-9A-Fa-f-]{36}\}", guid.value)
-    return root, found.group(0) if found else ""
-
-
-def _win_bin_refusal(final: str, size: int) -> str | None:
-    """Why the Recycle Bin would not keep this file (Windows would delete it for good), or None:
-    not a fixed drive, "delete immediately" (`NoRecycleFiles` policy, `NukeOnDelete`), or larger
-    than the bin's size (`MaxCapacity`, MB) - read like Explorer reads them."""
-    root, guid = _win_volume(final)
-    if not root or _kernel32_more().GetDriveTypeW(root) != _DRIVE_FIXED:
-        return "the drive has no Recycle Bin"
-    winreg: Any = __import__("winreg")
-
-    def value(hive: Any, key: str, name: str) -> int | None:
-        try:
-            with winreg.OpenKey(hive, key) as handle:
-                found, _kind = winreg.QueryValueEx(handle, name)
-        except OSError:
-            return None
-        return int(found) if isinstance(found, int) else None
-
-    policy = r"Software\Microsoft\Windows\CurrentVersion\Policies\Explorer"
-    for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
-        if value(hive, policy, "NoRecycleFiles") == 1:
-            return "the Recycle Bin is switched off by policy"
-    if guid:
-        volume = rf"Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume\{guid}"
-        if value(winreg.HKEY_CURRENT_USER, volume, "NukeOnDelete") == 1:
-            return "the Recycle Bin of this drive deletes files immediately"
-        capacity = value(winreg.HKEY_CURRENT_USER, volume, "MaxCapacity")
-        if capacity is not None and size > capacity * 1024 * 1024:
-            return "the file is larger than this drive's Recycle Bin"
-    return None
-
-
 def _win_delete_pending(fd: int) -> bool:
     """`FILE_STANDARD_INFO.DeletePending` of this handle (True when it cannot be read)."""
     import ctypes  # noqa: PLC0415
@@ -277,7 +216,7 @@ def _win_delete_pending(fd: int) -> bool:
 
 
 def _win_trash(folders: Folders, root: _Root, parts: list[str]) -> str:
-    from nox.files.recycle import RecycleError, to_recycle_bin  # noqa: PLC0415
+    from nox.files.recycle import RecycleError, bin_refusal, to_recycle_bin  # noqa: PLC0415
 
     folder_fd, folder = _win_folder(folders, root, os.path.join(root.path, *parts[:-1]))
     try:
@@ -296,7 +235,7 @@ def _win_trash(folders: Folders, root: _Root, parts: list[str]) -> str:
             size = os.fstat(fd).st_size
             if size > MAX_TRASH_BYTES:
                 raise OutsideFolders("too_large", "a file this large is not put in the trash here")
-            refusal = _win_bin_refusal(final, size)
+            refusal = bin_refusal(final)
             if refusal is not None:
                 raise OutsideFolders("trash_unavailable", refusal)
             failure = ""

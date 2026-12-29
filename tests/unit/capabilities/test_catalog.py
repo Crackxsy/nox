@@ -245,7 +245,7 @@ async def test_the_list_separates_usable_from_asks_first(registry: ToolRegistry)
     ("name", "risk", "side_effects", "local", "read_only"),
     [
         ("vault.read", Risk.READ, False, True, True),
-        ("home.light", Risk.MEDIUM, False, True, False),
+        ("lamp.set", Risk.MEDIUM, False, True, False),
         ("web.search", Risk.LOW, False, True, False),
         ("notes.add", Risk.READ, True, True, False),
         ("feed.read", Risk.READ, False, False, False),

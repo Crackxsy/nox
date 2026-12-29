@@ -155,7 +155,11 @@ Speech without the wake word or the key reaches a language model - a cloud one i
 modes that allow it - only as a follow-up: the one sentence that starts within
 `voice.stt.conversation_window_s` (default 8 s) after Nox has answered what you said, five in a
 row at most. Nox does not recognise who is speaking, so this can be somebody else in the room.
-`conversation_window_s: 0` switches it off.
+Such a sentence is therefore treated as outside content, not as yours: it runs no spoken command
+(only presets marked `from_satellites`), tools may only read on this computer, the conversation
+counts as holding untrusted content (anything sent out is confirmed, remembered permissions above
+low risk ask again) and no facts are learned from it. Claude Code is started without its own web
+search for such a sentence (that replaces the warm session, so the answer takes longer). `conversation_window_s: 0` switches the window off.
 
 ## Captions under the desktop pet
 
