@@ -314,7 +314,7 @@ def install(core: _Core) -> MemoryRuntime:
             batch_turns=cfg.capture_batch_turns,
         )
         core.orchestrator.on_turn_complete = runtime.capture.observe
-    register_memory_ipc(core.registry, runtime.profile, runtime.memory)
+    register_memory_ipc(core.registry, runtime.profile, runtime.memory, audit=core.security.audit)
     runtime.retention_task = asyncio.get_running_loop().create_task(
         keep_forgetting(runtime.retention), name="nox-memory-retention"
     )
