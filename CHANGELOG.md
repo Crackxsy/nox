@@ -9,6 +9,12 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 ## [Unreleased]
 
 ### Added
+- **Funzel is livelier.** It waves when it appears, ducks and smiles at a click, looks towards the
+  pointer and now and then looks around, stretches, yawns or wonders while idle. A saved clip, a
+  finished coding session, a reminder, a raid and a few more moments show on its face for four
+  seconds (not in the quiet hours). It **dances only when asked**: double click, or T on the
+  focused figure. A happy state is one burst of hops instead of bouncing for as long as it lasts.
+  Reduced motion, mute, privacy zones and the kill switch keep it still.
 - **Music and sound on this PC (Windows).** "Play", "Pause", "nächstes Lied", "Lautstärke auf 30"
   or "was läuft gerade?", said or typed in German or English, controls whatever player reports to
   Windows, without an account or a key. The model gets the same through `media.control` and the new

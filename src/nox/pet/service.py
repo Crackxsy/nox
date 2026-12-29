@@ -35,6 +35,21 @@ QUIET_REST_AFTER = timedelta(minutes=3)
 
 Rest = Literal["", "microphone_off", "quiet_hours"]
 
+#: How long something that happened stays on the figure's face.
+REACTION_S = 4.0
+#: Twitch events that are a reason to be excited; a chat command or a follow is not.
+HYPE_KINDS = frozenset({"raid", "sub", "bits", "cheer"})
+#: Moments worth a face: event -> (expression, the payload values that count or None for all).
+REACTIONS: Mapping[str, tuple[str, tuple[str, frozenset[object]] | None]] = {
+    E.CLIP_SAVED: ("proud", None),
+    E.CODING_SESSION_ENDED: ("celebrating", ("outcome", frozenset({"ended"}))),
+    E.CODING_SESSION_FAILED: ("sad", None),
+    E.OBS_CRASH_DETECTED: ("scared", None),
+    E.OBS_AUTO_RESTARTED: ("smug", ("succeeded", frozenset({True}))),
+    E.TWITCH_EVENT: ("hype", ("kind", HYPE_KINDS)),
+    E.PROACTIVE_NOTIFICATION: ("curious", None),
+}
+
 
 def expression_for(functional: PetFunctional, mood: Mood, mode: str) -> tuple[str, float]:
     """Deterministic mapping functional state x mood x mode -> (expression, intensity)."""
@@ -138,6 +153,7 @@ class PetService:
             sub(E.SECURITY_PERMISSION_REQUESTED, self._on_question),
             sub(E.SECURITY_PERMISSION_DECIDED, self._on_answer),
             sub(E.PRIVACY_CAPTURE_CHANGED, self._on_capture),
+            *(sub(name, self._on_moment) for name in REACTIONS),
         ]
         self._task = asyncio.create_task(self._mood_loop(), name="pet-mood")
         await self._emit(reason="start")
@@ -345,6 +361,15 @@ class PetService:
             # window turns the same event into a few seconds of the eating pose.
             self._nudge(affection=+0.12, mood=+0.08, energy=+0.10, stress=-0.04)
         await self._emit(reason=f"pet.interaction:{kind}")
+
+    async def _on_moment(self, ev: Event) -> None:
+        """Something happened that is worth a face (`REACTIONS`). Not in the quiet hours, and
+        `flash` keeps a stopped, muted or zoned figure as it is."""
+        expression, only = REACTIONS[ev.name]
+        if only is not None and ev.payload.get(only[0]) not in only[1]:
+            return
+        if not self._in_quiet_hours():
+            await self.flash(expression, 0.9, REACTION_S)
 
     async def _on_transcript(self, ev: Event) -> None:
         """Only how sure the recognition was - never what was said - decides the posture."""

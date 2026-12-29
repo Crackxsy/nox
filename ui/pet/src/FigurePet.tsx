@@ -66,6 +66,7 @@ export function FigurePet({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const inputRef = useRef(input);
   const paramsRef = useRef(params);
+  const animatorRef = useRef<FigureAnimator | null>(null);
   /** Draws the next frame at once: a change must not wait out a slow resting rate. */
   const wakeRef = useRef<() => void>(() => {});
   const [ready, setReady] = useState(false);
@@ -123,6 +124,7 @@ export function FigurePet({
     const run = (view: FigureScene): void => {
       let reduced = !!window.matchMedia?.(REDUCED_MOTION).matches;
       const animator = new FigureAnimator();
+      animatorRef.current = animator;
       const startMs = performance.now();
       const clock = new FrameClock(startMs);
       let lastFrameMs = 0;
@@ -190,6 +192,7 @@ export function FigurePet({
       cancelled = true;
       cancelAnimationFrame(raf);
       wakeRef.current = () => {};
+      animatorRef.current = null;
       for (const cleanup of cleanups) cleanup();
       scene?.dispose();
       setReady(false);
@@ -200,6 +203,9 @@ export function FigurePet({
     (event: React.MouseEvent<HTMLButtonElement>) => {
       const rect = event.currentTarget.getBoundingClientRect();
       const centred = event.clientX === 0 && event.clientY === 0;
+      // the figure answers at once, whatever the core makes of the click
+      animatorRef.current?.poke(performance.now());
+      wakeRef.current();
       onInteract(
         event.shiftKey ? 'feed' : 'click',
         Math.round(centred ? rect.width / 2 : event.clientX - rect.left),
@@ -208,6 +214,28 @@ export function FigurePet({
     },
     [onInteract],
   );
+
+  /** A double click, or T on the focused figure: the one way to a dance. */
+  const dance = useCallback(() => {
+    animatorRef.current?.dance(performance.now());
+    wakeRef.current();
+  }, []);
+  const handleKey = useCallback(
+    (event: React.KeyboardEvent) => {
+      if (event.key.toLowerCase() === 't' && !event.repeat && !event.ctrlKey && !event.altKey) dance();
+    },
+    [dance],
+  );
+  const follow = useCallback((event: React.PointerEvent<HTMLButtonElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    animatorRef.current?.look({
+      x: ((event.clientX - rect.left) / rect.width) * 2 - 1,
+      y: ((event.clientY - rect.top) / rect.height) * 2 - 1,
+    });
+    wakeRef.current();
+  }, []);
+  const unfollow = useCallback(() => animatorRef.current?.look(null), []);
 
   const { badge, extra, dim } = directiveFor(input);
   const words: Record<NonNullable<typeof badge>, PetKey> = {
@@ -255,7 +283,17 @@ export function FigurePet({
     );
   }
   return (
-    <button type="button" className="pet-hit" aria-label={name} onClick={handleClick}>
+    <button
+      type="button"
+      className="pet-hit"
+      aria-label={name}
+      title={t('figure_hint')}
+      onClick={handleClick}
+      onDoubleClick={dance}
+      onKeyDown={handleKey}
+      onPointerMove={follow}
+      onPointerLeave={unfollow}
+    >
       {creature}
     </button>
   );

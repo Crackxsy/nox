@@ -8,17 +8,19 @@ import {
   AnimationClip,
   AnimationMixer,
   Box3,
+  Euler,
   LoopOnce,
   LoopRepeat,
   Material,
   Mesh,
   MeshStandardMaterial,
   Object3D,
+  Quaternion,
   Texture,
   Vector3,
 } from 'three';
 
-import { type ClipName, FACE_MORPHS, IDLE_CLIP, MORPHS, type MorphName, type Pose } from './contract';
+import { BONES, type BoneName, type ClipName, FACE_MORPHS, IDLE_CLIP, MORPHS, type MorphName, type Pose } from './contract';
 
 export const CROSSFADE_S = 0.35;
 /** The pose a held clip (reduced motion, still frames) shows, as a fraction of its length. */
@@ -83,6 +85,9 @@ export class FigureModel {
   private readonly actions = new Map<string, AnimationAction>();
   private readonly slots: MorphSlot[] = [];
   private readonly lights: { material: MeshStandardMaterial; base: number }[] = [];
+  private readonly bones: { name: BoneName; node: Object3D; fromClips: Quaternion }[] = [];
+  private readonly turn = new Quaternion();
+  private readonly angles = new Euler();
   private current: AnimationAction | null = null;
   private currentName: ClipName | null = null;
 
@@ -122,6 +127,10 @@ export class FigureModel {
       this.slots.push({ influences, index, eye, fromClips: influences.slice() });
     });
     this.morphNames = MORPHS.filter((m) => found.has(m));
+    for (const name of BONES) {
+      const node = scene.getObjectByName(name);
+      if (node) this.bones.push({ name, node, fromClips: node.quaternion.clone() });
+    }
 
     this.show(IDLE_CLIP, false, true);
     this.mixer.update(0);
@@ -156,6 +165,7 @@ export class FigureModel {
     for (const slot of this.slots) {
       for (let i = 0; i < slot.fromClips.length; i += 1) slot.influences[i] = slot.fromClips[i];
     }
+    for (const bone of this.bones) bone.node.quaternion.copy(bone.fromClips);
     const action = this.current!;
     if (pose.speed === 0) {
       // held still: finish any fade and stand in the middle of the clip
@@ -177,9 +187,19 @@ export class FigureModel {
       }
       if (slot.eye) settleEye(slot);
     }
+    for (const bone of this.bones) {
+      bone.fromClips.copy(bone.node.quaternion);
+      const [pitch, yaw, roll] = pose.turns?.[bone.name] ?? [0, 0, 0];
+      bone.node.quaternion.premultiply(this.turn.setFromEuler(this.angles.set(pitch, yaw, roll)));
+    }
     this.root.rotation.z = pose.tilt;
     this.root.position.y = pose.lift * this.framing.size.y;
     for (const light of this.lights) light.material.emissiveIntensity = light.base * pose.glow;
+  }
+
+  /** How a bone is turned now (tests). */
+  quaternionOf(name: BoneName): Quaternion | null {
+    return this.bones.find((b) => b.name === name)?.node.quaternion.clone() ?? null;
   }
 
   /** The current weight of a morph on the first mesh that has it, optionally only among the eyes
