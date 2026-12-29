@@ -12,7 +12,8 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 - **Reading notes is limited.** `vault.read` reads Markdown notes only and hands out a long note in
   parts of 20,000 characters.
 - **Inbox notes carry their real origin.** The model can no longer set `source` or `confidence` of a
-  note written to the inbox; words not known to be your own are marked unconfirmed.
+  note written to the inbox; words not known to be your own are marked unconfirmed. Such a note is not searched and not put
+  into a prompt; it stays in the inbox, and removing `:unconfirmed` from its `source` confirms it.
 - **Deleted text leaves the database file.** Forgetting a fact and deleting all conversation turns
   overwrite the text and empty the write-ahead log. Backups made earlier keep it until they expire.
 - **Changes to what Nox knows about you are audited:** adding, confirming and forgetting a fact,

@@ -302,3 +302,43 @@ async def test_ordinary_notes_are_still_indexed(db: Database, vault: Path, note:
     stats = await VaultIndexer(db, vault).full_scan()
 
     assert (stats.indexed, stats.errors) == (1, 0)
+
+
+def _inbox_note(source: str) -> str:
+    return f"---\nnox:\n  written: true\n  source: {source}\n---\n\nThe spare key is blue.\n"
+
+
+async def test_unconfirmed_note_has_no_chunks_until_it_is_confirmed(
+    db: Database, vault: Path
+) -> None:
+    note = vault / "heard.md"
+    note.write_text(_inbox_note("tool:unconfirmed"), encoding="utf-8")
+    idx = VaultIndexer(db, vault)
+
+    await idx.full_scan()
+    await idx.index_path(note)
+
+    assert db.fetch_all("SELECT * FROM vault_chunks") == []
+    assert db.fetch_all("SELECT * FROM vault_chunks_fts WHERE vault_chunks_fts MATCH 'spare'") == []
+    assert note.is_file()
+
+    note.write_text(_inbox_note("tool"), encoding="utf-8")
+    await idx.index_path(note)
+    assert len(db.fetch_all("SELECT * FROM vault_chunks")) == 1
+
+
+async def test_chunks_of_an_unconfirmed_note_indexed_earlier_are_removed(
+    db: Database, vault: Path
+) -> None:
+    note = vault / "heard.md"
+    note.write_text(_inbox_note("tool:unconfirmed"), encoding="utf-8")
+    idx = VaultIndexer(db, vault)
+    await idx.full_scan()
+    # As an index built before the mark was honoured holds it: same file hash, chunks present.
+    db.execute(
+        "INSERT INTO vault_chunks (path, ord, text, hash) VALUES ('heard.md', 0, 'spare', 'h')"
+    )
+
+    await idx.full_scan()
+
+    assert db.fetch_all("SELECT * FROM vault_chunks") == []
