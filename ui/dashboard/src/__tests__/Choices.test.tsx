@@ -111,7 +111,7 @@ describe('PrivacyChoice', () => {
 
   it('says what is recording right now, in words', () => {
     expect(captureLine(t, { microphone: true, camera: false, screen: true, cloud: false })).toBe(
-      `Gerade aktiv: ${t('capture_microphone')}, ${t('capture_screen')}.`,
+      `Nox darf gerade nutzen: ${t('capture_microphone')}, ${t('capture_screen')}.`,
     );
     expect(captureLine(t, null)).toBe(t('ux_capture_unknown'));
   });

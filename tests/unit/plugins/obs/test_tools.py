@@ -141,7 +141,7 @@ async def test_preflight_check_is_honest_about_what_obs_cannot_answer(
         assert by_name["scene_set"]["status"] == "green"
         for name in ("twitch_token", "mic_level", "camera", "nox_health", "ai_budget", "network"):
             assert by_name[name]["status"] == "unknown"
-        assert result["overall"] == "green"
+        assert result["overall"] == "unknown"  # never green while items are unchecked
     finally:
         await plugin.stop()
 

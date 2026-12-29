@@ -219,7 +219,7 @@ export const de = {
   capture_microphone: 'Mikrofon',
   capture_camera: 'Kamera',
   capture_screen: 'Bildschirm',
-  capture_cloud: 'Cloud-Anfrage',
+  capture_cloud: 'Cloud',
 
   // -- mode / mute --------------------------------------------------------------------------------
   mode_title: 'Modus',
@@ -512,7 +512,7 @@ export const de = {
   ux_privacy_full_confirm: 'Alles erlaubt heißt: Nox darf Cloud-Dienste und das Internet ohne Einschränkung nutzen. Willst du das?',
   ux_privacy_full_yes: 'Ja, alles erlauben',
   ux_privacy_now: 'Jetzt: {0}.',
-  ux_capture_active: 'Gerade aktiv: {0}.',
+  ux_capture_active: 'Nox darf gerade nutzen: {0}.',
   ux_capture_none: 'Gerade nimmt Nox nichts auf.',
   ux_capture_unknown: 'Ob Nox gerade etwas aufnimmt, ist nicht bekannt.',
   ux_waiting_one: '1 Sache wartet auf dich',
@@ -606,6 +606,7 @@ export const de = {
   ux_health_ok: 'Alles läuft.',
   ux_health_one: '1 Teil von Nox geht gerade nicht.',
   ux_health_many: '{0} Teile von Nox gehen gerade nicht.',
+  ux_health_limited: 'Nox läuft, aber manches geht nur eingeschränkt.',
   ux_health_unknown: 'Zustand noch nicht bekannt.',
   ux_health_details: 'Zustand',
   ux_today_empty_title: 'Nox ist eingerichtet.',

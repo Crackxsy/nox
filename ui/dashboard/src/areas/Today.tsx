@@ -31,6 +31,7 @@ import type { PermissionPromptProps } from '../PermissionPrompt';
 import { ChunkBoundary } from '../shell/ChunkBoundary';
 import type { AppData } from '../shell/useAppData';
 import type { Route } from '../shell/routes';
+import { HealthLine } from '../shell/HealthLine';
 import { troublesOf } from '../shell/presence';
 import { useIpcAction } from '../hooks';
 
@@ -401,17 +402,7 @@ export function Today({
         </div>
       )}
 
-      <p className="health-line">
-        <span className={troubles.length === 0 ? 'dot dot--ok' : 'dot dot--warn'} aria-hidden="true" />
-        {state.health === null
-          ? t('ux_health_unknown')
-          : troubles.length === 0
-            ? t('ux_health_ok')
-            : fill(troubles.length === 1 ? t('ux_health_one') : t('ux_health_many'), troubles.length)}{' '}
-        <button type="button" className="more-link" onClick={() => navigate({ area: 'settings', page: 'system' })}>
-          {t('ux_health_details')}
-        </button>
-      </p>
+      <HealthLine t={t} state={state} onDetails={() => navigate({ area: 'settings', page: 'system' })} />
     </div>
   );
 }

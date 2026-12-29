@@ -47,7 +47,11 @@ from nox.security.access import Allow, Approval
 from nox.security.constants import RESUME_ROLES, USER_KILL_ORIGINS
 from nox.security.gate import PinRequiredError, relaxes_privacy
 from nox.security.model import Decision, Risk
-from nox.security.privacy import PrivacyNotSavedError, privacy_state_for_workers
+from nox.security.privacy import (
+    CAPTURE_KINDS,
+    PrivacyNotSavedError,
+    privacy_state_for_workers,
+)
 from nox.voice.engine_status import HearingState, SpeechState
 
 if TYPE_CHECKING:
@@ -206,6 +210,21 @@ def _capture_for_worker(core: NoxCore) -> dict[str, Any]:
     return capture
 
 
+def _capture_in_force(core: NoxCore, snapshot: dict[str, Any]) -> None:
+    """The state tree does not follow the capture switches (only their events do), so a snapshot
+    takes them from the privacy service: a page that loads says what is allowed now."""
+    privacy = getattr(getattr(core, "security", None), "privacy", None)
+    if privacy is None:
+        return
+    allows = getattr(privacy, "allows_capture", None)
+    if allows is None:
+        return
+    for kind in CAPTURE_KINDS:
+        snapshot["privacy"][kind] = allows(kind)
+    # Despite its name the pages read this as the events' `cloud`: allowed, not in flight.
+    snapshot["privacy"]["cloud_request_active"] = privacy.allows_cloud()
+
+
 # ---- what a paired device sees -------------------------------------------------------------------
 
 
@@ -289,6 +308,7 @@ class CoreHandlers:
         core = self._core
         assert core.state is not None
         snapshot = core.state.snapshot()
+        _capture_in_force(core, snapshot)
         if ctx.role not in ("pet", "overlay", "plugin"):
             if p.path:
                 return {"path": p.path, "value": core.state.get(p.path)}
