@@ -63,8 +63,10 @@ __all__ = [
     "confirmed_source",
     "current_turn_origin",
     "extract_facts_json",
+    "heard_only_trusted_words",
     "is_unconfirmed",
     "normalise_fact",
+    "note_conversation_words",
     "note_turn_text",
     "sanitise_fact",
     "turn_origin",
@@ -130,6 +132,21 @@ def _origin_of(text: str) -> str:
     if origin in TRUSTED_ORIGINS and _looks_pasted(text.strip()):
         return "paste"
     return origin
+
+
+#: Conversations that have held words from an untrusted origin. Such words stay in the history, so
+#: the conversation keeps that trust level. Ids are never reused.
+_UNTRUSTED_WORDS: set[str] = set()
+
+
+def note_conversation_words(conversation: str, text: str) -> None:
+    """Called with each turn's words and the conversation they belong to."""
+    if conversation and _origin_of(text) not in TRUSTED_ORIGINS:
+        _UNTRUSTED_WORDS.add(conversation)
+
+
+def heard_only_trusted_words(conversation: str) -> bool:
+    return conversation not in _UNTRUSTED_WORDS
 
 
 @dataclass(frozen=True, slots=True)

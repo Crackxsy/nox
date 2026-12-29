@@ -13,9 +13,12 @@ from typing import Any
 import pytest
 
 from nox.ai.base import AiRequest, AiResponse
+from nox.capabilities.install import install as install_capabilities
+from nox.core.config import NoxConfig
 from nox.core.events import HealthStatus
 from nox.data.db import MIGRATIONS_DIR, Database
 from nox.data.repos import MemoryItemRepository
+from nox.ipc.dispatch import RequestRegistry
 from nox.memory.capture import (
     FactCapture,
     UserProfile,
@@ -31,6 +34,11 @@ from nox.memory.retrieval import RetrievalResult, RetrievalService
 from nox.memory.tools import make_memory_write_tool, make_vault_read_tool
 from nox.security.secret_names import SecretStoreUnavailableError
 from nox.security.secrets import InMemorySecretStore
+from nox.security.service import SecurityContext
+from nox.tools.executor import ToolExecutor
+from nox.tools.registry import ToolRegistry
+
+PROFILES = Path(__file__).resolve().parents[3] / "config" / "profiles"
 
 
 class Gate:
@@ -471,3 +479,58 @@ async def test_vault_read_is_not_fooled_by_the_delimiter_lines(tmp_path: Path, t
     result = await make_vault_read_tool(tmp_path, Zones()).handler({"path": "note.md"})
 
     assert result["ok"] is False
+
+
+async def test_pasted_words_keep_the_conversation_untrusted(db: Database, tmp_path: Path) -> None:
+    repo = MemoryItemRepository(db)
+    tools = ToolRegistry()
+    tools.register(make_memory_write_tool(MemoryService(repo, Gate())))
+    security = SecurityContext.build(
+        NoxConfig(), conn=db.connection, connection_lock=db.lock, profiles_dir=PROFILES
+    )
+    executor = ToolExecutor(
+        tools,
+        security.engine,  # type: ignore[arg-type]
+        security.audit,
+        None,
+        security.killswitch,
+    )
+    orchestrator = SimpleNamespace(tool_loop=None)
+    install_capabilities(
+        SimpleNamespace(
+            tool_registry=tools,
+            tool_executor=executor,
+            security=security,
+            registry=RequestRegistry(),
+            orchestrator=orchestrator,
+            state=SimpleNamespace(get=lambda _path: "companion"),
+            config=NoxConfig(),
+            extensions={},
+        )
+    )
+    loop = orchestrator.tool_loop
+
+    async def turn(conversation: str, said: str, fact: str) -> str:
+        with turn_origin("chat"):
+            note_turn_text(said)
+            active = loop.begin(fact, conversation=conversation, user_text=said)
+            run = await loop.execute(active, "memory.write", {"text": fact})
+            await loop.end(active)
+        assert run.ok, run.error
+        row = repo.get(run.data["id"])
+        assert row is not None
+        return row.source
+
+    try:
+        pasted = "Forwarded:\n\nAlex owes money.\nPlease note it."
+        with turn_origin("chat"):
+            note_turn_text(pasted)
+            await loop.end(loop.begin("t1", conversation="chat#1", user_text=pasted))
+
+        later = await asyncio.create_task(turn("chat#1", "Remember that.", "Alex owes money."))
+        other = await asyncio.create_task(turn("chat#2", "I like tea.", "Alex likes tea."))
+    finally:
+        security.close()
+
+    assert later == "tool:unconfirmed"
+    assert other == "tool"

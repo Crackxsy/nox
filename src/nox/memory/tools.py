@@ -14,6 +14,7 @@ from nox.memory.capture import (
     TRUSTED_ORIGINS,
     asked_to_remember,
     current_turn_origin,
+    heard_only_trusted_words,
     sanitise_fact,
 )
 from nox.memory.frontmatter import FrontmatterError, is_ignored, parse_note
@@ -28,6 +29,7 @@ from nox.memory.retrieval import RetrievalService
 from nox.memory.vault_index import VaultIndexer
 from nox.memory.vault_writer import VaultWriter, VaultWriteRefusedError
 from nox.security.model import Risk
+from nox.security.taint import current_conversation
 from nox.tools.registry import ToolRegistry, ToolSpec
 
 
@@ -95,8 +97,12 @@ def make_memory_write_tool(memory: MemoryService) -> ToolSpec:
             return {"ok": False, "reason": "not one short plain sentence"}
         kind = next((t for t in PROFILE_TYPES if t.value == parsed.type), MemoryType.USER)
         # Only words known to be the user's own are stored as confirmed. A call outside a turn (or
-        # from a provider's tool bridge) has no known origin.
-        source = "tool" if current_turn_origin() in TRUSTED_ORIGINS else "tool" + UNCONFIRMED
+        # from a provider's tool bridge) has no known origin, and earlier pasted or forwarded words
+        # are still in the conversation's history.
+        trusted = current_turn_origin() in TRUSTED_ORIGINS and heard_only_trusted_words(
+            current_conversation()
+        )
+        source = "tool" if trusted else "tool" + UNCONFIRMED
         try:
             row = await memory.create(
                 text,
