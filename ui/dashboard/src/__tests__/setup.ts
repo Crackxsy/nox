@@ -10,7 +10,7 @@
 import { afterEach, beforeEach } from 'vitest';
 import { cleanup } from '@testing-library/react';
 
-import { loadFirst, loadHealth, loadLang, loadMore, loadNodes } from '../i18n';
+import { loadFirst, loadHealth, loadLang, loadMore, loadNodes, loadPin } from '../i18n';
 
 // The app loads English and the area copy on demand; tests use all of it synchronously.
 await loadLang('en');
@@ -23,6 +23,8 @@ await loadFirst('de');
 await loadFirst('en');
 await loadHealth('de');
 await loadHealth('en');
+await loadPin('de');
+await loadPin('en');
 
 if (typeof window.matchMedia !== 'function') {
   window.matchMedia = (query: string) =>
