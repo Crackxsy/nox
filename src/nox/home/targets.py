@@ -77,6 +77,9 @@ _QUICK_COVER_CLASSES: Final[frozenset[str]] = frozenset(
     {"awning", "blind", "curtain", "shade", "shutter"}
 )
 
+#: "Store" is a blind only as a word of its own: "Einfahrtstore" ends the same way.
+_BLIND_WORDS: Final[frozenset[str]] = frozenset({"store", "stores"})
+
 #: The last part of a word that names a blind: "Küchenrollo", "Rollläden", "Markise".
 _BLIND_TAILS: Final[tuple[str, ...]] = (
     *lexicon.COVER_WORDS,
@@ -611,7 +614,9 @@ def _is_blind(entity: KnownEntity) -> bool:
     return (
         entity.domain == "cover"
         and _device_class(entity) in _QUICK_COVER_CLASSES
-        and any(word.endswith(_BLIND_TAILS) for word in normalize(entity.name))
+        and any(
+            word in _BLIND_WORDS or word.endswith(_BLIND_TAILS) for word in normalize(entity.name)
+        )
     )
 
 

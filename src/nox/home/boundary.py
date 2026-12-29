@@ -112,18 +112,24 @@ _ENTRANCE_PARTS: Final = _table(
 _HARMLESS_WORDS: Final = _table(
     "motor motoren monitor monitore ventilator ventilatoren deckenventilator radiator generator "
     "projektor rotor aktor lichtaktor schaltaktor temperatur temperaturen temperature tastatur "
-    "natur kultur armatur indoor outdoor clock turn return"
+    "natur kultur armatur indoor outdoor clock turn return store stores"
 )
 #: In a sentence, a lamp opens nothing: "Garagenlicht an" is not about the gate.
 _LIGHT_TAILS: Final = _table("licht lichter lampe lampen leuchte leuchten beleuchtung light lights")
 _REFUSED: Final[frozenset[str]] = frozenset(_plain(word) for word in lexicon.REFUSAL_WORDS)
 #: Sun protection that contains such a part by accident. What a compound has in front of it is still
-#: judged: "Garagenraffstore" stays locked. Longest first.
+#: judged: "Garagenraffstore" stays locked. Only endings no gate can be spelled with: a bare "store"
+#: would also end "Einfahrtstore". Longest first.
 SUN_PROTECTION_TAILS: Final = _table(
-    "raffstores raffstore stores store rollladenmotor rolladenmotor rollomotor jalousiemotor"
+    "raffstores raffstore rollladenmotor rolladenmotor rollomotor jalousiemotor"
 )
-#: Doors a shutter commonly hangs in front of; moving it does not open them. Longest first.
-_SHUTTERED_DOORS: Final = _table("terrassentüren terrassentür balkontüren balkontür")
+#: Doors a shutter commonly hangs in front of; moving it does not open them. Only the door itself or
+#: the door before a shutter word, never a longer thing like "Balkontüröffner".
+_SHUTTERED_DOORS: Final = re.compile(
+    r"(?:terrassentur|balkontur)(?:en)?"
+    r"(?![a-z])|(?:terrassentur|balkontur)(?:en)?"
+    r"(?=rollladen|rolladen|rollo|jalousie|raffstore|vorhang|gardine|markise|plissee)"
+)
 
 
 def _locked(word: str) -> bool:
@@ -135,10 +141,7 @@ def _locked(word: str) -> bool:
 
 def without_shuttered_doors(text: str) -> str:
     """`text` without "Terrassentür" and "Balkontür" - only for what is known to be a blind."""
-    plain = _plain(text)
-    for door in _SHUTTERED_DOORS:
-        plain = plain.replace(door, " ")
-    return plain
+    return _SHUTTERED_DOORS.sub(" ", _plain(text))
 
 
 def names_a_gate_light(*texts: str) -> bool:

@@ -657,3 +657,31 @@ def test_the_exceptions_do_not_reach_a_door_or_gate(spec: str) -> None:
 def test_the_boundary_keeps_sun_protection_visible(name: str) -> None:
     assert forbidden_reason("switch.x", {"friendly_name": name}) is None
     assert forbidden_reason("switch.x", {"friendly_name": f"Tor {name}"}) is not None
+
+
+# ---- a harmless ending must not swallow a gate --------------------------------------------------
+
+
+@pytest.mark.parametrize("name", ["Einfahrtstore", "Zufahrtstore", "Grundstückstore"])
+def test_the_plural_of_a_gate_is_not_a_store(name: str) -> None:
+    assert forbidden_reason("switch.x", {"friendly_name": name, "device_class": "outlet"})
+    assert forbidden_reason("cover.x", {"friendly_name": name})
+    for spec in (
+        f"switch|{name}|Hof|outlet",
+        f"cover|{name}|Hof",
+        f"cover|{name}|Hof|shutter",
+        f"cover|Rollladen {name}|Hof|shutter",
+    ):
+        home = _covers_and_switches(spec)
+        for text in ("alle Schalter an", "alle Rollos hoch", "Rollladen im Hof hoch"):
+            assert not isinstance(resolve_intent(text, home), IntentMatch), (spec, text)
+        assert isinstance(resolve_intent(f"mach die {name} auf", home), IntentRefusal), spec
+    lamp = _lights(f"a|{name}|Hof")
+    assert not isinstance(resolve_intent("alle Lichter an", lamp), IntentMatch)
+
+
+@pytest.mark.parametrize("name", ["Balkontüröffner", "Terrassentüröffner"])
+def test_a_door_opener_is_not_a_door_with_a_shutter(name: str) -> None:
+    home = _covers_and_switches(f"cover|Rollo {name}|Küche|shutter")
+    assert not isinstance(resolve_intent("alle Rollos hoch", home), IntentMatch)
+    assert isinstance(resolve_intent(f"Rollo {name} auf", home), IntentRefusal)
