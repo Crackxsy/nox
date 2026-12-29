@@ -374,6 +374,10 @@ class PetConfig(StrictSection):
     #: or a program owns the screen (the fail-closed `GameGuard`, asked for every sentence), and
     #: only for speech routed to both outputs (`nox.pet.subtitles`).
     subtitles: bool = False
+    #: Caption speech for the headphones alone as well (the usual routing). A switch of its own:
+    #: the pet window is visible in a screen share or a recording. Without `subtitles` it does
+    #: nothing; the other conditions above hold unchanged.
+    subtitles_private: bool = False
     #: Block unsolicited speech - the greeting and proactive hints, never a reply to the user -
     #: while privacy mode is private or offline: the pet stays silent and just shows it is ready.
     quiet_in_private_modes: bool = True

@@ -55,7 +55,10 @@ export const en: Record<CoreKey, string> = {
   setting_pet_greeting_enabled: 'Greeting on start',
   setting_pet_subtitles: 'Captions under the figure',
   setting_pet_subtitles_hint:
-    'Shows what Nox says for a moment under the figure. On this computer only: not on the stream overlay, not in private mode, and not while a game runs.',
+    'Shows what Nox says for a moment under the figure. On this computer only: not on the stream overlay, not in private mode, and not while a game runs. When the voice goes to the headphones alone (the default), the switch for headphone answers is needed as well.',
+  setting_pet_subtitles_private: 'Captions for headphone answers too',
+  setting_pet_subtitles_private_hint:
+    'Also shows what only your headphones play. The figure is visible in screen shares and recordings. Only works together with “Captions under the figure”.',
   setting_memory_full_scan_on_boot: 'Index all notes on start',
   setting_plugins_enabled: 'Enabled plugins',
   setting_remote_enabled: 'Remote access (Telegram) enabled',
