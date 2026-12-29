@@ -18,6 +18,7 @@ import hashlib
 import hmac
 import json
 import os
+import shutil
 import threading
 import uuid
 from dataclasses import dataclass
@@ -63,7 +64,7 @@ class OverlayTokenStore:
     def __init__(self, path: Path) -> None:
         self._path = path
         self._lock = threading.Lock()
-        #: The file holds something that could not be read; it is set aside before a write.
+        #: The file holds something that could not be read; it is kept aside when written over.
         self._unreadable = False
         self._entries: list[_Stored] = self._load()
 
@@ -107,21 +108,29 @@ class OverlayTokenStore:
         data: dict[str, Any] = {
             "credentials": [{**e.credential.public(), "sha256": e.digest} for e in entries]
         }
-        if self._unreadable:
-            self._set_aside()
-        write_secret_file(self._path, json.dumps(data, indent=2))
+        kept = self._keep_unreadable() if self._unreadable else None
+        try:
+            write_secret_file(self._path, json.dumps(data, indent=2))
+        except BaseException:
+            if kept is not None:
+                kept.unlink(missing_ok=True)  # the original is still where it was
+            raise
+        if kept is not None:
+            log.warning("overlay_tokens_set_aside", path=str(kept))
+        self._unreadable = False
 
-    def _set_aside(self) -> None:
-        """Keep what could not be read under a name of its own. Raises rather than lose it."""
+    def _keep_unreadable(self) -> Path | None:
+        """Give what could not be read a second name, without taking the first away: the write
+        replaces the file in one step. Raises rather than lose it."""
         stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%f")
         kept = self._path.with_name(f"{self._path.name}.unreadable-{stamp}")
         try:
-            os.replace(self._path, kept)  # noqa: PTH105 - one atomic rename
+            os.link(self._path, kept)
         except FileNotFoundError:
-            pass
-        else:
-            log.warning("overlay_tokens_set_aside", path=str(kept))
-        self._unreadable = False
+            return None
+        except OSError:
+            shutil.copy2(self._path, kept)  # a filesystem without hard links
+        return kept
 
     def issue(self, label: str = OBS_LABEL) -> tuple[OverlayCredential, str]:
         """A new credential for `label`, replacing (revoking) any earlier one with that label.

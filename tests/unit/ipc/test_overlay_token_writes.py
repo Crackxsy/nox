@@ -71,3 +71,18 @@ def test_nothing_is_written_over_a_file_that_cannot_be_set_aside(
         store.issue("obs")
 
     assert path.read_text(encoding="utf-8") == "{not json"
+
+
+def test_a_failed_write_keeps_the_unreadable_file_in_place(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "overlay_tokens.json"
+    path.write_text("{not json", encoding="utf-8")
+    store = OverlayTokenStore(path)
+    monkeypatch.setattr(overlay_tokens, "write_secret_file", _fail)
+
+    with pytest.raises(OSError, match="disk full"):
+        store.issue("obs")
+
+    assert path.read_text(encoding="utf-8") == "{not json"
+    assert list(tmp_path.glob("overlay_tokens.json.unreadable-*")) == []
