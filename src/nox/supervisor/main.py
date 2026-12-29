@@ -21,7 +21,8 @@ core makes it start that disk-bound work again from the beginning, so the restar
 it only repeated itself. Once the core reports itself started, the normal thresholds apply.
 
 The kill switch - the global hotkey, or the tray over the control channel - sends `sup.kill` to
-the core, waits for the acknowledgement, and otherwise terminates the tree and relaunches the
+the core, waits for the acknowledgement and then for the report that the stop has been carried out,
+and otherwise - no answer, a failed stop, a deadline missed - terminates the tree and relaunches the
 shell in safe mode. A graceful shutdown (`sup.stop`) asks the core to run its own shutdown and
 exit on its own inside `stop_timeout_s` before the supervisor terminates it.
 
@@ -67,6 +68,7 @@ from nox.paths import resolve_config_paths
 from nox.security.constants import SECURITY_PATH_ORIGINS
 from nox.security.killstate import KILL_STATE_FILE, KillStateStore
 from nox.supervisor import messages as m
+from nox.supervisor.client import MODE_RESTART
 
 SRC = Source(role="supervisor", id="supervisor")
 
@@ -113,6 +115,9 @@ class SupervisorSettings(BaseModel):
     restart_limit: int = 3
     restart_window_s: float = 300.0
     kill_ack_timeout_s: float = 2.0
+    #: From the acknowledgement to `sup.done`. The core's stop hooks are bounded at 2 s each and run
+    #: side by side.
+    kill_done_timeout_s: float = 6.0
     stop_timeout_s: float = 6.0
     shutdown_grace_s: float = 10.0
     kill_switch_hotkey: str | None = "ctrl+alt+shift+k"
@@ -242,6 +247,7 @@ class Supervisor:
         self._safe_mode_reason = ""
         self._kill_engaged = False
         self._pending_acks: dict[str, asyncio.Future[Envelope]] = {}
+        self._pending_done: dict[str, asyncio.Future[Envelope]] = {}
         self._watch_task: asyncio.Task[None] | None = None
         self._stopped = asyncio.Event()
         self._hotkey: Any = None
@@ -338,19 +344,19 @@ class Supervisor:
         self._stopped.set()
 
     async def kill_switch(self, *, by: str, reason: str = "") -> bool:
-        """P1 path. Returns True when the core acknowledged, False when it had to be terminated."""
+        """P1 path. True when the core carried the stop out, False when it had to be terminated."""
         async with self._lock:
             self._log.warning("supervisor.kill_switch", by=by, reason=reason)
             self._kill_engaged = True
             self._enter_safe_mode(f"kill switch by {by}: {reason}".strip())
             # A core that hangs is terminated below and writes nothing down itself.
             self._keep_stop(by, reason or "kill_switch")
-            acked = await self._send_kill_and_wait(
+            stopped = await self._send_kill_and_wait(
                 reason=reason or "kill_switch", mode="safe_mode", by=by
             )
-            if acked:
+            if stopped:
                 return True
-            self._log.error("supervisor.kill_not_acked", timeout_s=self._s.kill_ack_timeout_s)
+            self._log.error("supervisor.kill_not_confirmed")
             for child in (self._core, self._shell):
                 if child is not None and child.alive():
                     await kill_tree(child.pid)
@@ -527,7 +533,9 @@ class Supervisor:
             elif missed >= self._s.missed_for_graceful and not self._graceful_requested:
                 self._graceful_requested = True
                 self._log.warning("supervisor.graceful_restart_requested", missed=missed)
-                acked = await self._send_kill_and_wait(reason="heartbeats missed", mode="restart")
+                acked = await self._send_kill_and_wait(
+                    reason="heartbeats missed", mode=MODE_RESTART
+                )
                 if acked:
                     await self._wait_exit(self._core, self._s.shutdown_grace_s)
                     await self._restart_core(reason="graceful restart", hard=False)
@@ -684,6 +692,13 @@ class Supervisor:
             fut = self._pending_acks.pop(envelope.corr or "", None)
             if fut is not None and not fut.done():
                 fut.set_result(envelope)
+        elif name == m.NAME_DONE:
+            if not is_core or writer is not self._core_writer:
+                self._log.warning("supervisor.done_from_non_core")
+                return
+            fut = self._pending_done.pop(envelope.corr or "", None)
+            if fut is not None and not fut.done():
+                fut.set_result(envelope)
         elif name == m.NAME_KILL:
             reason = str(envelope.payload.get("reason", ""))
             by = str(
@@ -731,23 +746,34 @@ class Supervisor:
         return await self._wait_exit(core, self._s.stop_timeout_s)
 
     async def _send_kill_and_wait(self, *, reason: str, mode: str, by: str = "supervisor") -> bool:
-        """Send `sup.kill` to the connected core and wait `kill_ack_timeout_s` for `sup.ack`."""
+        """Send `sup.kill` to the connected core and wait `kill_ack_timeout_s` for `sup.ack`.
+
+        A restart request ends there. A kill also has `kill_done_timeout_s` to report, with
+        `sup.done`, that the stop has been carried out; True only if it says so.
+        """
         writer = self._core_writer
         if writer is None:
             return False
         request = m.make(
             m.NAME_KILL, {"reason": reason, "mode": mode, "by": by}, SRC, kind=Kind.REQUEST
         )
-        fut: asyncio.Future[Envelope] = asyncio.get_running_loop().create_future()
-        self._pending_acks[request.id] = fut
+        loop = asyncio.get_running_loop()
+        acked: asyncio.Future[Envelope] = loop.create_future()
+        done: asyncio.Future[Envelope] = loop.create_future()
+        self._pending_acks[request.id] = acked
+        self._pending_done[request.id] = done
         try:
             await self._send(writer, request)
-            await asyncio.wait_for(fut, self._s.kill_ack_timeout_s)
+            await asyncio.wait_for(acked, self._s.kill_ack_timeout_s)
+            if mode == MODE_RESTART:
+                return True
+            report = await asyncio.wait_for(done, self._s.kill_done_timeout_s)
         except (TimeoutError, OSError):
             return False
         finally:
             self._pending_acks.pop(request.id, None)
-        return True
+            self._pending_done.pop(request.id, None)
+        return report.payload.get("ok") is True
 
     async def _send(self, writer: asyncio.StreamWriter, envelope: Envelope) -> None:
         try:

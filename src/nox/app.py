@@ -1058,12 +1058,20 @@ class NoxCore:
         return await self.security.killswitch.panic(by=by)
 
     async def _on_supervisor_kill(self, reason: str, by: str) -> None:
-        """`sup.kill` in any mode but `restart`: the kill switch, panic, safe mode."""
+        """`sup.kill` in any mode but `restart`: the kill switch, panic, safe mode.
+
+        Returning tells the supervisor the stop has been carried out; raising makes it terminate
+        the process tree.
+        """
         if self.security is None:  # a kill during the first boot steps: nothing to stop yet
             log.warning("supervisor.kill_before_security", reason=reason, by=by)
             self._request_shutdown(reason or by)
-            return
-        await self.security.killswitch.engage("supervisor", reason or by)
+            raise RuntimeError("stop not carried out: still booting")
+        report = await self.security.killswitch.engage("supervisor", reason or by)
+        failed = sorted(name for name, result in report.hooks.items() if result != "ok")
+        if failed or report.partial_failure:
+            what = ", ".join(failed) or report.partial_failure
+            raise RuntimeError(f"stop incomplete: {what}")
 
     def _on_supervisor_restart(self, reason: str) -> None:
         """`sup.kill mode=restart`: the watchdog wants a fresh core, not safe mode.

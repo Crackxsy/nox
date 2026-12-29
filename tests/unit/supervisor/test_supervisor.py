@@ -261,6 +261,20 @@ async def test_kill_switch_without_ack_terminates(sup_factory: Callable[..., Sup
     assert sup.status().state is SupervisorState.SAFE_MODE
 
 
+@pytest.mark.parametrize("behaviour", ["--stop-fails", "--stop-hangs"])
+async def test_kill_switch_terminates_a_core_that_acks_but_does_not_stop(
+    sup_factory: Callable[..., Supervisor], behaviour: str
+) -> None:
+    sup = sup_factory(behaviour, kill_done_timeout_s=0.5)
+    await sup.start()
+    await wait_until(lambda: sup.status().core_connected, 5.0)
+    pid = sup.status().core_pid
+    assert pid is not None
+    assert await sup.kill_switch(by="hotkey") is False
+    assert not psutil.pid_exists(pid)
+    assert sup.status().state is SupervisorState.SAFE_MODE
+
+
 async def test_control_channel_from_shell(sup_factory: Callable[..., Supervisor]) -> None:
     sup = sup_factory("--ack")
     await sup.start()
