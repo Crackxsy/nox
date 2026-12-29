@@ -19,6 +19,7 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   "paired" instead of "active".
 - The OBS pre-flight check reports `unknown` instead of `green` while items are unchecked.
 - Plainer German and English texts for microphone and voice problems.
+- Cloud permission is included after a reload, and the pet says "allowed" instead of "active".
 
 ### Security
 - **The dashboard asks for the security PIN.** A security or privacy setting, a preset change and

@@ -11,7 +11,7 @@ import pytest
 from nox.ipc.dispatch import RequestContext
 from nox.ipc.handlers.core import CoreHandlers, StateGet
 from nox.ipc.protocol import Envelope, Kind, Source
-from nox.security.privacy import PrivacyService
+from nox.security.privacy import PrivacyMode, PrivacyService
 from tests.unit.fakes import FakeState
 
 
@@ -42,3 +42,15 @@ async def test_a_switched_off_microphone_is_not_reported_on() -> None:
     privacy = PrivacyService(capture={"microphone": False})
     reply = await _handlers(privacy).state_get(_ctx("dashboard"), StateGet())
     assert reply["privacy"]["microphone"] is False
+
+
+@pytest.mark.parametrize(
+    ("mode", "allowed"), [(PrivacyMode.BALANCED, True), (PrivacyMode.OFFLINE, False)]
+)
+async def test_the_snapshot_says_whether_the_cloud_is_allowed_as_the_events_do(
+    mode: PrivacyMode, allowed: bool
+) -> None:
+    privacy = PrivacyService(mode=mode)
+    reply = await _handlers(privacy).state_get(_ctx("dashboard"), StateGet())
+    assert reply["privacy"]["cloud_request_active"] is allowed
+    assert privacy.effective_capture().cloud is allowed

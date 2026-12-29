@@ -206,7 +206,7 @@ export const en: Record<CoreKey, string> = {
   capture_microphone: 'Microphone',
   capture_camera: 'Camera',
   capture_screen: 'Screen',
-  capture_cloud: 'Cloud request',
+  capture_cloud: 'Cloud',
 
   mode_title: 'Mode',
   mode_companion: 'Companion',

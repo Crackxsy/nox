@@ -219,6 +219,8 @@ def _capture_in_force(core: NoxCore, snapshot: dict[str, Any]) -> None:
         return
     for kind in CAPTURE_KINDS:
         snapshot["privacy"][kind] = allows(kind)
+    # Despite its name the pages read this as the events' `cloud`: allowed, not in flight.
+    snapshot["privacy"]["cloud_request_active"] = privacy.allows_cloud()
 
 
 # ---- what a paired device sees -------------------------------------------------------------------

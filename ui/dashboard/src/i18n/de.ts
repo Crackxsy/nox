@@ -219,7 +219,7 @@ export const de = {
   capture_microphone: 'Mikrofon',
   capture_camera: 'Kamera',
   capture_screen: 'Bildschirm',
-  capture_cloud: 'Cloud-Anfrage',
+  capture_cloud: 'Cloud',
 
   // -- mode / mute --------------------------------------------------------------------------------
   mode_title: 'Modus',
