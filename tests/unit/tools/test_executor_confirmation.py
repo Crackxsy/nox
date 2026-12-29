@@ -509,3 +509,35 @@ async def test_remember_is_a_grant_of_the_core_and_the_next_call_is_not_asked(
 
     assert result.ok is True and len(seen) == 2
     assert not [e for e in bus.published if e.name == E.SECURITY_PERMISSION_REQUESTED]
+
+
+@pytest.mark.parametrize(
+    ("preview", "masked"),
+    [
+        (lambda p: {**p, "note": "added"}, False),
+        (lambda p: {**p, "command": "something else"}, True),
+    ],
+)
+async def test_only_a_preview_that_changes_an_argument_counts_as_masked(
+    preview: Any,
+    masked: bool,
+    registry: ToolRegistry,
+    engine: DefaultPermissionEngine,
+    audit: SqliteAuditLog,
+    bus: FakeBus,
+    killswitch: FakeKillSwitch,
+) -> None:
+    registry.register(dataclasses.replace(recording_spec([], "notes.save"), preview=preview))
+    executor = make_executor(registry, engine, audit, bus, killswitch)
+    asked: list[dict[str, Any]] = []
+
+    async def deny() -> None:
+        event = await bus.wait_for(E.SECURITY_PERMISSION_REQUESTED)
+        asked.append(event.payload)
+        engine.reply(event.payload["request_id"], Decision.DENY)
+
+    await asyncio.gather(
+        executor.call("nox.chat", "notes.save", {"command": "x"}, mode="coding"), deny()
+    )
+
+    assert asked[0]["detail_masked"] is masked

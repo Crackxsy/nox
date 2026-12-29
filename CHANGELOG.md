@@ -15,6 +15,12 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   it without writing over anything. The health page says when the newest one is incomplete.
 
 ### Security
+- **Recording consents run out after 30 days.** Stored consents count from the day they were
+  given; granting one again starts a new period. The confirmation of a recording names who agreed,
+  the wording and the dates.
+- **A long recording stops** as soon as the microphone is no longer allowed or the consent is
+  withdrawn or expires, and what was recorded is discarded. It cannot run without a visible
+  indicator, and it is not offered while no recording backend is connected.
 - **The dashboard asks for the security PIN.** A security or privacy setting, a preset change and
   adding, approving or switching on an MCP server were refused with a PIN set, because no PIN could
   be entered. A dialog now asks after the refusal and says when the PIN is wrong or locked, or that

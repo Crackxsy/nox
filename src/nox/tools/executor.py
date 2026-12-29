@@ -295,7 +295,8 @@ class ToolExecutor:
             shown = spec.preview(payload) if spec.preview is not None else payload
             detail = confirmation_detail(shown)
             # A preview that shows another value than the one that runs hides it as well.
-            replaced = any(value != payload.get(key) for key, value in shown.items())
+            # A preview may add to the arguments, which hides nothing.
+            replaced = any(key in payload and value != payload[key] for key, value in shown.items())
             request = request.model_copy(
                 update={
                     "detail": detail.text,
