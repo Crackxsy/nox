@@ -9,9 +9,12 @@ PIN + controlled restart.
 
 from __future__ import annotations
 
+import hashlib
+import json
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Protocol
+from typing import Any, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -32,6 +35,39 @@ class Decision(StrEnum):
 
 class AutonomyLevel(int):
     """How much Nox may do on its own: L0 answers only, L5 runs long tasks unattended."""
+
+
+#: Nox's own tools and their arguments that say what is written or how strong, never which file,
+#: device or recipient. Listed by exact name: for every other tool all arguments count.
+_VALUE_ARGUMENTS: Mapping[str, frozenset[str]] = {
+    "desktop.type_text": frozenset({"text"}),
+    "file.write": frozenset({"text"}),
+    "home.climate": frozenset({"temperature_c"}),
+    "home.cover": frozenset({"position_pct"}),
+    "home.light": frozenset(
+        {"brightness_pct", "brightness_step_pct", "color_temp_kelvin", "transition_s"}
+    ),
+    "home.media": frozenset({"volume_pct"}),
+    "memory.write": frozenset({"text"}),
+    "telegram.send": frozenset({"text"}),
+    "twitch.chat.send": frozenset({"text"}),
+    "vault.append_inbox": frozenset({"body"}),
+}
+
+
+def argument_binding(tool: str, arguments: Mapping[str, Any]) -> str:
+    """A hash of the arguments that say what a call acts on (`PermissionRequest.binding`).
+
+    An argument counts unless `_VALUE_ARGUMENTS` names it for this tool, so an unknown tool or
+    argument narrows a remembered answer and never widens it."""
+    values = _VALUE_ARGUMENTS.get(tool, frozenset())
+    bound = {
+        key: sorted(value) if key == "entity_ids" and isinstance(value, list) else value
+        for key, value in arguments.items()
+        if value is not None and key not in values
+    }
+    encoded = json.dumps(bound, sort_keys=True, default=str)
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()[:32]
 
 
 class PermissionRequest(BaseModel):
@@ -63,6 +99,9 @@ class PermissionRequest(BaseModel):
     #: its registry): a node's label, or this core's name while nodes are paired. Shown only:
     #: never matched, never serialised with the request.
     device_name: str = Field(default="", max_length=96, exclude=True, repr=False)
+    #: `argument_binding` of the call: together with `target` it is what a remembered answer is
+    #: bound to. Never serialised.
+    binding: str = Field(default="", exclude=True, repr=False)
     #: The whole call, readable (`nox.security.display`), for the confirmation prompt only:
     #: never matched, logged or serialised with the request.
     detail: str = Field(default="", exclude=True, repr=False)
@@ -125,7 +164,8 @@ class TemporaryGrant(BaseModel):
     """
 
     grant_id: str
-    #: task:<id> | project:<id> | repo:<path> | session:<tool>/<action> | site:<action>@<origin>
+    #: task:<id> | project:<id> | repo:<path> | session:<tool>/<action>#<target digest>
+    #: | session:<tool>/* (a consent for the whole tool) | site:<action>@<origin>
     #: | cmd:<path>#<digest> argv=<digest> (a remembered shell command, by hash only)
     scope: str
     max_risk: Risk

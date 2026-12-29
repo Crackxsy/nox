@@ -200,7 +200,7 @@ def test_taint_drops_high_grant_to_confirmation(
     engine.grant_temporary(
         TemporaryGrant(
             grant_id="g",
-            scope="session:shell/run",
+            scope="session:shell/*",
             max_risk=Risk.HIGH,
             expires_at=clock.now + timedelta(hours=1),
         )

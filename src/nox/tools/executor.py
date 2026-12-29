@@ -31,6 +31,7 @@ from nox.security.model import (
     PermissionRequest,
     PermissionResult,
     Risk,
+    argument_binding,
 )
 from nox.security.taint import current_conversation
 from nox.tools.registry import ToolRegistry, ToolSpec
@@ -216,6 +217,7 @@ class ToolExecutor:
             lookup=spec.lookup(payload) if spec.lookup is not None else "",
             device=device,
             device_name=device_name,
+            binding=argument_binding(name, payload),
         )
 
         result = self._permission_engine.check(request)
