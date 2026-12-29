@@ -57,6 +57,11 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   while the step was open.
 - First start: the last page says how to talk to Nox, with the push-to-talk key that is set, and
   says when speaking will not work yet (microphone off, files missing, restart needed).
+- **A model that hangs no longer takes the whole time with it.** The fallback now gets its share
+  of the time limit, a chat answer has to start within 20 seconds
+  (`ai.router.first_chunk_timeout_s`) before the next model is asked, and the fixed answers are
+  reached in any case. A cloud model is still never asked in the private or offline mode, and a
+  model that has already started a tool is not followed by a second one.
 - Switching to "Local only" or "Offline" now stops a local model download that is already
   running, as it does for the voice downloads.
 - First start: a new step says what Nox can think with. A signed-in Claude Code or a local model

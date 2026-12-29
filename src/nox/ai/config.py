@@ -31,6 +31,9 @@ class RouterConfig(BaseModel):
     reserve_for_stream: bool = True
     roles: dict[str, list[str]] = Field(default_factory=dict)
     health_ttl_s: float = Field(default=60.0, gt=0.0)
+    #: How long a chat request waits for the first sign of an answer before the next model is
+    #: asked; the whole request keeps its own, longer limit (`AiRequest.timeout_s`).
+    first_chunk_timeout_s: float = Field(default=20.0, gt=0.0)
     budget_warmup_tokens: int = Field(default=2000, ge=0)
 
     def chain_for(self, role: AiRole) -> list[str]:

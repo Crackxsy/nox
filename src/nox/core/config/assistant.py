@@ -274,6 +274,8 @@ class AiRouterConfig(StrictSection):
     #: local model first. A role without an entry uses `fallback_chain`.
     roles: dict[str, list[str]] = Field(default_factory=dict)
     health_ttl_s: float = Field(default=60.0, gt=0.0)
+    #: Seconds until a chat answer has to start before the next model is asked (`nox.ai.router`).
+    first_chunk_timeout_s: float = Field(default=20.0, gt=0.0)
 
 
 class ClaudeCodeProviderConfig(StrictSection):
