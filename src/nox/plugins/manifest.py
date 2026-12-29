@@ -26,6 +26,8 @@ from nox.security.secrets import SECRET_NAME_RE
 SUPPORTED_API_VERSIONS: frozenset[int] = frozenset({1})
 API_VERSION = 1
 MANIFEST_FILE = "manifest.yaml"
+#: Namespaces the core alone speaks for: the desktop shows what Nox is doing from their events.
+RESERVED_NAMESPACES: frozenset[str] = frozenset({"desktop"})
 
 _ID_RE = re.compile(r"^[a-z][a-z0-9_]{1,31}$")
 #: Dotted lowercase names (tools, events): at least two segments, e.g. `echo.ping`.
@@ -142,6 +144,8 @@ class PluginManifest(BaseModel):
     def _validate_boundaries(self) -> PluginManifest:
         if not _ID_RE.match(self.id):
             raise ValueError(f"plugin id {self.id!r} must be lowercase [a-z][a-z0-9_]{{1,31}}")
+        if self.id in RESERVED_NAMESPACES:
+            raise ValueError(f"plugin id {self.id!r} is reserved for the core")
         if self.api_version not in SUPPORTED_API_VERSIONS:
             raise ValueError(
                 f"unsupported api_version {self.api_version} "
@@ -162,6 +166,9 @@ class PluginManifest(BaseModel):
         for name in (*self.events.emits, *self.events.listens):
             if not _DOTTED_RE.match(name):
                 raise ValueError(f"event name {name!r} must be dotted lowercase")
+        for name in self.events.emits:
+            if name.split(".", 1)[0] in RESERVED_NAMESPACES:
+                raise ValueError(f"event {name!r} is in a namespace reserved for the core")
         for secret in self.secrets:
             if not SECRET_NAME_RE.match(secret):
                 raise ValueError(f"secret name {secret!r} must look like nox/<component>/<key>")

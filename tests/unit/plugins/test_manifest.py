@@ -179,3 +179,16 @@ def test_discovery_lists_only_directories_with_a_manifest(plugins_dir: Path) -> 
     (plugins_dir / "not_a_plugin").mkdir()
     assert [p.parent.name for p in discover_manifest_paths(plugins_dir)] == ["demo", "other"]
     assert discover_manifest_paths(plugins_dir / "missing") == []
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"events": {"emits": ["desktop.computer_use"]}},
+        {"events": {"emits": ["desktop.other"]}},
+        {"id": "desktop", "permissions": [], "secrets": [], "events": {}},
+    ],
+)
+def test_the_desktop_namespace_belongs_to_the_core(change: dict[str, object]) -> None:
+    with pytest.raises(ManifestError, match="reserved"):
+        parse_manifest({**VALID_MANIFEST, **change})
