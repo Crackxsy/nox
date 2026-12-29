@@ -46,6 +46,7 @@ from nox.ipc.errors import (
     ERR_VALIDATION,
     IpcError,
 )
+from nox.paths import PLUGINS_DIR
 from nox.plugins.manifest import (
     ManifestError,
     PluginManifest,
@@ -207,6 +208,7 @@ class PluginToolSpec:
     timeout_s: float | None = None
     scope: Callable[[dict[str, Any]], Any] | None = None
     network: bool | None = None
+    persists_content: bool | None = None
 
 
 class ToolRegistryLike(Protocol):
@@ -527,6 +529,8 @@ class PluginManager:
         privacy_state: Callable[[], Mapping[str, Any]] | None = None,
     ) -> None:
         self.plugins_dir = plugins_dir
+        #: Where the plugins Nox ships are installed. Only a plugin from here is known by name.
+        self.shipped_dir = PLUGINS_DIR
         #: The privacy mode and capture state in force (`privacy_state_for_workers`), handed to a
         #: plugin on `plugin.register`. None answers OFFLINE with nothing allowed.
         self._privacy_state = privacy_state
@@ -1227,6 +1231,10 @@ class PluginManager:
             if rec.origin == ORIGIN_SELF_BUILT:
                 # Written by a model, not reviewed by a person: data for the model, never orders.
                 description = untrusted(description, f"skill:{rec.plugin_id}")
+            # Core's knowledge by name (effects, per-call risk) is about Nox's own code. Where the
+            # plugin is installed says whose code it is; nothing in its manifest does.
+            shipped = rec.path.parent.resolve() == self.shipped_dir.resolve()
+            known = shipped and declaration.name in TOOL_EFFECTS
             spec = self._spec_class(
                 name=declaration.name,
                 description=description,
@@ -1239,10 +1247,13 @@ class PluginManager:
                     rec.plugin_id, declaration.name, permission.timeout_s
                 ),
                 timeout_s=permission.timeout_s,
-                scope=scope_for(rec.plugin_id, declaration.name, manifest.config),
-                # Without a row in `nox.tools.effects`: a network tool if the plugin may connect
-                # anywhere at all.
-                network=None if declaration.name in TOOL_EFFECTS else bool(manifest.network.egress),
+                scope=(
+                    scope_for(rec.plugin_id, declaration.name, manifest.config) if shipped else None
+                ),
+                # Otherwise from the manifest: a network tool if the plugin may connect anywhere
+                # at all, and unless it only reads, it keeps what it is given.
+                network=None if known else bool(manifest.network.egress),
+                persists_content=None if known else permission.risk is not Risk.READ,
             )
             self.tools.register(spec)
             rec.tools.append(declaration.name)

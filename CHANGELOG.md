@@ -9,6 +9,10 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 ## [Unreleased]
 
 ### Security
+- A plugin that does not come with Nox is no longer treated like a shipped one because its tool
+  carries a known name: what its calls send and keep follows its manifest.
+
+### Security
 - **Privacy rules follow what a tool does, not what it is called.** Every tool of Nox and of its
   bundled plugins now states whether it uses the network, keeps words of the conversation, or takes
   a picture or sound. Pictures from OBS, the browser, the Rocket League and the creative plugin
