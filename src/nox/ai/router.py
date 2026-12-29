@@ -44,6 +44,7 @@ from nox.ai.errors import (
     ProviderTimeoutError,
 )
 from nox.ai.limits import ProviderLimit, describe_limit
+from nox.core.completion import run_to_completion
 from nox.core.events import E, Event, EventBus, HealthStatus
 from nox.util.aio import aclose
 
@@ -249,8 +250,7 @@ class DefaultRouter:
                         break
                     yield chunk
             except (asyncio.CancelledError, KeyboardInterrupt):
-                await _aclose(iterator)
-                await self._emit_cancelled(request, pid)
+                await run_to_completion(self._give_up(iterator, request, pid))
                 raise
             except Exception as exc:  # noqa: BLE001 - see complete()
                 await _aclose(iterator)
@@ -575,6 +575,13 @@ class DefaultRouter:
                 source="ai.router",
             )
         )
+
+    async def _give_up(
+        self, iterator: AsyncIterator[AiChunk], request: AiRequest, pid: str
+    ) -> None:
+        """Let go of a cancelled request: close its stream, then say that nothing follows."""
+        await _aclose(iterator)
+        await self._emit_cancelled(request, pid)
 
     async def _emit_cancelled(self, request: AiRequest, pid: str) -> None:
         """No answer and no failure follows a given-up request: whoever shows "thinking" stops."""

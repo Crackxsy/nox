@@ -369,19 +369,22 @@ class ToolExecutor:
             finally:
                 CALL_DECISION.reset(reset)
         except asyncio.CancelledError:
-            self._finish(
-                agent=actor,
-                tool=tool,
-                action=action,
-                target=target,
-                device=device,
-                task_id=task_id,
-                decision=Decision.ALLOW,
-                started=started,
-                result="aborted",
-                ok=False,
-                error=ERR_CANCELLED,
-            )
+            try:
+                self._finish(
+                    agent=actor,
+                    tool=tool,
+                    action=action,
+                    target=target,
+                    device=device,
+                    task_id=task_id,
+                    decision=Decision.ALLOW,
+                    started=started,
+                    result="aborted",
+                    ok=False,
+                    error=ERR_CANCELLED,
+                )
+            except Exception as exc:  # noqa: BLE001 - the cancellation goes up, whatever failed
+                log.error("tools.abort_not_recorded", tool=name, error=type(exc).__name__)
             raise
         except ToolCancelledError:
             return self._finish(

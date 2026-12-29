@@ -15,10 +15,10 @@ import re
 import time
 import uuid
 from collections import deque
-from collections.abc import Awaitable, Callable, Coroutine
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any, NamedTuple, Protocol
+from typing import NamedTuple, Protocol
 from weakref import WeakSet
 
 from nox.ai.base import AiRequest, AiRole, Message, Router, ToolCallRequest, ToolDefinition
@@ -34,6 +34,7 @@ from nox.ai.fastpath import FastPath
 from nox.ai.limits import ProviderLimit
 from nox.ai.notices import GAVE_UP_ON_TOOLS, failure_notice
 from nox.ai.tooluse import render_result
+from nox.core.completion import run_to_completion
 from nox.core.events import E, Event, EventBus
 from nox.core.feedback import Failed, Feedback, Receipt
 from nox.core.hooks import NamedHooks
@@ -255,9 +256,9 @@ class _Conversation:
 #: inside the turn that is just expiring, and a stop in that moment would be lost.
 _cancelled_turns: WeakSet[asyncio.Task[Turn]] = WeakSet()
 
-#: Why a turn is cancelled when it must not go on: these cancel it again even if it was cancelled
-#: before and is still running.
-_STOP_REASONS = frozenset({"kill_switch", "stopping", "private_mode_off"})
+#: A newer input takes the turn's place: these cancel it only once. Every other reason says stop,
+#: and cancels again a turn that is still running after an earlier cancellation.
+_REPLACE_REASONS = frozenset({"new_input", "barge_in"})
 
 
 def _cancel_once(task: asyncio.Task[Turn]) -> None:
@@ -266,23 +267,6 @@ def _cancel_once(task: asyncio.Task[Turn]) -> None:
     if not task.done() and task not in _cancelled_turns:
         _cancelled_turns.add(task)
         task.cancel()
-
-
-async def _to_completion(work: Coroutine[Any, Any, None]) -> None:
-    """Run `work` to its end however often the caller is cancelled meanwhile; the cancellation
-    goes up afterwards."""
-    task = asyncio.ensure_future(work)
-    cancelled = False
-    while not task.done():
-        try:
-            await asyncio.wait({task})
-        except asyncio.CancelledError:
-            cancelled = True
-    if cancelled:
-        if not task.cancelled():
-            task.exception()  # retrieved: the caller's cancellation is what goes up
-        raise asyncio.CancelledError
-    task.result()
 
 
 async def _unwound(task: asyncio.Task[Turn]) -> Turn:
@@ -595,11 +579,11 @@ class Orchestrator:
         task = self._active
         running = task if task is not None and not task.done() else None
         if running is not None:
-            if reason in _STOP_REASONS:
+            if reason in _REPLACE_REASONS:
+                _cancel_once(running)
+            else:
                 _cancelled_turns.add(running)
                 running.cancel()
-            else:
-                _cancel_once(running)
         # After the turn was told to stop, so it does not take a tool that ended for a result.
         if end_tools and self.tool_loop is not None:
             await self.tool_loop.end_all()
@@ -1003,7 +987,7 @@ class Orchestrator:
             unsub()
             speech.cancel_sign()
             speech.cancel_filler()
-            await _to_completion(self._close_turn(turn, tools))
+            await run_to_completion(self._close_turn(turn, tools))
 
     async def _close_turn(self, turn: Turn, tools: ActiveTurn | None) -> None:
         """The end of every model turn, cancelled or not."""
