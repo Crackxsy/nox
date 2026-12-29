@@ -267,6 +267,9 @@ async def _collect(process: Any, data: bytes, timeout_s: float) -> tuple[str, in
     except (TimeoutError, OSError, ValueError) as exc:
         timed_out = isinstance(exc, TimeoutError)
         code = None
+    except asyncio.CancelledError:
+        process.kill()  # a kill: no grace for code that is being stopped
+        raise
     finally:
         await process.stop(grace_s=1.0)
     text = b"".join(chunks).decode("utf-8", errors="replace")

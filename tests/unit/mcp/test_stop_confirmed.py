@@ -1,0 +1,164 @@
+"""A server counts as stopped only once its process is confirmed gone, and a start that is under way
+while everything stops does not get through."""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from nox.mcp.launch import LaunchedServer, ProcessLauncher
+from nox.mcp.servers import McpServerManager, ServerState
+from nox.tools.registry import ToolRegistry
+
+from .test_servers import Holder, manager, server
+
+
+class Launcher(ProcessLauncher):
+    """Real processes, counted; `gate` holds a launch back, `refuse` makes a stop fail."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.launched: list[LaunchedServer] = []
+        self.entered = asyncio.Event()
+        self.gate = asyncio.Event()
+        self.gate.set()
+        self.refuse = 0
+        self._real: list[Any] = []
+
+    async def launch(self, *args: Any, **kwargs: Any) -> LaunchedServer:
+        self.entered.set()
+        await self.gate.wait()
+        process = await super().launch(*args, **kwargs)
+        terminate = process.terminate
+        self._real.append(terminate)
+
+        async def refusable(timeout_s: float = 2.0) -> None:
+            if self.refuse:
+                self.refuse -= 1
+                raise OSError("access denied")
+            await terminate(timeout_s)
+
+        process.terminate = refusable  # type: ignore[method-assign]
+        self.launched.append(process)
+        return process
+
+    async def cleanup(self) -> None:
+        for terminate in self._real:
+            await terminate()
+
+
+@pytest.fixture
+def registry() -> ToolRegistry:
+    return ToolRegistry()
+
+
+@pytest.fixture
+async def launcher():
+    launcher = Launcher()
+    yield launcher
+    launcher.gate.set()
+    await launcher.cleanup()
+
+
+def build(tmp_path: Path, registry: ToolRegistry, launcher: Launcher) -> McpServerManager:
+    return manager(tmp_path, registry, Holder([server()]), launcher=launcher)
+
+
+async def test_a_second_halt_tries_the_unconfirmed_process_again(
+    tmp_path: Path, registry: ToolRegistry, launcher: Launcher
+) -> None:
+    mgr = build(tmp_path, registry, launcher)
+    await mgr.start()
+    launcher.refuse = 1
+    with pytest.raises(RuntimeError, match="fake"):
+        await mgr.halt()
+    assert launcher.launched[0].returncode is None
+
+    await mgr.halt()
+
+    assert launcher.launched[0].returncode is not None
+
+
+async def test_nothing_is_started_while_the_old_process_is_held(
+    tmp_path: Path, registry: ToolRegistry, launcher: Launcher
+) -> None:
+    mgr = build(tmp_path, registry, launcher)
+    await mgr.start()
+    launcher.refuse = 100
+    with pytest.raises(RuntimeError):
+        await mgr.halt()
+
+    await mgr.resume()
+
+    assert len(launcher.launched) == 1
+    assert mgr.status()[0]["state"] == ServerState.FAILED.value
+    assert registry.names() == []
+
+
+@pytest.mark.parametrize("action", ["remove", "disable"])
+async def test_removing_or_switching_off_says_when_the_process_stays(
+    tmp_path: Path, registry: ToolRegistry, launcher: Launcher, action: str
+) -> None:
+    mgr = build(tmp_path, registry, launcher)
+    await mgr.start()
+    launcher.refuse = 1
+
+    if action == "remove":
+        answer = await mgr.remove("fake", by="dashboard")
+    else:
+        answer = await mgr.set_enabled("fake", False, by="dashboard")
+
+    assert answer["ok"] is False
+    assert mgr.server_ids() == ["fake"]
+    assert registry.names() == []
+    await mgr.halt()  # the handle is still there, so this can end it
+    assert launcher.launched[0].returncode is not None
+
+
+async def test_a_start_still_under_way_does_not_count_as_stopped(
+    tmp_path: Path, registry: ToolRegistry, launcher: Launcher
+) -> None:
+    mgr = build(tmp_path, registry, launcher)
+    launcher.gate.clear()
+    starting = asyncio.create_task(mgr.start())
+    await launcher.entered.wait()
+
+    with pytest.raises(RuntimeError, match="fake"):
+        await asyncio.wait_for(mgr.halt(), 1.8)
+
+    launcher.gate.set()
+    await asyncio.wait_for(starting, 20)
+    assert launcher.launched[0].returncode is not None
+    assert mgr.status()[0]["state"] != ServerState.RUNNING.value
+    assert registry.names() == []
+
+
+async def test_a_start_that_ends_during_the_halt_is_ended_with_it(
+    tmp_path: Path, registry: ToolRegistry, launcher: Launcher
+) -> None:
+    mgr = build(tmp_path, registry, launcher)
+    launcher.gate.clear()
+    starting = asyncio.create_task(mgr.start())
+    await launcher.entered.wait()
+
+    asyncio.get_running_loop().call_later(0.05, launcher.gate.set)
+    await asyncio.wait_for(mgr.halt(), 1.8)
+
+    assert launcher.launched[0].returncode is not None
+    assert registry.names() == []
+    await asyncio.wait_for(starting, 20)
+    assert mgr.status()[0]["state"] == ServerState.STOPPED.value
+
+
+async def test_two_stops_at_once_both_succeed(
+    tmp_path: Path, registry: ToolRegistry, launcher: Launcher
+) -> None:
+    mgr = build(tmp_path, registry, launcher)
+    await mgr.start()
+
+    await asyncio.gather(mgr.halt(), mgr.halt())
+
+    assert launcher.launched[0].returncode is not None

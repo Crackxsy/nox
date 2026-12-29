@@ -48,6 +48,8 @@ log = get_logger(__name__)
 __all__ = ["SkillRecord", "SkillService", "SkillState", "skill_id_for"]
 
 RECORD_FILE = "skill.json"
+#: All of a kill's waiting for a build; the stop hook it runs in has 2 s.
+HALT_WAIT_S = 1.5
 
 
 class SkillState(StrEnum):
@@ -288,6 +290,7 @@ class SkillService:
         feedback: tuple[str, ...] = ()
         try:
             for round_no in range(1, cfg.max_repair_rounds + 2):
+                self._go_on()
                 record.rounds = round_no
                 self._save(record)
                 problems = await self._attempt(record, work, feedback, round_no)
@@ -309,10 +312,17 @@ class SkillService:
             self._save(record)
             raise
 
+    def _go_on(self) -> None:
+        """Before every round and every process: nothing goes on after a kill, even where the
+        task's cancellation was swallowed."""
+        if self._halted:
+            raise asyncio.CancelledError("halted")
+
     async def _attempt(
         self, record: SkillRecord, work: Path, feedback: tuple[str, ...], round_no: int
     ) -> list[str]:
         cfg = self._config()
+        self._go_on()
         outcome = await self.builder.build(
             BuildRequest(
                 skill_id=record.id,
@@ -333,7 +343,9 @@ class SkillService:
         )
         if not report.ok:
             return report.problems
+        self._go_on()
         tests = await self._tests.run(work, timeout_s=cfg.test_timeout_s, skill_id=record.id)
+        self._go_on()
         if not tests.ok:
             tail = [line for line in tests.output.splitlines() if line.strip()][-12:]
             status = "timed out" if tests.timed_out else f"{tests.failed} failed"
@@ -487,25 +499,35 @@ class SkillService:
                 self._save(record)
 
     async def halt(self) -> None:
-        """Kill switch: stop a running build at once."""
+        """Kill switch: end a running build at once. Raises when it has not ended in time."""
         self._halted = True
-        cancel = getattr(self.builder, "cancel", None)
-        if cancel is not None:
-            await cancel()
-        if self._task is not None and not self._task.done():
-            self._task.cancel()
-            await self.wait()
-        busy = self.building()
-        if busy is not None:  # cancelled before its first step ran
-            busy.state = SkillState.FAILED
-            busy.message = "stopped"
-            self._save(busy)
+        task = self._task
+        if task is not None and not task.done():
+            task.cancel()
+        try:
+            async with asyncio.timeout(HALT_WAIT_S):
+                cancel = getattr(self.builder, "cancel", None)
+                if cancel is not None:
+                    await cancel()  # runs before the cancelled task does: the process goes first
+                if task is not None and not task.done():
+                    await asyncio.wait({task})
+        except TimeoutError:
+            raise RuntimeError("the skill build did not stop in time") from None
+        finally:
+            busy = self.building()
+            if busy is not None:  # cancelled before its first step ran
+                busy.state = SkillState.FAILED
+                busy.message = "stopped"
+                self._save(busy)
 
     def resume(self) -> None:
         self._halted = False
 
     async def stop(self) -> None:
-        await self.halt()
+        try:
+            await self.halt()
+        except RuntimeError as exc:  # a shutdown goes on; the job object ends the rest
+            log.warning("skills.stop_incomplete", error=str(exc))
 
     # -- helpers ---------------------------------------------------------------------------------
 
