@@ -1,8 +1,8 @@
 """The supervisor: an independent watchdog that owns the kill switch.
 
 It spawns the core and the shell, listens on a localhost control port - the token is written to
-`paths.runtime_dir/supervisor.token` and passed to the children through environment variables,
-never on a command line - and applies three rules:
+`paths.runtime_dir/supervisor.token`, readable by the user alone, and passed to the core through an
+environment variable, never on a command line - and applies three rules:
 
 * five missed heartbeats -> a graceful restart request, which is a clean shutdown the supervisor
   answers by respawning, never the kill switch,
@@ -29,8 +29,9 @@ Every connection authenticates once: the first frame must be `sup.auth {token, r
 frame after that carries a token. Two things are bound to the process the supervisor actually
 spawned rather than merely to the shared token: the `core` role, which is accepted only from the
 core's own pid, and the heartbeat, which is accepted only on the core's own connection. Otherwise
-any holder of the token - the shell reads it from the same environment variable - could silence
-the watchdog by impersonating the core.
+any holder of the token - the shell reads it from the token file - could silence the watchdog by
+impersonating the core. The core takes the token out of its environment once it has read it, and no
+other child is handed it.
 
 All children live in one job object, so nothing outlives the supervisor. The supervisor never
 touches the models, the network or the database.
@@ -416,12 +417,15 @@ class Supervisor:
 
     # ---- children ----------------------------------------------------------------------------
 
-    def _child_env(self, *, safe_mode: bool = False) -> dict[str, str]:
+    def _child_env(self, name: str, *, safe_mode: bool = False) -> dict[str, str]:
         env = dict(os.environ)
         env.update(self._s.extra_env)
         env[m.ENV_HOST] = self._s.control_host
         env[m.ENV_PORT] = str(self._s.control_port)
-        env[m.ENV_TOKEN] = self._token
+        if name == "core":
+            env[m.ENV_TOKEN] = self._token
+        else:
+            env.pop(m.ENV_TOKEN, None)
         if safe_mode:
             env[m.ENV_SAFE_MODE] = "1"
         else:
@@ -431,7 +435,7 @@ class Supervisor:
     def _spawn(self, name: str, command: list[str], *, safe_mode: bool = False) -> _Child | None:
         try:
             proc: subprocess.Popen[bytes] = subprocess.Popen(  # noqa: S603 - fixed argv from config
-                command, env=self._child_env(safe_mode=safe_mode)
+                command, env=self._child_env(name, safe_mode=safe_mode)
             )
         except OSError as exc:
             self._log.error("supervisor.spawn_failed", child=name, error=str(exc))

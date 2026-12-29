@@ -25,6 +25,9 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   sees inside compounds ("Rolltor", "Haustuer", "Tiefgaragenrollladen"). A switch, or a cover without
   a device class, with such a name or room is no longer listed, and none of them is listed when the
   registries cannot be read.
+- **The watchdog's control token stays with the core.** Processes the core started inherited it
+  through their environment, and the desktop shell was handed it although it reads the protected
+  token file. The core now removes it from its environment once read, and only the core gets it.
 - **Home commands move only what is clearly harmless.** A way in can have any name ("Zufahrt",
   "Pforte"), so such a sentence now switches a socket only if it reports `outlet`, and a cover only if
   its device class and its name both say it is a blind, curtain or awning. Other switches, covers and

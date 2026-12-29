@@ -81,8 +81,9 @@ class SupervisorClient:
 
     @classmethod
     def from_env(cls, **kwargs: Any) -> SupervisorClient | None:
-        """Build from NOX_SUPERVISOR_{HOST,PORT,TOKEN}; None when not spawned by a supervisor."""
-        settings = m.env_settings()
+        """Build from NOX_SUPERVISOR_{HOST,PORT,TOKEN}; None when not spawned by a supervisor.
+        Takes the token out of this process's environment, so it works once."""
+        settings = m.take_env_settings()
         if settings is None:
             return None
         host, port, token = settings

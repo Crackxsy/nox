@@ -33,10 +33,10 @@ def test_token_file(tmp_path: Path) -> None:
         m.read_token(tmp_path)
 
 
-def test_env_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_take_env_settings(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv(m.ENV_PORT, raising=False)
     monkeypatch.delenv(m.ENV_TOKEN, raising=False)
-    assert m.env_settings() is None
+    assert m.take_env_settings() is None
     monkeypatch.setenv(m.ENV_PORT, "4711")
     monkeypatch.setenv(m.ENV_TOKEN, "t" * 32)
-    assert m.env_settings() == ("127.0.0.1", 4711, "t" * 32)
+    assert m.take_env_settings() == ("127.0.0.1", 4711, "t" * 32)
