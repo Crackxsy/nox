@@ -278,6 +278,12 @@ class ObsPlugin:
             return HealthStatus.UNAVAILABLE, self.client.last_error or "not connected to OBS"
         if self.client.event_subscriptions == 0:
             return HealthStatus.LIMITED, "connected but not subscribed to OBS events"
+        if await self._privacy_scene_missing():
+            return (
+                HealthStatus.LIMITED,
+                f"the privacy scene {self._privacy_scene()!r} does not exist in OBS, so the panic "
+                "button cannot switch to it",
+            )
         return HealthStatus.AVAILABLE, "connected"
 
     # -- OBS event handling ----------------------------------------------------------------------
@@ -292,7 +298,18 @@ class ObsPlugin:
         self._background.add(task)
         task.add_done_callback(self._background.discard)
 
+    async def _privacy_scene_missing(self) -> bool:
+        """True only when OBS answers and the configured privacy scene is not among its scenes."""
+        try:
+            result = await self.client.request("GetSceneList")
+        except (ConnectionError, ObsRequestError, TimeoutError):
+            return False
+        live = {s.get("sceneName", "") for s in result.get("scenes", [])}
+        return self._privacy_scene() not in live
+
     async def _sync_stream_state(self) -> None:
+        if await self._privacy_scene_missing():
+            self.api.log.error("obs.privacy_scene_missing", scene=self._privacy_scene())
         try:
             status = await self.client.request("GetStreamStatus")
         except (ConnectionError, ObsRequestError, TimeoutError) as exc:
@@ -439,18 +456,29 @@ class ObsPlugin:
             }
         ]
         items.append(await self._scene_set_item(connected))
+        items.append(await self._privacy_scene_item(connected))
         items.extend(
             {"name": name, "status": "unknown", "detail": "not observable by the obs plugin"}
             for name in NON_OBS_PREFLIGHT_ITEMS
         )
-        known = [i for i in items if i["status"] in ("green", "amber", "red")]
-        if any(i["status"] == "red" for i in known):
+        unknown = [i["name"] for i in items if i["status"] == "unknown"]
+        if any(i["status"] == "red" for i in items):
             overall = "red"
-        elif any(i["status"] == "amber" for i in known):
+        elif unknown or any(i["status"] == "amber" for i in items):
             overall = "amber"
         else:
             overall = "green"
-        return {"items": items, "overall": overall}
+        return {"items": items, "overall": overall, "unknown": unknown}
+
+    async def _privacy_scene_item(self, connected: bool) -> dict[str, Any]:
+        status, detail = "unknown", "OBS not connected"
+        if connected:
+            missing = not self._privacy_scene() or await self._privacy_scene_missing()
+            status = "red" if missing else "green"
+            detail = (
+                f"{self._privacy_scene()!r} does not exist in OBS" if missing else "present in OBS"
+            )
+        return {"name": "privacy_scene", "status": status, "detail": detail}
 
     async def _scene_set_item(self, connected: bool) -> dict[str, Any]:
         scene_set = [str(s) for s in self.api.config.get("scene_set", [])]

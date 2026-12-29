@@ -15,6 +15,7 @@ error.
 from __future__ import annotations
 
 import json
+import time
 from typing import Any
 
 import httpx
@@ -39,7 +40,9 @@ class FakeTelegram:
 
     # -- test helpers ----------------------------------------------------------------------------
 
-    def queue_message(self, text: str, *, sender_id: str = "42", chat_id: str = "42") -> int:
+    def queue_message(
+        self, text: str, *, sender_id: str = "42", chat_id: str = "42", age_s: float = 0
+    ) -> int:
         self._next_update_id += 1
         self.updates.append(
             {
@@ -48,7 +51,7 @@ class FakeTelegram:
                     "message_id": self._next_update_id,
                     "from": {"id": int(sender_id), "is_bot": False, "first_name": "Alex"},
                     "chat": {"id": int(chat_id), "type": "private"},
-                    "date": 1757800000,
+                    "date": int(time.time() - age_s),
                     "text": text,
                 },
             }
