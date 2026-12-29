@@ -16,7 +16,6 @@ import { Suspense, lazy } from 'react';
 import { type Lang, type T, withNodeCopy } from '../i18n';
 import type { IpcClient } from '../ipc';
 import type { DashboardState } from '../model';
-import { CapabilitiesPage } from '../pages/Capabilities';
 import { DevicesSection, type PairedNotice } from '../pages/Devices';
 import { type HomeController, HomeRooms } from '../pages/Home';
 import { RemotePage } from '../pages/Remote';
@@ -26,10 +25,13 @@ import { LocalOnly } from '../shell/LocalOnly';
 import type { DevicesTab, Route } from '../shell/routes';
 import { SubTabs } from '../shell/SubTabs';
 
-// Its own chunk: the area stays within its budget, and the copy is loaded
+// Their own chunks: the area stays within its budget, and the copy is loaded
 // with the area already.
 const ComputersSection = lazy(() =>
   withNodeCopy(() => import('../pages/Nodes')).then((m) => ({ default: m.ComputersSection })),
+);
+const CapabilitiesPage = lazy(() =>
+  import('../pages/Capabilities').then((m) => ({ default: m.CapabilitiesPage })),
 );
 
 export interface DevicesAreaProps {
@@ -141,7 +143,11 @@ export default function DevicesArea(props: DevicesAreaProps) {
             label: t('ux_tab_skills'),
             render: () => (
               <LocalOnly t={t} device={device} note="device_admin_note">
-                <CapabilitiesPage t={t} lang={lang} client={client} />
+                <ChunkBoundary t={t}>
+                  <Suspense fallback={null}>
+                    <CapabilitiesPage t={t} lang={lang} client={client} />
+                  </Suspense>
+                </ChunkBoundary>
               </LocalOnly>
             ),
           },
