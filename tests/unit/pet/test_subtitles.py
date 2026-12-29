@@ -61,6 +61,7 @@ def cleared(bus: FakeBus) -> list[dict[str, Any]]:
 
 def test_off_unless_asked_for() -> None:
     assert NoxConfig().pet.subtitles is False
+    assert NoxConfig().pet.subtitles_private is False
 
 
 async def test_a_spoken_sentence_becomes_a_caption_and_goes_after_it() -> None:
@@ -118,6 +119,36 @@ async def test_speech_for_the_headphones_alone_never_becomes_text(channel: str) 
     """`private` is private on purpose: the pet window is not hidden from a screen capture."""
     _, bus, _, _ = make()
     await say(bus, channel=channel)
+    assert bus.of(E.SUBTITLE_SHOWN) == []
+
+
+async def test_headphone_speech_is_captioned_when_that_is_asked_for_too() -> None:
+    _, bus, _, config = make()
+    config.pet.subtitles_private = True
+    await say(bus, channel="private")
+    assert len(shown(bus)) == 1
+
+
+@pytest.mark.parametrize("channel", ["stream", "mute", ""])
+async def test_the_headphone_switch_opens_nothing_but_the_headphones(channel: str) -> None:
+    _, bus, _, config = make()
+    config.pet.subtitles_private = True
+    await say(bus, channel=channel)
+    assert bus.of(E.SUBTITLE_SHOWN) == []
+
+
+async def test_the_headphone_switch_alone_shows_nothing() -> None:
+    _, bus, _, config = make(on=False)
+    config.pet.subtitles_private = True
+    await say(bus, channel="private")
+    assert bus.of(E.SUBTITLE_SHOWN) == []
+
+
+async def test_headphone_speech_is_not_captioned_in_a_private_session() -> None:
+    _, bus, state, config = make()
+    config.pet.subtitles_private = True
+    await state.update("privacy.private_session", True)
+    await say(bus, channel="private")
     assert bus.of(E.SUBTITLE_SHOWN) == []
 
 

@@ -261,6 +261,7 @@ async def test_the_registry_rejects_a_plugin_calling_a_settings_request(
 
 SWITCHES = (
     "pet.subtitles",
+    "pet.subtitles_private",
     "privacy.capture.microphone",
     "privacy.capture.camera",
     "privacy.capture.screen",

@@ -106,7 +106,15 @@ export const SETTINGS_LAYOUT: readonly SettingsPageLayout[] = [
     title: 'ux_set_nox',
     lede: 'ux_set_nox_lede',
     sections: [
-      { paths: ['identity.name', 'pet.variant', 'pet.greeting_enabled', 'pet.subtitles'] },
+      {
+        paths: [
+          'identity.name',
+          'pet.variant',
+          'pet.greeting_enabled',
+          'pet.subtitles',
+          'pet.subtitles_private',
+        ],
+      },
     ],
     more: [],
   },

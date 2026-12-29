@@ -65,7 +65,10 @@ export const de = {
   setting_pet_greeting_enabled: 'Begrüßung beim Start',
   setting_pet_subtitles: 'Untertitel an der Figur',
   setting_pet_subtitles_hint:
-    'Zeigt kurz unter der Figur, was Nox sagt. Nur hier am Rechner: nicht im Stream-Overlay, nicht im Privatmodus und nicht, solange ein Spiel läuft.',
+    'Zeigt kurz unter der Figur, was Nox sagt. Nur hier am Rechner: nicht im Stream-Overlay, nicht im Privatmodus und nicht, solange ein Spiel läuft. Kommt die Stimme nur auf die Kopfhörer (Standard), braucht es zusätzlich den Schalter für Kopfhörer-Antworten.',
+  setting_pet_subtitles_private: 'Untertitel auch für Kopfhörer-Antworten',
+  setting_pet_subtitles_private_hint:
+    'Zeigt auch, was nur auf deinen Kopfhörern läuft. Die Figur ist bei Bildschirmfreigabe und Aufnahmen sichtbar. Wirkt nur zusammen mit „Untertitel an der Figur“.',
   setting_memory_full_scan_on_boot: 'Notizen beim Start komplett indexieren',
   setting_plugins_enabled: 'Aktive Plugins',
   setting_remote_enabled: 'Fernzugriff (Telegram) aktiv',

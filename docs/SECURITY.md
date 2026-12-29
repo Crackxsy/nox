@@ -86,8 +86,8 @@ the sentence being said, one event of its own that only the `pet` role may recei
 (`RESTRICTED_TO` in `nox.ipc.server`). The stream overlay, plugins, phones, dashboards and paired
 devices never get it, and `nox.ipc.pet_view` withholds it from the pet while the privacy mode is
 PRIVATE. The core (`nox.pet.subtitles`) sends it only for Nox's own sentences routed to both
-outputs (never speech for the headphones alone: the pet window is not hidden from a screen
-capture), with secret values, addresses and user names in paths masked, and not while Nox is muted
+outputs (speech for the headphones alone only with `pet.subtitles_private`, a second opt-in,
+because the pet window is not hidden from a screen capture), with secret values, addresses and user names in paths masked, and not while Nox is muted
 or stopped, private mode is on (a caption already up is taken down at once), the stream mode or a
 stream is on, or any game runs or a program owns the screen (`nox.desktop.game_guard`, asked fresh
 for every sentence; a check that cannot answer means no caption).

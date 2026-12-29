@@ -43,9 +43,11 @@ __all__ = ["MAX_CHARS", "Subtitles", "caption_text"]
 MAX_CHARS = 400
 #: How long a caption stays after its sentence ended, so the last words can still be read.
 LINGER_S = 1.6
-#: Channels whose speech may become text (`nox.voice.base.Channel`). Not `private`: that speech is
-#: for the user's headphones only, and the pet window is not hidden from a screen capture.
+#: Channels whose speech may become text (`nox.voice.base.Channel`). Speech for the user's
+#: headphones alone needs `pet.subtitles_private` as well: the pet window is not hidden from a
+#: screen capture.
 _HEARD_CHANNELS = frozenset({"both"})
+_HEADPHONE_CHANNEL = "private"
 #: Modes in which no caption is shown: a game, and the stream mode (viewers may see the window).
 _NO_CAPTION_MODES = SILENT_MODES | {"stream"}
 #: Privacy modes in which nothing said is put on a screen.
@@ -195,8 +197,12 @@ class Subtitles:
     async def _on_started(self, event: Event) -> None:
         payload = event.payload
         utterance_id = str(payload.get("utterance_id", ""))
+        channel = str(payload.get("channel", ""))
         heard = (
-            str(payload.get("channel", "")) in _HEARD_CHANNELS
+            (
+                channel in _HEARD_CHANNELS
+                or (channel == _HEADPHONE_CHANNEL and self._config.pet.subtitles_private)
+            )
             and not payload.get("device")
             and bool(utterance_id)
         )

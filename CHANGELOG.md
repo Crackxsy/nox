@@ -9,6 +9,11 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 ## [Unreleased]
 
 ### Added
+- **Captions for headphone answers.** *Captions under the figure* showed nothing with the usual
+  headphone routing. The new switch *Captions for headphone answers too*
+  (`pet.subtitles_private`, off by default) captions those answers as well, with the same limits:
+  never in private mode, on a stream or during a game. The figure is visible in screen shares and
+  recordings, which is why it is a switch of its own.
 - **Music and sound on this PC (Windows).** "Play", "Pause", "nächstes Lied", "Lautstärke auf 30"
   or "was läuft gerade?", said or typed in German or English, controls whatever player reports to
   Windows, without an account or a key. The model gets the same through `media.control` and the new
