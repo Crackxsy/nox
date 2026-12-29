@@ -55,7 +55,7 @@ vollständige Liste dessen, was die CI ausführt, steht in [CONTRIBUTING.md](../
 
 ## Stand
 
-Momentaufnahme vom 29.12.2026, `develop` auf `e6a1684b`.
+Momentaufnahme vom 29.12.2026, `develop` auf `7fb11c97`.
 
 - **Version:** Der letzte Tag ist `v0.5.0` (ein Release ohne Dateien). `develop` trägt
   `0.6.0.dev0`. Der Weg zu 0.6.0 ist „Welle 0 + Welle 1, danach Feature-Stopp“: nach dem Merge von
@@ -73,7 +73,7 @@ Momentaufnahme vom 29.12.2026, `develop` auf `e6a1684b`.
   Datenschutzzustand nach der Anmeldung von Workern und Erweiterungen #299 und #303; Events und
   Zustandsdetails für andere Rollen nur über eine Positivliste #298; keine Pfade und Benutzernamen
   in Sprach-Details #301; Dateien werden nie endgültig gelöscht, wenn der Papierkorb sie nicht
-  aufnimmt #304; `develop` wieder grün #306; diese Übergabe #302.
+  aufnimmt #304; Rechtefenster der Figur #309; `develop` wieder grün #306; diese Übergabe #302.
 - **Sprache:** fließende Sprachausgabe mit echtem Ins-Wort-Fallen #232, Sprachdetektor und
   Echoschutz #234, lernende Pausen, Wartezeichen, leise Quittung und eigene Töne #270,
   Sprachmodell-Dateien per Größe und SHA-256 festgelegt #288 und die Prüfung außerhalb der
@@ -100,7 +100,6 @@ Momentaufnahme; vor der Arbeit mit `gh pr list` und `gh pr view <nr>` neu prüfe
 | #305 | Not-Aus | Entwurf, CI grün | develop hineinziehen, unabhängiges Review, Merge |
 | #307 | Lichtbefehle | Entwurf, CI grün | develop hineinziehen, Review, Merge |
 | #308 | Nachfragen im Gespräch | Entwurf, Konflikt mit `develop` | Konflikt lösen, CI, Review, Merge |
-| #309 | Rechtefenster der Figur | Entwurf, CI grün | develop hineinziehen, Review, Merge |
 | #310 | Hinweis am Bildschirm, während Nox Maus und Tastatur steuert | Entwurf, Konflikt mit `develop` | Konflikt lösen, CI, Review, Merge |
 | #142 | Release-Vorbereitung 0.6.0 vom Oktober | Entwurf, veraltet | nicht mergen; schließen und nach Welle 0 und 1 neu schneiden (Besitzer gibt frei) |
 | #257, #258, #275, #282, #283, #284, #285 | Dev-Werkzeuge und minimatch in den UIs | Dependabot, CI grün | mergen; zusammengehörige Paare (pet/dashboard) gemeinsam |
@@ -173,7 +172,7 @@ Reihenfolge von oben nach unten. Vor jedem Paket `gh pr list` prüfen, ob es sch
 
 ### Jetzt
 
-1. Die offenen Entwurfs-PRs #305, #307, #308, #309 und #310 fertigstellen, unabhängig prüfen und
+1. Die offenen Entwurfs-PRs #305, #307, #308 und #310 fertigstellen, unabhängig prüfen und
    mergen.
 2. Ergebnisse der Komplett-Überarbeitung abarbeiten: Gespräch, Figur, Einfachheit beim ersten Start,
    Werkzeuge (siehe oben). Was davon 0.6.0 blockiert, geht vor.
