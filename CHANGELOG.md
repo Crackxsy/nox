@@ -25,9 +25,6 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   sees inside compounds ("Rolltor", "Haustuer", "Tiefgaragenrollladen"). A switch, or a cover without
   a device class, with such a name or room is no longer listed, and none of them is listed when the
   registries cannot be read.
-- **An emergency stop through the watchdog counts only once it has happened.** The core confirmed
-  the watchdog's stop on receipt, so a stop that then failed or hung went unnoticed. The core now
-  also reports the outcome, and without a success report in time the watchdog ends the processes.
 - **Home commands move only what is clearly harmless.** A way in can have any name ("Zufahrt",
   "Pforte"), so such a sentence now switches a socket only if it reports `outlet`, and a cover only if
   its device class and its name both say it is a blind, curtain or awning. Other switches, covers and
@@ -35,6 +32,9 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   releases single ones.
 - A coding session now runs with its own fixed settings only. The workspace's Claude Code
   settings and project instructions (`CLAUDE.md`) are no longer loaded.
+- **An emergency stop through the watchdog counts only once it has happened.** The core confirmed
+  the watchdog's stop on receipt, so a stop that then failed or hung went unnoticed. The core now
+  also reports the outcome, and without a success report in time the watchdog ends the processes.
 - First start: "Next" on the privacy step no longer loosens a level that was tightened elsewhere
   while the step was open.
 - First start: the last page says how to talk to Nox, with the push-to-talk key that is set, and
