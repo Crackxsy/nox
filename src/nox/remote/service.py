@@ -237,24 +237,36 @@ class RemoteService:
         device = self._repo.find_device_for_sender(self._channel, message.sender_id)
         return device is not None and device.id == device_id and not device.revoked
 
+    def _pairing(self, message: RemoteMessage, device_id: str) -> bool | None:
+        """`_still_paired`, or None when it cannot be checked right now."""
+        try:
+            return self._still_paired(message, device_id)
+        except Exception as exc:  # noqa: BLE001 - answered with a fixed notice, never raised
+            log.warning("remote.pairing_check_failed", error=type(exc).__name__)
+            return None
+
     async def _answer_chat(
         self, chat: ChatHandler, message: RemoteMessage, text: str, device_id: str
     ) -> None:
         async with self._chat_turn:
             # The device may have been revoked while this chat waited or was being answered.
-            if not self._still_paired(message, device_id):
-                return
-            try:
-                answer = await chat(text, device_id) or "(keine Antwort)"
-            except asyncio.CancelledError:
-                task = asyncio.current_task()
-                if task is None or task.cancelling():
-                    raise
-                answer = "Antwort abgebrochen."  # the turn was cancelled, not this task
-            except Exception as exc:  # noqa: BLE001 - an AI failure is answered, not raised
-                log.warning("remote.chat_failed", error=type(exc).__name__)
-                answer = "Antwort nicht möglich (KI nicht verfügbar)."
-            if self._still_paired(message, device_id):
+            # Unchecked, the model's answer is never sent - but the phone still hears back.
+            paired = self._pairing(message, device_id)
+            if paired:
+                try:
+                    answer = await chat(text, device_id) or "(keine Antwort)"
+                except asyncio.CancelledError:
+                    task = asyncio.current_task()
+                    if task is None or task.cancelling():
+                        raise
+                    answer = "Antwort abgebrochen."  # the turn was cancelled, not this task
+                except Exception as exc:  # noqa: BLE001 - an AI failure is answered, not raised
+                    log.warning("remote.chat_failed", error=type(exc).__name__)
+                    answer = "Antwort nicht möglich (KI nicht verfügbar)."
+                paired = self._pairing(message, device_id)
+            if paired is None:
+                await self._reply(message, "Antwort nicht möglich (Kopplung nicht prüfbar).")
+            elif paired:
                 await self._reply(message, answer)
 
     async def _set_privacy(self, mode: str) -> str:

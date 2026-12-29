@@ -209,3 +209,28 @@ async def test_the_number_of_pending_chats_is_bounded(service, bus, channel, cha
     chat.release.set()
     await asyncio.wait_for(service.wait_idle(), 2.0)
     assert len(chat.started) == MAX_PENDING_CHATS
+
+
+@pytest.mark.parametrize("fails_from", [1, 2])
+async def test_a_pairing_that_cannot_be_checked_still_gets_a_reply(
+    service, channel, chat, monkeypatch, fails_from: int
+) -> None:
+    checks = 0
+
+    def still_paired(*_args: object) -> bool:
+        nonlocal checks
+        checks += 1
+        if checks >= fails_from:
+            raise OSError("database is locked")
+        return True
+
+    monkeypatch.setattr(service, "_still_paired", still_paired)
+    chat.release.set()
+    before = len(channel.sent)
+
+    await service.handle(msg("Wie spät ist es?", update_id=2))
+    await asyncio.gather(*service._chats, return_exceptions=True)
+
+    replies = [str(item) for item in channel.sent[before:]]
+    assert len(replies) == 1
+    assert "nicht möglich" in replies[0] and "Antwort auf" not in replies[0]
