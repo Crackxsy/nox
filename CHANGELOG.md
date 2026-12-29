@@ -9,6 +9,8 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 ## [Unreleased]
 
 ### Fixed
+- First start: the last page says how to talk to Nox, with the push-to-talk key that is set, and
+  says when speaking will not work yet (microphone off, files missing, restart needed).
 - First start: a new step says what Nox can think with. A signed-in Claude Code or a local model
   is recognised; without one the local setup is offered with its download size and starts only on
   a click, and a privacy level that leaves only fixed sentences says so.

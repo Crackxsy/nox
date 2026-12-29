@@ -156,8 +156,9 @@ describe('the first run', () => {
     await act(async () => screen.getByRole('button', { name: t('ux_first_next') }).click());
     // Privacy: Standard is preselected; finishing without a change sends nothing.
     expect((screen.getByRole('radio', { name: /^Standard/ }) as HTMLInputElement).checked).toBe(true);
-    await act(async () => screen.getByRole('button', { name: t('ux_first_done') }).click());
+    await act(async () => screen.getByRole('button', { name: t('ux_first_next') }).click());
     expect(calls.some((c) => c.name === 'privacy.set')).toBe(false);
+    await act(async () => screen.getByRole('button', { name: t('ux_first_done') }).click());
     expect(done).toHaveBeenCalled();
     expect(firstRunDone()).toBe(true);
   });
@@ -176,7 +177,7 @@ describe('the first run', () => {
     // Never a less strict level than the one in force.
     expect(screen.queryByRole('radio', { name: /^Standard/ })).toBeNull();
     expect(screen.getByRole('radio', { name: /^Offline/ })).toBeTruthy();
-    await act(async () => screen.getByRole('button', { name: t('ux_first_done') }).click());
+    await act(async () => screen.getByRole('button', { name: t('ux_first_next') }).click());
     expect(calls.some((c) => c.name === 'privacy.set')).toBe(false);
   });
 });

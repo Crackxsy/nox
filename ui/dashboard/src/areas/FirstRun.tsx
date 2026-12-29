@@ -2,8 +2,8 @@
  * The first start: full-screen steps - the person's name, what Nox thinks with (recognised, or a
  * local model set up on request), which voice engine speaks, the two
  * downloads (voice and speech recognition) it needs to talk and listen, each with its size and its
- * own button, and how private Nox should be (Standard preselected). Privacy comes after the
- * downloads because a strict level allows none. Every step can be skipped and everything can be
+ * own button, how private Nox should be (Standard preselected), and how to talk to Nox. Privacy
+ * comes after the downloads because a strict level allows none. Every step can be skipped and everything can be
  * changed later in Einstellungen; nothing is written or fetched before a click.
  *
  * Shown once, on the machine Nox runs on, while no name is set; finishing or skipping remembers
@@ -18,6 +18,7 @@ import { type IpcClient, api } from '../ipc';
 import { PRIVACY_MODES, parseEditableConfig, parseVoiceModelStatus } from '../model';
 import { VoiceModelTile } from '../pages/settings/VoiceModelTile';
 import { StopButton } from '../shell/stop';
+import { TalkStep } from './FirstRunTalk';
 import { ThinkStep, useThinking } from './FirstRunThinking';
 import { markFirstRunDone } from './firstRunFlag';
 
@@ -31,7 +32,7 @@ const PRIVACY_DESC: Record<string, Key> = {
 /** The levels in which the core downloads nothing and uses no cloud model. */
 const NO_DOWNLOADS: readonly string[] = ['private', 'offline'];
 
-const STEPS = ['name', 'think', 'voice', 'download', 'privacy'] as const;
+const STEPS = ['name', 'think', 'voice', 'download', 'privacy', 'talk'] as const;
 
 const TITLES: Record<(typeof STEPS)[number], Key> = {
   name: 'ux_first_name_title',
@@ -39,6 +40,7 @@ const TITLES: Record<(typeof STEPS)[number], Key> = {
   voice: 'ux_first_voice_title',
   download: 'ux_first_download_title',
   privacy: 'ux_first_privacy_title',
+  talk: 'first_talk_title',
 };
 
 /** A level without cloud and downloads leaves only fixed sentences when there is no local model. */
@@ -257,6 +259,7 @@ export default function FirstRun({ t, lang, client, currentPrivacy, onDone }: Fi
           {step === 'think' && (
             <ThinkStep t={t} lang={lang} client={client} cloudBlocked={NO_DOWNLOADS.includes(startPrivacy)} />
           )}
+          {step === 'talk' && <TalkStep t={t} lang={lang} client={client} />}
           {step === 'download' && (
             <>
               <p className="hint">{t('ux_first_download_hint')}</p>
