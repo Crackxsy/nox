@@ -517,6 +517,9 @@ class EvaluationContext:
     #: (`nox.security.taint`). While it is, a remembered grant above LOW no longer silently allows,
     #: and an allowed call that sends data off the machine is turned into a confirmation.
     tainted: bool = False
+    #: True when text of the user's notes is in the conversation (`mark_note_text`). Narrower
+    #: than `tainted`: only calls that keep words ask.
+    note_text: bool = False
     #: True when the conversation is tainted but this call is a read-only lookup whose free text
     #: is demonstrably taken from what the user said in this conversation, not from untrusted
     #: content (`TaintLedger.user_directed`). Such a call is treated as if it were clean.
@@ -592,9 +595,17 @@ PRIVATE_SESSION_WRITE_TOOLS: frozenset[str] = frozenset(
 def _keeps_words(ctx: EvaluationContext) -> bool:
     """Whether the call puts words somewhere they stay. A request carries the tool and the action
     apart (`split_tool_action`); the list names both."""
-    request = ctx.request
+    return ctx.memory_write or _keeps_request_words(ctx.request)
+
+
+def _keeps_request_words(request: PermissionRequest) -> bool:
     name = f"{request.tool}.{request.action}" if request.action else request.tool
-    return ctx.memory_write or name in PRIVATE_SESSION_WRITE_TOOLS
+    return is_memory_write(request) or name in PRIVATE_SESSION_WRITE_TOOLS
+
+
+def _note_text_would_stay(ctx: EvaluationContext) -> bool:
+    """Whether the call would keep words of a conversation that holds note text."""
+    return ctx.note_text and _keeps_words(ctx)
 
 
 def _private_session_write(ctx: EvaluationContext) -> PermissionResult | None:
@@ -668,7 +679,8 @@ def _temporary_grant(ctx: EvaluationContext) -> PermissionResult | None:
     for grant in ctx.grants:
         if not grant_matches(grant, ctx.request, ctx.now):
             continue
-        if ctx.tainted and RISK_ORDER[ctx.request.risk] > RISK_ORDER[Risk.LOW]:
+        burdened = ctx.tainted or _note_text_would_stay(ctx)
+        if burdened and RISK_ORDER[ctx.request.risk] > RISK_ORDER[Risk.LOW]:
             # Untrusted content is in the turn; a remembered grant above LOW must not act on its
             # own. Skip it so the request falls through to a fresh confirmation.
             log.info("security.taint_grant_fallback", tool=ctx.request.tool, scope=grant.scope)
@@ -831,10 +843,18 @@ def tainted_escalation(ctx: EvaluationContext, result: PermissionResult) -> Perm
     A third one stays on the machine but lasts: a call that keeps words (the tools private mode
     refuses) would carry injected text into later conversations, so it is confirmed too.
 
+    Note text in the conversation (`EvaluationContext.note_text`) is the narrow case: only the
+    calls that keep words ask.
+
     A user-directed lookup (`EvaluationContext.user_directed`) is exempt: its query, URL or
     arguments come from what the user said this turn, so injected text did not choose them.
     """
-    if not ctx.tainted or ctx.user_directed or result.decision is not Decision.ALLOW:
+    if result.decision is not Decision.ALLOW:
+        return result
+    if not ctx.tainted and _note_text_would_stay(ctx):
+        reason = "the conversation holds text from your notes and this call would keep it"
+        return PermissionResult(decision=Decision.CONFIRM, rule_id="taint.note_text", reason=reason)
+    if not ctx.tainted or ctx.user_directed:
         return result
     request = ctx.request
     if ctx.cloud or request.network:
@@ -901,6 +921,8 @@ class DefaultPermissionEngine:
         #: Conversations (`PermissionRequest.conversation`) that hold untrusted content, and
         #: what the user said in each.
         self._taint = TaintLedger()
+        #: Conversations whose prompt held text of the user's notes (`mark_note_text`).
+        self._note_text: set[str] = set()
         #: Ways to name a node by its id, for a question that came from its voice satellite
         #: (`add_satellite_label`); the first one that has a name for the id answers.
         self._satellite_labels: NamedHooks[Callable[[str], str]] = NamedHooks("satellite label")
@@ -937,8 +959,19 @@ class DefaultPermissionEngine:
         # Untrusted content may now steer the next tool call: no remembered shell command stays.
         self.revoke_command_grants(reason="taint")
 
+    def mark_note_text(self, conversation: str) -> None:
+        """Record that text of the user's notes went into `conversation`'s prompt. A note can
+        carry words someone else wrote, so calls that keep words ask from now on; lookups and
+        everything else stay as they were. Cleared with the taint (`clear_taint`)."""
+        if conversation:
+            self._note_text.add(conversation)
+
+    def holds_note_text(self, conversation: str) -> bool:
+        return conversation in self._note_text
+
     def clear_taint(self, conversation: str) -> None:
         """The conversation's context was discarded: nothing untrusted is in it any more."""
+        self._note_text.discard(conversation)
         if self._taint.clear(conversation):
             log.info("security.taint_changed", tainted=False)
 
@@ -1125,6 +1158,7 @@ class DefaultPermissionEngine:
             cloud=self.is_cloud_tool(request),
             memory_write=is_memory_write(request),
             tainted=tainted,
+            note_text=self.holds_note_text(request.conversation),
             user_directed=tainted and self._user_directed(request),
         )
         for guard in EVALUATION_GUARDS:
@@ -1351,6 +1385,8 @@ class DefaultPermissionEngine:
         if self.is_tainted(request.conversation):
             # Grants are not per conversation: one remembered here would act in every other,
             # untainted one - on a question untrusted content may have prompted.
+            return False
+        if self.holds_note_text(request.conversation) and _keeps_request_words(request):
             return False
         if is_simple_shell_target(request):
             return True

@@ -17,7 +17,7 @@ from typing import Any, Protocol
 
 from nox.core.logging import get_logger
 from nox.data.repos import TaskRow, TaskStatus
-from nox.plans.model import Plan
+from nox.plans.model import Plan, Taint, stronger
 from nox.plans.runner import KIND
 
 log = get_logger(__name__)
@@ -69,7 +69,7 @@ class PlanBook:
 
     # ---- approval ----------------------------------------------------------------------------
 
-    async def start(self, plan_id: str) -> TaskRow:
+    async def start(self, plan_id: str, *, taint: Taint = "") -> TaskRow:
         """Hand a proposed plan to the queue. Raises `KeyError` when there is no such proposal.
 
         The proposal is removed only after the row exists, so a failing queue leaves the plan where
@@ -78,6 +78,7 @@ class PlanBook:
         plan = self._proposed.get(plan_id)
         if plan is None:
             raise KeyError(plan_id)
+        plan = plan.model_copy(update={"taint": stronger(plan.taint, taint)})
         row = await self.queue.submit(KIND, plan.model_dump())
         del self._proposed[plan_id]
         log.info("plans.started", plan=plan.id, task=row.id, steps=len(plan.steps))

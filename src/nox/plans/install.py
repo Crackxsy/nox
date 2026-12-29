@@ -23,8 +23,10 @@ from nox.data.repos import TaskRepository
 from nox.ipc.dispatch import RequestRegistry
 from nox.plans.book import PlanBook
 from nox.plans.ipc import register_plan_ipc
+from nox.plans.model import Taint
 from nox.plans.runner import KIND, plan_handler
 from nox.plans.tools import register_plan_tools
+from nox.security.taint import current_conversation
 from nox.tools.executor import ToolExecutor
 from nox.tools.registry import ToolRegistry
 
@@ -46,6 +48,7 @@ class CoreLike(Protocol):
     bus: Any
     db: Any
     state: Any
+    security: Any
     registry: RequestRegistry
     tool_registry: ToolRegistry
     tool_executor: ToolExecutor
@@ -81,10 +84,22 @@ def install(core: CoreLike) -> PlansRuntime:
             agent=_AGENT, name=name, arguments=arguments, mode=_mode(core)
         )
 
-    queue.register(KIND, plan_handler(call))
+    def mark(conversation: str, taint: Taint) -> None:
+        if taint == "notes":
+            core.security.engine.mark_note_text(conversation)
+        else:
+            core.security.engine.mark_tainted(conversation)
+
+    def burden() -> Taint:
+        conversation = current_conversation()
+        if core.security.engine.is_tainted(conversation):
+            return "untrusted"
+        return "notes" if core.security.engine.holds_note_text(conversation) else ""
+
+    queue.register(KIND, plan_handler(call, mark=mark))
     book = PlanBook(queue=queue, tasks=tasks)
 
-    register_plan_tools(core.tool_registry, book)
+    register_plan_tools(core.tool_registry, book, burden=burden)
     register_plan_ipc(
         core.registry, book, device_guard=lambda: core.registry.policy.pins.device_guard
     )

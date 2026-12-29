@@ -145,6 +145,8 @@ class TurnContext:
     block: str = ""
     relevance: float = 0.0
     items: int = 0
+    #: Whether `block` carries text of the user's notes (`ToolLoop.mark_note_text`).
+    notes: bool = False
 
 
 #: Awaited once per turn, before the system message is built. Returning an empty
@@ -1018,9 +1020,19 @@ class Orchestrator:
             self._bind(turn, channel, untrusted=untrusted)
             history = await self._history(turn.conversation, follow_up=follow_up)
         judged_in = judged + turn.conversation
+        # A note can carry words someone else wrote: saving asks from here on. On air the
+        # block is left out of the prompt (`_turn_context`), so nothing is marked.
+        if context.notes and context.block and not turn.on_stream and self.tool_loop is not None:
+            self.tool_loop.mark_note_text(turn.conversation)
+            if follow_up:
+                self.tool_loop.mark_note_text(judged_in)
         tools = (
             self.tool_loop.begin(
-                request_id, conversation=judged_in, user_text=text, follow_up=follow_up
+                request_id,
+                conversation=judged_in,
+                user_text=text,
+                follow_up=follow_up,
+                on_air=lambda: turn.on_stream or self.on_air(),
             )
             if self.tool_loop is not None
             else None
@@ -1548,6 +1560,10 @@ class Orchestrator:
         see that no language model was involved.
         """
         self._note_privacy(turn)
+        # No tools are opened here, but the words stay in the history: pasted text must still
+        # count against the conversation's trust.
+        if not turn.follow_up and self.tool_loop is not None:
+            self.tool_loop.note_shortcut_words(turn.conversation, turn.text)
         turn.response = text
         turn.chunks = 1
         turn.provider = FAST_PATH_PROVIDER

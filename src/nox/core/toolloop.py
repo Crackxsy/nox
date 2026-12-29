@@ -52,6 +52,12 @@ REFUSED_NEEDS_NAME = (
     "turn.needs_name: these words were not addressed to you by name or key, so only looking "
     "things up is allowed; ask the user to repeat the request with your name"
 )
+REFUSED_ON_AIR = (
+    "turn.on_air: a stream is live, so notes and memory stay closed because viewers could see "
+    "them; tell the user to ask again after the stream"
+)
+#: Reads of the user's notes and memory: refused while others may be watching.
+CLOSED_ON_AIR = frozenset({"memory.search", "vault.read"})
 
 
 class ToolOutcome(Protocol):
@@ -117,6 +123,8 @@ class ActiveTurn:
     #: The words of this turn were a follow-up without name or key: it may only read.
     follow_up: bool = False
     tasks: set[asyncio.Task[Any]] = field(default_factory=set)
+    #: Whether others may be watching right now (`Orchestrator.on_air`).
+    on_air: Callable[[], bool] | None = None
 
     def definitions(self) -> list[ToolDefinition]:
         return [
@@ -155,6 +163,10 @@ class ToolLoop:
     #: Clears a conversation's taint; the orchestrator calls `forget` exactly when it discards
     #: that conversation's context.
     clear_taint: TaintClear | None = None
+    #: Told that text of the user's notes went into a conversation's prompt.
+    note_text: TaintClear | None = None
+    #: Told the words of a turn that never opened tools (a shortcut's), for their trust level.
+    heard: UserMessage | None = None
     _turns: dict[str, ActiveTurn] = field(default_factory=dict)
 
     # -- offer -----------------------------------------------------------------------------------
@@ -185,7 +197,13 @@ class ToolLoop:
     # -- turns -------------------------------------------------------------------------------------
 
     def begin(
-        self, turn_id: str, *, conversation: str = "", user_text: str = "", follow_up: bool = False
+        self,
+        turn_id: str,
+        *,
+        conversation: str = "",
+        user_text: str = "",
+        follow_up: bool = False,
+        on_air: Callable[[], bool] | None = None,
     ) -> ActiveTurn:
         """Open a turn. `conversation` keys the taint; a new turn never clears it. `user_text` is
         what the user said in this turn. A `follow_up` turn may only read, and its words are not
@@ -197,6 +215,7 @@ class ToolLoop:
             budget=self.budget_factory(),
             conversation=conversation or f"turn:{turn_id}",
             follow_up=follow_up,
+            on_air=on_air,
         )
         self._turns[turn.token] = turn
         if self.user_message is not None and not follow_up:
@@ -207,6 +226,14 @@ class ToolLoop:
         """`conversation`'s context was discarded (a fresh conversation): clear its taint."""
         if self.clear_taint is not None and conversation:
             self.clear_taint(conversation)
+
+    def mark_note_text(self, conversation: str) -> None:
+        if self.note_text is not None and conversation:
+            self.note_text(conversation)
+
+    def note_shortcut_words(self, conversation: str, text: str) -> None:
+        if self.heard is not None and conversation:
+            self.heard(conversation, text)
 
     def mark_external(self, conversation: str, name: str) -> None:
         """The provider ran a tool of its own (Claude Code's `WebSearch`): its result is in the
@@ -261,6 +288,9 @@ class ToolLoop:
             # Checked here and not by offering less: the offer is part of the warm model session.
             log.info("toolloop.follow_up_refused", tool=name)
             return ToolRun(name, ok=False, error=REFUSED_NEEDS_NAME, refused=True)
+        if name in CLOSED_ON_AIR and turn.on_air is not None and turn.on_air():
+            log.info("toolloop.on_air_refused", tool=name)
+            return ToolRun(name, ok=False, error=REFUSED_ON_AIR, refused=True)
         refusal = turn.budget.admit(name, arguments)
         if refusal is not None:
             log.info("toolloop.budget_refused", tool=name, calls=turn.budget.calls)

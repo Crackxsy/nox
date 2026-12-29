@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -23,9 +23,20 @@ __all__ = [
     "MAX_STEPS",
     "Plan",
     "PlanStep",
+    "Taint",
     "StepResult",
+    "stronger",
     "unknown_tools",
 ]
+
+#: What the conversation a plan came from held: nothing, note text, or untrusted content.
+Taint = Literal["", "notes", "untrusted"]
+_TAINT_ORDER: tuple[Taint, ...] = ("", "notes", "untrusted")
+
+
+def stronger(one: Taint, other: Taint) -> Taint:
+    return max(one, other, key=_TAINT_ORDER.index)
+
 
 #: A plan the user has to read before approving has to stay readable. Twelve steps is already a lot
 #: to hold in the head; anything longer is a sign the work wants splitting, not a longer list.
@@ -76,6 +87,8 @@ class Plan(BaseModel):
     #: stopped making sense by the fourth - and continuing would hide which step broke it.
     stop_on_error: bool = True
     created_by: str = "companion"
+    #: Set by the core, never by the model; kept with the task, so it survives a restart.
+    taint: Taint = ""
 
     def review(self) -> dict[str, Any]:
         """The plan as a person reads it before approving: numbered steps, no argument noise."""

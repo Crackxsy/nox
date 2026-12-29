@@ -12,6 +12,7 @@ can answer; a twelve-character identifier is not.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 from uuid import uuid4
 
@@ -19,7 +20,7 @@ from pydantic import BaseModel, Field
 
 from nox.core.logging import get_logger
 from nox.plans.book import PlanBook
-from nox.plans.model import MAX_STEPS, Plan, PlanStep, unknown_tools
+from nox.plans.model import MAX_STEPS, Plan, PlanStep, Taint, unknown_tools
 from nox.security.model import Risk
 from nox.tools.registry import ToolRegistry, ToolSpec
 
@@ -62,7 +63,11 @@ def _title_of(book: PlanBook, plan_id: str) -> str:
     return plan.title if plan is not None else plan_id
 
 
-def _build_propose(book: PlanBook, registry: ToolRegistry) -> ToolSpec:
+#: What the calling conversation holds right now.
+Burden = Callable[[], Taint]
+
+
+def _build_propose(book: PlanBook, registry: ToolRegistry, burden: Burden) -> ToolSpec:
     async def handler(payload: dict[str, Any]) -> dict[str, Any]:
         plan = Plan(
             # The id is ours, never the model's: an id from outside could collide with a waiting
@@ -71,6 +76,7 @@ def _build_propose(book: PlanBook, registry: ToolRegistry) -> ToolSpec:
             title=str(payload["title"]),
             steps=[PlanStep.model_validate(step) for step in payload["steps"]],
             stop_on_error=bool(payload.get("stop_on_error", True)),
+            taint=burden(),
         )
         missing = unknown_tools(plan, registry.names())
         if missing:
@@ -101,11 +107,11 @@ def _build_propose(book: PlanBook, registry: ToolRegistry) -> ToolSpec:
     )
 
 
-def _build_start(book: PlanBook) -> ToolSpec:
+def _build_start(book: PlanBook, burden: Burden) -> ToolSpec:
     async def handler(payload: dict[str, Any]) -> dict[str, Any]:
         plan_id = str(payload["plan"])
         try:
-            row = await book.start(plan_id)
+            row = await book.start(plan_id, taint=burden())
         except KeyError:
             return {"ok": False, "error": f"there is no plan waiting with the id {plan_id!r}"}
         return {"ok": True, "plan": plan_id, "task": row.id, "status": row.status.value}
@@ -165,12 +171,14 @@ def _build_status(book: PlanBook) -> ToolSpec:
     )
 
 
-def register_plan_tools(registry: ToolRegistry, book: PlanBook) -> None:
+def register_plan_tools(
+    registry: ToolRegistry, book: PlanBook, *, burden: Burden = lambda: ""
+) -> None:
     """Register the four `plans.*` tools."""
     for spec in (
-        _build_propose(book, registry),
+        _build_propose(book, registry, burden),
         _build_waiting(book),
-        _build_start(book),
+        _build_start(book, burden),
         _build_status(book),
     ):
         registry.register(spec)
