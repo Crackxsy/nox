@@ -7,11 +7,19 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import websockets
+from nox_plugin_home.ws_client import HomeAssistantClient
 
 from nox.core.state import PrivacyMode
 
 from .conftest import FakeClient
-from .fake_ha_server import FakeHomeAssistant, default_registries, default_states, wait_until
+from .fake_ha_server import (
+    VALID_TOKEN,
+    FakeHomeAssistant,
+    default_registries,
+    default_states,
+    wait_until,
+)
 from .test_tools import _plugin
 
 pytestmark = pytest.mark.timeout(30)
@@ -230,3 +238,93 @@ async def test_a_target_temperature_is_held_inside_the_thermostat_limits(
         assert ha_server.service_calls[-1]["service_data"] == {"temperature": 25}
     finally:
         await plugin.stop()
+
+
+@pytest.mark.parametrize("member", ["light.kueche", "light.nowhere"])
+async def test_a_scene_reaching_outside_the_allowed_rooms_is_refused(
+    ha_server: FakeHomeAssistant, fake_client: FakeClient, home_config: Path, member: str
+) -> None:
+    ha_server.set_response(
+        "get_states",
+        _states_with("scene.kino", attributes={"entity_id": ["light.wz_decke", member]}),
+    )
+    api, plugin = await _plugin(ha_server, fake_client, home_config, areas_allowed=["Wohnzimmer"])
+    try:
+        result = await api.tools.call("home.scene", {"entity_id": "scene.kino"})
+        assert result["ok"] is False and ha_server.service_calls == []
+    finally:
+        await plugin.stop()
+
+
+async def test_a_scene_inside_the_allowed_rooms_runs(
+    ha_server: FakeHomeAssistant, fake_client: FakeClient, home_config: Path
+) -> None:
+    ha_server.set_response(
+        "get_states",
+        _states_with("scene.kino", attributes={"entity_id": ["light.wz_decke", "light.wz_steh"]}),
+    )
+    api, plugin = await _plugin(ha_server, fake_client, home_config, areas_allowed=["Wohnzimmer"])
+    try:
+        assert (await api.tools.call("home.scene", {"entity_id": "scene.kino"}))["ok"] is True
+    finally:
+        await plugin.stop()
+
+
+@pytest.mark.parametrize("stage", ["opening", "authenticating"])
+async def test_a_block_that_arrives_while_connecting_opens_no_session(
+    ha_server: FakeHomeAssistant, stage: str
+) -> None:
+    blocked = False
+    token_asked = False
+
+    def authorize() -> None:
+        if blocked:
+            raise PermissionError("blocked")
+
+    def connector(url: str) -> Any:
+        real = websockets.connect(url)
+
+        class Opening:
+            async def __aenter__(self) -> Any:
+                nonlocal blocked
+                ws = await real.__aenter__()
+                if stage == "opening":
+                    blocked = True
+                    await client.drop()
+                return ws
+
+            async def __aexit__(self, *exc: Any) -> None:
+                await real.__aexit__(*exc)
+
+        return Opening()
+
+    async def token() -> str:
+        nonlocal blocked, token_asked
+        token_asked = True
+        if stage == "authenticating":
+            blocked = True
+            await client.drop()
+        return VALID_TOKEN
+
+    client = HomeAssistantClient(
+        ha_server.url,
+        token_provider=token,
+        on_event=lambda *_: None,
+        connector=connector,
+        authorize=authorize,
+        min_backoff_s=0.05,
+        max_backoff_s=0.1,
+    )
+    seen: list[bool] = []
+    client._on_connected = lambda: _record(seen)
+    client.start()
+    try:
+        await asyncio.sleep(0.5)
+        assert seen == [] and not client.authenticated
+        assert token_asked is (stage == "authenticating")
+    finally:
+        await client.stop()
+
+
+async def _record(seen: list[bool]) -> None:
+    seen.append(True)

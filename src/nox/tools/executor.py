@@ -263,8 +263,12 @@ class ToolExecutor:
             binding=argument_binding(name, payload),
         )
 
-        result = self._permission_engine.check(request)
-        for other in scope.other_targets if spec.scope is not None else ():
+        others = scope.other_targets if spec.scope is not None else ()
+        first = request
+        if others and scope.each_target:
+            first, others = request.model_copy(update={"target": others[0]}), others[1:]
+        result = self._permission_engine.check(first)
+        for other in others:
             second = self._permission_engine.check(request.model_copy(update={"target": other}))
             if _STRICTNESS[second.decision] > _STRICTNESS[result.decision]:
                 result = second

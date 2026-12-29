@@ -24,7 +24,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
@@ -58,6 +58,7 @@ from nox.plugins.scopes import scope_for
 from nox.security.model import PermissionRequest, Profile, Risk
 from nox.security.privacy import privacy_state_for_workers
 from nox.tools import executor as tool_errors
+from nox.tools.registry import CallScope, Scope
 
 WORKER_TOKEN_ENV = "NOX_WORKER_TOKEN"  # noqa: S105 - an env var name, not a secret
 
@@ -354,6 +355,22 @@ def _targets_of(argument: str) -> Callable[[dict[str, Any]], str] | None:
         return str(value or "")
 
     return target
+
+
+def _each_item_scope(argument: str, own: Scope | None, action: str, risk: Risk) -> Scope | None:
+    """`own`, and where the target argument is a list, every item of it checked on its own."""
+    if not argument:
+        return own
+
+    def scope(payload: dict[str, Any]) -> CallScope:
+        call = own(payload) if own is not None else CallScope(action=action, risk=risk)
+        value = payload.get(argument)
+        if not isinstance(value, list | tuple) or not value:
+            return call
+        items = (*(str(item) for item in value), *call.other_targets)
+        return replace(call, other_targets=items, each_target=True)
+
+    return scope
 
 
 # ---- lifecycle -----------------------------------------------------------------------------------
@@ -1272,7 +1289,12 @@ class PluginManager:
                     rec.plugin_id, declaration.name, permission.timeout_s
                 ),
                 timeout_s=permission.timeout_s,
-                scope=scope_for(rec.plugin_id, declaration.name, manifest.config),
+                scope=_each_item_scope(
+                    permission.target,
+                    scope_for(rec.plugin_id, declaration.name, manifest.config),
+                    declaration.name.partition(".")[2],
+                    permission.risk,
+                ),
             )
             self.tools.register(spec)
             rec.tools.append(declaration.name)

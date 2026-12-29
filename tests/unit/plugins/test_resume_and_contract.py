@@ -7,9 +7,9 @@ from pathlib import Path
 
 from nox.core.events import E, Event
 from nox.plugins.manager import PluginState, PluginToolDeclaration
-from nox.security.model import Risk
+from nox.security.model import Decision, PermissionRequest, PermissionResult, Risk
 
-from .conftest import write_manifest
+from .conftest import FakeEngine, write_manifest
 from .test_lifecycle import build, wait_until
 
 
@@ -107,3 +107,37 @@ def test_every_shipped_tool_with_a_subject_declares_it() -> None:
         for tool, argument in tools.items():
             permission = manifest.declares_tool(tool)
             assert permission is not None and permission.target == argument, tool
+
+
+async def test_every_item_of_a_list_target_is_judged_on_its_own(plugins_dir: Path) -> None:
+    seen: list[str] = []
+
+    class Engine(FakeEngine):
+        def check(self, request: PermissionRequest) -> PermissionResult:
+            seen.append(request.target)
+            result = super().check(request)
+            if request.target == "light.locked":
+                return result.model_copy(update={"decision": Decision.DENY})
+            return result
+
+    write_manifest(
+        plugins_dir,
+        "demo",
+        permissions=[{"tool": "demo.ping", "risk": "medium", "target": "entity_ids"}],
+    )
+    built = build(plugins_dir, engine=Engine())
+    try:
+        await built.manager.start()
+        await built.register(tools=[PluginToolDeclaration(name="demo.ping", risk=Risk.MEDIUM)])
+        result = await built.manager._executor.call(
+            "assistant",
+            "demo.ping",
+            {"entity_ids": ["light.a", "light.locked"]},
+            mode="companion",
+        )
+        assert result.ok is False
+        assert seen == ["light.a", "light.locked"]
+        assert built.tool_audit.entries[-1]["target"] == "light.a, light.locked"
+        assert not [r for r in built.hub.requests if r[1] == "tool.call"]
+    finally:
+        await built.manager.stop("test")

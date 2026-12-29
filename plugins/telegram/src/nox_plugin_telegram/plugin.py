@@ -65,6 +65,7 @@ class TelegramPlugin:
         self.api = api
         self._max_chars = int(api.config.get("max_message_chars", 3500))
         self._last_chat_id = ""
+        self._sending = asyncio.Lock()
         self._part_gap_s = float(api.config.get("rate_limit_min_gap_s", 1.0))
         self.rate_limiter = RateLimiter(
             max_messages=int(api.config.get("rate_limit_max_messages", 20)),
@@ -132,23 +133,28 @@ class TelegramPlugin:
 
     async def send(self, data: TelegramSendInput) -> dict[str, Any]:
         """`telegram.send`: low risk, rate-limited, plain text, one recipient chat."""
-        allowed, reason = self.rate_limiter.try_acquire()
-        if not allowed:
-            # `IpcError`, not a bare exception: only a typed error survives the worker's IPC hop
-            # with its message intact (see the twitch plugin's `_send` for the same reasoning).
-            raise IpcError(ERR_RATE_LIMITED, f"rate limited: {reason}")
         chat_id = data.chat_id or self._last_chat_id
         if not chat_id:
             raise IpcError(ERR_UNAVAILABLE, "no chat to send to yet (no inbound message seen)")
         parts = split_message(data.text, self._max_chars)
-        for index, part in enumerate(parts):
-            if index:
-                await asyncio.sleep(self._part_gap_s)
-            try:
-                await self.client.send_message(chat_id, part)
-            except TelegramApiError as exc:
-                done = f" after {index} of {len(parts)} parts" if index else ""
-                raise IpcError(ERR_UNAVAILABLE, f"telegram send failed{done}: {exc}") from exc
+        # One send at a time, so the parts of two answers never mix.
+        async with self._sending:
+            # A slot per part, all taken before the first leaves: never half an answer because of
+            # the limit. `IpcError`, not a bare exception: only a typed error survives the
+            # worker's IPC hop with its message intact (see the twitch plugin's `_send`).
+            allowed, reason = self.rate_limiter.try_acquire(len(parts))
+            if not allowed:
+                raise IpcError(ERR_RATE_LIMITED, f"rate limited: {reason}")
+            for index, part in enumerate(parts):
+                if index:
+                    await asyncio.sleep(self._part_gap_s)
+                try:
+                    await self.client.send_message(chat_id, part)
+                except TelegramApiError as exc:
+                    done = f" after {index} of {len(parts)} parts" if index else ""
+                    raise IpcError(ERR_UNAVAILABLE, f"telegram send failed{done}: {exc}") from exc
+                finally:
+                    self.rate_limiter.sent_now()
         return {"sent": True, "chars": len(data.text)}
 
     async def status_read(self, _data: EmptyInput) -> dict[str, Any]:

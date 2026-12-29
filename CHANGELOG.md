@@ -24,6 +24,10 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 - **After an emergency stop** "resume" starts the plugins again. A plugin that never registers is
   reported as failed, plugin calls name their target to rules and the audit log, and errors in a
   sandboxed plugin's event handlers are logged.
+- A call on several devices is checked device by device, the strictest answer counting. Every
+  part of a split Telegram text counts against the rate limit. A switch to private while the Home
+  Assistant session is still being opened leaves none behind, and with rooms restricted a scene or
+  group is refused unless every member is in an allowed room.
 
 ### Security
 - **The dashboard asks for the security PIN.** A security or privacy setting, a preset change and

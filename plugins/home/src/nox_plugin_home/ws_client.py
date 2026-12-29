@@ -190,7 +190,11 @@ class HomeAssistantClient:
             self._authorize()
         async with self._connector(self.url) as ws:
             self._ws = ws
+            # `drop` may have run while this was opening and found nothing to close, so the
+            # permission to connect is asked again before the token and before the session.
+            self._reauthorize()
             await self._authenticate(ws)
+            self._reauthorize()
             self.connected = True
             self.authenticated = True
             self.last_error = ""
@@ -199,6 +203,10 @@ class HomeAssistantClient:
                 await self._on_connected()
             async for raw in ws:
                 await self._dispatch(json.loads(raw))
+
+    def _reauthorize(self) -> None:
+        if self._authorize is not None:
+            self._authorize()
 
     async def _authenticate(self, ws: WebSocketLike) -> None:
         hello = json.loads(await ws.recv())

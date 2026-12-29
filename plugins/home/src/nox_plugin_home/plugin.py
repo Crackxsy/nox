@@ -287,7 +287,7 @@ class HomePlugin:
             return None, None, None
         return areas, devices, entities
 
-    def _require_harmless_members(self, entity_id: str) -> None:
+    def _require_harmless_members(self, entity_id: str, allowed: Sequence[str]) -> None:
         """Acting on a scene or group acts on what it holds, however deeply."""
         seen = {entity_id}
         queue = list(self._inventory.members.get(entity_id, ()))
@@ -299,6 +299,13 @@ class HomePlugin:
             reason = self._inventory.hidden_reason(member) or forbidden_reason(member)
             if reason is None and domain_of(member) in CONFIRMED_DOMAINS:
                 reason = "scripts and automations are only run when asked for by name"
+            row = self._inventory.by_id(member)
+            if (
+                reason is None
+                and allowed
+                and (row is None or row.area.strip().lower() not in allowed)
+            ):
+                reason = "it is not known to be in a room of home.areas_allowed"
             if reason is not None:
                 raise ForbiddenEntityError(entity_id, f"it holds {member}: {reason}")
             queue.extend(self._inventory.members.get(member, ()))
@@ -317,8 +324,8 @@ class HomePlugin:
             attributes=row.attributes,
             names=(row.name, row.area),
         )
-        self._require_harmless_members(entity_id)
         allowed = [area.strip().lower() for area in self.settings.areas_allowed if area.strip()]
+        self._require_harmless_members(entity_id, allowed)
         if allowed and row.area.strip().lower() not in allowed:
             raise ValueError(
                 f"{entity_id!r} is in {row.area or 'no room'}, which is not in home.areas_allowed"

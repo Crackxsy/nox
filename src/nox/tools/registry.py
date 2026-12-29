@@ -44,6 +44,9 @@ class CallScope:
     #: Further places the call changes (a move's destination). Each is checked like `target`,
     #: and the strictest answer decides.
     other_targets: tuple[str, ...] = ()
+    #: True: `other_targets` are the items `target` lists, so only they are checked and `target`
+    #: is what the dialog and the audit entry show.
+    each_target: bool = False
     #: The node the call runs on (`nox.node.hub.router`); "" for this core.
     device: str = ""
     #: High risk on a node: the person at that device confirms it there,
