@@ -77,6 +77,9 @@ class AiRequest(BaseModel):
     #: The token of this turn's tool loop, for a provider whose tools run through Nox's MCP bridge.
     #: A credential: never serialized, never shown in a repr or a log line.
     tool_turn: str = Field(default="", exclude=True, repr=False)
+    #: The words were a follow-up without name or key, possibly somebody else's: a provider offers
+    #: no tool of its own for this turn that runs outside Nox's checks (web search).
+    follow_up: bool = False
 
     def system_text(self) -> str:
         """System message(s) plus the per-turn context, for providers without a session."""

@@ -294,6 +294,7 @@ export interface TranscriptReady {
   addressed_to_nox: boolean;
   duration_ms: number;
   latency_ms: number;
+  follow_up?: boolean;
 }
 
 export interface VoiceKillPhrase {

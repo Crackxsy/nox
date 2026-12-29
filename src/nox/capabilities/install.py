@@ -32,7 +32,7 @@ from nox.day.install import CALENDAR_SECRETS
 from nox.home.install import ACCESS_TOKEN_SECRET as HOME_TOKEN_SECRET
 from nox.ipc.dispatch import RequestRegistry
 from nox.plugins.manager import PluginState
-from nox.security.model import Decision
+from nox.security.model import Decision, Risk
 from nox.tools.executor import ToolExecutor
 from nox.tools.registry import ToolRegistry
 
@@ -193,6 +193,9 @@ def install(core: CoreLike) -> ExtensionRuntime:
                 description=capability.description,
                 schema=schemas.get(capability.name, {}),
                 asks_first=capability.decision is Decision.CONFIRM,
+                read_only=capability.risk is Risk.READ
+                and not capability.side_effects
+                and capability.local,
             )
             for capability in snapshot.capabilities
             if capability.state is CapabilityState.AVAILABLE

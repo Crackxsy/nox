@@ -48,6 +48,10 @@ REFUSED_NOT_OFFERED = "tool.not_offered"
 REFUSED_TURN_OVER = "turn.closed"
 REFUSED_BUDGET = "turn.budget"
 REFUSED_WITHDRAWN = "tool.withdrawn"
+REFUSED_NEEDS_NAME = (
+    "turn.needs_name: these words were not addressed to you by name or key, so only looking "
+    "things up is allowed; ask the user to repeat the request with your name"
+)
 
 
 class ToolOutcome(Protocol):
@@ -108,6 +112,8 @@ class ActiveTurn:
     #: The MCP bridge the turn's token was handed to (`nox.mcp.gate`); empty for a turn whose
     #: calls come back through the orchestrator.
     client: str = ""
+    #: The words of this turn were a follow-up without name or key: it may only read.
+    follow_up: bool = False
     tasks: set[asyncio.Task[Any]] = field(default_factory=set)
 
     def definitions(self) -> list[ToolDefinition]:
@@ -176,18 +182,22 @@ class ToolLoop:
 
     # -- turns -------------------------------------------------------------------------------------
 
-    def begin(self, turn_id: str, *, conversation: str = "", user_text: str = "") -> ActiveTurn:
+    def begin(
+        self, turn_id: str, *, conversation: str = "", user_text: str = "", follow_up: bool = False
+    ) -> ActiveTurn:
         """Open a turn. `conversation` keys the taint; a new turn never clears it. `user_text` is
-        what the user said in this turn."""
+        what the user said in this turn. A `follow_up` turn may only read, and its words are not
+        counted as the user's; its `conversation` is one that counts as untrusted from the start."""
         turn = ActiveTurn(
             turn_id=turn_id,
             token=secrets.token_urlsafe(32),
             offered={tool.name: tool for tool in self.current_offer()},
             budget=self.budget_factory(),
             conversation=conversation or f"turn:{turn_id}",
+            follow_up=follow_up,
         )
         self._turns[turn.token] = turn
-        if self.user_message is not None:
+        if self.user_message is not None and not follow_up:
             self.user_message(turn.conversation, user_text)
         return turn
 
@@ -245,6 +255,10 @@ class ToolLoop:
             # no longer holds for this tool.
             log.info("toolloop.no_longer_offered", tool=name)
             return ToolRun(name, ok=False, error=REFUSED_WITHDRAWN, refused=True)
+        if turn.follow_up and not turn.offered[name].read_only:
+            # Checked here and not by offering less: the offer is part of the warm model session.
+            log.info("toolloop.follow_up_refused", tool=name)
+            return ToolRun(name, ok=False, error=REFUSED_NEEDS_NAME, refused=True)
         refusal = turn.budget.admit(name, arguments)
         if refusal is not None:
             log.info("toolloop.budget_refused", tool=name, calls=turn.budget.calls)

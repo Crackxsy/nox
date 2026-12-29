@@ -142,7 +142,7 @@ voice:
                                  # so this stays empty until one is trained -> text matching.
     wake_word_threshold: 0.5
     wake_window_s: 8             # a detection keeps the gate open this long
-    conversation_window_s: 20    # follow-up questions may skip the wake word for this long
+    conversation_window_s: 8     # after an answer, a follow-up needs no wake word this long; 0 = off
     kill_phrase_watchdog: true   # short segments still reach Whisper so "Nox Notaus" keeps
     kill_watchdog_max_ms: 2500   # working; non-kill transcripts are discarded, never reported
   tts:

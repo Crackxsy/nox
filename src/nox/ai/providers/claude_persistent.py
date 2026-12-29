@@ -109,6 +109,9 @@ INHERITED_ENV = frozenset(
 )  # fmt: skip
 
 #: Appended to the system prompt of a session: the per-turn context arrives inside the user message.
+#: Added for a session that answers follow-ups without the wake word.
+FOLLOW_UP_SESSION_NOTE = "This session answers follow-up questions heard without your name."
+
 SESSION_NOTE = """\
 Each user message may start with a <turn_context> block that Nox adds (current time, facts about \
 the user, retrieved notes, what is unavailable right now) and an <earlier_conversation> block with \
@@ -246,8 +249,11 @@ class PersistentClaude:
         privacy_mode: str,
         mcp_config: Path | None,
         offer: Sequence[str] = (),
+        *,
+        follow_up: bool = False,
     ) -> SessionSpec:
-        web = self._cfg.web_search and privacy_mode in WEB_SEARCH_MODES
+        # A follow-up may be somebody else's words: no search, which would run past Nox's checks.
+        web = self._cfg.web_search and privacy_mode in WEB_SEARCH_MODES and not follow_up
         args = [
             "-p",
             "--input-format",
@@ -285,6 +291,10 @@ class PersistentClaude:
             cap = self._cfg.max_budget_usd * self._cfg.session_turns
             args += ["--max-budget-usd", f"{cap:.4f}"]
         prompt = f"{system_prompt}\n\n{SESSION_NOTE}" if system_prompt else SESSION_NOTE
+        if follow_up:
+            # Also part of the fingerprint: a follow-up never shares a process, and so never a
+            # context, with a turn that may act.
+            prompt = f"{prompt}\n\n{FOLLOW_UP_SESSION_NOTE}"
         args += ["--system-prompt", prompt]
         work, home = self._folders()
         return SessionSpec(
@@ -313,12 +323,15 @@ class PersistentClaude:
         *,
         conversation: str | None,
         offer: Sequence[str] = (),
+        follow_up: bool = False,
     ) -> ClaudeSession:
         # One start at a time. The kill switch does not take this lock - it must never wait for a
         # slow start - it kills a starting session directly (`_starting`) and bumps the epoch, so
         # a start that was overtaken by a kill can never store its session.
         async with self._lifecycle:
-            return await self._ensure_locked(system_prompt, privacy_mode, conversation, offer)
+            return await self._ensure_locked(
+                system_prompt, privacy_mode, conversation, offer, follow_up
+            )
 
     async def _ensure_locked(
         self,
@@ -326,6 +339,7 @@ class PersistentClaude:
         privacy_mode: str,
         conversation: str | None,
         offer: Sequence[str],
+        follow_up: bool,
     ) -> ClaudeSession:
         if self._killed:
             raise ProviderUnavailableError(PROVIDER_ID, "stopped by the kill switch")
@@ -333,7 +347,9 @@ class PersistentClaude:
         # is one at all is: compare like with like. The offer is part of it: Claude Code lists
         # the tools once, at start, so a different offer needs a different process.
         placeholder = Path("mcp.json") if self._bridge is not None else None
-        wanted = self.spec(system_prompt, privacy_mode, placeholder, offer).fingerprint
+        wanted = self.spec(
+            system_prompt, privacy_mode, placeholder, offer, follow_up=follow_up
+        ).fingerprint
         session = self._session
         reusable = (
             session is not None
@@ -353,7 +369,8 @@ class PersistentClaude:
             raise ProviderUnavailableError(PROVIDER_ID, "stopped by the kill switch")
         epoch = self._epoch
         launch = self._bridge.prepare() if self._bridge is not None else None
-        spec = self.spec(system_prompt, privacy_mode, launch.config_path if launch else None, offer)
+        config = launch.config_path if launch else None
+        spec = self.spec(system_prompt, privacy_mode, config, offer, follow_up=follow_up)
         session = ClaudeSession(spec, creationflags=self._creationflags)
         self._starting = (session, launch)
         try:
@@ -486,7 +503,11 @@ class PersistentClaude:
         conversation = request.metadata.get("session_id", "")
         offer = [tool.name for tool in request.tools]
         session = await self._ensure(
-            system, request.privacy_mode, conversation=conversation, offer=offer
+            system,
+            request.privacy_mode,
+            conversation=conversation,
+            offer=offer,
+            follow_up=request.follow_up,
         )
         async with session.lock:
             if self._dirty and not await session.drain_until_result(DRAIN_GRACE_S):
@@ -494,7 +515,11 @@ class PersistentClaude:
                 # seen nothing, so this turn carries the history it needs.
                 session.kill()
                 session = await self._ensure(
-                    system, request.privacy_mode, conversation=conversation, offer=offer
+                    system,
+                    request.privacy_mode,
+                    conversation=conversation,
+                    offer=offer,
+                    follow_up=request.follow_up,
                 )
             self._dirty = False
             # `aclosing`: when the consumer stops early (barge-in), the inner generator must be

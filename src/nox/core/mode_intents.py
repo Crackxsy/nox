@@ -121,6 +121,13 @@ class ModeGate:
     poll_s: float = 0.25
     sleep: Callable[[float], Awaitable[None]] = field(default=asyncio.sleep)
 
+    def claims(self, text: str) -> bool:
+        target = match_mode_intent(text)
+        if target is Mode.COMPANION:
+            # Not streaming: "companion mode" is talk, not a command.
+            return self.current_mode() == Mode.STREAM.value
+        return target is not None
+
     async def handle(self, text: str, language: str) -> str | None:
         target = match_mode_intent(text)
         if target is None:
