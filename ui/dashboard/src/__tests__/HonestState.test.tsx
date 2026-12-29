@@ -107,7 +107,7 @@ describe('unsaved settings', () => {
     schema: [
       {
         path: 'identity.name',
-        type: 'str' as const,
+        type: 'string' as const,
         group: 'identity',
         options: [],
         ordered: false,
