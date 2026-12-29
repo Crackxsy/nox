@@ -6,6 +6,8 @@ word by word resolves to `None`, which the caller answers with "not understood".
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
 from nox.home.intent import (
@@ -22,10 +24,14 @@ HOUSE = IntentSnapshot(
         KnownEntity("light.wz_steh", "Stehlampe", "Wohnzimmer"),
         KnownEntity("light.kueche", "Küchenlicht", "Küche"),
         KnownEntity("light.flur", "Flurlampe", "Flur"),
-        KnownEntity("switch.kaffee", "Kaffeemaschine", "Küche"),
+        KnownEntity(
+            "switch.kaffee", "Kaffeemaschine", "Küche", attributes={"device_class": "outlet"}
+        ),
         KnownEntity("media_player.wz", "Fernseher", "Wohnzimmer"),
         KnownEntity("climate.bad", "Heizung Bad", "Bad"),
-        KnownEntity("cover.wz_rollo", "Rollladen", "Wohnzimmer"),
+        KnownEntity(
+            "cover.wz_rollo", "Rollladen", "Wohnzimmer", attributes={"device_class": "shutter"}
+        ),
         KnownEntity("scene.kino", "Kinoabend", "Wohnzimmer"),
         KnownEntity("script.gute_nacht", "Gute Nacht Routine"),
     ),
@@ -336,11 +342,11 @@ def _covers_and_switches(*specs: str) -> IntentSnapshot:
 
 HARMLESS = (
     "cover|Rollo Küche|Küche|blind",
-    "switch|Kaffeemaschine|Küche",
-    "switch|Ventilator|Küche",
-    "switch|Monitor|Küche",
-    "switch|Motor|Küche",
-    "switch|Outdoor Steckdose|Hof",
+    "switch|Kaffeemaschine|Küche|outlet",
+    "switch|Ventilator|Küche|outlet",
+    "switch|Monitor|Küche|outlet",
+    "switch|Motor|Küche|outlet",
+    "switch|Outdoor Steckdose|Hof|outlet",
 )
 ENTRANCES = (
     "cover|Rolltor|Hof",
@@ -421,16 +427,14 @@ def test_all_never_includes_a_cover_without_a_device_class(text: str) -> None:
     assert result.entity_ids == ("cover.x1",)
 
 
-def test_all_of_nothing_but_unclassed_covers_says_why() -> None:
-    result = resolve_intent("alle Rollos hoch", _covers_and_switches("cover|Zufahrt|Hof"))
-    assert isinstance(result, IntentRefusal), repr(result)
-    assert "device_class" in result.reason
+def test_all_of_nothing_but_unclassed_covers_goes_the_normal_way() -> None:
+    assert resolve_intent("alle Rollos hoch", _covers_and_switches("cover|Zufahrt|Hof")) is None
 
 
-def test_no_room_does_not_reach_a_cover_without_a_device_class() -> None:
+def test_neither_a_room_nor_no_room_reaches_a_cover_without_a_device_class() -> None:
     home = _covers_and_switches("cover|Zufahrt|Hof")
     assert resolve_intent("Rollladen hoch", home) is None
-    assert isinstance(resolve_intent("Rollladen im Hof hoch", home), IntentMatch)
+    assert resolve_intent("Rollladen im Hof hoch", home) is None
 
 
 @pytest.mark.parametrize(
@@ -438,3 +442,115 @@ def test_no_room_does_not_reach_a_cover_without_a_device_class() -> None:
 )
 def test_digits_plurals_and_actors_do_not_hide_an_entrance(text: str) -> None:
     assert isinstance(resolve_intent(text, HOUSE), IntentRefusal)
+
+
+# ---- a short command only moves what is clearly harmless ----------------------------------------
+
+#: What a switch or cover may report while being something else entirely.
+UNFIT = (
+    "switch",
+    "switch|switch",
+    "switch|blind",
+    "cover",
+    "cover|blind",
+    "cover|shutter",
+    "cover|window",
+    "cover|damper",
+)
+
+
+@pytest.mark.parametrize("kind", UNFIT)
+@pytest.mark.parametrize("name", ["Zufahrt", "Einfahrt", "Pforte", "Durchfahrt", "Zugang"])
+def test_a_way_in_under_any_name_is_never_switched(name: str, kind: str) -> None:
+    domain, *device_class = kind.split("|")
+    home = _covers_and_switches("|".join([domain, name, "Hof", *device_class]))
+    for text in (
+        f"mach die {name} an",
+        f"{name} aus",
+        "alle Schalter an",
+        "Schalter im Hof an",
+        "Schalter an",
+        "alle Rollos hoch",
+        "Rollladen im Hof hoch",
+        "Rollladen hoch",
+        f"Rollladen {name} hoch",
+    ):
+        assert not isinstance(resolve_intent(text, home), IntentMatch), text
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        "cover|Rollo Süd|Hof|blind",
+        "cover|Küchenrollo|Küche|shutter",
+        "cover|Rollläden links|Hof|shutter",
+        "cover|Vorhänge|Küche|curtain",
+        "cover|Jalousie 2|Küche|blind",
+        "cover|Markise|Hof|awning",
+        "cover|Sonnensegel Plissee|Hof|shade",
+    ],
+)
+def test_a_cover_that_says_twice_that_it_is_a_blind_still_moves(spec: str) -> None:
+    result = resolve_intent("alle Rollos hoch", _covers_and_switches(spec))
+    assert isinstance(result, IntentMatch), repr(result)
+    assert result.entity_ids == ("cover.x0",)
+
+
+def test_all_leaves_out_what_would_ask_and_says_so() -> None:
+    home = _covers_and_switches("switch|Zufahrt|Hof", "switch|Kaffeemaschine|Küche|outlet")
+    result = resolve_intent("alle Schalter an", home)
+    assert isinstance(result, IntentMatch), repr(result)
+    assert result.entity_ids == ("switch.x1",)
+    assert "ohne 1" in result.summary
+
+
+def _released(home: IntentSnapshot, *ids: str) -> IntentSnapshot:
+    return replace(home, released=frozenset(ids))
+
+
+@pytest.mark.parametrize(
+    ("spec", "text"),
+    [
+        ("switch|Kaffeemaschine|Küche", "mach die Kaffeemaschine an"),
+        ("switch|Kaffeemaschine|Küche", "alle Schalter an"),
+        ("cover|Fenster links|Küche|shutter", "Rollladen in der Küche hoch"),
+        ("cover|Dachfenster|Küche", "alle Rollos hoch"),
+        ("scene|Kinoabend|Küche", "aktiviere die Szene Kinoabend"),
+    ],
+)
+def test_the_user_releases_a_target_for_short_commands(spec: str, text: str) -> None:
+    home = _covers_and_switches(spec)
+    assert resolve_intent(text, home) is None
+    target = home.entities[0].entity_id
+    result = resolve_intent(text, _released(home, target))
+    assert isinstance(result, IntentMatch), repr(result)
+    assert result.entity_ids == (target,)
+
+
+@pytest.mark.parametrize(
+    "spec", ["switch|Garagentorschalter|Hof|outlet", "cover|Rollo|Garage|blind"]
+)
+def test_a_release_does_not_open_an_entrance(spec: str) -> None:
+    home = _released(_covers_and_switches(spec), f"{spec.split('|')[0]}.x0")
+    for text in ("alle Schalter an", "alle Rollos hoch"):
+        assert not isinstance(resolve_intent(text, home), IntentMatch), text
+
+
+def test_the_released_targets_come_with_the_listing() -> None:
+    payload = {"entities": [{"entity_id": "switch.a", "name": "Kaffeemaschine"}]}
+    assert IntentSnapshot.from_payload(payload).released == frozenset()
+    snapshot = IntentSnapshot.from_payload(payload, released=["switch.a"])
+    assert snapshot.released == frozenset({"switch.a"})
+
+
+# ---- a command without a question mark is a command ---------------------------------------------
+
+BATH = IntentSnapshot(entities=(KnownEntity("light.bad", "Spiegel", "Bad"),), areas=("Bad",))
+
+
+def test_light_in_the_bathroom_on_is_a_command_and_the_question_is_not() -> None:
+    result = resolve_intent("Licht im Bad an", BATH)
+    assert isinstance(result, IntentMatch), repr(result)
+    assert (result.entity_ids, result.arguments["on"]) == (("light.bad",), True)
+    assert resolve_intent("Licht im Bad an?", BATH) is None
+    assert resolve_intent("ist das Licht im Bad an", BATH) is None

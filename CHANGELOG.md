@@ -15,11 +15,15 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   limits "alle", "außer"/"except" leaves rooms or devices out, and a question, a negation, a
   condition, a delay or an unknown room switches nothing (the reply is "not understood"). Polite
   requests ("kannst du das Licht anmachen?") stay commands. "Flurlicht" is read as the light in the
-  Flur, and "Licht aus" without a room works where all lights are in one place. The refusal list also sees
-  inside compounds ("Rolltor", "Haustuer", "Tiefgaragenrollladen"), "alle Rollos" and "alle
-  Schalter" leave out everything at a door, gate or garage, and "alle Rollos" every cover without a
-  device class. A switch, or a cover without a device class, with such a name or room is no longer listed, and
-  none of them is listed when the registries cannot be read (the token needs admin rights).
+  Flur, and "Licht aus" without a room works where all lights are in one place. The refusal list also
+  sees inside compounds ("Rolltor", "Haustuer", "Tiefgaragenrollladen"). A switch, or a cover without
+  a device class, with such a name or room is no longer listed, and none of them is listed when the
+  registries cannot be read.
+- **Home commands move only what is clearly harmless.** A way in can have any name ("Zufahrt",
+  "Pforte"), so such a sentence now switches a socket only if it reports `outlet`, and a cover only if
+  its device class and its name both say it is a blind, curtain or awning. Other switches, covers and
+  scenes are left to the chat; "alle" leaves them out and says how many. `home.quick_targets`
+  releases single ones.
 - A coding session now runs with its own fixed settings only. The workspace's Claude Code
   settings and project instructions (`CLAUDE.md`) are no longer loaded.
 - The desktop's permission dialog closes as soon as the question is decided elsewhere (the

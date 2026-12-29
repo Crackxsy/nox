@@ -13,6 +13,10 @@ turning "Büro" into "Bad". Everything here is pure: no I/O, no clock, no state.
 A sentence is only acted on when every word of it is accounted for, either by a name found here or
 by the closed vocabulary in `nox.home.lexicon`. "Alle Lichter im Arbeitszimmer aus" in a home
 without such a room leaves one word over, so nothing is switched rather than everything.
+
+And it only moves what is clearly harmless (:func:`_quick`): a way into a house can have any name,
+so a socket, a cover or a scene that does not show what it is, and that the user did not release,
+is left to the normal way, which asks.
 """
 
 from __future__ import annotations
@@ -54,6 +58,27 @@ MATCH_THRESHOLD: Final[float] = 0.82
 #: Candidate names longer than this many words are compared window-by-window; the window search
 #: is bounded so a pathological friendly name cannot make matching slow.
 MAX_CANDIDATE_WORDS: Final[int] = 6
+
+#: Domains a short command may move as they are: nothing here is a way in. Scripts and automations
+#: are always confirmed by the permission engine.
+_QUICK_DOMAINS: Final[frozenset[str]] = frozenset(
+    {"light", "media_player", "climate", "script", "automation"}
+)
+
+#: A switch has to say that it is a socket; "switch" or nothing says nothing about what it moves.
+_QUICK_SWITCH_CLASSES: Final[frozenset[str]] = frozenset({"outlet"})
+
+#: A cover has to say that it is sun or sight protection. Gates get these classes too, so its own
+#: name has to say so as well (:data:`_BLIND_TAILS`).
+_QUICK_COVER_CLASSES: Final[frozenset[str]] = frozenset(
+    {"awning", "blind", "curtain", "shade", "shutter"}
+)
+
+#: The last part of a word that names a blind: "Küchenrollo", "Rollläden", "Markise".
+_BLIND_TAILS: Final[tuple[str, ...]] = (
+    *lexicon.COVER_WORDS,
+    *("gardine gardinen markise markisen plissee plissees shade shades awning awnings".split()),
+)
 
 #: Share of a candidate word's character bigrams that must appear in the sentence before the
 #: candidate is compared properly. Low enough that "kueche" still reaches "Küche", high enough that
@@ -114,9 +139,13 @@ class IntentSnapshot:
 
     entities: tuple[KnownEntity, ...] = ()
     areas: tuple[str, ...] = ()
+    #: Entity ids the user released for short commands (`home.quick_targets`).
+    released: frozenset[str] = frozenset()
 
     @classmethod
-    def from_payload(cls, payload: Mapping[str, Any]) -> IntentSnapshot:
+    def from_payload(
+        cls, payload: Mapping[str, Any], *, released: Iterable[str] = ()
+    ) -> IntentSnapshot:
         """Build a snapshot from a `home.list` response payload."""
         entities = tuple(
             KnownEntity(
@@ -130,7 +159,11 @@ class IntentSnapshot:
             if isinstance(row, Mapping) and row.get("entity_id")
         )
         areas = tuple(str(a) for a in payload.get("areas", ()) if str(a))
-        return cls(entities=entities, areas=areas or _areas_of(entities))
+        return cls(
+            entities=entities,
+            areas=areas or _areas_of(entities),
+            released=frozenset(released),
+        )
 
 
 def _areas_of(entities: Iterable[KnownEntity]) -> tuple[str, ...]:
@@ -572,12 +605,25 @@ def _opens_a_way_in(entity: KnownEntity) -> bool:
     return names_an_entrance(entity.name, entity.area, entity.entity_id.partition(".")[2])
 
 
+def _quick(entity: KnownEntity, released: frozenset[str]) -> bool:
+    """Whether a short command may move this without a question. In doubt: no."""
+    if entity.entity_id in released or entity.domain in _QUICK_DOMAINS:
+        return True
+    device_class = str(entity.attributes.get("device_class") or "").strip().lower()
+    if entity.domain == "switch":
+        return device_class in _QUICK_SWITCH_CLASSES
+    if entity.domain == "cover" and device_class in _QUICK_COVER_CLASSES:
+        return any(word.endswith(_BLIND_TAILS) for word in normalize(entity.name))
+    return False
+
+
 def resolve_targets(
     tokens: Sequence[str], snapshot: IntentSnapshot, domain: str
 ) -> tuple[tuple[str, ...], str, float] | None:
     """Entity ids, a label for the summary and the confidence - or `None` when in doubt.
 
-    No ids at all (an empty tuple) means "alle" matched nothing but entrances.
+    No ids at all (an empty tuple) means "alle" matched nothing but entrances. A named device or
+    room with anything that is not :func:`_quick` is `None`; "alle" leaves those out and says so.
 
     A named device wins over a named room, a named room over "alle": "alle" only ever means the
     whole home when the sentence names no place. "Das Licht" alone means something only where all
@@ -605,30 +651,28 @@ def resolve_targets(
         label = chosen[0].area or chosen[0].name
     else:
         return None
-    # The sentence need not say "Garage" for the thing it means to be in one, so every chosen
-    # cover and socket is judged by its own words.
-    # A cover that does not say what it is may be a gate with any name ("Zufahrt"): it is only
-    # reached by its name or room, never by "alle" or by "der Rollladen".
-    unspecific = mentions.everything or not (mentions.named or mentions.rooms)
-    entrances = [
-        entity
-        for entity in chosen
-        if _opens_a_way_in(entity)
-        or (unspecific and domain == "cover" and not entity.attributes.get("device_class"))
-    ]
-    if entrances:
-        if not mentions.everything:
-            return None
-        chosen = [entity for entity in chosen if entity not in entrances]
-        if not chosen:
-            return (), label, mentions.score
-        label = f"{label} (ohne {len(entrances)} gesperrte)"
     left_out = {entity.entity_id for entity in mentions.excluded}
-    ids = _usable(
+    chosen = [
         entity
         for entity in chosen
         if entity.entity_id not in left_out and entity.area not in mentions.excluded_rooms
-    )
+    ]
+    # The sentence need not say "Garage" for the thing it means to be in one, so every chosen
+    # cover and socket is judged by its own words, and then by what it says it is.
+    entrances = [entity for entity in chosen if _opens_a_way_in(entity)]
+    asking = [
+        entity
+        for entity in chosen
+        if entity not in entrances and not _quick(entity, snapshot.released)
+    ]
+    if entrances or asking:
+        if not mentions.everything:
+            return None
+        chosen = [entity for entity in chosen if entity not in entrances + asking]
+        if not chosen:
+            return None if asking else ((), label, mentions.score)
+        label = f"{label} (ohne {len(entrances + asking)}, die nicht per Kurzbefehl gehen)"
+    ids = _usable(chosen)
     if not ids:
         return None
     exceptions = [*mentions.excluded_rooms, *(entity.name for entity in mentions.excluded)]
@@ -656,7 +700,7 @@ def best_entity(
     if mentions is None or mentions.joined or len(mentions.named) != 1 or mentions.excluded:
         return None
     entity = mentions.named[0]
-    if mentions.excluded_rooms or _opens_a_way_in(entity):
+    if mentions.excluded_rooms or _opens_a_way_in(entity) or not _quick(entity, snapshot.released):
         return None
     if forbidden_reason(entity.entity_id, entity.attributes) is not None:
         return None

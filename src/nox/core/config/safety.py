@@ -174,6 +174,7 @@ SAFETY_RULES: Mapping[str, Rule] = {
     "presets.enabled": _OFF,
     "plugins.enabled": _allow_list(_text),
     "home.areas_allowed": _areas,
+    "home.quick_targets": _allow_list(_text),
     # models, microphone, memory, stream
     "ai.router.default_reasoner": _fixed("rules"),
     "ai.router.fallback_chain": _provider_chain,

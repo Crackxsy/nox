@@ -10,7 +10,8 @@ arguments - and hands the "which thing" half to `nox.home.targets`.
 * `None` means "this matcher does not understand it", and the caller is expected to fall back to
   the model or ask back. It never guesses: a sentence that names a room but no kind of device
   ("mach das Wohnzimmer aus") is `None`, not a coin flip over the lights. So is a question, a
-  negation and a sentence naming a place or device the home does not have.
+  negation and a sentence naming a place or device the home does not have, and so is a command
+  for something that is not clearly harmless (`nox.home.targets`).
 * Matching is pure and synchronous. It takes a snapshot of entities/areas the caller already has,
   so a match costs no I/O and is trivially testable and measurable.
 """
@@ -139,9 +140,8 @@ def _asks(text: str, tokens: Sequence[str]) -> bool:
 def _only_entrances(domain: str) -> IntentRefusal:
     return IntentRefusal(
         reason=(
-            "everything that matched is at a door or gate, in a garage or a cover without a "
-            "device_class, and Nox does not switch those with 'alle' (hard boundary, "
-            "docs/PRIVACY.md)"
+            "everything that matched is at a door or gate or in a garage, and Nox does not switch "
+            "those with 'alle' (hard boundary, docs/PRIVACY.md)"
         ),
         matched_word=domain,
     )

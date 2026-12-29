@@ -222,8 +222,8 @@ def build_inventory(
         if reason is None and _judged_by_name(entity_id, attributes):
             if not available:
                 reason = (
-                    "the Home Assistant registries cannot be read (an admin token is needed), so "
-                    "names and room of this switch or cover cannot be checked"
+                    "the Home Assistant registries cannot be read, so names and room of this "
+                    "switch or cover cannot be checked"
                 )
             elif unresolved:
                 reason = "the device or room of this switch or cover cannot be resolved"
