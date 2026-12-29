@@ -421,3 +421,59 @@ def test_the_device_counts_and_an_unresolved_one_is_locked(device: dict[str, str
         entities=[{"entity_id": "switch.r1", "device_id": "d", "area_id": "k"}],
     )
     assert inventory.entities == ()
+
+
+def _scene_house(server: FakeHomeAssistant, *members: str) -> None:
+    """A living-room scene holding `members`, next to a shutter and a lamp Home Assistant hides."""
+    rows = [
+        ("scene.kino", {"friendly_name": "Kinoabend", "entity_id": list(members)}),
+        ("cover.balkontur_rollo", {"friendly_name": "Rollo", "device_class": "blind"}),
+        ("light.versteckt", {"friendly_name": "Nebenlicht"}),
+    ]
+    server.responses["get_states"] = lambda _d: [
+        {"entity_id": entity_id, "state": "off", "attributes": attributes}
+        for entity_id, attributes in rows
+    ]
+    server.responses["config/entity_registry/list"] = [
+        {"entity_id": "scene.kino", "area_id": "wz"},
+        {"entity_id": "cover.balkontur_rollo", "area_id": "wz"},
+        {"entity_id": "light.versteckt", "area_id": "wz", "hidden_by": "user"},
+    ]
+
+
+async def test_a_scene_holds_what_may_be_moved_directly(
+    ha_server: FakeHomeAssistant, fake_client: FakeClient, home_config: Path
+) -> None:
+    _scene_house(ha_server, "cover.balkontur_rollo")
+    api, plugin = await _plugin(ha_server, fake_client, home_config)
+    try:
+        result = await api.tools.call("home.scene", {"entity_id": "scene.kino"})
+        assert result["ok"] is True, result
+    finally:
+        await plugin.stop()
+
+
+@pytest.mark.parametrize("member", ["cover.nirgends", "light.nirgends"])
+async def test_a_scene_holding_an_unknown_entity_is_locked(
+    ha_server: FakeHomeAssistant, fake_client: FakeClient, home_config: Path, member: str
+) -> None:
+    _scene_house(ha_server, member)
+    api, plugin = await _plugin(ha_server, fake_client, home_config)
+    try:
+        result = await api.tools.call("home.scene", {"entity_id": "scene.kino"})
+        assert result["ok"] is False and result["refused"] is True, result
+        assert ha_server.service_calls == []
+    finally:
+        await plugin.stop()
+
+
+async def test_a_member_home_assistant_hides_still_has_its_room(
+    ha_server: FakeHomeAssistant, fake_client: FakeClient, home_config: Path
+) -> None:
+    _scene_house(ha_server, "light.versteckt")
+    api, plugin = await _plugin(ha_server, fake_client, home_config, areas_allowed=["Wohnzimmer"])
+    try:
+        result = await api.tools.call("home.scene", {"entity_id": "scene.kino"})
+        assert result["ok"] is True, result
+    finally:
+        await plugin.stop()

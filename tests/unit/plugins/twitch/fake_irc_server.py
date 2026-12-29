@@ -11,6 +11,8 @@ import asyncio
 
 class FakeIrcServer:
     def __init__(self, *, require_auth_failure: bool = False) -> None:
+        #: A `msg-id` Twitch answers every chat line with, instead of showing it.
+        self.reject_with = ""
         self.require_auth_failure = require_auth_failure
         self.received_lines: list[str] = []
         self.pongs: list[str] = []
@@ -63,6 +65,12 @@ class FakeIrcServer:
                     self._joined_channel = channel
                     join_prefix = f"{self._nick}!{self._nick}@{self._nick}.tmi.twitch.tv"
                     await self._write(writer, f":{join_prefix} JOIN {channel}")
+                elif line.startswith("PRIVMSG ") and self.reject_with:
+                    channel = self._joined_channel
+                    await self._write(
+                        writer,
+                        f"@msg-id={self.reject_with} :tmi.twitch.tv NOTICE {channel} :Rejected.",
+                    )
                 elif line.startswith("PONG"):
                     self.pongs.append(line)
         finally:

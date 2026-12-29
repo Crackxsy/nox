@@ -25,23 +25,31 @@ permissions:
     risk: read
   - tool: home.light                # risk: medium - on/off, brightness, colour temperature
     risk: medium
+    target: entity_ids
   - tool: home.switch               # risk: medium - on/off
     risk: medium
+    target: entity_ids
   - tool: home.scene                # risk: medium - activate a scene the user defined
     risk: medium
+    target: entity_id
   - tool: home.media                # risk: medium - play/pause/skip/volume
     risk: medium
+    target: entity_ids
   - tool: home.climate              # risk: medium - target temperature
     risk: medium
+    target: entity_ids
   - tool: home.cover                # risk: medium - blinds and curtains only; garage/gate/door
     risk: medium                    # covers are refused by the boundary, not by this risk level
+    target: entity_ids
   - tool: home.script               # risk: high - always asks, never pre-approved: a script can
     risk: high                      # do anything its author put in it
+    target: entity_id
   - tool: home.automation.trigger   # risk: high - same reasoning as home.script
     risk: high
+    target: entity_id
 events:
   emits: [home.connected, home.disconnected, home.state_changed]
-  listens: [security.panic]
+  listens: [security.panic, privacy.mode_changed]
 # The secret *name* only - the value lives in the Windows Credential Manager. Create a long-lived
 # access token in Home Assistant (profile -> Security -> "Long-lived access tokens") and store it
 # with `nox secrets set nox/home/access_token`, or on the dashboard's Settings page.

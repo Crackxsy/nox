@@ -18,7 +18,7 @@ from nox.security.display import MAX_DETAIL_CHARS, confirmation_detail, visible
 from nox.security.model import Decision, Risk
 from nox.security.permissions import DefaultPermissionEngine
 from nox.tools.executor import ERR_AUDIT_UNAVAILABLE, ERR_PERMISSION_DENIED
-from nox.tools.registry import ToolRegistry, ToolSpec
+from nox.tools.registry import CallScope, ToolRegistry, ToolSpec
 from tests.unit.fakes import FakeBus
 from tests.unit.tools.conftest import FakeKillSwitch
 from tests.unit.tools.test_executor import make_executor
@@ -541,3 +541,47 @@ async def test_only_a_preview_that_changes_an_argument_counts_as_masked(
     )
 
     assert asked[0]["detail_masked"] is masked
+
+
+@pytest.mark.parametrize("each_target", [True, False])
+async def test_remember_holds_for_a_call_with_several_targets(
+    registry: ToolRegistry,
+    engine: DefaultPermissionEngine,
+    audit: SqliteAuditLog,
+    bus: FakeBus,
+    killswitch: FakeKillSwitch,
+    each_target: bool,
+) -> None:
+    seen: list[dict[str, Any]] = []
+
+    def scope(_payload: dict[str, Any]) -> CallScope:
+        others = ("light.a", "light.b") if each_target else ("light.b",)
+        return CallScope(
+            action="save",
+            risk=Risk.MEDIUM,
+            target="light.a, light.b" if each_target else "light.a",
+            other_targets=others,
+            each_target=each_target,
+        )
+
+    registry.register(dataclasses.replace(recording_spec(seen, "notes.save"), scope=scope))
+    executor = make_executor(registry, engine, audit, bus, killswitch)
+
+    async def allow_for_later() -> None:
+        event = await bus.wait_for(E.SECURITY_PERMISSION_REQUESTED)
+        engine.reply(event.payload["request_id"], Decision.ALLOW, remember=True)
+
+    await asyncio.gather(
+        executor.call("nox.chat", "notes.save", {"command": "x"}, mode="coding"),
+        allow_for_later(),
+    )
+    bus.published.clear()
+    result = await executor.call("nox.chat", "notes.save", {"command": "x"}, mode="coding")
+
+    assert result.ok is True and len(seen) == 2
+    assert not [e for e in bus.published if e.name == E.SECURITY_PERMISSION_REQUESTED]
+    # A remembered answer is still a grant: nothing that cannot ask may use it.
+    unattended = await executor.call(
+        "nox.chat", "notes.save", {"command": "x"}, mode="coding", interactive=False
+    )
+    assert unattended.ok is False and len(seen) == 2

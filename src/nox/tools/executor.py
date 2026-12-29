@@ -258,10 +258,20 @@ class ToolExecutor:
             binding=argument_binding(name, payload),
         )
 
-        result = self._permission_engine.check(request)
-        for other in scope.other_targets if spec.scope is not None else ():
-            second = self._permission_engine.check(request.model_copy(update={"target": other}))
-            if _STRICTNESS[second.decision] > _STRICTNESS[result.decision]:
+        others = scope.other_targets if spec.scope is not None else ()
+        checked: tuple[str, ...] = ()
+        if others:
+            checked = others if scope.each_target else (target, *others)
+            # What is checked one by one is also remembered one by one.
+            request = request.model_copy(update={"checked_targets": checked})
+        asked = [request.model_copy(update={"target": item}) for item in checked]
+        first, *rest = asked or [request]
+        result = self._permission_engine.check(first)
+        for other in rest:
+            second = self._permission_engine.check(other)
+            stricter = _STRICTNESS[second.decision] - _STRICTNESS[result.decision]
+            # On a tie, an answer resting on a grant wins: what cannot ask may not use it.
+            if stricter > 0 or (stricter == 0 and second.grant_id and not result.grant_id):
                 result = second
         decision = result.decision
         decided_by = "grant" if result.grant_id else "profile"

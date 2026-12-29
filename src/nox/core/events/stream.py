@@ -38,7 +38,7 @@ class PreflightItem(BaseModel):
 class StreamPreflightResult(BaseModel):
     session_id: str
     items: list[PreflightItem] = Field(default_factory=list)
-    overall: str = "amber"  # green | amber | red
+    overall: str = "amber"  # green | amber | red | unknown
 
 
 class StreamViewerSeen(BaseModel):

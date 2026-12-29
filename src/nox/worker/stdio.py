@@ -35,6 +35,7 @@ from collections.abc import Awaitable, Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Any, BinaryIO
 
+from nox.core.logging import get_logger
 from nox.ipc.dispatch import match_name
 from nox.ipc.errors import ERR_INTERNAL, ERR_NOT_FOUND, ERR_TIMEOUT, ERR_UNAVAILABLE, IpcError
 from nox.ipc.protocol import Envelope
@@ -47,6 +48,8 @@ WORKER_SOURCE = "import sys\nfrom nox.worker.stdio import main\nsys.exit(main(sy
 
 Handler = Callable[[dict[str, Any], Any], Awaitable[Any]]
 EventHandler = Callable[[Envelope], Awaitable[None] | None]
+
+log = get_logger(__name__)
 
 
 class StdioClient:
@@ -195,10 +198,12 @@ class StdioClient:
 
 
 async def _call(handler: EventHandler, env: Envelope) -> None:
-    with contextlib.suppress(Exception):
+    try:
         result = handler(env)
         if asyncio.iscoroutine(result):
             await result
+    except Exception:
+        log.exception("plugin.event_handler_failed", name=env.name)
 
 
 def _protocol_pipes() -> tuple[BinaryIO, BinaryIO]:

@@ -24,7 +24,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
@@ -59,6 +59,7 @@ from nox.security.model import PermissionRequest, Profile, Risk
 from nox.security.privacy import privacy_state_for_workers
 from nox.tools import executor as tool_errors
 from nox.tools.effects import TOOL_EFFECTS
+from nox.tools.registry import CallScope, Scope
 
 WORKER_TOKEN_ENV = "NOX_WORKER_TOKEN"  # noqa: S105 - an env var name, not a secret
 
@@ -345,6 +346,35 @@ def _input_model_for(name: str, schema: Mapping[str, Any]) -> type[BaseModel]:
     return model
 
 
+def _targets_of(argument: str) -> Callable[[dict[str, Any]], str] | None:
+    if not argument:
+        return None
+
+    def target(payload: dict[str, Any]) -> str:
+        value = payload.get(argument, "")
+        if isinstance(value, list | tuple):
+            return ", ".join(str(item) for item in value)
+        return str(value or "")
+
+    return target
+
+
+def _each_item_scope(argument: str, own: Scope | None, action: str, risk: Risk) -> Scope | None:
+    """`own`, and where the target argument is a list, every item of it checked on its own."""
+    if not argument:
+        return own
+
+    def scope(payload: dict[str, Any]) -> CallScope:
+        call = own(payload) if own is not None else CallScope(action=action, risk=risk)
+        value = payload.get(argument)
+        if not isinstance(value, list | tuple) or not value:
+            return call
+        items = (*(str(item) for item in value), *call.other_targets)
+        return replace(call, other_targets=items, each_target=True)
+
+    return scope
+
+
 # ---- lifecycle -----------------------------------------------------------------------------------
 
 
@@ -574,6 +604,7 @@ class PluginManager:
         self._starting: dict[asyncio.Future[None], PluginRecord] = {}
         self._handlers_registered = False
         self._unsubscribe: Callable[[], None] | None = None
+        self._unsubscribe_resume: Callable[[], None] | None = None
 
     # -- public API --------------------------------------------------------------------------
 
@@ -622,6 +653,8 @@ class PluginManager:
         if self._unsubscribe is None:
             # AC 3: a profile switch must start/stop profile-gated plugins without a core restart.
             self._unsubscribe = self._bus.subscribe(E.SYSTEM_MODE_CHANGED, self._on_mode_changed)
+            # Leaving safe mode: what the emergency stop ended or held back starts again.
+            self._unsubscribe_resume = self._bus.subscribe(E.SYSTEM_STARTED, self._on_started)
         await self.discover()
         for rec in list(self._records.values()):
             if rec.enabled and not self._safe_mode():
@@ -750,6 +783,9 @@ class PluginManager:
         if self._unsubscribe is not None:
             self._unsubscribe()
             self._unsubscribe = None
+        if self._unsubscribe_resume is not None:
+            self._unsubscribe_resume()
+            self._unsubscribe_resume = None
         try:
             await self.stop_all(reason)
         except PluginStopError as exc:  # a shutdown goes on; the job object ends the rest
@@ -789,6 +825,10 @@ class PluginManager:
     async def _on_mode_changed(self, _event: Event) -> None:
         await self.apply_profile()
 
+    async def _on_started(self, event: Event) -> None:
+        if event.payload.get("resumed"):
+            await self.apply_profile()
+
     async def apply_profile(self) -> None:
         """Re-apply the profile gate after a profile/mode switch: spawn newcomers, stop leavers.
 
@@ -803,7 +843,11 @@ class PluginManager:
             wanted = manifest.matches_profile(profile.id) and (
                 rec.plugin_id in self.settings.enabled
             )
-            if wanted and rec.state in (PluginState.VALIDATED, PluginState.STOPPED):
+            if wanted and rec.state in (
+                PluginState.VALIDATED,
+                PluginState.ENABLED,
+                PluginState.STOPPED,
+            ):
                 if self._safe_mode() or _alive(rec):
                     continue
                 try:
@@ -1046,13 +1090,21 @@ class PluginManager:
         proc = rec.process
         if proc is None:
             return
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self.settings.register_timeout_s
         while True:
             await asyncio.sleep(self.settings.poll_interval_s)
             if self._closing or rec.stopping or rec.process is not proc:
                 return
             code = proc.poll()
             if code is None:
-                continue
+                if rec.registered.is_set() or loop.time() < deadline:
+                    continue
+                await self._terminate(rec)
+                await self._fail(
+                    rec, f"did not register within {self.settings.register_timeout_s:g} s"
+                )
+                return
             await self._on_crash(rec, code)
             return
 
@@ -1234,12 +1286,17 @@ class PluginManager:
                 risk=permission.risk,
                 side_effects=declaration.side_effects,
                 local=declaration.local,
-                targets=None,
+                targets=_targets_of(permission.target),
                 handler=self._forwarding_handler(
                     rec.plugin_id, declaration.name, permission.timeout_s
                 ),
                 timeout_s=permission.timeout_s,
-                scope=scope_for(rec.plugin_id, declaration.name, manifest.config),
+                scope=_each_item_scope(
+                    permission.target,
+                    scope_for(rec.plugin_id, declaration.name, manifest.config),
+                    declaration.name.partition(".")[2],
+                    permission.risk,
+                ),
                 # Without a row in `nox.tools.effects`: a network tool if the plugin may connect
                 # anywhere at all.
                 network=None if declaration.name in TOOL_EFFECTS else bool(manifest.network.egress),

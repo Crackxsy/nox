@@ -1311,24 +1311,19 @@ class DefaultPermissionEngine:
 
         final = Decision.ALLOW if decision is Decision.ALLOW else Decision.DENY
         result_grant_id: str | None = None
-        scope = self._remember_scope(request)
         # Both rules: only a rememberable scope, and never for high risk (asked every time).
-        if (
-            final is Decision.ALLOW
-            and remember
-            and scope is not None
-            and self._may_remember(pending)
-        ):
-            grant = TemporaryGrant(
-                grant_id=grant_id,
-                scope=scope,
-                max_risk=request.risk,
-                expires_at=self._clock() + self._session_grant_ttl,
-                granted_by=by,
-                label=shell_grant_label(request.target) if request.tool == "shell" else "",
-            )
-            self.grant_temporary(grant)
-            result_grant_id = grant_id
+        if final is Decision.ALLOW and remember and self._may_remember(pending):
+            for scope in self._remember_scopes(request) or ():
+                grant = TemporaryGrant(
+                    grant_id=uuid.uuid4().hex if result_grant_id else grant_id,
+                    scope=scope,
+                    max_risk=request.risk,
+                    expires_at=self._clock() + self._session_grant_ttl,
+                    granted_by=by,
+                    label=shell_grant_label(request.target) if request.tool == "shell" else "",
+                )
+                self.grant_temporary(grant)
+                result_grant_id = grant_id
         result = PermissionResult(
             decision=final, rule_id=rule_id, reason=reason, grant_id=result_grant_id
         )
@@ -1342,6 +1337,20 @@ class DefaultPermissionEngine:
             corr=grant_id,
         )
         return result
+
+    def _remember_scopes(self, request: PermissionRequest) -> list[str] | None:
+        """One scope for each target that is checked on its own; None when any of them has none,
+        because remembering only a part would be asked again anyway."""
+        items = [
+            request.model_copy(update={"target": target}) for target in request.checked_targets
+        ] or [request]
+        scopes: dict[str, None] = {}
+        for item in items:
+            scope = self._remember_scope(item)
+            if scope is None:
+                return None
+            scopes[scope] = None
+        return list(scopes)
 
     def _remember_scope(self, request: PermissionRequest) -> str | None:
         """The grant scope a "remember" would create for this request, or None for "never".
@@ -1386,8 +1395,7 @@ class DefaultPermissionEngine:
         """
         if request.detail_truncated or request.detail_masked:
             return False  # nobody can allow for later what they could not read in full
-        scope = self._remember_scope(request)
-        if scope is None:
+        if self._remember_scopes(request) is None:
             return False
         if request.conversation and RISK_ORDER[request.risk] > RISK_ORDER[Risk.LOW]:
             # The call's own result enters the conversation as untrusted content, after which no

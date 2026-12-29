@@ -142,13 +142,15 @@ async def test_preflight_check_is_honest_about_what_obs_cannot_answer(
         for name in ("twitch_token", "mic_level", "camera", "nox_health", "ai_budget", "network"):
             assert by_name[name]["status"] == "unknown"
         assert result["overall"] == "unknown"  # never green while items are unchecked
+        assert "mic_level" in result["unknown"]
     finally:
         await plugin.stop()
 
 
 async def test_preflight_check_flags_a_missing_scene(obs_server, fake_client: FakeClient) -> None:
     obs_server.set_response(
-        "GetSceneList", lambda _d: default_scene_list(["Start", "Live"], "Start")
+        "GetSceneList",
+        lambda _d: default_scene_list(["Start", "Live", "Technical Problems"], "Start"),
     )
     api, plugin = await _plugin(obs_server, fake_client)
     try:

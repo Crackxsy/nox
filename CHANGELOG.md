@@ -25,6 +25,27 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 - The OBS pre-flight check reports `unknown` instead of `green` while items are unchecked.
 - Plainer German and English texts for microphone and voice problems.
 - Cloud permission is included after a reload, and the pet says "allowed" instead of "active".
+### Fixed (plugins)
+- **Home Assistant:** switching to private or offline ends the open session and no further call is
+  sent. A scene or group holding a lock, garage door, alarm panel, script or automation is
+  refused. Unreachable devices are no longer reported as switched, set points stay inside the
+  device's limits, hidden and diagnostic entities are left alone, houses larger than 1 MiB
+  connect, and the last state of every device arrives despite the rate limit.
+- **OBS:** a privacy scene that does not exist is shown in health and fails the preflight. A
+  preflight with unchecked items is never green: without a failure or warning it is unknown, and
+  it names them.
+- **Telegram:** messages older than five minutes are not carried out; long texts are split
+  instead of cut.
+- **Twitch:** a line Twitch turns down is an error with its reason. Two sentences such as
+  "gut. Top gespielt" are no longer blocked as a link.
+- **Coding:** a CLI writing much error output no longer blocks, and the end of it is kept.
+- **After an emergency stop** "resume" starts the plugins again. A plugin that never registers is
+  reported as failed, plugin calls name their target to rules and the audit log, and errors in a
+  sandboxed plugin's event handlers are logged.
+- A call on several devices is checked device by device, the strictest answer counting. Every
+  part of a split Telegram text counts against the rate limit. A switch to private while the Home
+  Assistant session is still being opened leaves none behind, and with rooms restricted a scene or
+  group is refused unless every member is in an allowed room.
 
 ### Security
 - **Recording consents run out after 30 days.** Stored consents count from the day they were

@@ -461,7 +461,8 @@ class SessionRunner:
             raise SessionError(
                 record.session_id, "the Claude CLI process has no stdin/stdout/stderr pipe"
             )
-        stderr_task = asyncio.ensure_future(proc.stderr.read(STDERR_CAPTURE_BYTES))
+        stderr_tail = bytearray()
+        stderr_task = asyncio.ensure_future(_drain_stderr(proc.stderr, stderr_tail))
         parser = ClaudeStreamParser()
         result: StreamItem | None = None
         try:
@@ -491,7 +492,9 @@ class SessionRunner:
             log.warning("session.exit_timeout", session=record.session_id, pid=proc.pid)
         finally:
             await _kill(proc)
-            record.stderr_tail = await _collect_stderr(stderr_task, session_id=record.session_id)
+            record.stderr_tail = await _collect_stderr(
+                stderr_task, stderr_tail, session_id=record.session_id
+            )
         self._finish(record, result)
 
     def _finish(self, record: SessionRecord, result: StreamItem | None) -> None:
@@ -537,22 +540,23 @@ class SessionRunner:
             raise SessionError("", f"cannot start {args[0]}: {exc}") from exc
 
 
-async def _collect_stderr(task: asyncio.Future[bytes], *, session_id: str) -> str:
-    """The captured stderr of the run - the only diagnostic a failed coding session leaves.
+async def _drain_stderr(stream: asyncio.StreamReader, tail: bytearray) -> None:
+    """Empty the pipe for as long as the CLI writes - a full one blocks it - and keep the end."""
+    while chunk := await stream.read(4096):
+        tail += chunk
+        del tail[:-STDERR_CAPTURE_BYTES]
 
-    It used to be cancelled without ever being read, which threw away exactly the output someone
-    would need to understand why the run failed.
-    """
-    if not task.done():
-        task.cancel()
+
+async def _collect_stderr(task: asyncio.Future[None], tail: bytearray, *, session_id: str) -> str:
+    """The captured stderr of the run - the only diagnostic a failed coding session leaves."""
     try:
-        raw = await task
-    except asyncio.CancelledError:
-        return ""
+        # A grandchild can hold the pipe open after the CLI is gone, so the wait is bounded.
+        await asyncio.wait_for(task, timeout=2.0)
+    except TimeoutError:
+        pass
     except Exception as exc:  # noqa: BLE001 - diagnostics must not replace the real failure
         log.warning("session.stderr_unavailable", session=session_id, error=type(exc).__name__)
-        return ""
-    text = raw.decode("utf-8", "replace").strip()
+    text = bytes(tail).decode("utf-8", "replace").strip()
     if text:
         log.info("session.stderr", session=session_id, tail=text[-500:])
     return text

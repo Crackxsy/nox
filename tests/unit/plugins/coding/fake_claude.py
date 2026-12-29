@@ -55,6 +55,10 @@ emit(
     }
 )
 
+if mode == "noisy":
+    sys.stderr.write("x" * (1024 * 1024) + "\nLAST LINE OF STDERR\n")
+    sys.stderr.flush()
+
 if mode == "logged_out":
     emit(
         {

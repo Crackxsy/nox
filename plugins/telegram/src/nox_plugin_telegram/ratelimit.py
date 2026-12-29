@@ -26,25 +26,30 @@ class RateLimiter:
         self._sent: list[float] = []
         self._last_sent: float | None = None
 
-    def check(self) -> tuple[bool, str]:
-        """Would a send be allowed right now? Records nothing."""
+    def check(self, count: int = 1) -> tuple[bool, str]:
+        """Would `count` messages be allowed now? Records nothing."""
         now = self._clock()
         if self._last_sent is not None and (now - self._last_sent) < self._min_gap_s:
             return False, f"minimum gap of {self._min_gap_s}s between messages not met"
         sent_in_window = [t for t in self._sent if now - t < self._window_s]
-        if len(sent_in_window) >= self._max_messages:
+        if len(sent_in_window) + count > self._max_messages:
             return False, (
                 f"rate limit exceeded: {self._max_messages} messages per {self._window_s}s"
             )
         return True, ""
 
-    def try_acquire(self) -> tuple[bool, str]:
-        """Atomic check-and-record: a send is only recorded when it was actually allowed."""
-        ok, reason = self.check()
+    def sent_now(self) -> None:
+        """A reserved message has just left: the minimum gap counts from here."""
+        self._last_sent = self._clock()
+
+    def try_acquire(self, count: int = 1) -> tuple[bool, str]:
+        """Atomic check-and-record of `count` slots, all or none; the gap between the messages of
+        one reservation is the caller's to keep."""
+        ok, reason = self.check(count)
         if not ok:
             return ok, reason
         now = self._clock()
         self._sent = [t for t in self._sent if now - t < self._window_s]
-        self._sent.append(now)
+        self._sent.extend([now] * count)
         self._last_sent = now
         return True, ""
