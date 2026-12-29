@@ -16,7 +16,7 @@ const t = translator('de');
 const MODEL = {
   engine: 'supertonic',
   configured_engine: 'supertonic',
-  directory: 'C:/Nox/models',
+  directory: 'models',
   files: 2,
   missing: ['a', 'b'],
   present: false,
