@@ -9,6 +9,11 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 ## [Unreleased]
 
 ### Security
+- **Approving a plan shows what runs.** The question before `plans.start` lists every step with
+  tool, risk and arguments, with secrets hidden; `plans.list` carries them for the windows on this
+  computer only.
+- **A story title cannot leave the stories folder.** `/` and `\` are refused, and characters a
+  filename cannot hold are kept in the title only.
 - **The dashboard asks for the security PIN.** A security or privacy setting, a preset change and
   adding, approving or switching on an MCP server were refused with a PIN set, because no PIN could
   be entered. A dialog now asks after the refusal and says when the PIN is wrong or locked, or that
@@ -50,6 +55,12 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   `media.now_playing`; titles count as untrusted text and are not read out in panic or safe mode.
 
 ### Fixed
+- A status change finds a story by its exact id (`ST-1-1` no longer matches `ST-1-10`).
+- One unreadable or duplicate note no longer empties the project index; skipped notes and a failed
+  reindex show in the `pm` health check.
+- Story notes are written in one step, and not over an edit made in the meantime.
+- Plans: wrong step arguments are refused when proposing, an unknown tool gets similar names instead
+  of the whole list, and paused, cancelled and older plans stay in the history.
 - **Files are not lost by replacing them.** A file that a write or a move replaces goes to the
   Recycle Bin first, writes are swapped in whole, and a configured folder itself is never moved or
   deleted. Reading a large file loads only what is returned, one unreadable entry no longer hides a

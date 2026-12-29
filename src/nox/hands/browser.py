@@ -574,9 +574,10 @@ def _without_fragment(url: str) -> str:
 
 
 def _action_preview(payload: dict[str, Any]) -> dict[str, Any]:
-    """The action as the confirmation shows it. Text for a secret field stays hidden."""
+    """The action as the confirmation shows it. Text stays hidden for a secret field, and while
+    nothing has said what the field is (a plan is shown before the page is there)."""
     shown = dict(payload)
-    if shown.pop("secret_field", False) and shown.get("text"):
+    if shown.pop("secret_field", None) is not False and shown.get("text"):
         shown["text"] = f"[hidden, {len(str(shown['text']))} characters]"
     return shown
 
@@ -629,8 +630,9 @@ def register_browser_tools(registry: ToolRegistry, session: BrowserSession) -> N
         if session.current_url:
             payload["page_url"] = session.current_url
         payload.pop("secret_field", None)  # only the element itself may say so
-        if payload.get("text") and await session.is_secret_field(str(payload.get("selector", ""))):
-            payload["secret_field"] = True
+        if payload.get("text"):
+            selector = str(payload.get("selector", ""))
+            payload["secret_field"] = await session.is_secret_field(selector)
 
     reads: list[tuple[str, str, type[BaseModel], Any, Callable[[dict[str, Any]], str]]] = [
         (

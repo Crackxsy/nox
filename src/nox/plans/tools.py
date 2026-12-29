@@ -5,18 +5,20 @@ carries low risk; it produces a numbered list a person can read. `plans.start` c
 therefore falls to a confirmation in every profile that does not explicitly allow it - so the model
 can suggest work all day and cannot set any of it going on its own.
 
-One detail worth the closure it costs: the confirmation dialog shows the permission target, so the
-target of `plans.start` is the plan's *title*. "Start: Downloads sortieren" is a question a person
-can answer; a twelve-character identifier is not.
+Two details worth the closures they cost: the permission target of `plans.start` is the plan's
+*title* ("Start: Downloads sortieren" is a question a person can answer; a twelve-character
+identifier is not), and its confirmation lists every step with arguments and risk, because the
+title is the model's own words and says nothing binding about what runs.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
+from difflib import get_close_matches
 from typing import Any
 from uuid import uuid4
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from nox.core.logging import get_logger
 from nox.plans.book import PlanBook
@@ -26,7 +28,7 @@ from nox.tools.registry import ToolRegistry, ToolSpec
 
 log = get_logger(__name__)
 
-__all__ = ["register_plan_tools"]
+__all__ = ["register_plan_tools", "step_view"]
 
 
 class StepInput(BaseModel):
@@ -63,6 +65,92 @@ def _title_of(book: PlanBook, plan_id: str) -> str:
     return plan.title if plan is not None else plan_id
 
 
+def _similar(names: list[str], known: list[str]) -> list[str]:
+    """A few registered names close to the invented ones - the whole catalogue would fill the
+    conversation."""
+    found: dict[str, None] = {}
+    for name in names:
+        found.update(dict.fromkeys(get_close_matches(name, known, n=3)))
+    return list(found)[:6]
+
+
+def _normalised(plan: Plan, registry: ToolRegistry) -> tuple[Plan, list[str]]:
+    """The plan with each step's arguments as its tool will read them - the one version that is
+    shown, stored and run - and what the tools would refuse. Values are never repeated.
+
+    An argument a tool does not take is refused: it would be shown and then silently dropped, or
+    say something only the core may say."""
+    steps: list[PlanStep] = []
+    errors: list[str] = []
+    for number, step in enumerate(plan.steps, start=1):
+        spec = registry.get(step.tool)
+        if spec is None:  # named by `unknown_tools` before this runs
+            continue
+        model = spec.input_model
+        known = set(model.model_fields)
+        known |= {field.alias for field in model.model_fields.values() if field.alias}
+        if model.model_config.get("extra") != "allow":
+            for key in sorted(set(step.arguments) - known):
+                errors.append(f"step {number} ({step.tool}) {key[:40]}: unknown argument")
+        try:
+            read = model.model_validate(step.arguments)
+        except ValidationError as exc:
+            for error in exc.errors(include_input=False, include_url=False):
+                where = ".".join(str(part) for part in error["loc"]) or "arguments"
+                errors.append(f"step {number} ({step.tool}) {where}: {error['type']}")
+            continue
+        arguments = read.model_dump(mode="json", exclude_unset=True, by_alias=True)
+        steps.append(step.model_copy(update={"arguments": arguments}))
+    if errors:
+        return plan, errors[:8]
+    return plan.model_copy(update={"steps": steps}), []
+
+
+def step_view(step: PlanStep, registry: ToolRegistry) -> tuple[dict[str, Any], bool]:
+    """A step's arguments as a person may see them, and whether its tool hid one of them.
+
+    A tool's `preview` runs here without its `prepare`: what that would have found out is unknown,
+    and a preview hides what it cannot judge."""
+    spec = registry.get(step.tool)
+    shown: dict[str, Any] = dict(step.arguments)
+    if spec is not None and spec.preview is not None:
+        shown = dict(spec.preview(dict(step.arguments)))
+    hidden = any(key not in shown or shown[key] != value for key, value in step.arguments.items())
+    return shown, hidden
+
+
+def _risk_of(step: PlanStep, registry: ToolRegistry) -> str:
+    spec = registry.get(step.tool)
+    if spec is None:
+        return "unknown"
+    if spec.scope is None:
+        return spec.risk.value
+    try:
+        payload = spec.input_model.model_validate(step.arguments).model_dump(mode="json")
+        return spec.scope(payload).risk.value
+    except ValueError:
+        return "unknown"
+
+
+def _confirmation_of(
+    book: PlanBook, registry: ToolRegistry, payload: dict[str, Any]
+) -> dict[str, Any]:
+    plan = book.proposed(str(payload.get("plan") or ""))
+    if plan is None:
+        return payload
+    shown = dict(payload)
+    for number, step in enumerate(plan.steps, start=1):
+        arguments, hidden = step_view(step, registry)
+        view = {"tool": step.tool, "risk": _risk_of(step, registry), "arguments": arguments}
+        if step.why:
+            view["why"] = step.why
+        shown[f"step {number}"] = view
+        if hidden:
+            # A changed argument is what tells the dialog that not everything is visible.
+            shown["plan"] = f"{plan.id} (some values are hidden)"
+    return shown
+
+
 #: What the calling conversation holds right now.
 Burden = Callable[[], Taint]
 
@@ -82,9 +170,12 @@ def _build_propose(book: PlanBook, registry: ToolRegistry, burden: Burden) -> To
         if missing:
             return {
                 "ok": False,
-                "error": f"no such tool: {', '.join(missing)}",
-                "available": registry.names(),
+                "error": f"no such tool: {', '.join(missing)}"[:200],
+                "similar": _similar(missing, registry.names()),
             }
+        plan, invalid = _normalised(plan, registry)
+        if invalid:
+            return {"ok": False, "error": "; ".join(invalid)[:400]}
         book.propose(plan)
         log.info("plans.proposed", plan=plan.id, steps=len(plan.steps))
         return {
@@ -107,7 +198,7 @@ def _build_propose(book: PlanBook, registry: ToolRegistry, burden: Burden) -> To
     )
 
 
-def _build_start(book: PlanBook, burden: Burden) -> ToolSpec:
+def _build_start(book: PlanBook, registry: ToolRegistry, burden: Burden) -> ToolSpec:
     async def handler(payload: dict[str, Any]) -> dict[str, Any]:
         plan_id = str(payload["plan"])
         try:
@@ -128,6 +219,7 @@ def _build_start(book: PlanBook, burden: Burden) -> ToolSpec:
         local=True,
         handler=handler,
         targets=lambda payload: _title_of(book, str(payload.get("plan") or "")),
+        preview=lambda payload: _confirmation_of(book, registry, payload),
     )
 
 
@@ -178,7 +270,7 @@ def register_plan_tools(
     for spec in (
         _build_propose(book, registry, burden),
         _build_waiting(book),
-        _build_start(book, burden),
+        _build_start(book, registry, burden),
         _build_status(book),
     ):
         registry.register(spec)
