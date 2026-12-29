@@ -387,7 +387,7 @@ class SqliteAuditLog:
         """The action of the last stop the kill switch wrote down, if it was never released."""
         with self._lock:
             row = self._conn.execute(
-                "SELECT action FROM audit_log WHERE action IN (?, ?, ?, ?)"
+                "SELECT action FROM audit_log WHERE tool = 'killswitch' AND action IN (?, ?, ?, ?)"
                 " ORDER BY seq DESC LIMIT 1",
                 (
                     KILL_KEPT_ACTION,

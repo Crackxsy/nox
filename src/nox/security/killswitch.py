@@ -92,6 +92,8 @@ class KillSwitchService:
         self._panic = False
         #: Engaged by what was read at construction, not by anything that happened since.
         self._restored = False
+        #: How often `engage` ran, so a resume can tell that a stop arrived while it waited.
+        self._stops = 0
         record = state.load() if state is not None else None
         if record is not None and record.engaged:
             self._engaged = self._restored = True
@@ -129,6 +131,11 @@ class KillSwitchService:
         await self.engage(by, reason)
 
     @property
+    def stops(self) -> int:
+        """Read it before asking for the PIN and hand it to `resume(since=...)`."""
+        return self._stops
+
+    @property
     def engaged_at(self) -> datetime | None:
         return self._engaged_at
 
@@ -149,6 +156,7 @@ class KillSwitchService:
         security_path: bool | None = None,
         panic: bool = False,
     ) -> KillReport:
+        self._stops += 1
         already = self._engaged
         by_security_path = (
             origin in SECURITY_PATH_ORIGINS if security_path is None else security_path
@@ -227,14 +235,6 @@ class KillSwitchService:
             return f"{type(exc).__name__}: the stop could not be written down"
         return ""
 
-    def _release(self, by: str) -> None:
-        if self._state is None:
-            return
-        try:
-            self._state.save(KillRecord(engaged=False), by=by)
-        except Exception as exc:  # noqa: BLE001 - at worst Nox is stopped again after a restart
-            log.error("security.kill_state_not_released", error=type(exc).__name__)
-
     # ---- after a restart -------------------------------------------------------------------------
 
     async def restore_privacy(self) -> None:
@@ -299,12 +299,19 @@ class KillSwitchService:
             return f"error:{type(exc).__name__}"
         return "ok"
 
-    async def resume(self, *, pin_ok: bool, by: str = "user") -> bool:
+    async def resume(self, *, pin_ok: bool, by: str = "user", since: int | None = None) -> bool:
         """Leave safe mode.
 
         The PIN is required only after a security-path kill; otherwise the explicit request is the
         authorisation. Both outcomes are audited with the origin and the security-path flag.
+
+        A stop wins over a resume: False, and nothing released, when one arrived since `stops` was
+        `since` (by default: since this call began).
         """
+        seen = self._stops if since is None else since
+        if self._stops != seen:
+            log.warning("security.resume_overtaken_by_stop", by=by)
+            return False
         if not self._engaged:
             return True
         security_path = self._security_path
@@ -324,6 +331,17 @@ class KillSwitchService:
             )
             log.warning("security.resume_denied", by=by, origin=origin)
             return False
+        if self._state is not None:
+            # In the log before the file says so. Waiting happens off the event loop, and Nox stays
+            # stopped meanwhile.
+            self._state.log_release(by)
+            await asyncio.to_thread(self._state.settle)
+            if self._stops != seen:
+                log.warning("security.resume_overtaken_by_stop", by=by)
+                return False
+            if not self._engaged:
+                return True  # another resume finished first
+        # No await from the check above to the written file, so no stop can come in between.
         self._engaged = False
         self._engaged_at = None
         self._origin = ""
@@ -331,8 +349,11 @@ class KillSwitchService:
         self._security_path = False
         self._panic = False
         self._restored = False
-        # Before the first await, so that a stop arriving from here on is written after it.
-        self._release(by)
+        if self._state is not None:
+            try:
+                self._state.write_release()
+            except Exception as exc:  # noqa: BLE001 - at worst stopped again after a restart
+                log.error("security.kill_state_not_released", error=type(exc).__name__)
         try:
             if self._privacy is not None:
                 await self._privacy.set_panic(False, by=by)
@@ -346,11 +367,13 @@ class KillSwitchService:
         )
         log.info("security.kill_switch_resumed", by=by, origin=origin, security_path=security_path)
         for hook_name, hook in list(self._resume_hooks.items()):
+            if self._stops != seen:
+                break  # stopped again: nothing may start
             try:
                 await asyncio.wait_for(hook(), 2.0)
             except Exception as exc:  # noqa: BLE001 - one hook must not keep Nox stopped
                 log.warning("security.resume_hook_failed", hook=hook_name, error=type(exc).__name__)
-        return True
+        return self._stops == seen
 
     async def panic(self, *, by: str = "user", reason: str = "panic") -> KillReport:
         report = await self.engage(by, reason, security_path=True, panic=True)

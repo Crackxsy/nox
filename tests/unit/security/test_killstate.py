@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
+import os
 import sqlite3
+import stat
 import threading
 import time
 from collections.abc import Callable
@@ -14,6 +17,7 @@ import yaml
 from nox.core.config import NoxConfig
 from nox.security import killstate
 from nox.security.audit import SqliteAuditLog
+from nox.security.constants import KILL_KEPT_PANIC_ACTION, KILL_RELEASED_ACTION
 from nox.security.killstate import KillRecord, KillStateStore
 from nox.security.killswitch import KillSwitchService
 from nox.security.secrets import InMemorySecretStore
@@ -253,7 +257,7 @@ def test_without_a_marker_the_outdated_release_is_damaged_in_place(
 
     with monkeypatch.context() as patch:
         patch.setattr(killstate.os, "replace", _no_replace)
-        patch.setattr(Path, "touch", no_marker)
+        patch.setattr(Path, "write_text", no_marker)
         with pytest.raises(OSError, match="locked"):
             KillStateStore(path).keep("hotkey", "stop", security_path=False)
 
@@ -299,3 +303,115 @@ async def test_a_held_database_lock_does_not_delay_the_stop(
     assert await context.killswitch.resume(pin_ok=False)
     context.audit.flush()
     assert context.audit_store.stop_left_in_force() is None
+
+
+def test_only_the_kill_switch_writes_the_history(audit: SqliteAuditLog) -> None:
+    def claim(tool: str, action: str) -> None:
+        audit.append(actor="x", tool=tool, action=action, target="", decision="allow", result="ok")
+
+    claim("other.tool", KILL_KEPT_PANIC_ACTION)
+    assert audit.stop_left_in_force() is None
+    _note(audit)("tray", "kill_switch.kept")
+    claim("other.tool", KILL_RELEASED_ACTION)
+    assert audit.stop_left_in_force() == "kill_switch.kept"
+
+
+async def test_a_read_only_file_does_not_turn_a_user_stop_into_a_pin_stop(
+    path: Path, audit: SqliteAuditLog
+) -> None:
+    KillStateStore(path).save(KillRecord(engaged=False))
+    os.chmod(path, stat.S_IREAD)
+    try:
+        report = await _service(path, audit).engage("tray", "stop")
+        again = _service(path, audit)
+        assert again.is_engaged() and not again.security_path
+        assert report.partial_failure == ""
+        assert await again.resume(pin_ok=False)
+        assert not _service(path, audit).is_engaged()
+    finally:
+        os.chmod(path, stat.S_IREAD | stat.S_IWRITE)
+
+
+@pytest.mark.parametrize(("security", "panic"), [(False, False), (True, False), (True, True)])
+def test_a_marked_stop_keeps_its_kind(
+    path: Path, monkeypatch: pytest.MonkeyPatch, security: bool, panic: bool
+) -> None:
+    KillStateStore(path).save(KillRecord(engaged=False))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(killstate.os, "replace", _no_replace)
+        with pytest.raises(OSError, match="locked"):
+            KillStateStore(path).save(KillRecord(engaged=True, security_path=security, panic=panic))
+        with pytest.raises(OSError, match="locked"):  # a later user stop must not weaken it
+            KillStateStore(path).save(KillRecord(engaged=True))
+
+    record = KillStateStore(path).load()
+    assert record is not None and record.engaged
+    assert (record.security_path, record.panic) == (security, panic)
+
+
+@pytest.mark.parametrize("content", [b"", b"\xff", b"use"])
+def test_a_marker_that_cannot_be_told_needs_the_pin(path: Path, content: bytes) -> None:
+    path.parent.mkdir(parents=True)
+    path.with_suffix(".stop").write_bytes(content)
+
+    record = KillStateStore(path).load()
+
+    assert record is not None and record.engaged and record.security_path
+
+
+async def test_a_resume_during_a_newer_stop_releases_nothing(
+    path: Path, audit: SqliteAuditLog
+) -> None:
+    switch = _service(path, audit)
+    await switch.engage("tray")
+    asked = switch.stops
+    await switch.engage("hotkey")
+
+    assert not await switch.resume(pin_ok=True, since=asked)
+    assert switch.is_engaged() and _service(path, audit).is_engaged()
+
+
+async def test_a_stop_takes_effect_while_a_resume_waits_for_the_log(
+    tmp_path: Path,
+    build_security: Callable[..., SecurityContext],
+) -> None:
+    defaults = DEFAULTS_YAML.read_text(encoding="utf-8")  # noqa: ASYNC240
+    config = NoxConfig.model_validate(yaml.safe_load(defaults))
+    lock = threading.RLock()
+    context = build_security(
+        config,
+        connection_lock=lock,
+        profiles_dir=PROFILES_DIR,
+        secret_store=InMemorySecretStore(),
+        kill_state_path=tmp_path / "kill_switch.json",
+    )
+    await context.killswitch.engage("tray", "stop")
+    context.audit.flush()
+    held, release = threading.Event(), threading.Event()
+
+    def hold() -> None:
+        with lock:
+            held.set()
+            release.wait(2)
+
+    holder = threading.Thread(target=hold)
+    holder.start()
+    held.wait(3)
+    try:
+        started = time.monotonic()
+        resuming = asyncio.create_task(context.killswitch.resume(pin_ok=True))
+        await asyncio.sleep(0.05)
+        await context.killswitch.engage("hotkey", "stop again")
+        elapsed = time.monotonic() - started
+    finally:
+        release.set()
+        holder.join(5)
+
+    assert elapsed < 1.0
+    assert not await resuming
+    assert context.killswitch.is_engaged()
+    record = KillStateStore(tmp_path / "kill_switch.json").load()
+    assert record is not None and record.engaged and record.origin == "hotkey"
+    context.audit.flush()
+    assert context.audit_store.stop_left_in_force() is not None
