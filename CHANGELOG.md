@@ -12,8 +12,10 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 - **A sandboxed MCP server connects only where its entry says.** A local server now needs `hosts`
   in `user.yaml` (`api.example.org` for port 443, or `host:port`); without the list it has no
   network. **Existing servers that use the network need the list added**, and a changed list asks
-  for approval again.
-- **The audit log stores targets without URL parameters or secrets.**
+  for approval again. The dashboard takes the list when a server is added, shows it before the
+  approval, and a server says when its list opens nothing.
+- **The audit log stores targets without URL parameters or secrets.** Entries past their retention
+  period are removed only from a chain that verifies, and each removal is itself written into it.
 - **Model downloads** go through the egress guard: HTTPS to the model host and its CDNs only. The
   Ollama client used by the setup wizard's check reaches this machine only.
 - **Overlay credentials:** a failed write changes nothing, and a file that cannot be read is kept
