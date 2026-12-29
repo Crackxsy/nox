@@ -250,6 +250,8 @@ class _Conversation:
     last_used: float
     #: A follow-up ran in it, so tool results may sit under its follow-up key as well.
     followed_up: bool = False
+    #: Held on stream: kept apart from what was said off stream.
+    on_stream: bool = False
 
 
 #: The turns `_cancel_once` has cancelled. Not `Task.cancelling()`: that also counts a time limit
@@ -406,7 +408,7 @@ class Orchestrator:
     _barge_cancels: set[asyncio.Task[None]] = field(default_factory=set)
     _safe_mode: bool = False
     #: The live conversation of each channel (`conversation_for`).
-    _conversations: dict[str, _Conversation] = field(default_factory=dict)
+    _conversations: dict[tuple[str, bool], _Conversation] = field(default_factory=dict)
     #: The one turn that may run (`handle_text`), and how many barge-ins wait to take it.
     _slot: asyncio.Lock = field(default_factory=asyncio.Lock)
     _barge_pending: int = 0
@@ -602,33 +604,42 @@ class Orchestrator:
 
     # -- conversations -----------------------------------------------------------------------------
     def conversation_for(self, channel: str) -> str:
-        """The id of `channel`'s live conversation; a fresh one after the idle timeout."""
+        """The id of `channel`'s live conversation; a fresh one after the idle timeout. On stream
+        a channel has a conversation of its own, so neither the history nor a warm model session
+        carries over from off stream."""
         now = self.clock()
-        live = self._conversations.get(channel)
+        key = (channel, self._on_stream())
+        live = self._conversations.get(key)
         idle = self.config.conversation_idle_s
         if live is not None and idle > 0 and now - live.last_used > idle:
             log.info("orchestrator.conversation_expired", channel=channel)
             self._discard(live)
             live = None
         if live is None:
-            live = _Conversation(channel, f"{channel}#{uuid.uuid4().hex[:12]}", now)
-            self._conversations[channel] = live
+            identifier = f"{channel}#{uuid.uuid4().hex[:12]}"
+            live = _Conversation(channel, identifier, now, on_stream=key[1])
+            self._conversations[key] = live
         live.last_used = now
         return live.id
 
     def new_conversation(self, channel: str) -> None:
         """Start `channel` over: the next turn has no history, a new model context, no taint."""
-        live = self._conversations.pop(channel, None)
-        if live is not None:
-            self._discard(live)
+        for on_stream in (False, True):
+            live = self._conversations.pop((channel, on_stream), None)
+            if live is not None:
+                self._discard(live)
+
+    def _on_stream(self) -> bool:
+        return str(self.state.get("assistant.mode")) == Mode.STREAM.value
 
     def _discard(self, conversation: _Conversation) -> None:
         """The conversation's context is gone for good: its history is no longer replayed (the
         next one has another id), the warm model session is replaced on the next turn (it belongs
         to another conversation), so whatever untrusted content it held is gone - and only now
         does its taint go too. The remembered grants end with it (`on_conversation_end`)."""
-        if self._conversations.get(conversation.channel) is conversation:
-            del self._conversations[conversation.channel]
+        key = (conversation.channel, conversation.on_stream)
+        if self._conversations.get(key) is conversation:
+            del self._conversations[key]
         kept = [item for item in self._private_history if item[0] != conversation.id]
         self._private_history.clear()
         self._private_history.extend(kept)
@@ -652,7 +663,7 @@ class Orchestrator:
         if self._active is not None and self._active is not asyncio.current_task():
             await self.cancel(reason="private_mode_off")
         self._private_history.clear()
-        for channel in list(self._conversations):
+        for channel, _ in list(self._conversations):
             self.new_conversation(channel)
 
     # -- handlers ----------------------------------------------------------------------------------
@@ -818,7 +829,7 @@ class Orchestrator:
         turn = Turn(request_id=request_id, text=text, conversation=self.conversation_for(channel))
         turn.follow_up = follow_up
         if follow_up:
-            self._conversations[channel].followed_up = True
+            self._conversations[channel, self._on_stream()].followed_up = True
         #: Where this turn's tool calls are judged: a follow-up's count as untrusted, without
         #: marking the conversation itself (which would outlast the turn).
         judged_in = (
@@ -1345,8 +1356,7 @@ class Orchestrator:
         facts = self._facts()
         caveats = self.tool_loop.caveats() if with_caveats and self.tool_loop is not None else ""
         # On stream the answer is public: nothing about the user goes into the prompt.
-        on_stream = str(self.state.get("assistant.mode")) == Mode.STREAM.value
-        personal = () if on_stream else (self._profile(), context.block)
+        personal = () if self._on_stream() else (self._profile(), context.block)
         parts = [facts, note, *personal, caveats]
         return "\n\n".join(part for part in parts if part)
 

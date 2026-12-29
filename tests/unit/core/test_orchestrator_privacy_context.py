@@ -110,3 +110,43 @@ async def test_a_stop_still_ends_the_turn_when_the_voice_fails_on_it() -> None:
     with pytest.raises(asyncio.CancelledError):
         await running
     await orch.stop()
+
+
+async def test_going_on_stream_starts_without_the_earlier_conversation() -> None:
+    orch, _, router, _, _ = make()
+    ended: list[str] = []
+    orch.on_conversation_end = ended.append
+    await orch.start()
+
+    for channel in ("chat", "voice"):
+        await orch.handle_text(f"Alex Beispiel mag Tee ({channel})", channel=channel, speak=False)
+    before = [request.metadata["session_id"] for request in router.requests]
+
+    await orch.state.update("assistant.mode", "stream")
+    for channel, earlier in zip(("chat", "voice"), before, strict=True):
+        await orch.handle_text(QUESTION, channel=channel, speak=False)
+        request = router.requests[-1]
+        assert [m.content for m in request.messages[1:]] == [QUESTION]
+        assert request.metadata["session_id"] != earlier
+    assert ended == []  # the other conversation is set aside: its grants and taint are untouched
+
+    on_stream = router.requests[-1].metadata["session_id"]
+    await orch.state.update("assistant.mode", "companion")
+    await orch.handle_text("Und jetzt?", channel="voice", speak=False)
+    assert router.requests[-1].metadata["session_id"] == before[1] != on_stream
+    await orch.stop()
+
+
+async def test_a_new_conversation_drops_the_one_set_aside_too() -> None:
+    orch, _, _, _, _ = make()
+    ended: list[str] = []
+    orch.on_conversation_end = ended.append
+    companion = orch.conversation_for("chat")
+    await orch.state.update("assistant.mode", "stream")
+    on_stream = orch.conversation_for("chat")
+
+    orch.new_conversation("chat")
+
+    assert sorted(ended) == sorted([companion, on_stream])
+    await orch.state.update("assistant.mode", "companion")
+    assert orch.conversation_for("chat") != companion
