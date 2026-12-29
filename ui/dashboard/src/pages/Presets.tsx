@@ -26,6 +26,7 @@ import {
   parseRunResult,
   slugify,
 } from '../model';
+import { usePinGate } from '../shell/pinGate';
 import { Tile } from '../ui';
 import { ActionCard } from './presets/ActionCard';
 import { ActionForm } from './presets/ActionForm';
@@ -51,6 +52,7 @@ export function PresetsPage({ t, client }: PresetsPageProps) {
   const [pin, setPin] = useState('');
   const [loadFailed, setLoadFailed] = useState(false);
   const action = useIpcAction(client, t);
+  const pinGate = usePinGate(t);
 
   // A failed listing is said in the page (with a way to try again), never an unhandled rejection.
   const load = useCallback(async (c: IpcClient, cancelled: () => boolean) => {
@@ -70,18 +72,25 @@ export function PresetsPage({ t, client }: PresetsPageProps) {
   const persist = async (path: string, value: unknown) => {
     if (!client) return;
     setSaveError('');
-    const response = await api.configSet(client, { [path]: value }, pin.trim() || undefined);
-    const errors = (response as { errors?: Record<string, string> }).errors ?? {};
-    const reason = errors[path];
-    if (reason) {
-      setSaveError(reason);
-      return;
+    try {
+      const response = await pinGate.withPin(
+        (p) => api.configSet(client, { [path]: value }, p),
+        pin.trim(),
+      );
+      const errors = (response as { errors?: Record<string, string> }).errors ?? {};
+      const reason = errors[path];
+      if (reason) {
+        setSaveError(reason);
+        return;
+      }
+      const listing = await api.presetsList(client);
+      setData(parsePresets(listing));
+      setEditing(null);
+      setEditingAction(null);
+    } finally {
+      // One attempt, one PIN - whatever came of it.
+      setPin('');
     }
-    const listing = await api.presetsList(client);
-    setData(parsePresets(listing));
-    setEditing(null);
-    setEditingAction(null);
-    setPin('');
   };
 
   const savePreset = (preset: Preset) => {
@@ -129,7 +138,7 @@ export function PresetsPage({ t, client }: PresetsPageProps) {
 
   return (
     <>
-
+      {pinGate.dialog}
       {loadFailed && client && (
         <p role="alert" className="alert">
           {t('presets_load_failed')}{' '}

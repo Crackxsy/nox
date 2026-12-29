@@ -364,7 +364,9 @@ describe("adding an MCP server", () => {
       hosts: ["registry.npmjs.org", "api.github.com"],
     });
     expect(JSON.stringify(add)).not.toContain("ghp_supersecret");
-    expect(JSON.stringify(add)).not.toContain("4711");
+    // The PIN typed once also authorises the add itself; it is in no other field of it.
+    expect(add?.pin).toBe("4711");
+    expect(JSON.stringify({ ...add, pin: undefined })).not.toContain("4711");
     await waitFor(() =>
       expect(screen.getByText("„github“ ist eingetragen.")).toBeTruthy(),
     );

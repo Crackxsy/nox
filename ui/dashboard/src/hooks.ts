@@ -17,6 +17,7 @@ import { NODE_SESSION, errorText, ipcReason } from '../../shared/errors';
 import { type T, hasKey, ipcReasonLabel } from './i18n';
 import { type IpcClient, IpcError } from './ipc';
 import { pinErrorKey } from './model';
+import { PinCancelled } from './shell/pinCancelled';
 
 /**
  * A refusal in the words of this UI: the core's machine-readable reason first (`details.reason`),
@@ -75,6 +76,8 @@ export function useIpcAction(
       try {
         await fn(client);
       } catch (e) {
+        // Closing the PIN dialog is the user's answer, not a failure.
+        if (e instanceof PinCancelled) return;
         const own = describeRef.current;
         setError(own ? own(e) : errorText(t('error_prefix'), e));
       } finally {

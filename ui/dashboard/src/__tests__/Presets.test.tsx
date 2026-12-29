@@ -7,12 +7,12 @@
  * the phrase does nothing.
  */
 
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 
 import { translator } from '../i18n';
-import { type IpcClient } from '../ipc';
+import { type IpcClient, IpcError } from '../ipc';
 import { PresetsPage } from '../pages/Presets';
 
 const t = translator('de');
@@ -205,5 +205,29 @@ describe('Presets page', () => {
     await waitFor(() => {
       expect(screen.getByText(/unknown action 'ghost'/)).toBeTruthy();
     });
+  });
+
+  it.each(['refused', 'failed', 'cancelled'])('empties the PIN field when a save is %s', async (how) => {
+    const { client } = fakeClient();
+    const request = client.request.bind(client);
+    client.request = ((name: string, payload: Record<string, unknown>) => {
+      if (name !== 'config.set') return request(name, payload);
+      if (how === 'refused') return Promise.resolve({ ok: false, errors: { 'presets.items': 'no' } });
+      if (how === 'failed') return Promise.reject(new IpcError('timeout', 'no answer', false));
+      return Promise.reject(new IpcError('permission.denied', 'config.set denied: wrong PIN', false));
+    }) as IpcClient['request'];
+    await renderPage(client);
+
+    const [editPreset] = await screen.findAllByRole('button', { name: t('presets_edit') });
+    await userEvent.click(editPreset!);
+    const field = screen.getByLabelText(t('presets_pin')) as HTMLInputElement;
+    await userEvent.type(field, '2468');
+    await userEvent.click(screen.getByRole('button', { name: t('presets_save') }));
+    if (how === 'cancelled') {
+      const dialog = await screen.findByRole('dialog');
+      await userEvent.click(within(dialog).getByRole('button', { name: t('secret_cancel') }));
+    }
+
+    await waitFor(() => expect(field.value).toBe(''));
   });
 });

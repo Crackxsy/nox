@@ -9,6 +9,10 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 ## [Unreleased]
 
 ### Security
+- **The dashboard asks for the security PIN.** A security or privacy setting, a preset change and
+  adding, approving or switching on an MCP server were refused with a PIN set, because no PIN could
+  be entered. A dialog now asks after the refusal and says when the PIN is wrong or locked, or that
+  one has to be set first (`nox pin set`). The PIN is not stored.
 - **A sandboxed MCP server connects only where its entry says.** A local server now needs `hosts`
   in `user.yaml` (`api.example.org` for port 443, or `host:port`); without the list it has no
   network. **Existing servers that use the network need the list added**, and a changed list asks

@@ -279,12 +279,12 @@ export const api = {
   // add / approve / enable bring a server up before they answer, and a start may take the core's
   // whole `mcp.start_timeout_s` (30 s by default) - well past the 10 s request default.
   /** Secret values never travel here: the page stores them first and sends `secret:` references. */
-  mcpServerAdd: (c: IpcClient, payload: McpServerAddPayload) =>
-    c.request('mcp.servers.add', { ...payload }, undefined, MCP_START_TIMEOUT_MS),
-  mcpServerApprove: (c: IpcClient, id: string) =>
-    c.request('mcp.servers.approve', { id }, undefined, MCP_START_TIMEOUT_MS),
-  mcpServerEnable: (c: IpcClient, id: string, enabled: boolean) =>
-    c.request('mcp.servers.enable', { id, enabled }, undefined, MCP_START_TIMEOUT_MS),
+  mcpServerAdd: (c: IpcClient, payload: McpServerAddPayload, pin = '') =>
+    c.request('mcp.servers.add', pin ? { ...payload, pin } : { ...payload }, undefined, MCP_START_TIMEOUT_MS),
+  mcpServerApprove: (c: IpcClient, id: string, pin = '') =>
+    c.request('mcp.servers.approve', pin ? { id, pin } : { id }, undefined, MCP_START_TIMEOUT_MS),
+  mcpServerEnable: (c: IpcClient, id: string, enabled: boolean, pin = '') =>
+    c.request('mcp.servers.enable', pin ? { id, enabled, pin } : { id, enabled }, undefined, MCP_START_TIMEOUT_MS),
   mcpServerRemove: (c: IpcClient, id: string) => c.request('mcp.servers.remove', { id }),
   skillsList: (c: IpcClient) => c.request('skills.list', {}),
   /** Same PIN rule as `secretSet`: an empty PIN is not sent, so the core can ask for one. */

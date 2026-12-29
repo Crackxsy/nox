@@ -408,6 +408,11 @@ written, the PIN stays. It lifts no stop. The terminal check is no boundary agai
 the same user account: such a program can make a terminal of its own, and it could remove the PIN
 from the secret store by hand anyway. The command makes that way visible in the log.
 
+**In the dashboard.** A change to a security or privacy setting or a preset, and adding, approving
+or switching on an MCP server, go out without a PIN first; if the core refuses for want of one, a
+dialog asks and sends the same request again. The PIN is held only in that field (or the form's own
+PIN field), emptied after each attempt, and never stored or logged by the dashboard.
+
 ## Command sandbox on Linux
 
 Commands, self-built skills and foreign MCP servers run in `nox.sandbox`; on Linux and the

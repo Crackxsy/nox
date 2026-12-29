@@ -26,6 +26,8 @@ import {
   type SettingSpec,
   parseConfigSetResult,
 } from "../../model";
+import { PinCancelled } from "../../shell/pinCancelled";
+import { usePinGate } from "../../shell/pinGate";
 import { useUnsaved } from "../../shell/unsaved";
 import { HotkeyField, MultiChoice } from "./ChoiceFields";
 import { PetPreview } from "./PetPreview";
@@ -118,6 +120,7 @@ export function ConfigForm({
   const [saving, setSaving] = useState(false);
   const [result, setResult] = useState<ConfigSetResult | null>(null);
   const [error, setError] = useState("");
+  const pinGate = usePinGate(t);
 
   const groups = useMemo(() => {
     if (!paths) return groupsOf(config);
@@ -143,7 +146,9 @@ export function ConfigForm({
     setError("");
     const sent = { ...draft };
     try {
-      const parsed = parseConfigSetResult(await api.configSet(client, sent));
+      const parsed = parseConfigSetResult(
+        await pinGate.withPin((pin) => api.configSet(client, sent, pin)),
+      );
       setResult(parsed);
       // `applied` is the authority. An `ok` answer that names no paths still means "all of them" —
       // otherwise the form would stay dirty forever over a detail of the core's reply.
@@ -162,7 +167,7 @@ export function ConfigForm({
         return next;
       });
     } catch (e) {
-      setError(errorText(t("error_prefix"), e));
+      if (!(e instanceof PinCancelled)) setError(errorText(t("error_prefix"), e));
     } finally {
       setSaving(false);
     }
@@ -423,6 +428,7 @@ export function ConfigForm({
 
   return (
     <>
+      {pinGate.dialog}
       {error && (
         <p role="alert" className="alert">
           {error}
