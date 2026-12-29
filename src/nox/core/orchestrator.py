@@ -249,6 +249,13 @@ class _Conversation:
     followed_up: bool = False
 
 
+def _cancel_once(task: asyncio.Task[Turn]) -> None:
+    """Cancel `task` unless it already was: a turn that is tidying up after one cancellation must
+    not have that cut short by the next stop, barge-in or caller that gives up."""
+    if not task.done() and task.cancelling() == 0:
+        task.cancel()
+
+
 async def _unwound(task: asyncio.Task[Turn]) -> Turn:
     """`await task`, except when the caller is cancelled: then the turn is cancelled once and
     waited for until it has finished unwinding - however often the caller is cancelled
@@ -257,8 +264,7 @@ async def _unwound(task: asyncio.Task[Turn]) -> Turn:
     try:
         return await asyncio.shield(task)
     except asyncio.CancelledError:
-        if not task.done():
-            task.cancel()
+        _cancel_once(task)
         while not task.done():
             with contextlib.suppress(asyncio.CancelledError):
                 await asyncio.wait({task})
@@ -557,11 +563,10 @@ class Orchestrator:
     async def cancel(self, *, reason: str) -> None:
         task = self._active
         if task and not task.done():
-            task.cancel()
+            _cancel_once(task)
             # `wait`, not `await task`: when this caller is cancelled meanwhile (a barge-in whose
             # caller gave up) the error goes up - it must not take the slot and start a turn
-            # nobody waits for - and the turn is not cancelled a second time, which would cut
-            # its own clean-up short.
+            # nobody waits for - and the turn's own clean-up goes on.
             await asyncio.wait({task})
             error = None if task.cancelled() else task.exception()
             log.debug("orchestrator.cancelled", reason=reason, error=str(error or "cancelled"))

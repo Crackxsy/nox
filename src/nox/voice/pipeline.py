@@ -806,10 +806,9 @@ class DefaultVoicePipeline:
                 return
             if verdict is Verdict.STOP:
                 log.info("voice.stop_phrase")
-                if over_generation in (None, self._generation):
-                    if self.config.barge_in:
-                        await self.interrupt(reason="barge_in")
-                    await self._signal_stop(transcript.language)
+                if self.config.barge_in and over_generation in (None, self._generation):
+                    await self.interrupt(reason="barge_in")
+                await self._signal_stop(transcript.language)
                 return
         if (
             over_generation is not None
@@ -821,11 +820,12 @@ class DefaultVoicePipeline:
             # rule thought of it. It is nothing to answer, so no transcript leaves the worker.
             # When something already interrupted since the segment opened (the loudness rule,
             # a key), what is said now is newer than what the user wanted gone. The core is told
-            # also when the sentence ended meanwhile: the work behind it may go on.
+            # in any case: what was hushed may have been another announcement, or the sentence
+            # may be over, while the work on the answer goes on.
             log.info("voice.stop_phrase")
             if over_generation == self._generation:
                 await self.interrupt(reason="barge_in")
-                await self._signal_stop(transcript.language)
+            await self._signal_stop(transcript.language)
             return
         if tone_only and not (
             match.kill or match.addressed or is_stop_phrase(text, wake_word=self.config.wake_word)

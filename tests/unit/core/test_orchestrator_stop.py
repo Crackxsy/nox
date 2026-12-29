@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
 from nox.core.events import E
+from tests.unit.fakes import FakeTurns, wait_until
 from tests.unit.fakes import make_orchestrator as make
-from tests.unit.fakes import wait_until
 
 
 async def _thinking(orch, router, *, channel: str = "voice") -> asyncio.Task:
@@ -116,3 +118,61 @@ async def test_the_workers_stop_signal_leaves_a_typed_turn_alone() -> None:
     await asyncio.gather(thinking, return_exceptions=True)
     await orch.stop()
     assert E.SESSION_ENDED in bus.names()
+
+
+class SlowTurns(FakeTurns):
+    """A store that takes its time: the cancelled turn is still tidying up when more arrives."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.writing = asyncio.Event()
+
+    async def record(self, *args: Any, **kwargs: Any) -> None:
+        self.writing.set()
+        await asyncio.sleep(0.1)
+        await super().record(*args, **kwargs)
+
+
+class ToolsOfOneTurn:
+    """The parts of the tool loop a turn touches; `ended` says its clean-up ran to the end."""
+
+    def __init__(self) -> None:
+        self.ended = False
+
+    def begin(self, *args: Any, **kwargs: Any) -> Any:
+        budget = SimpleNamespace(max_calls=1, wall_clock_s=5.0, exhausted=False)
+        return SimpleNamespace(definitions=list, budget=budget, token="t", listeners=[], used=[])
+
+    def caveats(self) -> str:
+        return ""
+
+    async def end(self, turn: Any) -> None:
+        self.ended = True
+
+
+async def _tidying(orch, router) -> tuple[asyncio.Task, SlowTurns, ToolsOfOneTurn]:
+    turns, tools = SlowTurns(), ToolsOfOneTurn()
+    orch.turns, orch.tool_loop = turns, tools
+    return await _thinking(orch, router), turns, tools
+
+
+@pytest.mark.parametrize("second", ["typed", "signal", "caller gives up"])
+async def test_a_second_stop_does_not_cut_the_clean_up_short(second: str) -> None:
+    orch, bus, router, _speaker, _turns = make()
+    await orch.start()
+    thinking, turns, tools = await _tidying(orch, router)
+
+    first = asyncio.create_task(orch.handle_text("stopp", channel="voice"))
+    await asyncio.wait_for(turns.writing.wait(), 1.0)
+    if second == "typed":
+        await asyncio.wait_for(orch.handle_text("stopp", channel="voice"), 1.0)
+    elif second == "signal":
+        await bus.fire(E.VOICE_STOP_PHRASE, {"language": "de"})
+    else:
+        thinking.cancel()
+    await asyncio.wait_for(first, 1.0)
+    await asyncio.gather(thinking, return_exceptions=True)
+
+    assert [row[1:] for row in turns.rows] == [("user", "erzähl mir etwas Langes")]
+    assert tools.ended
+    await orch.stop()

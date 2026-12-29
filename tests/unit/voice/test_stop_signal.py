@@ -64,3 +64,21 @@ async def test_stop_said_over_a_sentence_that_ended_meanwhile_is_not_lost(
     assert audio_out.stops == []
     assert rec.names().count(E.VOICE_STOP_PHRASE) == 1
     await p.stop()
+
+
+async def test_stop_that_cuts_off_another_announcement_still_reaches_the_core(
+    audio_in: FakeAudioInput, audio_out: FakeAudioOutput
+) -> None:
+    """The loudness rule hushes a notice before the word is understood. The notice was not the
+    answer being worked on, so only the signal ends that work."""
+    tts = FakeTts(chunks=100, delay=0.01)
+    p, rec, _ = make_pipeline(audio_in, audio_out, tts=tts, stt=FakeStt("Stopp"))
+    await p.start()
+    say = asyncio.create_task(p.say(TtsRequest(utterance_id="notice", text="Ein Hinweis.")))
+    await asyncio.sleep(0.03)
+    audio_in.push_all(utterance())
+    await settle(60)
+    await say
+    assert audio_out.stops == ["barge_in"]
+    assert rec.names().count(E.VOICE_STOP_PHRASE) == 1
+    await p.stop()
