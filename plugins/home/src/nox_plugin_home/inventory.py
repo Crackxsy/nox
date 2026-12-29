@@ -22,7 +22,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Final
 
-from nox.home.boundary import forbidden_reason, is_exposed
+from nox.home.boundary import domain_of, forbidden_reason, is_exposed
 
 #: Entity attributes that may leave Home Assistant. Everything else stays there - an allow-list,
 #: because the interesting failure is the attribute nobody thought about.
@@ -125,9 +125,22 @@ def _area_index(areas: Iterable[Mapping[str, Any]]) -> dict[str, str]:
     }
 
 
-def _device_areas(devices: Iterable[Mapping[str, Any]]) -> dict[str, str]:
+@dataclass(frozen=True, slots=True)
+class _Device:
+    area_id: str
+    name: str
+    name_by_user: str
+
+
+def _device_index(devices: Iterable[Mapping[str, Any]]) -> dict[str, _Device]:
     return {
-        str(row.get("id", "")): str(row.get("area_id") or "") for row in devices if row.get("id")
+        str(row.get("id", "")): _Device(
+            area_id=str(row.get("area_id") or ""),
+            name=str(row.get("name") or ""),
+            name_by_user=str(row.get("name_by_user") or ""),
+        )
+        for row in devices
+        if row.get("id")
     }
 
 
@@ -136,6 +149,7 @@ class _RegistryEntry:
     area_id: str
     device_id: str
     name: str
+    original_name: str
 
 
 def _entity_index(entities: Iterable[Mapping[str, Any]]) -> dict[str, _RegistryEntry]:
@@ -147,9 +161,16 @@ def _entity_index(entities: Iterable[Mapping[str, Any]]) -> dict[str, _RegistryE
         index[entity_id] = _RegistryEntry(
             area_id=str(row.get("area_id") or ""),
             device_id=str(row.get("device_id") or ""),
-            name=str(row.get("name") or row.get("original_name") or ""),
+            name=str(row.get("name") or ""),
+            original_name=str(row.get("original_name") or ""),
         )
     return index
+
+
+def _judged_by_name(entity_id: str, attributes: Mapping[str, Any]) -> bool:
+    """A switch, or a cover that does not say what it is: only its names tell what it moves."""
+    domain = domain_of(entity_id)
+    return domain == "switch" or (domain == "cover" and not attributes.get("device_class"))
 
 
 def build_inventory(
@@ -162,7 +183,7 @@ def build_inventory(
     """Join `get_states` with the three registries; `None` registries mean "could not read them"."""
     available = areas is not None and devices is not None and entities is not None
     area_names = _area_index(areas or ())
-    device_area = _device_areas(devices or ())
+    device_index = _device_index(devices or ())
     registry = _entity_index(entities or ())
 
     rows: list[EntityRow] = []
@@ -180,16 +201,43 @@ def build_inventory(
         if not is_exposed(entity_id, attributes):
             continue
         entry = registry.get(entity_id)
+        device = device_index.get(entry.device_id) if entry is not None else None
         area_id = entry.area_id if entry is not None else ""
-        if not area_id and entry is not None and entry.device_id:
-            area_id = device_area.get(entry.device_id, "")
+        if not area_id and device is not None:
+            area_id = device.area_id
         area = area_names.get(area_id, "")
+        registry_names = (entry.name, entry.original_name) if entry else ("", "")
+        name = _friendly_name(state, registry_names[0] or registry_names[1], entity_id)
+        # Again after the join, with every name and the room there is.
+        known = (str(attributes.get("friendly_name") or "").strip(), *registry_names)
+        # The device counts even where the entity has a name or room of its own.
+        device_names = (
+            (device.name, device.name_by_user, area_names.get(device.area_id, "")) if device else ()
+        )
+        reason = forbidden_reason(entity_id, attributes, names=(*known, area, *device_names))
+        area_ids = (area_id, device.area_id if device else "")
+        unresolved = any(ref and ref not in area_names for ref in area_ids) or bool(
+            entry is not None and entry.device_id and device is None
+        )
+        if reason is None and _judged_by_name(entity_id, attributes):
+            if not available:
+                reason = (
+                    "the Home Assistant registries cannot be read, so names and room of this "
+                    "switch or cover cannot be checked"
+                )
+            elif unresolved:
+                reason = "the device or room of this switch or cover cannot be resolved"
+            elif not any(known):
+                reason = "this switch or cover has no name, so it cannot be checked"
+        if reason is not None:
+            hidden[entity_id] = reason
+            continue
         if area:
             used_areas.setdefault(area, None)
         rows.append(
             EntityRow(
                 entity_id=entity_id,
-                name=_friendly_name(state, entry.name if entry else "", entity_id),
+                name=name,
                 area=area,
                 state=str(state.get("state", "")),
                 attributes=filter_attributes(attributes),

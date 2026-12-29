@@ -11,7 +11,8 @@ Three lists make up the boundary:
   listing, and naming one explicitly is an error, not a denied permission.
 * :data:`FORBIDDEN_COVER_DEVICE_CLASSES` - `cover` is exposed for blinds, and a garage door is a
   `cover` too. A cover that reports itself as a garage, a gate or a door is therefore treated like
-  a lock.
+  a lock. Many report nothing, so a cover without a class is judged by its id, names and room
+  (:func:`names_an_entrance`), and so is every `switch`: it may be the relay of a gate.
 * :data:`CONTROLLABLE_DOMAINS` / :data:`READABLE_DOMAINS` - the allow-list. Anything that is on
   neither list is invisible to Nox, so a domain Home Assistant adds in a future release is not
   silently reachable.
@@ -22,8 +23,12 @@ Assistant and the core-side intent layer - so the two can never drift apart.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import re
+import unicodedata
+from collections.abc import Iterable, Mapping
 from typing import Any, Final
+
+from nox.home import lexicon
 
 __all__ = [
     "CONTROLLABLE_DOMAINS",
@@ -35,8 +40,12 @@ __all__ = [
     "ForbiddenEntityError",
     "domain_of",
     "forbidden_reason",
+    "is_entrance_word",
     "is_exposed",
+    "names_a_gate_light",
+    "names_an_entrance",
     "require_allowed",
+    "without_shuttered_doors",
 ]
 
 #: Domains that secure a building. Never listed, never read, never actuated - a hard boundary, not
@@ -75,6 +84,96 @@ CONTROLLABLE_DOMAINS: Final[frozenset[str]] = frozenset(DOMAIN_TOOLS)
 READABLE_DOMAINS: Final[frozenset[str]] = frozenset({"sensor", "binary_sensor", "weather"})
 
 
+def _plain(text: str) -> str:
+    """Lowercase, with "Tür", "Tuer" and "Tur" spelled the same."""
+    plain = unicodedata.normalize("NFC", text).lower().replace("ß", "ss")
+    for umlaut, letter in (("ä", "a"), ("ö", "o"), ("ü", "u"), ("ae", "a"), ("oe", "o")):
+        plain = plain.replace(umlaut, letter)
+    return plain.replace("ue", "u")
+
+
+def _words(text: str) -> list[str]:
+    """The words of a name, numbers apart: "Rolltor2" and "cover.gate_1" name a gate."""
+    return re.findall(r"[a-z]+|[0-9]+", _plain(text))
+
+
+def _table(entries: str) -> tuple[str, ...]:
+    """A word list in the spelling the input is compared in."""
+    return tuple(_plain(entry) for entry in entries.split())
+
+
+#: Any of these anywhere in a word locks it: "Rolltor", "Doorlock", "Gasventil", "Hausalarm".
+#: Deliberately too strict: an endings heuristic never closes every compound.
+_ENTRANCE_PARTS: Final = _table(
+    "tor tur gate door garage schloss lock bolt alarm ventil valve sperr riegel abschliess "
+    "aufschliess"
+)
+#: Whole words that contain such a part and are harmless. Never matched inside a longer word.
+_HARMLESS_WORDS: Final = _table(
+    "motor motoren monitor monitore ventilator ventilatoren deckenventilator radiator generator "
+    "projektor rotor aktor lichtaktor schaltaktor temperatur temperaturen temperature tastatur "
+    "natur kultur armatur indoor outdoor clock turn return store stores"
+)
+#: In a sentence, a lamp opens nothing: "Garagenlicht an" is not about the gate.
+_LIGHT_TAILS: Final = _table("licht lichter lampe lampen leuchte leuchten beleuchtung light lights")
+_REFUSED: Final[frozenset[str]] = frozenset(_plain(word) for word in lexicon.REFUSAL_WORDS)
+#: Sun protection that contains such a part by accident. What a compound has in front of it is still
+#: judged: "Garagenraffstore" stays locked. Only endings no gate can be spelled with: a bare "store"
+#: would also end "Einfahrtstore". Longest first.
+SUN_PROTECTION_TAILS: Final = _table(
+    "raffstores raffstore rollladenmotor rolladenmotor rollomotor jalousiemotor"
+)
+#: Doors a shutter commonly hangs in front of; moving it does not open them. Only the door itself or
+#: the door before a shutter word, never a longer thing like "Balkontüröffner".
+_SHUTTERED_DOORS: Final = re.compile(
+    r"(?:terrassentur|balkontur)(?:en)?"
+    r"(?![a-z])|(?:terrassentur|balkontur)(?:en)?"
+    r"(?=rollladen|rolladen|rollo|jalousie|raffstore|vorhang|gardine|markise|plissee)"
+)
+
+
+def _locked(word: str) -> bool:
+    if word in _REFUSED:
+        return True
+    word = word.removesuffix(next((t for t in SUN_PROTECTION_TAILS if word.endswith(t)), ""))
+    return word not in _HARMLESS_WORDS and any(part in word for part in _ENTRANCE_PARTS)
+
+
+def without_shuttered_doors(text: str) -> str:
+    """`text` without "Terrassentür" and "Balkontür" - only for what is known to be a blind."""
+    return _SHUTTERED_DOORS.sub(" ", _plain(text))
+
+
+def names_a_gate_light(*texts: str) -> bool:
+    """Whether the name or id of a `light` says it may be the relay of a gate or door.
+
+    A lamp word is a lamp ("Garagenlicht", "Torbeleuchtung"), and next to one a garage is only the
+    place ("Licht Garage"). The room is not asked: every lamp in a garage is in it.
+    """
+    words = [word for text in texts for word in _words(text)]
+    lamp = any(word.endswith(_LIGHT_TAILS) for word in words)
+    return any(
+        _locked(word)
+        for word in words
+        if not (lamp and word.endswith(("garage", "garagen")))
+        and (word in _REFUSED or not word.endswith(_LIGHT_TAILS))
+    )
+
+
+def is_entrance_word(word: str) -> bool:
+    """Whether a word of a sentence is about a door, a gate, a garage, a lock or a valve."""
+    return any(
+        _locked(part)
+        for part in _words(word)
+        if part in _REFUSED or not part.endswith(_LIGHT_TAILS)
+    )
+
+
+def names_an_entrance(*texts: str) -> bool:
+    """Whether any word of the names, room or id of a device is on the locked side."""
+    return any(_locked(part) for text in texts for part in _words(text))
+
+
 class ForbiddenEntityError(PermissionError):
     """An entity on the wrong side of the boundary was named explicitly.
 
@@ -101,7 +200,9 @@ def _device_class(attributes: Mapping[str, Any] | None) -> str:
     return str(value).strip().lower() if value is not None else ""
 
 
-def forbidden_reason(entity_id: str, attributes: Mapping[str, Any] | None = None) -> str | None:
+def forbidden_reason(
+    entity_id: str, attributes: Mapping[str, Any] | None = None, *, names: Iterable[str] = ()
+) -> str | None:
     """Why this entity is off limits, or `None` when it is not.
 
     The string is a developer-facing explanation for the log and the tool error; the dashboard
@@ -119,6 +220,15 @@ def forbidden_reason(entity_id: str, attributes: Mapping[str, Any] | None = None
             return (
                 f"a cover with device_class {device_class!r} is an entrance, not a blind, "
                 "and is never exposed to Nox (hard boundary)"
+            )
+    # A socket or relay opens what it is wired to, whatever class it reports; a cover is taken at
+    # its word only when it says what it is.
+    if domain == "switch" or (domain == "cover" and not _device_class(attributes)):
+        name = str((attributes or {}).get("friendly_name") or "")
+        if names_an_entrance(entity_id.partition(".")[2], name, *names):
+            return (
+                f"a {domain} whose name or room is about a door, gate, garage, lock, valve or "
+                "alarm is never exposed to Nox (hard boundary)"
             )
     if domain in PRIVATE_DOMAINS:
         return f"the {domain!r} domain describes people rather than devices and stays private"
@@ -138,6 +248,7 @@ def require_allowed(
     *,
     expected_domain: str | None = None,
     attributes: Mapping[str, Any] | None = None,
+    names: Iterable[str] = (),
 ) -> str:
     """Check one entity id before a service call is built; returns its domain.
 
@@ -147,7 +258,7 @@ def require_allowed(
     domain = domain_of(entity_id)
     if not domain:
         raise ValueError(f"{entity_id!r} is not a Home Assistant entity id (expected 'domain.id')")
-    reason = forbidden_reason(entity_id, attributes)
+    reason = forbidden_reason(entity_id, attributes, names=names)
     if reason is not None:
         raise ForbiddenEntityError(entity_id, reason)
     if expected_domain is not None and domain != expected_domain:

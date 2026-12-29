@@ -16,6 +16,8 @@ from typing import Final
 
 __all__ = [
     "ALL_QUANTIFIERS",
+    "CLOSE_WORDS_STRONG",
+    "COMMAND_VERBS",
     "BRIGHTNESS_DOWN",
     "BRIGHTNESS_UP",
     "CLIMATE_WORDS",
@@ -26,17 +28,25 @@ __all__ = [
     "COVER_WORDS",
     "DIM_WORDS",
     "DOMAIN_HINTS",
+    "EXCEPT_WORDS",
+    "FILLER_WORDS",
     "MEDIA_NEXT",
     "MEDIA_PAUSE",
     "MEDIA_PLAY",
     "MEDIA_PREVIOUS",
+    "NUMBER_UNITS",
+    "OPEN_WORDS_STRONG",
+    "REQUEST_PAIRS",
     "REFUSAL_WORDS",
     "SCENE_WORDS",
     "SCRIPT_WORDS",
+    "TAG_WORDS",
     "TURN_OFF",
     "TURN_ON",
     "VOLUME_DOWN",
     "VOLUME_UP",
+    "WHOLE_HOME_WORDS",
+    "WISH_PAIRS",
 ]
 
 #: Device words -> Home Assistant domain. A sentence without one of these can still match when it
@@ -112,7 +122,7 @@ TURN_ON: Final[frozenset[str]] = frozenset(
     {"an", "ein", "anmachen", "anschalten", "einschalten", "aktivier", "aktiviere", "on"}
 )
 TURN_OFF: Final[frozenset[str]] = frozenset(
-    {"aus", "ausmachen", "ausschalten", "abschalten", "deaktivier", "deaktiviere", "off"}
+    {"aus", "ab", "ausmachen", "ausschalten", "abschalten", "deaktivier", "deaktiviere", "off"}
 )
 
 DIM_WORDS: Final[frozenset[str]] = frozenset(
@@ -166,6 +176,89 @@ COVER_CLOSE: Final[frozenset[str]] = frozenset(
 
 SCRIPT_WORDS: Final[frozenset[str]] = frozenset(
     {"skript", "script", "automation", "automatisierung", "routine"}
+)
+
+#: Everything a command may contain besides verbs, device words and names. The list is closed on
+#: purpose: a sentence with any other word in it is not executed. That is what keeps negations
+#: ("nicht", "never"), questions ("ist", "warum", "ob"), conditions ("wenn", "if"), delays
+#: ("Minuten") and unknown rooms from switching something, so none of those belongs in here.
+#: "noch" counts only next to one of `COMMAND_VERBS`: "Licht in der Küche noch an" is how
+#: speech-to-text writes a question.
+FILLER_WORDS: Final[frozenset[str]] = frozenset(
+    """
+    mach mache machen schalt schalte schalten stell stelle stellen dreh drehe drehen fahr fahre
+    fahren setz setze lass starte starten start spiel spiele aktivieren turn switch set put
+    der die das den dem des ein eine einen einem einer the a es it
+    im in am an auf zu bei beim vom von zum zur mit fur to at of on for und and
+    bitte please mal doch eben kurz schnell jetzt sofort gleich nun dann auch wieder ganz
+    komplett etwas bisschen ein bit little again now just also so maybe vielleicht einmal
+    hey hallo nox ok okay ja danke thanks me mich mir
+    ahm ah ehm hm hmm um uh
+    mein meine meinem meinen meiner unser unsere unserem unseren unserer my our
+    knips knipse make shut
+    kannst konntest wurdest konnt wurdet
+    prozent percent grad degrees celsius temperature volume lautstarke ton titel lied song track
+    wiedergabe farbe color
+    """.split()
+)
+
+#: Imperatives and infinitives: a sentence with one of these asks for something to be done.
+COMMAND_VERBS: Final[frozenset[str]] = frozenset(
+    """
+    mach mache schalt schalte stell stelle dreh drehe fahr fahre knips knipse
+    anmachen ausmachen anschalten ausschalten einschalten abschalten
+    turn switch shut make dim dimm dimme
+    """.split()
+)
+
+#: "..., okay?" after a command verb is still a command.
+TAG_WORDS: Final[frozenset[str]] = frozenset({"okay", "ok", "ja", "bitte"})
+
+#: "ich möchte das Licht aus", "I want the light off": a wish is a command.
+WISH_PAIRS: Final[frozenset[tuple[str, str]]] = frozenset(
+    {("ich", "mochte"), ("ich", "will"), ("i", "want")}
+)
+
+#: Words that only belong to a command next to a particular other word: "machst du", "can you" are
+#: requests, "kann ich" and "will the lights ..." are not. A request stays one with a "?".
+REQUEST_PAIRS: Final[frozenset[tuple[str, str]]] = frozenset(
+    {
+        ("kannst", "du"),
+        ("konntest", "du"),
+        ("wurdest", "du"),
+        ("machst", "du"),
+        ("magst", "du"),
+        ("schaltest", "du"),
+        ("stellst", "du"),
+        ("drehst", "du"),
+        ("fahrst", "du"),
+        ("konnt", "ihr"),
+        ("wurdet", "ihr"),
+        ("can", "you"),
+        ("could", "you"),
+        ("will", "you"),
+        ("would", "you"),
+    }
+)
+
+#: "im ganzen Haus": only meaningful next to one of `ALL_QUANTIFIERS`.
+WHOLE_HOME_WORDS: Final[frozenset[str]] = frozenset(
+    {"haus", "wohnung", "ganzen", "ganze", "house", "home", "flat", "apartment", "whole", "entire"}
+)
+
+EXCEPT_WORDS: Final[frozenset[str]] = frozenset({"ausser", "except", "ohne"})
+
+#: A number is part of a command only with one of these units behind it.
+NUMBER_UNITS: Final[frozenset[str]] = frozenset(
+    {"prozent", "percent", "grad", "degrees", "celsius"}
+)
+
+#: Cover words that cannot be read as anything else; both kinds in one sentence are two commands.
+OPEN_WORDS_STRONG: Final[frozenset[str]] = frozenset(
+    {"hoch", "offne", "offnen", "open", "up", "raise"}
+)
+CLOSE_WORDS_STRONG: Final[frozenset[str]] = frozenset(
+    {"runter", "schliess", "schliesse", "schliessen", "close", "down", "lower"}
 )
 
 #: Words that are only ever about securing a building. A sentence containing one of these is

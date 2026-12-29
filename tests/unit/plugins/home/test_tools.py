@@ -323,3 +323,101 @@ async def test_a_forbidden_entitys_state_change_is_never_forwarded(
         assert "light.wz_steh" in forwarded
     finally:
         await plugin.stop()
+
+
+@pytest.mark.parametrize(
+    ("entity_id", "attributes", "registry_name"),
+    [
+        ("switch.r1", {}, "Torantrieb"),
+        ("cover.r1", {}, "Rolltor2"),
+        ("switch.r1", {"friendly_name": "Türaktor"}, ""),
+        ("switch.ventil_garten", {"friendly_name": "Bewässerung"}, ""),
+    ],
+)
+def test_the_inventory_drops_an_entrance_by_the_name_it_ends_up_with(
+    entity_id: str, attributes: dict[str, Any], registry_name: str
+) -> None:
+    from nox_plugin_home.inventory import build_inventory
+
+    inventory = build_inventory(
+        [{"entity_id": entity_id, "state": "off", "attributes": attributes}],
+        areas=[],
+        devices=[],
+        entities=[{"entity_id": entity_id, "name": registry_name}],
+    )
+    assert inventory.entities == ()
+    assert inventory.hidden_reason(entity_id) is not None
+
+
+async def test_no_tool_can_actuate_a_socket_that_opens_a_gate(
+    ha_server: FakeHomeAssistant, fake_client: FakeClient, home_config: Path
+) -> None:
+    ha_server.responses["get_states"] = lambda _d: [
+        {"entity_id": "switch.r1", "state": "off", "attributes": {"friendly_name": "Toraktor"}}
+    ]
+    api, plugin = await _plugin(ha_server, fake_client, home_config)
+    try:
+        result = await api.tools.call("home.switch", {"entity_ids": ["switch.r1"], "on": True})
+        assert result["ok"] is False
+        assert result["refused"] is True
+        assert ha_server.service_calls == []
+    finally:
+        await plugin.stop()
+
+
+def _row(entity_id: str, attributes: dict[str, Any]) -> list[dict[str, Any]]:
+    return [{"entity_id": entity_id, "state": "off", "attributes": attributes}]
+
+
+@pytest.mark.parametrize(
+    "registry",
+    [
+        {"name": "Relais", "original_name": "Garagenrelais"},
+        {"original_name": "Hoftor"},
+        {"area_id": "g"},
+    ],
+)
+def test_every_registry_name_and_the_room_count(registry: dict[str, str]) -> None:
+    from nox_plugin_home.inventory import build_inventory
+
+    inventory = build_inventory(
+        _row("switch.r1", {"friendly_name": "Relais"}),
+        areas=[{"area_id": "g", "name": "Garage"}],
+        devices=[],
+        entities=[{"entity_id": "switch.r1", **registry}],
+    )
+    assert inventory.entities == ()
+
+
+@pytest.mark.parametrize("entity_id", ["switch.r1", "cover.r1"])
+def test_without_a_registry_or_a_name_a_switch_or_unclassed_cover_is_locked(entity_id: str) -> None:
+    from nox_plugin_home.inventory import build_inventory
+
+    unreadable = build_inventory(_row(entity_id, {"friendly_name": "Kaffee"}))
+    nameless = build_inventory(_row(entity_id, {}), areas=[], devices=[], entities=[])
+    for inventory in (unreadable, nameless):
+        assert inventory.entities == ()
+        assert inventory.hidden_reason(entity_id) is not None
+
+
+@pytest.mark.parametrize(
+    "device",
+    [
+        {"id": "d", "name": "Garagenrelais"},
+        {"id": "d", "name": "Relais", "name_by_user": "Hoftor"},
+        {"id": "d", "name": "Relais", "area_id": "g"},
+        {"id": "d", "name": "Relais", "area_id": "gone"},
+        {"id": "other", "name": "Relais"},
+    ],
+    ids=["name", "user-name", "area-behind-override", "unknown-area", "unknown-device"],
+)
+def test_the_device_counts_and_an_unresolved_one_is_locked(device: dict[str, str]) -> None:
+    from nox_plugin_home.inventory import build_inventory
+
+    inventory = build_inventory(
+        _row("switch.r1", {"friendly_name": "Relais"}),
+        areas=[{"area_id": "g", "name": "Garage"}, {"area_id": "k", "name": "Küche"}],
+        devices=[device],
+        entities=[{"entity_id": "switch.r1", "device_id": "d", "area_id": "k"}],
+    )
+    assert inventory.entities == ()

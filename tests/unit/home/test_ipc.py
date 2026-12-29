@@ -59,6 +59,7 @@ def _registry(
     *,
     token: str | None = "t",
     probe: httpx.Response | None = None,
+    config: HomeConfig | None = None,
 ) -> RequestRegistry:
     registry = RequestRegistry()
 
@@ -72,7 +73,7 @@ def _registry(
         registry,
         executor,  # type: ignore[arg-type]
         lambda: "companion",
-        settings=lambda: HomeConfig(),
+        settings=lambda: config or HomeConfig(),
         token=lambda: token,
         client_factory=client_factory,
     )
@@ -184,6 +185,20 @@ async def test_a_sentence_it_does_not_understand_reports_no_match_for_the_caller
     assert result["refused"] is False
     assert result["tool"] == ""
     assert executor.names() == ["home.list"]
+
+
+async def test_a_socket_without_a_class_moves_only_once_the_user_released_it() -> None:
+    sentence = {"text": "mach die kaffeemaschine an"}
+    executor = FakeExecutor()
+    result = await _call(_registry(executor), "home.command", sentence)
+    assert (result["matched"], result["refused"]) == (False, False)
+    assert executor.names() == ["home.list"]
+
+    executor = FakeExecutor()
+    config = HomeConfig(quick_targets=["switch.kaffee"])
+    result = await _call(_registry(executor, config=config), "home.command", sentence)
+    assert result["matched"] is True
+    assert executor.calls[1] == ("home.switch", {"entity_ids": ["switch.kaffee"], "on": True})
 
 
 # ---- home.test ------------------------------------------------------------------------------
