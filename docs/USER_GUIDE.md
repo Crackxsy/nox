@@ -138,7 +138,8 @@ what is and is not covered.
 
 - **Desktop pet**: a small always-on-top window with a stable personality, mood, and voice
   (local TTS/STT by default; barge-in supported: talking over an answer stops it once you have
-  said about a fifth of a second at normal volume, "Stopp" on its own or a key press stops it too;
+  said about a fifth of a second at normal volume, "Stopp" on its own or a key press stops it too, and "Stopp" or "abbrechen" also ends a
+  request Nox is still working on;
   through loudspeakers Nox can sometimes hear itself, headphones avoid that; long answers play
   without pauses between sentences while the computer has room to prepare them). It stays out of
   the way of games: while a game

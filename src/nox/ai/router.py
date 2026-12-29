@@ -224,6 +224,7 @@ class DefaultRouter:
                     yield chunk
             except (asyncio.CancelledError, KeyboardInterrupt):
                 await _aclose(iterator)
+                await self._emit_cancelled(request, pid)
                 raise
             except Exception as exc:  # noqa: BLE001 - see complete()
                 await _aclose(iterator)
@@ -526,6 +527,17 @@ class DefaultRouter:
                     "role": request.role.value,
                     "mode": request.mode,
                 },
+                corr=request.request_id,
+                source="ai.router",
+            )
+        )
+
+    async def _emit_cancelled(self, request: AiRequest, pid: str) -> None:
+        """No answer and no failure follows a given-up request: whoever shows "thinking" stops."""
+        await self._bus.publish(
+            Event(
+                name=E.AI_REQUEST_CANCELLED,
+                payload={"request_id": request.request_id, "provider": pid},
                 corr=request.request_id,
                 source="ai.router",
             )
