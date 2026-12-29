@@ -46,6 +46,15 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 - **The PIN is set, changed and removed in the dashboard**, at the first start and under Settings,
   "Privacy and security"; a paired device still cannot. A forgotten PIN has a Start menu entry,
   "Nox - reset the PIN".
+- **Reading notes is limited.** `vault.read` reads Markdown notes only and hands out a long note in
+  parts of 20,000 characters.
+- **Inbox notes carry their real origin.** The model can no longer set `source` or `confidence` of a
+  note written to the inbox; words not known to be your own are marked unconfirmed. Such a note is not searched and not put
+  into a prompt; it stays in the inbox, and removing `:unconfirmed` from its `source` confirms it.
+- **Deleted text leaves the database file.** Forgetting a fact and deleting all conversation turns
+  overwrite the text and empty the write-ahead log. Backups made earlier keep it until they expire.
+- **Changes to what Nox knows about you are audited:** adding, confirming and forgetting a fact,
+  by number and without its text.
 - **The dashboard asks for the security PIN.** A security or privacy setting, a preset change and
   adding, approving or switching on an MCP server were refused with a PIN set, because no PIN could
   be entered. A dialog now asks after the refusal and says when the PIN is wrong or locked, or that
