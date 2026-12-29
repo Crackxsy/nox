@@ -77,6 +77,9 @@ class PluginPermission(_Section):
     #: How long one call may take; empty means `plugins.tool_timeout_s`. For a tool whose work
     #: takes minutes by design, and which bounds that work itself.
     timeout_s: float | None = Field(default=None, gt=0.0, le=7200.0)
+    #: The input argument that names what a call acts on (a device, a scene, a folder). It is the
+    #: target that permission rules, the question to the user and the audit log see.
+    target: str = ""
 
 
 class PluginEvents(_Section):

@@ -343,6 +343,19 @@ def _input_model_for(name: str, schema: Mapping[str, Any]) -> type[BaseModel]:
     return model
 
 
+def _targets_of(argument: str) -> Callable[[dict[str, Any]], str] | None:
+    if not argument:
+        return None
+
+    def target(payload: dict[str, Any]) -> str:
+        value = payload.get(argument, "")
+        if isinstance(value, list | tuple):
+            return ", ".join(str(item) for item in value)
+        return str(value or "")
+
+    return target
+
+
 # ---- lifecycle -----------------------------------------------------------------------------------
 
 
@@ -572,6 +585,7 @@ class PluginManager:
         self._starting: dict[asyncio.Future[None], PluginRecord] = {}
         self._handlers_registered = False
         self._unsubscribe: Callable[[], None] | None = None
+        self._unsubscribe_resume: Callable[[], None] | None = None
 
     # -- public API --------------------------------------------------------------------------
 
@@ -620,6 +634,8 @@ class PluginManager:
         if self._unsubscribe is None:
             # AC 3: a profile switch must start/stop profile-gated plugins without a core restart.
             self._unsubscribe = self._bus.subscribe(E.SYSTEM_MODE_CHANGED, self._on_mode_changed)
+            # Leaving safe mode: what the emergency stop ended or held back starts again.
+            self._unsubscribe_resume = self._bus.subscribe(E.SYSTEM_STARTED, self._on_started)
         await self.discover()
         for rec in list(self._records.values()):
             if rec.enabled and not self._safe_mode():
@@ -748,6 +764,9 @@ class PluginManager:
         if self._unsubscribe is not None:
             self._unsubscribe()
             self._unsubscribe = None
+        if self._unsubscribe_resume is not None:
+            self._unsubscribe_resume()
+            self._unsubscribe_resume = None
         try:
             await self.stop_all(reason)
         except PluginStopError as exc:  # a shutdown goes on; the job object ends the rest
@@ -787,6 +806,10 @@ class PluginManager:
     async def _on_mode_changed(self, _event: Event) -> None:
         await self.apply_profile()
 
+    async def _on_started(self, event: Event) -> None:
+        if event.payload.get("resumed"):
+            await self.apply_profile()
+
     async def apply_profile(self) -> None:
         """Re-apply the profile gate after a profile/mode switch: spawn newcomers, stop leavers.
 
@@ -801,7 +824,11 @@ class PluginManager:
             wanted = manifest.matches_profile(profile.id) and (
                 rec.plugin_id in self.settings.enabled
             )
-            if wanted and rec.state in (PluginState.VALIDATED, PluginState.STOPPED):
+            if wanted and rec.state in (
+                PluginState.VALIDATED,
+                PluginState.ENABLED,
+                PluginState.STOPPED,
+            ):
                 if self._safe_mode() or _alive(rec):
                     continue
                 try:
@@ -1044,13 +1071,21 @@ class PluginManager:
         proc = rec.process
         if proc is None:
             return
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self.settings.register_timeout_s
         while True:
             await asyncio.sleep(self.settings.poll_interval_s)
             if self._closing or rec.stopping or rec.process is not proc:
                 return
             code = proc.poll()
             if code is None:
-                continue
+                if rec.registered.is_set() or loop.time() < deadline:
+                    continue
+                await self._terminate(rec)
+                await self._fail(
+                    rec, f"did not register within {self.settings.register_timeout_s:g} s"
+                )
+                return
             await self._on_crash(rec, code)
             return
 
@@ -1232,7 +1267,7 @@ class PluginManager:
                 risk=permission.risk,
                 side_effects=declaration.side_effects,
                 local=declaration.local,
-                targets=None,
+                targets=_targets_of(permission.target),
                 handler=self._forwarding_handler(
                     rec.plugin_id, declaration.name, permission.timeout_s
                 ),

@@ -8,6 +8,23 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 
 ## [Unreleased]
 
+### Fixed (plugins)
+- **Home Assistant:** switching to private or offline ends the open session and no further call is
+  sent. A scene or group holding a lock, garage door, alarm panel, script or automation is
+  refused. Unreachable devices are no longer reported as switched, set points stay inside the
+  device's limits, hidden and diagnostic entities are left alone, houses larger than 1 MiB
+  connect, and the last state of every device arrives despite the rate limit.
+- **OBS:** a privacy scene that does not exist is shown in health and fails the preflight. A
+  preflight with unknown items is amber, not green, and names them.
+- **Telegram:** messages older than five minutes are not carried out; long texts are split
+  instead of cut.
+- **Twitch:** a line Twitch turns down is an error with its reason. Two sentences such as
+  "gut. Top gespielt" are no longer blocked as a link.
+- **Coding:** a CLI writing much error output no longer blocks, and the end of it is kept.
+- **After an emergency stop** "resume" starts the plugins again. A plugin that never registers is
+  reported as failed, plugin calls name their target to rules and the audit log, and errors in a
+  sandboxed plugin's event handlers are logged.
+
 ### Security
 - **The dashboard asks for the security PIN.** A security or privacy setting, a preset change and
   adding, approving or switching on an MCP server were refused with a PIN set, because no PIN could
