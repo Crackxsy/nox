@@ -19,6 +19,10 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   written, `/kill` and `/privacy` sent after it were only handled once the answer was done. Phone
   chats now run beside the commands: still one at a time and in order, `/kill` drops them, and an
   unpaired device gets no pending answer.
+- **"Stopp" works while Nox is still thinking.** A stop phrase on its own ("Stopp", "Nox, stopp",
+  "abbrechen", "cancel") now ends the answer while the model or a tool is still at work, not only
+  once Nox speaks, and is no longer sent to the model as a new question. Said without the name it
+  ends a spoken request only, never a typed one.
 - **Home commands: a room, a question, a "not".** "Alle Lichter im Wohnzimmer aus" switched the
   whole home, "Ist das Licht in der Küche an" switched the light on, and "nicht ausmachen" switched
   it off. A sentence is now only executed when every word of it is accounted for: a named room

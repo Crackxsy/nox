@@ -46,7 +46,14 @@ from typing import Any, Literal
 import numpy as np
 from pydantic import BaseModel, Field
 
-from nox.core.events import E, HealthStatus, TranscriptReady, TtsStarted, VoiceKillPhrase
+from nox.core.events import (
+    E,
+    HealthStatus,
+    TranscriptReady,
+    TtsStarted,
+    VoiceKillPhrase,
+    VoiceStopPhrase,
+)
 from nox.util.aio import aclose
 from nox.voice._logging import get_logger
 from nox.voice.audio import CLOSING_STOP_REASONS, AudioUnavailableError
@@ -801,6 +808,7 @@ class DefaultVoicePipeline:
                 log.info("voice.stop_phrase")
                 if self.config.barge_in and over_generation in (None, self._generation):
                     await self.interrupt(reason="barge_in")
+                await self._signal_stop(transcript.language)
                 return
         if (
             over_generation is not None
@@ -811,10 +819,13 @@ class DefaultVoicePipeline:
             # "Stopp" said over Nox hushes it as soon as it is understood, whatever the loudness
             # rule thought of it. It is nothing to answer, so no transcript leaves the worker.
             # When something already interrupted since the segment opened (the loudness rule,
-            # a key), what is said now is newer than what the user wanted gone.
+            # a key), what is said now is newer than what the user wanted gone. The core is told
+            # in any case: what was hushed may have been another announcement, or the sentence
+            # may be over, while the work on the answer goes on.
             log.info("voice.stop_phrase")
             if over_generation == self._generation:
                 await self.interrupt(reason="barge_in")
+            await self._signal_stop(transcript.language)
             return
         if tone_only and not (
             match.kill or match.addressed or is_stop_phrase(text, wake_word=self.config.wake_word)
@@ -851,6 +862,7 @@ class DefaultVoicePipeline:
         )
         if replying and is_stop_phrase(text, wake_word=self.config.wake_word):
             self._close_reply_window()
+            await self._signal_stop(transcript.language)
             return
         addressed = addressed or replying
         if addressed:
@@ -864,6 +876,8 @@ class DefaultVoicePipeline:
             and self.gate_open()
         )
         self._follow_up_until = ended_at + BARE_NAME_FOLLOW_UP_S if bare_name else float("-inf")
+        if not addressed and is_stop_phrase(text, wake_word=self.config.wake_word):
+            await self._signal_stop(transcript.language)
         if not addressed and self.config.require_wake_word:
             log.debug("voice.unaddressed_dropped", duration_ms=transcript.duration_ms)
             return
@@ -900,6 +914,12 @@ class DefaultVoicePipeline:
             if previous_addressed and resumed_after_ms is not None:
                 observed.append(resumed_after_ms)
             await self._learn_pauses(observed)
+
+    async def _signal_stop(self, language: str) -> None:
+        """Tell the core a stop phrase was heard, without the words. Only the core knows whether
+        something is still at work."""
+        payload = VoiceStopPhrase(language=language).model_dump(mode="json")
+        await self._emit(E.VOICE_STOP_PHRASE, payload)
 
     async def _learn_pauses(self, pauses_ms: list[int]) -> None:
         if self._patience is None or not pauses_ms:

@@ -55,6 +55,12 @@ class VoiceKillPhrase(BaseModel):
     language: str = ""
 
 
+class VoiceStopPhrase(BaseModel):
+    """A stop phrase ("Stopp") was heard. Carries no words."""
+
+    language: str = ""
+
+
 class VoiceCaptureNotice(BaseModel):
     """The voice worker's microphone changed state in a way the user should hear about."""
 
@@ -86,6 +92,11 @@ class AiRequestStarted(BaseModel):
     provider: str
     role: str  # classify | chat | reason | code | background
     mode: str
+
+
+class AiRequestCancelled(BaseModel):
+    request_id: str
+    provider: str
 
 
 class AiResponseReady(BaseModel):

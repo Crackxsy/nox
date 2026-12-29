@@ -38,6 +38,9 @@ class Recorder:
         validate_payload(name, payload)
         self.events.append((name, payload))
 
+    def stops(self) -> int:
+        return sum(1 for n, _ in self.events if n == E.VOICE_STOP_PHRASE)
+
     def heard(self) -> list[tuple[str, bool, bool]]:
         return [
             (p["text"], p["addressed_to_nox"], p["follow_up"])
@@ -253,6 +256,18 @@ async def test_a_stop_phrase_closes_the_window_and_is_nothing_to_answer(
     await r.says()
     await r.says()
     assert r.rec.heard() == [("hast du das gesehen", False, False)]
+    await r.pipeline.stop()
+
+
+async def test_a_stop_phrase_in_the_window_still_reaches_the_core(
+    audio_in: FakeAudioInput, audio_out: FakeAudioOutput
+) -> None:
+    """Nox may still be at work behind the sentence it just said ("let me check")."""
+    r = await room(audio_in, audio_out, "Stopp.")
+    await r.answers()
+    await r.says()
+    assert r.rec.stops() == 1
+    assert r.rec.heard() == []
     await r.pipeline.stop()
 
 

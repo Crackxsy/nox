@@ -22,6 +22,9 @@ class E:
     VOICE_PTT_PRESSED = "voice.ptt_pressed"
     VOICE_PTT_RELEASED = "voice.ptt_released"
     VOICE_MUTED = "voice.muted"
+    #: A stop phrase was heard that is not delivered as a request. Without the words: the core
+    #: ends the voice turn that is still at work (`nox.core.orchestrator`).
+    VOICE_STOP_PHRASE = "voice.stop_phrase"
     VOICE_KILL_PHRASE = (
         "voice.kill_phrase"  # local kill phrase heard; core maps it to security.kill
     )
@@ -42,6 +45,8 @@ class E:
     AI_RESPONSE_CHUNK = "ai.response_chunk"
     AI_RESPONSE_READY = "ai.response_ready"
     AI_REQUEST_FAILED = "ai.request_failed"
+    #: A request was given up before its answer was there (stop, new input, kill switch).
+    AI_REQUEST_CANCELLED = "ai.request_cancelled"
     AI_PROVIDER_CHANGED = "ai.provider_changed"
     #: A provider's usage limit ran out; it stays out of the chain until the reset.
     AI_PROVIDER_LIMITED = "ai.provider_limited"
