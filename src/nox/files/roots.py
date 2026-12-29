@@ -11,21 +11,107 @@ to the filesystem.
   restrict ends up permitting, and this project has one of those already: a profile's
   `filesystem_roots` is skipped when empty, which is fine there because it is a *narrowing* on top
   of this list, and reads oddly until you know that.
+* **Some places are never inside**, whatever the roots say: Nox's own folders (settings, database,
+  secrets, the installation), key and password files, and the user's privacy-zone paths. A root
+  as wide as the user profile must not reach them.
 * **The error names the setting.** "Outside the folders you configured (files.roots)" is something a
   user can act on. "Permission denied" is not.
 """
 
 from __future__ import annotations
 
+import sys
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
+import nox
 from nox.core.config.types import expand_path
+from nox.core.globbing import value_matches
+from nox.security.privacy import BUILTIN_ZONES
 
-__all__ = ["OutsideRootsError", "resolve_inside", "resolved_roots"]
+__all__ = [
+    "OutsideRootsError",
+    "Protection",
+    "default_protection",
+    "holds_protected",
+    "resolve_inside",
+    "resolved_roots",
+]
+
+#: Folders that hold keys or credentials, wherever they are.
+PRIVATE_FOLDERS = frozenset({".ssh", ".gnupg", ".aws", ".azure", ".kube"})
+#: File names that hold keys, tokens or passwords, wherever they are.
+PRIVATE_FILES: tuple[str, ...] = (
+    ".env",
+    ".env.*",
+    "*.env",
+    "secrets.json",
+    "id_rsa*",
+    "id_dsa*",
+    "id_ecdsa*",
+    "id_ed25519*",
+    "*.pem",
+    "*.key",
+    "*.pfx",
+    "*.p12",
+    "*.ppk",
+    "*.kdbx",
+    ".netrc",
+    ".git-credentials",
+)
+
+ZoneOf = Callable[[str], str | None]
 
 
 class OutsideRootsError(Exception):
-    """A path that does not lead inside any configured root. Raised before any I/O happens."""
+    """A path the file tools may not touch. Raised before the file is read or changed."""
+
+
+def _builtin_zone(path: str) -> str | None:
+    """The zone of a path by the shipped patterns, for a caller without a privacy service."""
+    for zone in BUILTIN_ZONES.values():
+        if any(value_matches(path, pattern) for pattern in zone.paths):
+            return zone.id
+    return None
+
+
+@dataclass(frozen=True)
+class Protection:
+    """What stays out of reach inside a configured root."""
+
+    #: Folders that are never touched, with everything below them.
+    folders: tuple[Path, ...] = ()
+    #: Folders below a protected one that are open all the same (the vault).
+    open_folders: tuple[Path, ...] = ()
+    #: The privacy zone a path belongs to, or None.
+    zone_of: ZoneOf = _builtin_zone
+
+
+@lru_cache(maxsize=8)
+def _own_folders(home: str) -> tuple[Path, ...]:
+    prefix = Path(sys.prefix).resolve()
+    found = [Path(home).resolve(), Path(nox.__file__).resolve().parent, prefix]
+    # The installer puts the interpreter in `runtime`, next to the application.
+    if prefix.name.lower() == "runtime":
+        found.append(prefix.parent)
+    return tuple(found)
+
+
+def default_protection(
+    *,
+    folders: Iterable[Path] = (),
+    open_folders: Iterable[Path] = (),
+    zone_of: ZoneOf | None = None,
+) -> Protection:
+    """Nox's home and installation, plus what the caller knows about this installation."""
+    return Protection(
+        folders=_own_folders(str(expand_path("${NOX_HOME}")))
+        + tuple(folder.resolve() for folder in folders),
+        open_folders=tuple(folder.resolve() for folder in open_folders),
+        zone_of=zone_of or _builtin_zone,
+    )
 
 
 def resolved_roots(roots: list[str]) -> list[Path]:
@@ -49,8 +135,55 @@ def _inside(path: Path, root: Path) -> bool:
     return path == root or root in path.parents
 
 
-def resolve_inside(candidate: str, roots: list[str], *, must_exist: bool = False) -> Path:
-    """The resolved path, guaranteed to be inside one configured root.
+def _private_name(path: Path) -> bool:
+    # Windows ignores trailing dots and spaces, so `.env.` is `.env`.
+    parts = [part.rstrip(" .").casefold() for part in path.parts[1:]]
+    if any(part in PRIVATE_FOLDERS for part in parts):
+        return True
+    name = parts[-1] if parts else ""
+    return any(value_matches(name, pattern) for pattern in PRIVATE_FILES)
+
+
+def _refusal(path: Path, protection: Protection) -> str | None:
+    """Why `path` (resolved) is off limits although it is inside a root, or None."""
+    if any(":" in part for part in path.parts[1:]):
+        return "names a data stream of a file"
+    for folder in protection.folders:
+        if not _inside(path, folder):
+            continue
+        opened = any(
+            folder in open_folder.parents and _inside(path, open_folder)
+            for open_folder in protection.open_folders
+        )
+        if not opened:
+            return "belongs to Nox's own settings, data or installation"
+    if _private_name(path):
+        return "holds keys or passwords"
+    text = path.as_posix()
+    zone = protection.zone_of(text) or protection.zone_of(f"{text}/")
+    if zone is not None:
+        return f"is in your privacy zone {zone!r}"
+    return None
+
+
+def holds_protected(path: Path, roots: list[str], protect: Protection | None = None) -> str | None:
+    """Why the whole of `path` must not be moved or deleted, or None."""
+    protection = protect or default_protection()
+    if any(_inside(root, path) for root in resolved_roots(roots)):
+        return "it is, or holds, one of the folders you configured (files.roots)"
+    if any(path in folder.parents for folder in protection.folders):
+        return "it holds Nox's own settings, data or installation"
+    return None
+
+
+def resolve_inside(
+    candidate: str,
+    roots: list[str],
+    *,
+    must_exist: bool = False,
+    protect: Protection | None = None,
+) -> Path:
+    """The resolved path, guaranteed to be inside one configured root and not protected.
 
     `must_exist` is for reads and moves-from; a write or a move-to may name something that is not
     there yet. Either way the *parent* has to resolve inside a root, which is what stops a write
@@ -74,6 +207,9 @@ def resolve_inside(candidate: str, roots: list[str], *, must_exist: bool = False
     if not any(_inside(path, root) for root in available):
         names = ", ".join(str(root) for root in available)
         raise OutsideRootsError(f"{path} is outside the folders you configured ({names})")
+    reason = _refusal(path, protect or default_protection())
+    if reason is not None:
+        raise OutsideRootsError(f"{path} {reason}; Nox does not touch it")
     if must_exist and not path.exists():
         raise OutsideRootsError(f"{path} does not exist")
     return path

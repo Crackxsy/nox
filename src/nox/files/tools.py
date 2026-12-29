@@ -7,15 +7,21 @@ Risk is not a label here, it is what the permission engine decides on, so the le
 * `file.write`, `file.append` and `file.move` are MEDIUM, which the engine turns into a confirmation
   in any profile that has not explicitly allowed them. Reversible in principle, invisible in
   practice: nobody notices a changed file until they open it.
+* A move that may replace a file (`overwrite`) is HIGH, and so is reading a file that looks
+  sensitive: both ask every time.
 * `file.delete` is HIGH, and it deletes to the Recycle Bin or not at all.
 
-Every tool reports its path as the permission `target`, which is what lets a profile rule narrow by
-folder - "writing is fine under Downloads, ask me anywhere else" is then a rule, not a code change.
+Every tool reports its resolved path as the permission `target`, which is what lets a profile rule
+narrow by folder - "writing is fine under Downloads, ask me anywhere else" is then a rule, not a
+code change. The rule and the dialog see where a path really leads, and the handler refuses a call
+whose path leads somewhere else by the time it runs.
 """
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable
+from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -23,15 +29,26 @@ from pydantic import BaseModel, Field
 from nox.core.config.files import FilesConfig
 from nox.core.logging import get_logger
 from nox.files import ops
-from nox.files.roots import OutsideRootsError, resolved_roots
+from nox.files.roots import (
+    OutsideRootsError,
+    Protection,
+    default_protection,
+    resolve_inside,
+    resolved_roots,
+)
+from nox.files.sensitive import looks_sensitive
 from nox.security.model import Risk
-from nox.tools.registry import ToolRegistry, ToolSpec
+from nox.tools.registry import CallScope, ToolRegistry, ToolSpec
 
 log = get_logger(__name__)
 
 __all__ = ["register_file_tools"]
 
 Settings = Callable[[], FilesConfig]
+Protect = Callable[[], Protection]
+
+#: How many calls between permission check and handler are remembered.
+MAX_PENDING = 256
 
 PATH_FIELD = Field(min_length=1, max_length=400)
 
@@ -69,16 +86,98 @@ def _refusal(exc: OutsideRootsError) -> dict[str, Any]:
 Handler = Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]
 
 
-def _guarded(handler: Handler) -> Handler:
-    """Turn the one exception the boundary raises into the answer shape every tool returns."""
+class _Checked:
+    """What the permission check saw, held until the handler runs.
+
+    Keyed by the path as the handler receives it: a routed call hands the handler a copy of the
+    arguments, so nothing written into the checked arguments is certain to arrive.
+    """
+
+    def __init__(self, settings: Settings, protect: Protect) -> None:
+        self.settings = settings
+        self.protect = protect
+        self._leads: dict[str, str] = {}
+        self._sensitive: dict[str, bool] = {}
+
+    def resolve(self, raw: str) -> str | None:
+        """Where `raw` leads, or None when the boundary refuses it (the handler then says why)."""
+        try:
+            path = resolve_inside(raw, self.settings().roots, protect=self.protect())
+        except OutsideRootsError:
+            return None
+        return str(path)
+
+    def target(self, payload: dict[str, Any], key: str = "path") -> str:
+        raw = str(payload.get(key) or "")
+        resolved = self.resolve(raw)
+        if resolved is None:
+            return raw
+        self._remember(self._leads, raw, resolved)
+        return resolved
+
+    def unchanged(self, payload: dict[str, Any], *keys: str) -> None:
+        for key in keys:
+            raw = str(payload.get(key) or "")
+            seen = self._leads.get(raw)
+            if seen is not None and self.resolve(raw) != seen:
+                raise OutsideRootsError(
+                    f"{raw} changed since it was checked and now leads somewhere else"
+                )
+
+    def scan(self, resolved: str) -> bool:
+        """Whether the file at `resolved` looks sensitive in what a read would return."""
+        path = Path(resolved)
+        try:
+            with path.open("rb") as handle:
+                head = handle.read(self.settings().max_read_bytes)
+        except OSError:
+            head = b""
+        return looks_sensitive(path, head)
+
+    def note_sensitive(self, resolved: str, sensitive: bool) -> None:
+        self._remember(self._sensitive, resolved, sensitive)
+
+    def noted(self, resolved: str) -> bool | None:
+        return self._sensitive.get(resolved)
+
+    def confirmed_sensitive(self, raw: str) -> bool:
+        """Whether this read was asked about as a sensitive one; True for a direct call, which
+        had no permission check to ask in."""
+        resolved = self.resolve(raw)
+        return True if resolved is None else self._sensitive.pop(resolved, True)
+
+    @staticmethod
+    def _remember(store: dict[str, Any], key: str, value: Any) -> None:
+        store.pop(key, None)
+        store[key] = value
+        while len(store) > MAX_PENDING:
+            del store[next(iter(store))]
+
+
+def _guarded(handler: Handler, checked: _Checked, *paths: str) -> Handler:
+    """Refuse a call whose path moved since the check, and turn the one exception the boundary
+    raises into the answer shape every tool returns."""
 
     async def run(payload: dict[str, Any]) -> dict[str, Any]:
         try:
+            checked.unchanged(payload, *paths)
             return await handler(payload)
         except OutsideRootsError as exc:
             return _refusal(exc)
 
     return run
+
+
+def _canonical(checked: _Checked, *keys: str) -> Callable[[dict[str, Any]], Awaitable[None]]:
+    """`prepare`: replace each path by where it leads, so the dialog shows what will run."""
+
+    async def prepare(payload: dict[str, Any]) -> None:
+        for key in keys:
+            resolved = await asyncio.to_thread(checked.resolve, str(payload.get(key) or ""))
+            if resolved is not None:
+                payload[key] = resolved
+
+    return prepare
 
 
 def _build_roots(settings: Settings) -> ToolSpec:
@@ -108,10 +207,17 @@ def _build_roots(settings: Settings) -> ToolSpec:
     )
 
 
-def _build_list(settings: Settings) -> ToolSpec:
+def _build_list(checked: _Checked) -> ToolSpec:
+    settings = checked.settings
+
     async def handler(payload: dict[str, Any]) -> dict[str, Any]:
         config = settings()
-        return await ops.list_dir(str(payload["path"]), config.roots, limit=config.max_list_entries)
+        return await ops.list_dir(
+            str(payload["path"]),
+            config.roots,
+            limit=config.max_list_entries,
+            protect=checked.protect(),
+        )
 
     return ToolSpec(
         name="file.list",
@@ -120,16 +226,45 @@ def _build_list(settings: Settings) -> ToolSpec:
         risk=Risk.READ,
         side_effects=False,
         local=True,
-        handler=_guarded(handler),
-        targets=lambda payload: str(payload.get("path") or ""),
+        handler=_guarded(handler, checked, "path"),
+        targets=checked.target,
+        prepare=_canonical(checked, "path"),
     )
 
 
-def _build_read(settings: Settings) -> ToolSpec:
+def _build_read(checked: _Checked) -> ToolSpec:
     async def handler(payload: dict[str, Any]) -> dict[str, Any]:
-        config = settings()
+        config = checked.settings()
+        raw = str(payload["path"])
         return await ops.read_text(
-            str(payload["path"]), config.roots, max_bytes=config.max_read_bytes
+            raw,
+            config.roots,
+            max_bytes=config.max_read_bytes,
+            protect=checked.protect(),
+            sensitive_allowed=checked.confirmed_sensitive(raw),
+        )
+
+    canonical = _canonical(checked, "path")
+
+    async def prepare(payload: dict[str, Any]) -> None:
+        await canonical(payload)
+        resolved = checked.resolve(str(payload.get("path") or ""))
+        if resolved is not None:
+            # Read off the event loop here; `scope` cannot await.
+            checked.note_sensitive(resolved, await asyncio.to_thread(checked.scan, resolved))
+
+    def scope(payload: dict[str, Any]) -> CallScope:
+        resolved = checked.resolve(str(payload.get("path") or ""))
+        sensitive = False
+        if resolved is not None:
+            noted = checked.noted(resolved)
+            # A routed call skips `prepare`; the file is then scanned here.
+            sensitive = checked.scan(resolved) if noted is None else noted
+            checked.note_sensitive(resolved, sensitive)
+        return CallScope(
+            action="read",
+            risk=Risk.HIGH if sensitive else Risk.READ,
+            rememberable=not sensitive,
         )
 
     return ToolSpec(
@@ -139,12 +274,16 @@ def _build_read(settings: Settings) -> ToolSpec:
         risk=Risk.READ,
         side_effects=False,
         local=True,
-        handler=_guarded(handler),
-        targets=lambda payload: str(payload.get("path") or ""),
+        handler=_guarded(handler, checked, "path"),
+        targets=checked.target,
+        prepare=prepare,
+        scope=scope,
     )
 
 
-def _build_write(settings: Settings) -> ToolSpec:
+def _build_write(checked: _Checked) -> ToolSpec:
+    settings = checked.settings
+
     async def handler(payload: dict[str, Any]) -> dict[str, Any]:
         config = settings()
         return await ops.write_text(
@@ -154,6 +293,7 @@ def _build_write(settings: Settings) -> ToolSpec:
             max_bytes=config.max_write_bytes,
             append=bool(payload.get("append", False)),
             overwrite=bool(payload.get("overwrite", False)),
+            protect=checked.protect(),
         )
 
     return ToolSpec(
@@ -166,12 +306,15 @@ def _build_write(settings: Settings) -> ToolSpec:
         risk=Risk.MEDIUM,
         side_effects=True,
         local=True,
-        handler=_guarded(handler),
-        targets=lambda payload: str(payload.get("path") or ""),
+        handler=_guarded(handler, checked, "path"),
+        targets=checked.target,
+        prepare=_canonical(checked, "path"),
     )
 
 
-def _build_move(settings: Settings) -> ToolSpec:
+def _build_move(checked: _Checked) -> ToolSpec:
+    settings = checked.settings
+
     async def handler(payload: dict[str, Any]) -> dict[str, Any]:
         config = settings()
         return await ops.move(
@@ -180,6 +323,19 @@ def _build_move(settings: Settings) -> ToolSpec:
             config.roots,
             overwrite=bool(payload.get("overwrite", False)),
             create_folders=bool(payload.get("create_folders", False)),
+            protect=checked.protect(),
+        )
+
+    def target(payload: dict[str, Any]) -> str:
+        checked.target(payload, "to")
+        return checked.target(payload)
+
+    def scope(payload: dict[str, Any]) -> CallScope:
+        replaces = bool(payload.get("overwrite"))
+        return CallScope(
+            action="move",
+            risk=Risk.HIGH if replaces else Risk.MEDIUM,
+            rememberable=not replaces,
         )
 
     return ToolSpec(
@@ -192,14 +348,18 @@ def _build_move(settings: Settings) -> ToolSpec:
         risk=Risk.MEDIUM,
         side_effects=True,
         local=True,
-        handler=_guarded(handler),
-        targets=lambda payload: str(payload.get("path") or ""),
+        handler=_guarded(handler, checked, "path", "to"),
+        targets=target,
+        prepare=_canonical(checked, "path", "to"),
+        scope=scope,
     )
 
 
-def _build_delete(settings: Settings) -> ToolSpec:
+def _build_delete(checked: _Checked) -> ToolSpec:
     async def handler(payload: dict[str, Any]) -> dict[str, Any]:
-        return await ops.delete(str(payload["path"]), settings().roots)
+        return await ops.delete(
+            str(payload["path"]), checked.settings().roots, protect=checked.protect()
+        )
 
     return ToolSpec(
         name="file.delete",
@@ -211,22 +371,26 @@ def _build_delete(settings: Settings) -> ToolSpec:
         risk=Risk.HIGH,
         side_effects=True,
         local=True,
-        handler=_guarded(handler),
-        targets=lambda payload: str(payload.get("path") or ""),
+        handler=_guarded(handler, checked, "path"),
+        targets=checked.target,
+        prepare=_canonical(checked, "path"),
     )
 
 
-def register_file_tools(registry: ToolRegistry, settings: Settings) -> None:
+def register_file_tools(
+    registry: ToolRegistry, settings: Settings, protect: Protect = default_protection
+) -> None:
     """Register the `file.*` tools. `file.delete` only when the Recycle Bin is the way out."""
+    checked = _Checked(settings, protect)
     specs = [
         _build_roots(settings),
-        _build_list(settings),
-        _build_read(settings),
-        _build_write(settings),
-        _build_move(settings),
+        _build_list(checked),
+        _build_read(checked),
+        _build_write(checked),
+        _build_move(checked),
     ]
     if settings().delete_to_recycle_bin:
-        specs.append(_build_delete(settings))
+        specs.append(_build_delete(checked))
     for spec in specs:
         registry.register(spec)
     log.info("files.tools_registered", count=len(specs))

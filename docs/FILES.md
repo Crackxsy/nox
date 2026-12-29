@@ -30,21 +30,42 @@ Windows junctions, so the check is against where the path really leads:
 
 There is a test for each of those, and the junction test creates a real junction.
 
+The permission check and the confirmation see the resolved path, and a call whose path leads
+somewhere else by the time it runs is refused.
+
+## What is never reachable
+
+Even inside a configured folder, Nox does not list into, read, write, move or delete:
+
+- its own settings, database, secrets and installation (the vault stays open),
+- key and password files (`.env`, `secrets.json`, private keys, password databases) and folders
+  such as `.ssh`,
+- paths in one of your privacy zones.
+
+A configured folder itself, and any folder that holds one, is never moved or deleted.
+
 ## What each tool may do
 
 | Tool | Risk | Notes |
 | --- | --- | --- |
 | `file.roots` | read | Which folders exist. Ask before guessing a path. |
 | `file.list` | read | Names, sizes, dates. Capped, and says when a listing was cut. |
-| `file.read` | read | Text only, capped. Refuses pictures and binaries. |
+| `file.read` | read | Text only, capped. Refuses pictures and binaries. Asks first when the file looks sensitive (name or content). |
 | `file.write` | medium | Asks first. Never replaces a file unless told to, never creates folders. |
-| `file.move` | medium | Asks first. Both ends inside a root. |
+| `file.move` | medium | Asks first. Both ends inside a root. High when it may replace a file. |
 | `file.delete` | high | Asks first, and only into the Recycle Bin. |
 
 "Asks first" is the permission engine's default for that risk level in every profile that has not
 explicitly allowed the tool. A profile rule can narrow by folder, because each tool reports its path
 as the permission target: *writing is fine under Downloads, ask me anywhere else* is a rule, not a
 code change.
+
+## Replacing
+
+A file that `file.write` or `file.move` replaces goes to the Recycle Bin first. Where the bin cannot
+take it (see below), nothing is replaced. A new version is written next to the old one and swapped
+in, so a failure halfway leaves the old file as it was. Between two drives only single files are
+moved: copied, compared, then the original goes to the Recycle Bin.
 
 ## Deleting
 

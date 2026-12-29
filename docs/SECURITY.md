@@ -244,6 +244,15 @@ target:
   interrupted combination are not sent into a game that came to the foreground; the session ends
   instead.
 
+  The same two windows (and the target point of a move) are matched against the user's privacy
+  zones and against terminals: nothing is sent into a banking, password-manager, mail or chat
+  window, a console, a terminal or a shell, or a window whose program cannot be read.
+  Shift+Delete and Ctrl+Enter are never pressed. A native button that says send, pay, order or
+  delete is not activated, and on a checkout page or in a delete dialog only Escape and
+  navigation keys work; the user does that step. **What this does not cover:** buttons inside web
+  pages and apps that draw their own controls cannot be read, a checkout or zone is recognised by
+  its title or program name only, and a terminal inside an editor is not recognised.
+
 `game.input.send` remains in the immutable hard-prohibition list, which no profile, configuration,
 plugin or model can lift.
 
