@@ -109,10 +109,13 @@ def read_token(runtime_dir: Path) -> str:
     return token
 
 
-def env_settings() -> tuple[str, int, str] | None:
-    """(host, port, token) from the environment the supervisor sets for its children, or None."""
+def take_env_settings() -> tuple[str, int, str] | None:
+    """(host, port, token) from the environment the supervisor sets for the core, or None.
+
+    The token leaves the environment here, so no process the core starts inherits it.
+    """
     port = os.environ.get(ENV_PORT)
-    token = os.environ.get(ENV_TOKEN)
+    token = os.environ.pop(ENV_TOKEN, None)
     if not port or not token:
         return None
     return os.environ.get(ENV_HOST, "127.0.0.1"), int(port), token
