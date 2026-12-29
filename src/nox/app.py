@@ -105,6 +105,7 @@ from nox.plugins.manager import (
     PluginManagerSettings,
     PluginState,
 )
+from nox.private.install import announce_unreadable_choice
 from nox.security.access import AccessPolicy
 from nox.security.killstate import KILL_STATE_FILE
 from nox.security.killswitch import KillReport
@@ -723,6 +724,10 @@ class NoxCore:
             name for name in DEFAULT_EXTENSIONS if name != "remote" or self.config.remote.enabled
         ]
         self.extensions = await install_extensions(self, names)
+        assert self.security is not None
+        await announce_unreadable_choice(
+            self.security.privacy, self.extensions, self.config.identity.ui_language
+        )
         if self.backups is not None:
             await announce_recovery(self.backups, self.extensions, self.config.identity.ui_language)
         assert self.db is not None

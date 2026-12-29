@@ -198,7 +198,9 @@ private.
 private mode are kept in `privacy.json` in the data folder. At the next start the stricter of that
 file and your configuration applies, so the file can never open anything the configuration closes.
 A file that cannot be read counts as the strictest state (offline, private mode, nothing captured)
-until you choose again.
+until you choose again, and Nox says so at the start together with the way out. A choice that cannot
+be written still applies, you are told, and the next start takes the strictest state. Panic switches
+to offline; that too stays, also after Resume and a restart, until you choose another level.
 
 ## Private mode
 

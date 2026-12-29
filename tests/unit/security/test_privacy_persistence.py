@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import stat
 import threading
 from collections.abc import Iterator
 from pathlib import Path
@@ -12,7 +13,7 @@ import pytest
 
 from nox.core.logging import set_private_logging
 from nox.core.state import PrivacyMode
-from nox.security.privacy import PrivacyService
+from nox.security.privacy import PrivacyNotSavedError, PrivacyService
 
 
 @pytest.fixture(autouse=True)
@@ -133,12 +134,10 @@ async def test_a_choice_that_cannot_be_written_never_leaves_the_looser_one(
     await first.set_capture(screen=True)
     await first.flush()
 
-    def refuse(*_args: object) -> None:
-        raise PermissionError("held by another program")
-
-    monkeypatch.setattr(os, "replace", refuse)
+    monkeypatch.setattr(os, "replace", _refuse)
     await first.set_mode(PrivacyMode.OFFLINE)
-    await first.flush()
+    with pytest.raises(PrivacyNotSavedError):
+        await first.flush()
     monkeypatch.undo()
 
     assert _service(path).mode is PrivacyMode.OFFLINE
@@ -166,3 +165,71 @@ async def test_a_change_takes_effect_without_waiting_for_the_disk(
     kept = _service(path)
     assert kept.mode is PrivacyMode.OFFLINE
     assert kept.capture_flags["microphone"] is False
+
+
+def _refuse(*_args: object, **_kwargs: object) -> None:
+    raise PermissionError("held by another program")
+
+
+async def test_a_read_only_file_is_still_updated(path: Path) -> None:
+    first = _service(path)
+    await first.set_capture(screen=True)
+    await first.flush()
+    os.chmod(path, stat.S_IREAD)
+
+    await first.set_mode(PrivacyMode.OFFLINE)
+    await first.flush()
+
+    assert _service(path).mode is PrivacyMode.OFFLINE
+
+
+async def test_a_choice_that_cannot_be_written_is_reported_and_marked(
+    path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = _service(path)
+    await first.set_capture(screen=True)
+    await first.flush()
+    monkeypatch.setattr(os, "replace", _refuse)
+
+    await first.set_mode(PrivacyMode.PRIVATE)
+    with pytest.raises(PrivacyNotSavedError):
+        await first.flush()
+    monkeypatch.undo()
+
+    restarted = _service(path, "full")
+    assert restarted.mode is PrivacyMode.OFFLINE
+    assert restarted.kept_choice_unreadable is True
+
+
+async def test_a_later_flush_saves_what_an_earlier_one_could_not(
+    path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = _service(path)
+    monkeypatch.setattr(os, "replace", _refuse)
+    await first.set_mode(PrivacyMode.PRIVATE)
+    with pytest.raises(PrivacyNotSavedError):
+        await first.flush()
+    monkeypatch.undo()
+
+    await first.flush()
+
+    restarted = _service(path)
+    assert restarted.mode is PrivacyMode.PRIVATE
+    assert restarted.kept_choice_unreadable is False
+
+
+async def test_without_marker_the_file_is_damaged_where_it_lies(
+    path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = _service(path)
+    await first.set_capture(screen=True)
+    await first.flush()
+    path.with_suffix(".strict").mkdir()  # noqa: ASYNC240 - and it cannot be written over
+    monkeypatch.setattr(os, "replace", _refuse)
+    monkeypatch.setattr(Path, "write_text", _refuse)
+
+    await first.set_mode(PrivacyMode.OFFLINE)
+    with pytest.raises(PrivacyNotSavedError):
+        await first.flush()
+
+    assert path.read_bytes() == b""  # noqa: ASYNC240

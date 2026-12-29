@@ -131,7 +131,7 @@ Nox says the confirmation unless it is muted or a game is running. The pet's cap
 Nox then saves nothing of the conversation, refuses to set reminders or take notes, and uses
 local models only: nothing goes to a cloud model or the web (the same as the privacy mode
 *private*, for this conversation). If no local model is running, Nox says so instead of asking
-the cloud. It is off after a restart. `PRIVACY.md` lists exactly
+the cloud. It stays on across a restart until you end it. `PRIVACY.md` lists exactly
 what is and is not covered.
 
 ## 5. Core features

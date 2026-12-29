@@ -534,7 +534,7 @@ export const de = {
   ux_privacy_short_full: 'Offen',
   ux_privacy_short_balanced: 'Standard',
   private_chip: 'Privatmodus',
-  private_desc: 'Nichts wird gespeichert, nur lokale Modelle, keine Cloud. Gilt, bis du ihn ausschaltest oder Nox neu startet.',
+  private_desc: 'Nichts wird gespeichert, nur lokale Modelle, keine Cloud. Gilt, bis du ihn ausschaltest, auch nach einem Neustart.',
   private_turn_on: 'Privatmodus einschalten',
   private_turn_off: 'Privatmodus ausschalten',
   ux_privacy_short_private: 'Lokal',

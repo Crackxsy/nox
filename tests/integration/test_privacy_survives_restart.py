@@ -12,8 +12,9 @@ from nox.app import DEFAULTS_PATH, PROFILES_DIR, NoxCore
 from nox.core.config import load_config
 from nox.core.logging import set_private_logging
 from nox.core.state import PrivacyMode
+from nox.ipc.errors import IpcError
 from nox.ipc.handlers.core import CoreHandlers, PrivacySet
-from nox.private.install import install
+from nox.private.install import PrivateSet, install
 from tests._ports import free_port_base
 
 
@@ -110,3 +111,91 @@ async def test_private_mode_stays_on_across_a_restart(tmp_path: Path) -> None:
         assert third.security.privacy.private_session is False
     finally:
         await third.stop()
+
+
+class _Proactive:
+    def __init__(self) -> None:
+        self.notices: list[tuple[str, str, str]] = []
+        self.service = self
+
+    async def notify(self, kind: str, priority: str, text: str) -> None:
+        self.notices.append((kind, priority, text))
+
+    async def stop(self) -> None:
+        pass
+
+
+async def test_an_unreadable_choice_is_announced_with_the_way_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    proactive = _Proactive()
+
+    async def installed(_core: object, _names: object) -> dict[str, object]:
+        return {"proactive": proactive}
+
+    monkeypatch.setattr("nox.app.install_extensions", installed)
+    (tmp_path / "data_dir").mkdir()
+    (tmp_path / "data_dir" / "privacy.json").write_bytes(b"{")  # noqa: ASYNC240
+
+    core = NoxCore(_config(tmp_path), voice=False, profiles_dir=PROFILES_DIR)
+    await core.start()
+    await core.stop()
+
+    [(kind, priority, text)] = proactive.notices
+    assert (kind, priority) == ("urgent", "data_loss")
+    assert "Privatsphäre" in text and "Einstellungen" in text
+
+
+async def test_a_readable_choice_is_not_announced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    proactive = _Proactive()
+
+    async def installed(_core: object, _names: object) -> dict[str, object]:
+        return {"proactive": proactive}
+
+    monkeypatch.setattr("nox.app.install_extensions", installed)
+
+    core = NoxCore(_config(tmp_path), voice=False, profiles_dir=PROFILES_DIR)
+    await core.start()
+    await core.stop()
+
+    assert proactive.notices == []
+
+
+@pytest.mark.parametrize("caller", ["privacy.set", "privacy.private_session", "voice"])
+async def test_a_caller_is_told_when_the_choice_could_not_be_saved(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caller: str
+) -> None:
+    core = _core(tmp_path)
+    await core.start()
+    try:
+        assert core.orchestrator is not None and core.registry is not None
+        runtime = install(core)
+        assert runtime.reset is not None
+        await runtime.reset
+
+        def refuse(*_args: object) -> None:
+            raise PermissionError("held by another program")
+
+        dashboard = SimpleNamespace(role="dashboard")
+        with monkeypatch.context() as patched:
+            patched.setattr("nox.security.privacy._replace_file", refuse)
+            if caller == "voice":
+                assert core.orchestrator.private_command is not None
+                answer = await core.orchestrator.private_command("private mode on", "en", True)
+                assert answer is not None and "could not be saved" in answer
+            else:
+                with pytest.raises(IpcError, match="could not be saved"):
+                    if caller == "privacy.set":
+                        await CoreHandlers(core).privacy_set(
+                            dashboard,  # type: ignore[arg-type]
+                            PrivacySet(mode=PrivacyMode.OFFLINE),
+                        )
+                    else:
+                        handler = core.registry.get(caller).handler
+                        await handler(dashboard, PrivateSet(active=True))
+                for task in list(runtime.speaking):
+                    await task
+    finally:
+        await core.stop()

@@ -135,3 +135,27 @@ async def test_a_failing_state_write_does_not_leave_a_zoned_window_unprotected(
     state.update = working  # type: ignore[method-assign]
     await sensor.poll()
     assert state.get("user.application") == "keepass.exe"
+
+
+async def test_returning_to_a_zoned_window_after_a_failed_sample_zones_it_again(
+    probe: FakeWin32Probe, bus: FakeBus, state: FakeState, privacy: PrivacyService
+) -> None:
+    sensor = ForegroundSensor(probe, bus, state, privacy)
+    probe.set_foreground("KeePass - vault.kdbx", "keepass.exe")
+    await sensor.poll()
+
+    async def broken(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("state store unavailable")
+
+    working = state.update
+    state.update = broken  # type: ignore[method-assign]
+    probe.set_foreground("Notepad", "notepad.exe")
+    with pytest.raises(RuntimeError):
+        await sensor.poll()
+    assert privacy.active_zone is None
+
+    state.update = working  # type: ignore[method-assign]
+    probe.set_foreground("KeePass - vault.kdbx", "keepass.exe")
+    await sensor.poll()
+
+    assert privacy.active_zone == "password_manager"

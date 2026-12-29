@@ -11,7 +11,8 @@ confirmation, and when a PIN is configured the IPC layer asks for it first.
 What the user chose while Nox ran (mode, capture devices, private mode) is kept in a small file
 (`store_path`) and read at the next start. The kept choice can only tighten what the configuration
 says, never relax it: the stricter mode wins, and a device is open only if both allow it. A file
-that cannot be read or understood counts as the strictest state.
+that cannot be read or understood counts as the strictest state, and so does the marker beside it
+that says a choice could not be written.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ import asyncio
 import contextlib
 import os
 import secrets
+import stat
 import tempfile
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -72,14 +74,32 @@ def _strictest() -> _Kept:
     )
 
 
-def _read_kept(path: Path) -> _Kept:
+class PrivacyNotSavedError(OSError):
+    """The choice is in force now, but it could not be written down for the next start."""
+
+
+def _marker(path: Path) -> Path:
+    """Says that the newest choice is not in the file."""
+    return path.with_suffix(".strict")
+
+
+def _read_kept(path: Path) -> tuple[_Kept, bool]:
+    """The kept choice, and whether it was unreadable (then it is the strictest state)."""
     try:
-        return _Kept.model_validate_json(path.read_bytes())
+        if not _marker(path).exists():
+            return _Kept.model_validate_json(path.read_bytes()), False
+        log.error("privacy.state_marked_unwritten")
     except FileNotFoundError:
-        return _Kept()
+        return _Kept(), False
     except (OSError, ValidationError) as exc:
         log.error("privacy.state_unreadable", error=type(exc).__name__)
-        return _strictest()
+    return _strictest(), True
+
+
+def _writable(path: Path) -> None:
+    """Windows refuses to replace or remove a read-only file."""
+    with contextlib.suppress(OSError):
+        os.chmod(path, stat.S_IREAD | stat.S_IWRITE)
 
 
 def _replace_file(path: Path, data: str) -> None:
@@ -90,6 +110,7 @@ def _replace_file(path: Path, data: str) -> None:
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
+        _writable(path)
         os.replace(name, path)
     finally:
         with contextlib.suppress(OSError):
@@ -97,21 +118,29 @@ def _replace_file(path: Path, data: str) -> None:
 
 
 def _write_kept(path: Path, data: str) -> None:
-    """Atomically. When that fails, the older file may be looser than what is in force now, so it
-    is emptied, which reads as the strictest state."""
+    """Atomically. When that fails, the older file may be looser than what is in force now, so a
+    marker says so (or, without one, the file is emptied): both read as the strictest state."""
+    marker = _marker(path)
     for attempt in range(_WRITE_ATTEMPTS):
         try:
             _replace_file(path, data)
+            _writable(marker)
+            marker.unlink(missing_ok=True)
             return
         except OSError as exc:
             if attempt + 1 < _WRITE_ATTEMPTS:
                 time.sleep(0.02)
                 continue
             log.error("privacy.state_not_written", error=type(exc).__name__)
-    try:
-        path.write_bytes(b"")
-    except OSError as exc:
-        log.error("privacy.state_not_emptied", error=type(exc).__name__)
+            try:
+                marker.write_text("a privacy choice could not be written", encoding="ascii")
+            except OSError:
+                try:
+                    _writable(path)
+                    path.write_bytes(b"")
+                except OSError as damage:
+                    log.error("privacy.state_not_marked", error=type(damage).__name__)
+            raise PrivacyNotSavedError("the privacy choice could not be saved") from exc
 
 
 class ZoneSpec(BaseModel):
@@ -291,8 +320,12 @@ class PrivacyService:
         self._kept = _Kept()
         self._writes: set[asyncio.Task[None]] = set()
         self._write_lock = asyncio.Lock()
+        self._unsaved: PrivacyNotSavedError | None = None
+        #: True when this start took the strictest state because the kept choice was unreadable.
+        self.kept_choice_unreadable = False
         if store_path is not None:
-            self._restore(_read_kept(store_path))
+            kept, self.kept_choice_unreadable = _read_kept(store_path)
+            self._restore(kept)
         # Stamps every privacy state handed out (capture and mode events, registration replies):
         # the epoch names this instance, the number rises, so a worker can tell a state that was
         # overtaken by a newer one from one that is newer itself.
@@ -332,12 +365,24 @@ class PrivacyService:
 
     async def _write(self, path: Path) -> None:
         async with self._write_lock:  # one at a time, each with the newest choice
-            await asyncio.to_thread(_write_kept, path, self._kept.model_dump_json())
+            try:
+                await asyncio.to_thread(_write_kept, path, self._kept.model_dump_json())
+            except PrivacyNotSavedError as exc:
+                self._unsaved = exc  # for whoever asks in `flush`; already logged
+            else:
+                self._unsaved = None  # each write carries the whole choice
 
     async def flush(self) -> None:
-        """Wait until every change made so far is on disk."""
+        """Wait until every change made so far is on disk. Raises `PrivacyNotSavedError` when
+        the choice still cannot be written, after trying once more."""
         if self._writes:
             await asyncio.wait(set(self._writes))
+        if self._unsaved is None:
+            return
+        self._keep()
+        await asyncio.wait(set(self._writes))
+        if self._unsaved is not None:
+            raise self._unsaved
 
     def set_safe_mode_source(self, is_engaged: Callable[[], bool]) -> None:
         """Tell the privacy service how to see the kill switch.

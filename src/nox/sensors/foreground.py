@@ -89,6 +89,9 @@ class ForegroundSensor:
             and (info.process_name == self._last.process_name)
         ):
             return self._last
+        # Nothing counts as sampled until it is written down: a sample that fails half way, and
+        # whatever window follows it, is taken in full again.
+        self._last = None
 
         # First of all: the zone takes effect even if a later step fails. PrivacyService gets the
         # real title only to match against - it never stores or forwards it.
@@ -118,6 +121,5 @@ class ForegroundSensor:
                     "zone_active": self._privacy.active_zone is not None,
                 },
             )
-        # Only now: a sample that failed half way is taken again.
         self._last = info
         return info
