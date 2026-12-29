@@ -318,3 +318,129 @@ def test_unpacked_files_are_the_owners_alone(tmp_path: Path) -> None:
     modes = {path.stat().st_mode & 0o777 for path in out.rglob("*") if path.is_dir()}
     assert modes | {out.stat().st_mode & 0o777} == {0o700}
     assert {p.stat().st_mode & 0o777 for p in out.rglob("*") if p.is_file()} == {0o600}
+
+
+@pytest.mark.parametrize("policy", [{"keep_count": 2}, {"max_age_days": 5}])
+def test_single_skipped_files_protect_by_number_but_not_by_age(
+    tmp_path: Path, policy: dict[str, int]
+) -> None:
+    clock = Clock()
+    target = manager(tmp_path, clock, files_max_mb=1, **policy)
+    good = target.create("manual")
+    assert target.files is not None
+    (target.files.vault_dir / "big.bin").write_bytes(b"0" * (2 * 1024 * 1024))
+    for _ in range(3):
+        clock.now += timedelta(days=2 if "max_age_days" in policy else 0, minutes=1)
+        target.create("manual")
+    assert archive_of(good.path).exists() is ("keep_count" in policy)
+
+
+def test_the_manifest_says_that_the_vault_was_missing(tmp_path: Path) -> None:
+    target = manager(tmp_path)
+    lose_the_vault(target, tmp_path)
+    summary = read_summary(archive_of(target.create("manual").path))
+    assert summary is not None
+    assert summary.no_vault is True
+
+
+def test_status_names_the_copy_kept_past_its_age(tmp_path: Path) -> None:
+    clock = Clock()
+    target = manager(tmp_path, clock, max_age_days=5)
+    good = target.create("manual")
+    lines: list[str] = []
+    backup_cli.show_status(target, lines.append)
+    assert not any("Kept past" in line for line in lines)
+    lose_the_vault(target, tmp_path)
+    clock.now += timedelta(days=6)
+    target.create("manual")
+    lines.clear()
+    backup_cli.show_status(target, lines.append)
+    assert any("Kept past" in line and archive_of(good.path).name in line for line in lines)
+
+
+def damaged_zip(path: Path, damage: str, name: str = "manifest.json") -> None:
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(name, '{"files": 1, "skipped": 0}' * 20)
+    data = bytearray(path.read_bytes())
+    central = data.index(b"PK\x01\x02")
+    if damage == "stream":  # zlib.error
+        start = 30 + len(name)
+        data[start : start + 4] = b"\xff\xff\xff\xff"
+    elif damage == "encrypted":  # RuntimeError
+        data[6] |= 1
+        data[central + 8] |= 1
+    else:  # NotImplementedError
+        data[8] = data[central + 10] = 99
+    path.write_bytes(bytes(data))
+
+
+@pytest.mark.parametrize("damage", ["stream", "encrypted", "method"])
+def test_a_damaged_zip_never_stops_the_rotation(tmp_path: Path, damage: str) -> None:
+    clock = Clock()
+    target = manager(tmp_path, clock, max_age_days=5)
+    old = target.create("manual")
+    clock.now += timedelta(days=6)
+    new = target.create("manual")
+    old.path.write_bytes(new.path.read_bytes())  # an expired copy again
+    damaged_zip(archive_of(new.path), damage)
+    assert read_summary(archive_of(new.path)) is None
+    target.rotate()
+    assert not old.path.exists()
+    damaged_zip(tmp_path / "bad.zip", damage, "vault/a.md")
+    with pytest.raises(BackupError):
+        extract_files(tmp_path / "bad.zip", tmp_path / "out")
+
+
+def test_a_cut_off_zip_reads_as_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    info = manager(tmp_path).create("manual")
+
+    def cut(*_args: object, **_kwargs: object) -> bytes:
+        raise EOFError
+
+    monkeypatch.setattr(zipfile.ZipFile, "read", cut)
+    assert read_summary(archive_of(info.path)) is None
+
+
+def test_unpacking_refuses_a_folder_filled_while_it_was_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    info = manager(tmp_path).create("manual")
+    out = tmp_path / "out"
+
+    def restrict(path: Path, **_kwargs: object) -> bool:
+        write(path / "vault" / "planted.md", "planted")
+        return True
+
+    monkeypatch.setattr("nox.data.backup_files.restrict_to_owner", restrict)
+    with pytest.raises(BackupError):
+        extract_files(archive_of(info.path), out)
+    assert [p.name for p in out.rglob("*") if p.is_file()] == ["planted.md"]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="a junction is a Windows thing")
+def test_unpacking_refuses_a_linked_target(tmp_path: Path) -> None:
+    import _winapi  # noqa: PLC0415
+
+    info = manager(tmp_path).create("manual")
+    (tmp_path / "elsewhere").mkdir()
+    _winapi.CreateJunction(str(tmp_path / "elsewhere"), str(tmp_path / "out"))
+    with pytest.raises(BackupError):
+        extract_files(archive_of(info.path), tmp_path / "out")
+    assert list((tmp_path / "elsewhere").iterdir()) == []
+
+
+def test_unpacking_does_not_reuse_a_subfolder_it_did_not_make(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    info = manager(tmp_path).create("manual")
+    out = tmp_path / "out"
+    real = os.open
+
+    def plant(path: str | Path, *args: int) -> int:
+        (out / "vault").mkdir(exist_ok=True)  # appears while the settings are written
+        return real(path, *args)
+
+    monkeypatch.setattr("nox.data.backup_files.os.open", plant)
+    with pytest.raises(BackupError):
+        extract_files(archive_of(info.path), out)
+    assert not (out / "vault" / "ideas").exists()

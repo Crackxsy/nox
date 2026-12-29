@@ -19,8 +19,9 @@ import errno
 import json
 import os
 import zipfile
+import zlib
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path, PurePosixPath
 
 from nox.core.config import NoxConfig
@@ -44,6 +45,9 @@ log = get_logger(__name__)
 
 _MANIFEST = "manifest.json"
 _PARTIAL_SUFFIX = ".partial"
+#: Everything a damaged or foreign zip raises when it is read. `RuntimeError` covers an encrypted
+#: member and (`NotImplementedError`) an unknown compression method.
+_UNREADABLE = (OSError, zipfile.BadZipFile, zlib.error, RuntimeError, EOFError)
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,6 +62,8 @@ class FileSources:
 class FilesSummary:
     files: int
     skipped: int
+    #: The vault folder was not there at all, as opposed to single files left out.
+    no_vault: bool = False
 
 
 def sources_for(config: NoxConfig) -> FileSources:
@@ -138,8 +144,8 @@ def _write(sources: FileSources, target: Path, max_bytes: int) -> FilesSummary:
                 continue
             left -= len(data)
             count += 1
-        summary = FilesSummary(count, len(skipped))
-        archive.writestr(_MANIFEST, json.dumps({"files": count, "skipped": len(skipped)}))
+        summary = FilesSummary(count, len(skipped), "no_vault" in skipped)
+        archive.writestr(_MANIFEST, json.dumps(asdict(summary)))
     return summary
 
 
@@ -158,7 +164,9 @@ def archive_files(sources: FileSources, destination: Path, *, max_bytes: int) ->
             if archive.testzip() is not None:
                 raise BackupError("the copy of the files failed its check")
         os.replace(partial, destination)
-    except (OSError, zipfile.BadZipFile) as exc:
+    except BackupError:
+        raise
+    except _UNREADABLE as exc:
         problem: BackupProblem = (
             "no_space" if isinstance(exc, OSError) and exc.errno == errno.ENOSPC else "failed"
         )
@@ -178,8 +186,9 @@ def read_summary(archive: Path) -> FilesSummary | None:
     try:
         with zipfile.ZipFile(archive) as opened:
             raw = json.loads(opened.read(_MANIFEST))
-        return FilesSummary(int(raw["files"]), int(raw["skipped"]))
-    except (OSError, zipfile.BadZipFile, KeyError, ValueError, TypeError):
+        no_vault = bool(raw.get("no_vault", False))
+        return FilesSummary(int(raw["files"]), int(raw["skipped"]), no_vault)
+    except (*_UNREADABLE, KeyError, ValueError, TypeError, AttributeError):
         return None
 
 
@@ -187,6 +196,13 @@ def is_complete(archive: Path) -> bool:
     """Whether the zip reads and nothing was left out of it."""
     summary = read_summary(archive)
     return summary is not None and not summary.skipped
+
+
+def _require_empty_folder(folder: Path) -> None:
+    if _is_link(str(folder)) or (folder.exists() and not folder.is_dir()):
+        raise BackupError(f"{folder} is not a folder of its own; nothing was written")
+    if folder.exists() and any(folder.iterdir()):
+        raise BackupError(f"{folder} is not an empty folder; nothing was written")
 
 
 def _restricted_folder(folder: Path) -> None:
@@ -198,6 +214,8 @@ def _restricted_folder(folder: Path) -> None:
             f"{folder} could not be made readable by this account only; nothing was written",
             "not_private",
         )
+    # Until it was closed, others may have changed it.
+    _require_empty_folder(folder)
 
 
 def _safe(name: str) -> PurePosixPath:
@@ -210,19 +228,23 @@ def _safe(name: str) -> PurePosixPath:
 def extract_files(archive: Path, target: Path) -> int:
     """Unpack into `target`, which must be new or empty. Returns how many files were written."""
     try:
-        if target.exists() and (not target.is_dir() or any(target.iterdir())):
-            raise BackupError(f"{target} is not an empty folder")
+        _require_empty_folder(target)
         with zipfile.ZipFile(archive) as opened:
             names = [(name, _safe(name)) for name in opened.namelist() if name != _MANIFEST]
             _restricted_folder(target)
+            made: set[Path] = set()
             for name, relative in names:
                 folder = target
                 for part in relative.parts[:-1]:
                     folder = folder / part
-                    folder.mkdir(exist_ok=True, mode=PRIVATE_DIR_MODE)
+                    if folder not in made:  # one that is there already is not ours
+                        folder.mkdir(mode=PRIVATE_DIR_MODE)
+                        made.add(folder)
                 flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0)
                 with os.fdopen(os.open(folder / relative.name, flags, 0o600), "wb") as out:
                     out.write(opened.read(name))
-    except (OSError, zipfile.BadZipFile) as exc:
+    except BackupError:
+        raise
+    except _UNREADABLE as exc:
         raise BackupError(f"unpacking failed: {type(exc).__name__}: {exc}") from exc
     return len(names)

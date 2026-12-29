@@ -28,6 +28,7 @@ from nox.data.backup import (
     BackupInfo,
     BackupKind,
     BackupProblem,
+    archive_created,
     archive_of,
     create_backup,
     list_archives,
@@ -152,7 +153,8 @@ class BackupManager:
                 max_age=timedelta(days=self.policy.max_age_days),
                 now=self._clock(),
                 protect=self._protected(),
-                keep_archive=self._last_complete_archive(),
+                keep_archive=(complete := self._last_complete_archive()),
+                keep_expired=complete is not None and not self._newer_holds_vault(complete),
             )
         except OSError as exc:
             self.last_error = f"rotation failed: {type(exc).__name__}"
@@ -163,10 +165,33 @@ class BackupManager:
         return removed
 
     def _last_complete_archive(self) -> Path | None:
-        """The zip that must survive while newer ones are missing or incomplete."""
+        """The newest zip with nothing left out."""
         if not self._includes_files():
             return None
         return next((zip_ for zip_ in list_archives(self.backups_dir) if is_complete(zip_)), None)
+
+    def _newer_holds_vault(self, archive: Path) -> bool:
+        """Whether a zip newer than `archive` has the vault in it, even with files left out."""
+        since = archive_created(archive)
+        for newer in list_archives(self.backups_dir):
+            if archive_created(newer) > since:
+                summary = read_summary(newer)
+                if summary is not None and not summary.no_vault:
+                    return True
+        return False
+
+    def kept_past_age(self) -> Path | None:
+        """The last complete zip, when it is older than copies may be and stays all the same."""
+        archive = self._last_complete_archive()
+        if archive is None or self._newer_holds_vault(archive):
+            return None
+        age = self._clock() - archive_created(archive)
+        newest = self.backups()[:1]
+        if age <= timedelta(days=self.policy.max_age_days):
+            return None
+        if newest and archive_of(newest[0].path) == archive:  # stays as the newest copy anyway
+            return None
+        return archive
 
     def _protected(self) -> set[Path]:
         """While a recovery notice is unread, the newest backup from before it keeps its place:

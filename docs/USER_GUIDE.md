@@ -408,9 +408,10 @@ Nox backs up its database (what it knows about you, conversations, reminders, th
 pairings) by itself: once a day and before an update changes the database format. By default seven
 copies are kept and none longer than 14 days, in the `backups` folder of the data folder (`backup:`
 in `user.yaml` changes this). Next to each copy lies a zip with the vault, `user.yaml` and your own
-profiles (`backup.include_files`), up to 500 MB (`backup.files_max_mb`). The newest complete zip
-stays even after 14 days, until a newer complete zip replaces it; if the later copies stay
-incomplete, it is kept for as long as that lasts. Hidden folders
+profiles (`backup.include_files`), up to 500 MB (`backup.files_max_mb`). The last complete zip is
+not removed by number, and it stays past 14 days while no newer zip holds the vault at all (for
+instance its drive is missing); `nox backup status` names it. Single left-out files do not extend
+the 14 days. Hidden folders
 (`.trash`, `.obsidian`), linked folders, clips and secrets are **not** in it; if something could not
 be copied, the health page says so. The copies are on the same disk - for a broken or lost disk,
 copy the `backups` folder somewhere else now and then.

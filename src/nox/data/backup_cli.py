@@ -91,7 +91,7 @@ def show_list(manager: BackupManager, say: Say) -> int:
     for info in backups:
         say(_line(info))
     for zip_ in kept:
-        say(f"{zip_.name}  last complete notes and settings, no database copy")
+        say(f"{zip_.name}  notes and settings only, no database copy")
     return 0
 
 
@@ -142,6 +142,12 @@ def show_status(manager: BackupManager, say: Say) -> int:
     )
     backups = manager.backups()
     say(f"Backups: {len(backups)}" + (f", newest {_line(backups[0])}" if backups else ""))
+    expired = manager.kept_past_age()
+    if expired is not None:
+        say(
+            f"Kept past {policy.max_age_days} days: {expired.name} - the last complete notes and "
+            "settings, until a newer zip holds the vault again"
+        )
     notice = manager.notice()
     if notice is not None:
         when = notice.at.astimezone().strftime("%Y-%m-%d %H:%M")

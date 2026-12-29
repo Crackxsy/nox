@@ -50,6 +50,7 @@ __all__ = [
     "DbCheck",
     "PreMigrationBackupError",
     "PRIVATE_DIR_MODE",
+    "archive_created",
     "archive_of",
     "check_database_file",
     "copy_database",
@@ -343,6 +344,14 @@ def _archives(backups_dir: Path) -> Iterator[tuple[Path, re.Match[str]]]:
                 yield file, match
 
 
+def archive_created(archive: Path) -> datetime:
+    """When the database copy a zip belongs to was made, from its name."""
+    match = ARCHIVE_NAME.match(archive.name)
+    if match is None:
+        raise ValueError(f"{archive.name} is not the name of a zip of a backup")
+    return datetime.strptime(match.group(2), _STAMP).replace(tzinfo=UTC)
+
+
 def list_archives(backups_dir: Path) -> list[Path]:
     """The finished zips, newest first - also one whose database copy has rotated away."""
     found = [(match.group(2), file) for file, match in _archives(backups_dir) if not match.group(3)]
@@ -422,6 +431,7 @@ def prune_backups(
     now: datetime | None = None,
     protect: Collection[Path] = (),
     keep_archive: Path | None = None,
+    keep_expired: bool = False,
 ) -> list[Path]:
     """Delete backups beyond `keep_count` or older than `max_age`. Returns what was deleted.
 
@@ -429,8 +439,9 @@ def prune_backups(
     age: how long a copy of deleted data may live does not depend on anything else. Half-written
     copies older than an hour go too.
 
-    `keep_archive`, the last complete zip of notes and settings, stays even when its database copy
-    goes: it is deleted only once a newer complete one takes its place.
+    `keep_archive`, the last complete zip of notes and settings, is exempt from the count even
+    when its database copy goes. From the age it is exempt only with `keep_expired`, which the
+    caller sets while no newer zip holds the vault at all.
     """
     moment = now or datetime.now(UTC)
     removed: list[Path] = []
@@ -440,7 +451,7 @@ def prune_backups(
         too_old = moment - info.created_at > max_age
         too_many = index >= keep_count and info.path not in protect
         if too_old or too_many:
-            if archive_of(info.path) != keep_archive:
+            if archive_of(info.path) != keep_archive or (too_old and not keep_expired):
                 archive_of(info.path).unlink(missing_ok=True)
             info.path.unlink()
             removed.append(info.path)
@@ -453,9 +464,9 @@ def prune_backups(
         if match.group(3):
             if moment.timestamp() - archive.stat().st_mtime > 3600:
                 archive.unlink(missing_ok=True)
-        elif archive != keep_archive and not (backups_dir / f"{match.group(1)}.db").exists():
-            created = datetime.strptime(match.group(2), _STAMP).replace(tzinfo=UTC)
-            if moment - created > max_age:
+        elif not (backups_dir / f"{match.group(1)}.db").exists():
+            kept = archive == keep_archive and keep_expired
+            if not kept and moment - archive_created(archive) > max_age:
                 archive.unlink(missing_ok=True)
     return removed
 
