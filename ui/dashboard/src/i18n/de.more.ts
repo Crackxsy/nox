@@ -858,6 +858,7 @@ export const deMore = {
   localai_has_model: 'Das Modell ist schon vorhanden; es wird nichts heruntergeladen.',
   localai_start_ollama: 'Starte die Ollama-App oder „ollama serve“ und prüfe dann erneut.',
   localai_install_how: 'So installierst du Ollama:',
+  localai_install_download: 'Oder lade das Installationsprogramm herunter:',
   localai_pull_blocked: 'Im Privatsphäre-Modus „{0}“ lädt Nox nichts herunter.',
   localai_setup: 'Einrichten',
   localai_install_setup: 'Ollama installieren und einrichten',
@@ -967,6 +968,10 @@ export const deMore = {
   ux_first_download_title: 'Sprechen und hören',
   ux_first_download_hint:
     'Beides ist freiwillig und kann auch später unter Einstellungen › Stimme geladen werden. Nach dem Download Nox über das Tray-Symbol beenden und neu starten.',
+  ux_first_privacy_blocks:
+    'In dieser Stufe lädt Nox nichts herunter. Noch nicht da: {0}. Ohne diese Dateien kann Nox nicht sprechen oder zuhören.',
+  ux_first_privacy_stops_download: 'Ein laufender Download wird dabei abgebrochen.',
+  ux_first_back_downloads: 'Zurück zu den Downloads',
   ux_first_later: 'Alles lässt sich später unter Einstellungen ändern.',
   ux_first_next: 'Weiter',
   ux_first_done: 'Fertig',

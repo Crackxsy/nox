@@ -27,6 +27,8 @@ const loaded = {
   enNodes: false,
   deHealth: false,
   enHealth: false,
+  deFirst: false,
+  enFirst: false,
 };
 /** The page's language, as `loadLang` was last asked for it. */
 let active: Lang = 'de';
@@ -83,6 +85,18 @@ export async function loadNodes(lang: Lang): Promise<void> {
   }
 }
 
+/** The copy of the first start, for `lang`. */
+export async function loadFirst(lang: Lang): Promise<void> {
+  if (lang === 'de' && !loaded.deFirst) {
+    Object.assign(tables.de, (await import('./de.first')).deFirst);
+    loaded.deFirst = true;
+  }
+  if (lang === 'en' && !loaded.enFirst) {
+    Object.assign(tables.en, (await import('./en.first')).enFirst);
+    loaded.enFirst = true;
+  }
+}
+
 async function loadHealthTable(lang: Lang): Promise<void> {
   if (lang === 'de' && !loaded.deHealth) {
     Object.assign(tables.de, (await import('./de.health')).deHealth);
@@ -122,6 +136,11 @@ export function withHealthCopy<M>(load: () => Promise<M>): Promise<M> {
 /** A lazily loaded module together with the computer copy of the page's language. */
 export function withNodeCopy<M>(load: () => Promise<M>): Promise<M> {
   return Promise.all([load(), loadNodes(active)]).then(([module]) => module);
+}
+
+/** The first start: its own copy and the area copy (it shows settings tiles). */
+export function withFirstCopy<M>(load: () => Promise<M>): Promise<M> {
+  return Promise.all([load(), loadMore(active), loadFirst(active)]).then(([module]) => module);
 }
 
 /**

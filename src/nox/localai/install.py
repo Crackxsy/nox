@@ -1,8 +1,9 @@
 """Wiring for the dashboard's local-model setup: the `ai.setup.*` requests on the running core.
 
 Everything the flow needs comes from the core as it is at the moment a run starts: the live
-privacy mode (so switching to `offline` in the tray stops the next download), the egress guard's
-client, the Ollama settings, and whether a `package.install` tool has been registered by then.
+privacy mode (switching to `offline` in the tray stops a running download and every later one),
+the egress guard's client, the Ollama settings, and whether a `package.install` tool has been
+registered by then.
 """
 
 from __future__ import annotations
@@ -34,6 +35,7 @@ class _Core(Protocol):
     security: Any
     state: Any
     registry: Any
+    bus: Any
     tool_registry: Any
     tool_executor: Any
 
@@ -66,5 +68,8 @@ def install(core: _Core) -> LocalAiService:
 
     service = LocalAiService(deps)
     register_localai_ipc(core.registry, service)
+    bus = getattr(core, "bus", None)
+    if bus is not None:
+        service.watch(bus)
     log.info("localai.installed")
     return service
