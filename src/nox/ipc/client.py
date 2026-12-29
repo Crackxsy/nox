@@ -256,7 +256,7 @@ class IpcClient:
             raise IpcError(ERR_UNAVAILABLE, "not connected", retryable=True)
         env = Envelope(kind=Kind.REQUEST, name=name, src=self.source, payload=dict(payload or {}))
         call = StreamCall(env.id, name, timeout or self._timeout, collect=collect)
-        self._pending[env.id] = call
+        self._track(call)
         try:
             await self._send(env)
         except IpcError:
@@ -312,11 +312,16 @@ class IpcClient:
             payload={"patterns": list(self._subscriptions)},
         )
         call = StreamCall(env.id, NAME_SUBSCRIBE, self._timeout, collect=False)
-        self._pending[env.id] = call
+        self._track(call)
         await self._send(env)
         await call.result()
 
     # -- internals --------------------------------------------------------------------------------
+
+    def _track(self, call: StreamCall) -> None:
+        """Keep `call` pending until it ends - by a response, a timeout or a lost connection."""
+        self._pending[call.request_id] = call
+        call._result.add_done_callback(lambda _: self._pending.pop(call.request_id, None))
 
     async def _send(self, env: Envelope) -> None:
         if self._conn is None:

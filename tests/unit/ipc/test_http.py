@@ -39,7 +39,7 @@ def _app(pet: Path | None = None, dashboard: Path | None = None) -> Any:
 @pytest.fixture
 async def client() -> Any:
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=_app()), base_url="http://test"
+        transport=httpx.ASGITransport(app=_app()), base_url="http://127.0.0.1"
     ) as c:
         yield c
 
@@ -108,7 +108,7 @@ async def test_static_ui_served_when_built(tmp_path: Path) -> None:
     (pet / "index.html").write_text("<!doctype html><title>pet</title><div id=app></div>")
     (pet / "app.js").write_text("console.log('pet')")
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=_app(pet=pet)), base_url="http://test"
+        transport=httpx.ASGITransport(app=_app(pet=pet)), base_url="http://127.0.0.1"
     ) as c:
         r = await c.get("/pet/")
         assert r.status_code == 200 and "<title>pet</title>" in r.text
@@ -148,3 +148,31 @@ async def test_uvicorn_server_start_stop(tmp_path: Path) -> None:
         async with httpx.AsyncClient() as c:
             await c.get(f"http://127.0.0.1:{port}/health", timeout=2)
     await server.stop()  # idempotent
+
+
+# ---- host header and browser hardening ---------------------------------------------------------
+
+
+@pytest.mark.parametrize("host", ["nox.example", "nox.example:47801", "127.0.0.1:1", ""])
+async def test_foreign_host_header_is_refused(client: httpx.AsyncClient, host: str) -> None:
+    for path in ("/health", "/dashboard", "/api/state"):
+        r = await client.get(path, headers={"Host": host, "Authorization": f"Bearer {TOKEN}"})
+        assert r.status_code == 421, (host, path)
+        assert "components" not in r.text
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1", "localhost", "LocalHost:80", "[::1]"])
+async def test_loopback_host_header_is_served(client: httpx.AsyncClient, host: str) -> None:
+    r = await client.get("/health", headers={"Host": host})
+    assert r.status_code == 200
+
+
+async def test_ui_and_api_carry_csp_and_refuse_framing(client: httpx.AsyncClient) -> None:
+    for path in ("/pet", "/dashboard", "/api/state"):
+        r = await client.get(path)
+        policy = r.headers.get("content-security-policy", "")
+        assert "default-src 'self'" in policy, path
+        assert "script-src 'self';" in policy, path
+        assert "frame-ancestors 'none'" in policy, path
+        assert "connect-src 'self' ws://127.0.0.1:*" in policy, path
+        assert r.headers.get("x-frame-options") == "DENY", path
