@@ -203,7 +203,7 @@ def test_kill_switch_falls_back_to_supervisor(qapp: Any, tmp_path: Path) -> None
 
     def sup_kill(host: str, port: int, token: str) -> dict[str, Any]:
         sent.append((host, port, token))
-        return {"ok": True}
+        return {"name": "sup.ack", "payload": {"ok": True, "accepted": True}}
 
     def factory(*_a: Any) -> Any:
         raise BridgeUnavailableError("no client")
@@ -283,7 +283,7 @@ def test_hotkeys_map_to_requests(qapp: Any, tmp_path: Path, fake_bridge_factory:
     reqs = [
         c
         for c in created[0].calls
-        if c[0] not in ("ipc.subscribe", "ipc.ping", "node.computer.status", "state.get")
+        if c[0] not in ("ipc.subscribe", "ipc.ping", "state.get") and not c[0].endswith(".status")
     ]
     assert reqs == [
         ("voice.ptt", {"pressed": True}),

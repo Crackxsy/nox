@@ -115,7 +115,11 @@ def test_a_marker_whose_time_is_over_refuses_nothing(tmp_path: Path) -> None:
 
 def test_the_world_keeps_the_marker_while_a_session_runs(tmp_path: Path) -> None:
     from nox.node.device.world.node_world import World
-    from nox.node.device.world.notices import SESSION_MARKER, session_marker_state
+    from nox.node.device.world.notices import (
+        SESSION_MARKER,
+        SESSION_MARKER_GRACE_S,
+        session_marker_state,
+    )
 
     async def notice(_text: str) -> None:
         return None
@@ -130,7 +134,17 @@ def test_the_world_keeps_the_marker_while_a_session_runs(tmp_path: Path) -> None
     world.session_changed(True, minutes=5)
     assert session_marker_state(tmp_path) == "running"
     world.session_changed(False)
-    assert session_marker_state(tmp_path) is None
+    # Nox's last keystrokes may still be on their way into a terminal: it refuses a moment longer.
+    assert session_marker_state(tmp_path) == "running"
+    after = time.time() + SESSION_MARKER_GRACE_S + 0.1
+    assert session_marker_state(tmp_path, now=after) is None
+
+
+def test_the_end_of_a_session_that_left_no_marker_writes_none(tmp_path: Path) -> None:
+    from nox.node.device.world.notices import SESSION_MARKER, write_session_marker
+
+    write_session_marker(tmp_path / SESSION_MARKER, False, minutes=5)
+    assert not (tmp_path / SESSION_MARKER).exists()
 
 
 class _Proc:

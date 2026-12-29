@@ -166,16 +166,65 @@ def test_validate_tool_and_secret_names() -> None:
         validate_secret_name(manifest, "nox/demo/other")
 
 
-def test_event_namespaces_cover_id_and_declared_emit_prefixes() -> None:
-    manifest = parse_manifest(
-        {**VALID_MANIFEST, "events": {"emits": ["demo.pong", "stream.started"], "listens": []}}
-    )
-    assert manifest.event_namespaces() == frozenset({"demo", "stream"})
-
-
 def test_discovery_lists_only_directories_with_a_manifest(plugins_dir: Path) -> None:
     write_manifest(plugins_dir, "demo")
     write_manifest(plugins_dir, "other", entry="nox_plugin_other:create")
     (plugins_dir / "not_a_plugin").mkdir()
     assert [p.parent.name for p in discover_manifest_paths(plugins_dir)] == ["demo", "other"]
     assert discover_manifest_paths(plugins_dir / "missing") == []
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "desktop.computer_use",
+        "node.computer.status",
+        "security.permission_requested",
+        "privacy.mode_changed",
+        "system.stopping",
+        "state.changed",
+        "health.report",
+        "settings.changed",
+        "voice.muted",
+        "remote.message",
+        "other.thing",
+    ],
+)
+def test_a_plugin_emits_only_into_its_own_and_the_shared_namespaces(name: str) -> None:
+    with pytest.raises(ManifestError, match="may emit into"):
+        parse_manifest({**VALID_MANIFEST, "events": {"emits": [name]}})
+
+
+def test_shared_namespaces_can_be_emitted_into() -> None:
+    emits = ["demo.pong", "clip.requested", "game.detected", "stream.started"]
+    assert parse_manifest({**VALID_MANIFEST, "events": {"emits": emits}}).events.emits == emits
+
+
+@pytest.mark.parametrize(
+    "plugin_id", ["desktop", "node", "security", "privacy", "system", "state", "settings", "ipc"]
+)
+def test_a_core_namespace_is_no_plugin_id(plugin_id: str) -> None:
+    manifest = {**VALID_MANIFEST, "id": plugin_id, "permissions": [], "secrets": [], "events": {}}
+    with pytest.raises(ManifestError, match="reserved"):
+        parse_manifest(manifest)
+
+
+def test_remote_messages_come_from_the_telegram_plugin_alone() -> None:
+    telegram = {**VALID_MANIFEST, "id": "telegram", "permissions": [], "secrets": []}
+    parse_manifest({**telegram, "events": {"emits": ["remote.message"]}})
+    with pytest.raises(ManifestError, match="may emit into"):
+        parse_manifest({**telegram, "events": {"emits": ["remote.other"]}})
+
+
+@pytest.mark.parametrize("plugin_id", ["clip", "game", "remote", "stream"])
+def test_a_shared_namespace_is_no_plugin_id(plugin_id: str) -> None:
+    manifest = {**VALID_MANIFEST, "id": plugin_id, "permissions": [], "secrets": [], "events": {}}
+    with pytest.raises(ManifestError, match="reserved"):
+        parse_manifest(manifest)
+
+
+def test_every_bundled_manifest_loads() -> None:
+    paths = discover_manifest_paths(Path(__file__).parents[3] / "plugins")
+    assert len(paths) >= 9
+    for path in paths:
+        load_manifest(path)

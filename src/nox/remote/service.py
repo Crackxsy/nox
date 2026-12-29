@@ -26,13 +26,18 @@ from typing import Any, Protocol
 from nox.core.events import E, Event, EventBus, RemoteMessage
 from nox.core.logging import get_logger
 from nox.core.state import PrivacyMode
+from nox.ipc.tokens import PLUGIN_ID_PREFIX
 from nox.remote.models import DeviceRow, RemoteDecision
 from nox.remote.pairing import PairingService
 from nox.remote.policy import RemoteCommandPolicy
 from nox.remote.repo import RemoteRepository
 from nox.security.model import AuditLog
+from nox.security.namespaces import EVENT_OWNERS
 
 log = get_logger(__name__)
+
+#: The connection `remote.message` comes from: the transport plugin's.
+TRANSPORT_SOURCE = PLUGIN_ID_PREFIX + EVENT_OWNERS[E.REMOTE_MESSAGE]
 
 #: The kill-switch origin a phone command carries. Deliberately not in `SECURITY_PATH_ORIGINS`.
 REMOTE_KILL_ORIGIN = "telegram"
@@ -123,6 +128,9 @@ class RemoteService:
             self._unsub = None
 
     async def _on_message(self, event: Event) -> None:
+        if event.source != TRANSPORT_SOURCE:
+            log.warning("remote.message_wrong_source")
+            return
         try:
             message = RemoteMessage.model_validate(event.payload)
         except ValueError as exc:

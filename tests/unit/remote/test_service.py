@@ -275,16 +275,32 @@ async def test_the_service_reacts_to_remote_message_events(service, pairing, bus
     await pair(service, pairing)
     service.start()
 
-    await bus.publish(Event(name=E.REMOTE_MESSAGE, payload=msg("/kill", update_id=2).model_dump()))
+    payload = msg("/kill", update_id=2).model_dump()
+    await bus.publish(Event(name=E.REMOTE_MESSAGE, payload=payload, source="plugin:telegram"))
 
     assert killswitch.engaged
+    service.stop()
+
+
+@pytest.mark.parametrize("source", ["plugin:demo", "worker:stt", "core", ""])
+async def test_a_message_from_another_source_is_dropped(
+    service, pairing, bus, killswitch, source: str
+):
+    await pair(service, pairing)
+    service.start()
+
+    payload = msg("/kill", update_id=2).model_dump()
+    await bus.publish(Event(name=E.REMOTE_MESSAGE, payload=payload, source=source))
+
+    assert not killswitch.engaged
     service.stop()
 
 
 async def test_a_malformed_event_payload_is_dropped_not_crashed(service, bus):
     service.start()
 
-    await bus.publish(Event(name=E.REMOTE_MESSAGE, payload={"nonsense": True}))
+    bad = {"nonsense": True}
+    await bus.publish(Event(name=E.REMOTE_MESSAGE, payload=bad, source="plugin:telegram"))
 
     service.stop()
 

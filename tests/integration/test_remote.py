@@ -122,6 +122,7 @@ async def _message(core: NoxCore, text: str, *, sender_id: str = SENDER, update_
                 "update_id": update_id,
                 "text": text,
             },
+            source="plugin:telegram",
         )
     )
 
