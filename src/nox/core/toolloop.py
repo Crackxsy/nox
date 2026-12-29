@@ -187,7 +187,7 @@ class ToolLoop:
     ) -> ActiveTurn:
         """Open a turn. `conversation` keys the taint; a new turn never clears it. `user_text` is
         what the user said in this turn. A `follow_up` turn may only read, and its words are not
-        counted as the user's (see `note_unvouched`)."""
+        counted as the user's; its `conversation` is one that counts as untrusted from the start."""
         turn = ActiveTurn(
             turn_id=turn_id,
             token=secrets.token_urlsafe(32),
@@ -205,12 +205,6 @@ class ToolLoop:
         """`conversation`'s context was discarded (a fresh conversation): clear its taint."""
         if self.clear_taint is not None and conversation:
             self.clear_taint(conversation)
-
-    def note_unvouched(self, conversation: str, text: str) -> None:
-        """Words that may not be the user's entered `conversation` (a follow-up without name or
-        key): they count as outside content, like a tool result."""
-        if self.taint is not None and conversation:
-            self.taint(conversation, text)
 
     def mark_external(self, conversation: str, name: str) -> None:
         """The provider ran a tool of its own (Claude Code's `WebSearch`): its result is in the

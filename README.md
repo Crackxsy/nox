@@ -367,8 +367,8 @@ after a remark Nox made on its own, and not when the recogniser is unsure of the
 tell voices apart, so a television or a guest that speaks in that window is taken as a follow-up
 too. Therefore a follow-up never counts as your words: it switches nothing (no mode, setting,
 private mode or new conversation; only presets marked `from_satellites` run), tools may only read
-on this computer, the model has no web search of its own, anything sent out asks first, and
-nothing is learned from it. For more, say the
+on this computer, the model has no web search of its own, later requests with the name do not get
+it back as history, and nothing is learned from it. For more, say the
 name or hold the key. Set the value to 0 to require the name every time.
 
 `voice.stt.listening_mode` chooses between `ptt_only` (the default: the microphone stays closed

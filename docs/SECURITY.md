@@ -257,9 +257,11 @@ the real Windows Credential Manager or a real credential.
 With hands-free listening, one sentence after Nox's answer needs no name. It may come from anybody
 in the room, so it never counts as the user's words. The rule: it runs no spoken command (only
 presets marked `from_satellites`), starts no new conversation and leaves private mode as it is;
-tools may only read on this computer; the provider's own web search is not started; the
-conversation is tainted with the sentence (below); no facts are learned from it. Anything else
-needs the name or the push-to-talk key.
+tools may only read on this computer, under a key that counts as untrusted from the start
+(`voice:follow-up:`, below) without marking the conversation or revoking remembered permissions;
+the provider's own web search is not started, and a follow-up never shares a model session with a
+turn that has the name; what is stored of it is marked `[without wake word]` and is not replayed to
+such a turn; no facts are learned from it. Anything else needs the name or the push-to-talk key.
 
 ## Untrusted content in a conversation (taint)
 

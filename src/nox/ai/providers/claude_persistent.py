@@ -109,6 +109,9 @@ INHERITED_ENV = frozenset(
 )  # fmt: skip
 
 #: Appended to the system prompt of a session: the per-turn context arrives inside the user message.
+#: Added for a session that answers follow-ups without the wake word.
+FOLLOW_UP_SESSION_NOTE = "This session answers follow-up questions heard without your name."
+
 SESSION_NOTE = """\
 Each user message may start with a <turn_context> block that Nox adds (current time, facts about \
 the user, retrieved notes, what is unavailable right now) and an <earlier_conversation> block with \
@@ -288,6 +291,10 @@ class PersistentClaude:
             cap = self._cfg.max_budget_usd * self._cfg.session_turns
             args += ["--max-budget-usd", f"{cap:.4f}"]
         prompt = f"{system_prompt}\n\n{SESSION_NOTE}" if system_prompt else SESSION_NOTE
+        if follow_up:
+            # Also part of the fingerprint: a follow-up never shares a process, and so never a
+            # context, with a turn that may act.
+            prompt = f"{prompt}\n\n{FOLLOW_UP_SESSION_NOTE}"
         args += ["--system-prompt", prompt]
         work, home = self._folders()
         return SessionSpec(

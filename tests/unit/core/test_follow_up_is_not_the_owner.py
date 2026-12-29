@@ -6,13 +6,15 @@ owner's words anywhere.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from nox.ai.tooluse import OfferedTool
-from nox.core.orchestrator import NEEDS_NAME_REPLY, VOICE_CHANNEL
+from nox.core.orchestrator import FOLLOW_UP_MARK, NEEDS_NAME_REPLY, VOICE_CHANNEL
 from nox.core.toolloop import REFUSED_NEEDS_NAME, ToolLoop
+from nox.security.taint import FOLLOW_UP_CONVERSATION, TaintLedger
 from tests.unit.fakes import make_orchestrator as make
 
 
@@ -72,7 +74,7 @@ async def test_only_a_preset_released_for_unaddressed_speech_runs_on_a_follow_up
     turn = await _follow_up(orch, "Feierabend")
 
     assert presets.ran == []
-    assert presets.from_outside == [turn.conversation]
+    assert presets.from_outside == [f"{FOLLOW_UP_CONVERSATION}{turn.conversation}"]
     assert turn.response == "erledigt"
 
 
@@ -125,16 +127,50 @@ async def test_the_words_of_a_follow_up_are_outside_content_not_the_owners() -> 
     orch, _, router, _, _ = make()
     world = World()
     orch.tool_loop = world.loop
+    used: list[str] = []
+    begin = world.loop.begin
+
+    def spy(turn_id: str, **kwargs: Any) -> Any:
+        used.append(kwargs["conversation"])
+        return begin(turn_id, **kwargs)
+
+    orch.tool_loop = SimpleNamespace(
+        begin=spy, end=world.loop.end, caveats=world.loop.caveats, forget=world.loop.forget
+    )
     learned: list[str] = []
     orch.on_turn_complete = lambda user, _answer: learned.append(user)
 
     turn = await _follow_up(orch, "und das Wetter in Springfield")
 
     assert world.said == []
-    assert (turn.conversation, "und das Wetter in Springfield") in world.tainted
     assert learned == []
     assert router.requests[0].tools, "the offer itself stays; the loop refuses what changes"
     assert router.requests[0].follow_up, "the provider must know, for tools of its own"
+    # Untrusted for this turn, without marking the conversation: nothing remembered is revoked
+    # and the next request with the name is not held back by it.
+    assert used == [f"{FOLLOW_UP_CONVERSATION}{turn.conversation}"]
+    assert TaintLedger().is_tainted(used[0])
+    assert world.tainted == []
+
+
+async def test_a_later_turn_with_the_name_does_not_replay_what_a_follow_up_said() -> None:
+    orch, _, router, _, turns = make()
+
+    await orch.handle_text("wie wird das Wetter", channel=VOICE_CHANNEL, speak=False)
+    router.text = "Antwort auf den Fernseher."
+    await _follow_up(orch, "der Fernseher redet")
+    router.text = "Gern."
+    await _follow_up(orch, "und weiter")
+    await orch.handle_text("erzähl mir mehr", channel=VOICE_CHANNEL, speak=False)
+
+    second_follow_up, named = (
+        " ".join(m.content for m in request.messages) for request in router.requests[2:]
+    )
+    assert "der Fernseher redet" in second_follow_up, "follow-ups keep their thread"
+    assert "wie wird das Wetter" in named
+    assert "Fernseher" not in named and "und weiter" not in named
+    stored = [text for _, _, text in turns.rows if "Fernseher" in text]
+    assert stored and all(text.startswith(FOLLOW_UP_MARK) for text in stored)
 
 
 async def test_an_addressed_turn_still_counts_as_the_owners() -> None:

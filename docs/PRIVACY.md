@@ -157,9 +157,9 @@ modes that allow it - only as a follow-up: the one sentence that starts within
 row at most. Nox does not recognise who is speaking, so this can be somebody else in the room.
 Such a sentence is therefore treated as outside content, not as yours: it runs no spoken command
 (only presets marked `from_satellites`), tools may only read on this computer, the conversation
-counts as holding untrusted content (anything sent out is confirmed, remembered permissions above
-low risk ask again) and no facts are learned from it. Claude Code is started without its own web
-search for such a sentence (that replaces the warm session, so the answer takes longer). `conversation_window_s: 0` switches the window off.
+counts as untrusted content for that turn and no facts are learned from it. Claude Code is started
+without its own web search for such a sentence, in a session of its own (so the answer takes
+longer), and later requests with the name do not get the sentence back as history. `conversation_window_s: 0` switches the window off.
 
 ## Captions under the desktop pet
 

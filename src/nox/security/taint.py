@@ -52,6 +52,7 @@ from urllib.parse import urlsplit
 
 __all__ = [
     "CONVERSATION",
+    "FOLLOW_UP_CONVERSATION",
     "UNTRUSTED_CONVERSATIONS",
     "COPIED_RUN_CHARS",
     "MAX_UNTRUSTED_CHARS",
@@ -63,12 +64,14 @@ __all__ = [
     "untrusted_text",
 ]
 
-#: Conversations whose every message comes from a source Nox cannot vouch for, tainted from their
-#: first turn and never cleared: what a node's voice satellite heard - a far-field microphone
-#: in a room, not necessarily the owner. As if `mark(conversation, None)` had been called: nothing
-#: in them is user-directed, a remembered grant above LOW asks again, and every call that sends
-#: data off the machine asks.
-UNTRUSTED_CONVERSATIONS: tuple[str, ...] = ("voice:node:",)
+#: Conversations whose every message comes from a source Nox cannot vouch for, tainted from
+#: their first turn and never cleared: follow-up turns, and what a node's voice satellite heard
+#: - a far-field microphone in a room, not necessarily the owner. As if `mark(conversation,
+#: None)` had been called: nothing in them is user-directed, a remembered grant above LOW asks
+#: again, and every call that sends data off the machine asks. The key a follow-up turn's tool
+#: calls run under (the conversation's id follows): words without the wake word or a key,
+#: possibly a guest's or a television's. FOLLOW_UP_CONVERSATION = "voice:follow-up:"
+UNTRUSTED_CONVERSATIONS: tuple[str, ...] = ("voice:node:", FOLLOW_UP_CONVERSATION)
 
 #: The conversation the current tool call belongs to; empty outside a conversation.
 CONVERSATION: ContextVar[str] = ContextVar("nox_conversation", default="")

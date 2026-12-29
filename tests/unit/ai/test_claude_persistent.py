@@ -471,3 +471,19 @@ async def test_a_follow_up_turn_is_started_without_the_providers_web_search(
     ]
     assert tools == ["WebSearch", "", "WebSearch"]
     assert ["WebSearch" in names for names in allowed] == [True, False, True]
+
+
+async def test_a_follow_up_never_shares_a_session_with_an_addressed_turn(
+    tmp_path: Path, log: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Also without any web search: what the session heard must not stay in the context of a
+    turn that may act."""
+    provider, _ = _provider(tmp_path, log, monkeypatch)
+    try:
+        for follow_up in (False, True, False):
+            request = _request("hallo", privacy_mode="private", follow_up=follow_up)
+            await _collect(provider.stream(request))
+    finally:
+        await provider.close()
+
+    assert len([entry for entry in _log_lines(log) if "argv" in entry]) == 3
