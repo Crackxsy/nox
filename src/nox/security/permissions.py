@@ -574,6 +574,7 @@ def _privacy_memory_write(ctx: EvaluationContext) -> PermissionResult | None:
 PRIVATE_SESSION_WRITE_TOOLS: frozenset[str] = frozenset(
     {
         "clip.tag",
+        "consent.grant",
         "extend.propose",
         "file.write",
         "memory.write",

@@ -710,7 +710,14 @@ class NoxCore:
         """Delete expired conversation and chat text: now, then every hour until shutdown."""
         assert self.db is not None and self.security is not None
         assert self.orchestrator is not None and isinstance(self.orchestrator.turns, DbTurnStore)
-        self.spawn_task(keep_purging(self.orchestrator.turns, self.db, self.security.audit))
+        self.spawn_task(
+            keep_purging(
+                self.orchestrator.turns,
+                self.db,
+                self.security.audit,
+                audit_config=self.config.security.audit,
+            )
+        )
 
     def _reclaim_on_nox_os(self) -> None:
         """Nox-OS only: if root forgot the owner (a reclaim marker on the card), every pairing,

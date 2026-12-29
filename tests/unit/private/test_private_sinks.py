@@ -159,6 +159,18 @@ async def test_every_tool_that_keeps_words_is_refused(world: World, tool: str) -
     assert result.rule_id == "privacy.private_session.write"
 
 
+async def test_a_spoken_consent_is_not_stored_in_private_mode(world: World) -> None:
+    """The tool keeps who agreed and the wording, verbatim."""
+    request = PermissionRequest(
+        agent="companion", tool="consent", action="grant", mode="companion", risk=Risk.HIGH
+    )
+    await world.on()
+    result = world.security.engine.preview(request)
+
+    assert result.decision is Decision.DENY
+    assert result.rule_id == "privacy.private_session.write"
+
+
 async def test_the_audit_log_keeps_the_action_and_drops_the_words(world: World) -> None:
     await world.on()
     world.security.audit.append(
