@@ -85,6 +85,7 @@ def setup(
         process_name=lambda _pid: "editor.exe",
         window_class=lambda _handle: "Notepad",
         focused_button=lambda: None,
+        default_button=lambda: None,
     )
     registry = ToolRegistry()
     probe = Probe([window])
@@ -160,3 +161,19 @@ async def test_nothing_is_typed_into_a_focused_button(
 
     assert answer["ok"] is typed_anything
     assert bool(typed) is typed_anything
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [{"text": "x", "press_enter": True}, {"text": "x\n"}, {"text": "x\ry"}],
+)
+async def test_an_enter_does_not_press_the_default_button(
+    monkeypatch: pytest.MonkeyPatch, arguments: dict[str, Any]
+) -> None:
+    handler, computer, _probe, typed = setup(monkeypatch, EDITOR, World())
+    computer._default_button = lambda: "&Senden"
+
+    answer = await handler({"handle": EDITOR.handle, **arguments})
+
+    assert answer["ok"] is False and "yourself" in answer["error"]
+    assert typed == []

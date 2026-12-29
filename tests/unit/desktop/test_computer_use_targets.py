@@ -3,7 +3,9 @@ Fakes only - no real mouse or keyboard event is ever sent by these tests."""
 
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -12,8 +14,12 @@ from nox.desktop.computer_use import (
     ComputerUse,
     ComputerUseError,
     DryRunSender,
+    _default_button,
+    _runs_shell,
     commit_refusal,
+    enter_target,
     is_button_class,
+    is_text_class,
 )
 from nox.security.privacy import PrivacyService
 
@@ -34,6 +40,17 @@ class Recorder:
     under_cursor: tuple[Any, ...] = EDITOR
     at_target: tuple[Any, ...] = EDITOR
     button: str = ""
+    default: str | None = None
+    unreadable_default: bool = False
+    text_focus: bool = True
+
+    def focus_is_text(self) -> bool:
+        return self.text_focus
+
+    def default_button(self) -> str | None:
+        if self.unreadable_default:
+            raise ComputerUseError("this dialog's default button cannot be read")
+        return self.default
 
     def screen(self) -> tuple[int, int, int, int]:
         return (0, 0, 1920, 1080)
@@ -325,3 +342,220 @@ def test_the_dry_run_sender_still_works() -> None:
     computer.keys("enter")
 
     assert len(sender.events) == 4
+
+
+@pytest.mark.parametrize("combo", ["alt+s", "alt+7", "alt+shift+d", "Alt+J"])
+def test_alt_and_a_character_is_never_pressed(combo: str) -> None:
+    rec = Recorder()
+    with pytest.raises(ComputerUseError, match="shortcut"):
+        make(rec).keys(combo)
+    assert rec.events == []
+
+
+@pytest.mark.parametrize("combo", ["j", "7", "shift+n", "ctrl+alt+e"])
+def test_no_character_goes_anywhere_but_into_a_text_field(combo: str) -> None:
+    rec = Recorder(text_focus=False)
+    with pytest.raises(ComputerUseError, match="text field"):
+        make(rec).keys(combo)
+    assert rec.events == []
+
+
+def test_shortcuts_and_navigation_need_no_text_field() -> None:
+    rec = Recorder(text_focus=False)
+    computer = make(rec)
+    computer.keys("ctrl+s")
+    computer.keys("tab")
+    assert rec.events
+
+
+@pytest.mark.parametrize("combo", ["enter", "shift+enter", "alt+enter"])
+def test_enter_does_not_press_a_default_button_that_commits(combo: str) -> None:
+    rec = Recorder(default="Jetzt &bezahlen")
+    with pytest.raises(ComputerUseError, match="yourself"):
+        make(rec).keys(combo)
+    assert rec.events == []
+
+
+def test_enter_is_refused_when_a_dialogs_default_button_cannot_be_read() -> None:
+    rec = Recorder(unreadable_default=True)
+    with pytest.raises(ComputerUseError, match="default button"):
+        make(rec).keys("enter")
+    assert rec.events == []
+
+
+def typing(default: Any, **kwargs: Any) -> str | None:
+    probes = {"window_class": lambda _h: "Notepad", "focus_is_text": lambda: True, **kwargs}
+    computer = make(Recorder(), focused_button=lambda: None, default_button=default, **probes)
+    return computer.typing_refusal(100, "Editor", 7, in_front=True, press_enter=True)
+
+
+def test_press_enter_is_checked_against_the_default_button() -> None:
+    assert "yourself" in (typing(lambda: "&Senden") or "")
+    assert typing(lambda: "&Speichern") is None
+    assert typing(lambda: None) is None
+
+
+def test_press_enter_is_refused_when_the_default_button_cannot_be_read() -> None:
+    def unreadable() -> str:
+        raise ComputerUseError("this dialog's default button cannot be read")
+
+    assert "default button" in (typing(unreadable) or "")
+
+
+def test_nothing_is_typed_into_a_dialog_outside_a_text_field() -> None:
+    refusal = typing(lambda: "OK", window_class=lambda _h: "#32770", focus_is_text=lambda: False)
+    assert "text field" in (refusal or "")
+
+
+@pytest.mark.parametrize(
+    "klass",
+    [
+        "Edit",
+        "RichEdit20W",
+        "RichEditD2DPT",
+        "TEdit",
+        "TMemo",
+        "TcxCustomInnerTextEdit",
+        "Scintilla",
+        "WindowsForms10.EDIT.app.0.1",
+        "WindowsForms10.RichEdit20W.app.0.1",
+    ],
+)
+def test_text_fields_are_recognised(klass: str) -> None:
+    assert is_text_class(klass)
+
+
+@pytest.mark.parametrize("klass", ["", "Button", "SysListView32", "ListBox", "TForm", "Static"])
+def test_other_controls_are_no_text_fields(klass: str) -> None:
+    assert not is_text_class(klass)
+
+
+def test_a_dialog_without_a_default_button_gets_no_enter() -> None:
+    assert enter_target(["&Ja"], dialog=True) == "&Ja"
+    assert enter_target([], dialog=False) is None
+    with pytest.raises(ComputerUseError, match="default button"):
+        enter_target([], dialog=True)
+
+
+class FakeUser32:
+    """One front window (1) with its child controls; reads only."""
+
+    def __init__(self, klass: str, children: dict[int, tuple[str, int, str]]) -> None:
+        self.klass = klass
+        self.children = children
+
+    def GetForegroundWindow(self) -> int:  # noqa: N802
+        return 1
+
+    def GetClassNameW(self, handle: int, buffer: Any, _size: int) -> int:  # noqa: N802
+        buffer.value = self.klass if handle == 1 else self.children[handle][0]
+        return len(buffer.value)
+
+    def GetWindowTextW(self, handle: int, buffer: Any, _size: int) -> int:  # noqa: N802
+        buffer.value = self.children[handle][2]
+        return len(buffer.value)
+
+    def GetWindowLongW(self, handle: int, index: int) -> int:  # noqa: N802
+        return self.children[handle][1] if handle != 1 and index == -16 else 0
+
+    def GetWindow(self, _handle: int, _which: int) -> int:  # noqa: N802
+        return 0
+
+    def IsWindowVisible(self, _handle: int) -> int:  # noqa: N802
+        return 1
+
+    def IsWindowEnabled(self, _handle: int) -> int:  # noqa: N802
+        return 1
+
+    def EnumChildWindows(self, _parent: int, visit: Any, param: int) -> int:  # noqa: N802
+        for handle in self.children:
+            visit(handle, param)
+        return 1
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Win32 callback types")
+def test_the_default_button_is_found_by_its_style(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = FakeUser32("#32770", {2: ("Button", 0, "Abbrechen"), 3: ("Button", 1, "&Senden")})
+    monkeypatch.setattr("ctypes.windll", SimpleNamespace(user32=fake))
+    assert _default_button() == "&Senden"
+    fake.children = {2: ("Button", 0, "Abbrechen")}
+    with pytest.raises(ComputerUseError, match="default button"):
+        _default_button()
+
+
+@pytest.mark.parametrize(
+    "process",
+    [
+        "conemu64.exe",
+        "cmder.exe",
+        "hyper.exe",
+        "tabby.exe",
+        "putty.exe",
+        "kitty.exe",
+        "rio.exe",
+        "ghostty.exe",
+        "mobaxterm.exe",
+    ],
+)
+def test_other_terminal_programs_get_nothing(process: str) -> None:
+    PROCESSES[700] = process
+    window = (700, "Sitzung", "Fenster")
+    rec = Recorder(front=window, under_cursor=window)
+    refused(make(rec), rec)
+
+
+def test_a_window_with_a_shell_beneath_it_is_a_terminal() -> None:
+    PROCESSES[700] = "unbekannt.exe"
+    window = (700, "Sitzung", "Fenster")
+    rec = Recorder(front=window, under_cursor=window)
+    computer = make(rec, runs_shell=lambda _pid: True)
+    refused(computer, rec)
+    assert "terminal" in (computer.typing_refusal(700, "Sitzung") or "")
+
+
+@pytest.mark.parametrize("process", ["code.exe", "explorer.exe"])
+def test_an_editor_or_the_explorer_is_no_terminal_for_its_shells(process: str) -> None:
+    PROCESSES[700] = process
+    assert make(Recorder(), runs_shell=lambda _pid: True).typing_refusal(700, "a.txt") is None
+
+
+class Node:
+    def __init__(self, name: str, *args: str, children: tuple[Node, ...] = ()) -> None:
+        self._name, self._args, self._children = name, [name, *args], children
+
+    def name(self) -> str:
+        return self._name
+
+    def cmdline(self) -> list[str]:
+        return self._args
+
+    def children(self, recursive: bool = False) -> list[Node]:
+        return [n for c in self._children for n in [c, *c.children(recursive=True)]]
+
+
+@pytest.mark.parametrize(
+    ("child", "shell"),
+    [
+        (Node("pwsh.exe"), True),
+        (Node("cmd.exe", "/k", "x.bat"), True),
+        (Node("helfer.exe", children=(Node("bash.exe", "--login", "-i"),)), True),
+        (Node("cmd.exe", "/d", "/c", "host.bat"), False),
+        (Node("powershell.exe", "-NoProfile", "-File", "x.ps1"), False),
+        (Node("helfer.exe"), False),
+    ],
+)
+def test_an_interactive_shell_in_the_process_tree_is_found(
+    monkeypatch: pytest.MonkeyPatch, child: Node, shell: bool
+) -> None:
+    monkeypatch.setattr("psutil.Process", lambda _pid: Node("app.exe", children=(child,)))
+    assert _runs_shell(700) is shell
+
+
+def test_a_process_tree_that_cannot_be_read_counts_as_a_shell(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def denied(_pid: int) -> Node:
+        raise PermissionError
+
+    monkeypatch.setattr("psutil.Process", denied)
+    assert _runs_shell(700) is True
