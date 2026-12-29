@@ -349,12 +349,27 @@ def archive_created(archive: Path) -> datetime:
     match = ARCHIVE_NAME.match(archive.name)
     if match is None:
         raise ValueError(f"{archive.name} is not the name of a zip of a backup")
-    return datetime.strptime(match.group(2), _STAMP).replace(tzinfo=UTC)
+    created = _stamp_time(match.group(2))
+    if created is None:
+        raise ValueError(f"{archive.name} names a time that does not exist")
+    return created
+
+
+def _stamp_time(stamp: str) -> datetime | None:
+    try:
+        return datetime.strptime(stamp, _STAMP).replace(tzinfo=UTC)
+    except ValueError:
+        return None
 
 
 def list_archives(backups_dir: Path) -> list[Path]:
-    """The finished zips, newest first - also one whose database copy has rotated away."""
-    found = [(match.group(2), file) for file, match in _archives(backups_dir) if not match.group(3)]
+    """The finished zips, newest first - also one whose database copy has rotated away. Like
+    `list_backups` it passes over a name whose time does not exist."""
+    found = [
+        (match.group(2), file)
+        for file, match in _archives(backups_dir)
+        if not match.group(3) and _stamp_time(match.group(2)) is not None
+    ]
     return [file for _, file in sorted(found, reverse=True)]
 
 
@@ -464,7 +479,10 @@ def prune_backups(
         if match.group(3):
             if moment.timestamp() - archive.stat().st_mtime > 3600:
                 archive.unlink(missing_ok=True)
-        elif not (backups_dir / f"{match.group(1)}.db").exists():
+        elif (
+            _stamp_time(match.group(2)) is not None
+            and not (backups_dir / f"{match.group(1)}.db").exists()
+        ):
             kept = archive == keep_archive and keep_expired
             if not kept and moment - archive_created(archive) > max_age:
                 archive.unlink(missing_ok=True)

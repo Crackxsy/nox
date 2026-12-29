@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import sys
 import zipfile
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -13,7 +14,7 @@ import pytest
 from nox.core.config import BackupConfig
 from nox.core.events import HealthStatus
 from nox.data import backup_cli
-from nox.data.backup import BackupError, list_backups, purge_backups
+from nox.data.backup import BackupError, list_archives, list_backups, purge_backups
 from nox.data.backup_files import FileSources, archive_of, extract_files, read_summary
 from nox.data.backup_service import BackupManager
 from nox.data.db import Database
@@ -444,3 +445,53 @@ def test_unpacking_does_not_reuse_a_subfolder_it_did_not_make(
     with pytest.raises(BackupError):
         extract_files(archive_of(info.path), out)
     assert not (out / "vault" / "ideas").exists()
+
+
+def test_a_vault_nothing_could_be_read_from_counts_as_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = manager(tmp_path)
+
+    def refused(root: Path, onerror: Callable[[OSError], None]) -> Iterator[object]:
+        onerror(PermissionError("no access"))
+        return iter(())
+
+    monkeypatch.setattr("nox.data.backup_files.os.walk", refused)
+    summary = read_summary(archive_of(target.create("manual").path))
+    assert summary is not None
+    assert summary.no_vault is True
+
+
+def test_a_zip_with_an_impossible_time_in_its_name_is_passed_over(tmp_path: Path) -> None:
+    clock = Clock()
+    target = manager(tmp_path, clock, max_age_days=5)
+    old = target.create("manual")
+    strange = target.backups_dir / "nox-20309999T999999999999Z-auto.files.zip"
+    strange.write_bytes(archive_of(old.path).read_bytes())
+    clock.now += timedelta(days=6)
+    new = target.create("manual")
+    assert not old.path.exists()
+    assert list_archives(target.backups_dir) == [archive_of(new.path)]
+    assert target.status() == (HealthStatus.AVAILABLE, "ok")
+    purge_backups(target.backups_dir)
+    assert not strange.exists()
+
+
+def test_a_failing_choice_of_the_kept_copy_does_not_stop_the_age_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = Clock()
+    target = manager(tmp_path, clock, max_age_days=5)
+    old = target.create("manual")
+    clock.now += timedelta(days=4)
+    target.create("manual")
+    clock.now += timedelta(days=2)
+
+    def broken(_archive: Path) -> bool:
+        raise ValueError("unexpected")
+
+    monkeypatch.setattr("nox.data.backup_service.is_complete", broken)
+    target.rotate()
+    assert not old.path.exists()
+    assert not archive_of(old.path).exists()
+    assert target.status() == (HealthStatus.LIMITED, "backup_failed")

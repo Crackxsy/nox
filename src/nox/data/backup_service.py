@@ -146,6 +146,14 @@ class BackupManager:
     def _rotate(self) -> list[Path]:
         if self.held():
             return []
+        complete: Path | None = None
+        keep_expired = False
+        try:
+            complete = self._last_complete_archive()
+            keep_expired = complete is not None and not self._newer_holds_vault(complete)
+        except Exception as exc:  # noqa: BLE001 - the age limit holds whatever happens here
+            self.last_error = f"choosing the kept copy failed: {type(exc).__name__}"
+            log.error("backup.keep_choice_failed", error=f"{type(exc).__name__}: {exc}")
         try:
             removed = prune_backups(
                 self.backups_dir,
@@ -153,8 +161,8 @@ class BackupManager:
                 max_age=timedelta(days=self.policy.max_age_days),
                 now=self._clock(),
                 protect=self._protected(),
-                keep_archive=(complete := self._last_complete_archive()),
-                keep_expired=complete is not None and not self._newer_holds_vault(complete),
+                keep_archive=complete,
+                keep_expired=keep_expired,
             )
         except OSError as exc:
             self.last_error = f"rotation failed: {type(exc).__name__}"

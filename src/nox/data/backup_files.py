@@ -62,7 +62,7 @@ class FileSources:
 class FilesSummary:
     files: int
     skipped: int
-    #: The vault folder was not there at all, as opposed to single files left out.
+    #: Nothing of the vault is in it (missing or unreadable), as opposed to single files left out.
     no_vault: bool = False
 
 
@@ -126,6 +126,7 @@ def _members(sources: FileSources, skipped: list[str]) -> Iterator[tuple[Path, s
 def _write(sources: FileSources, target: Path, max_bytes: int) -> FilesSummary:
     skipped: list[str] = []
     count = 0
+    from_vault = 0
     left = max_bytes
     with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         for path, name in _members(sources, skipped):
@@ -144,7 +145,9 @@ def _write(sources: FileSources, target: Path, max_bytes: int) -> FilesSummary:
                 continue
             left -= len(data)
             count += 1
-        summary = FilesSummary(count, len(skipped), "no_vault" in skipped)
+            from_vault += name.startswith("vault/")
+        no_vault = "no_vault" in skipped or (not from_vault and bool(skipped))
+        summary = FilesSummary(count, len(skipped), no_vault)
         archive.writestr(_MANIFEST, json.dumps(asdict(summary)))
     return summary
 
