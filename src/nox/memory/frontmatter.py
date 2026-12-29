@@ -44,7 +44,10 @@ def parse_note(path: Path, text: str | None = None) -> VaultNote:
         return VaultNote(path=path, frontmatter={}, body=raw, raw_hash=hash_text(raw), raw_text=raw)
     fm_text = match.group("fm")
     body = match.group("body")
-    loaded = yaml.safe_load(fm_text)
+    try:
+        loaded = yaml.safe_load(fm_text)
+    except (yaml.YAMLError, ValueError, RecursionError) as exc:  # ValueError: an impossible date
+        raise FrontmatterError(f"{path}: frontmatter is not readable") from exc
     if loaded is None:
         loaded = {}
     if not isinstance(loaded, dict):

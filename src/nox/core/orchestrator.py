@@ -39,7 +39,7 @@ from nox.core.events import E, Event, EventBus
 from nox.core.feedback import Failed, Feedback, Receipt
 from nox.core.hooks import NamedHooks
 from nox.core.logging import get_logger
-from nox.core.state import StateManager
+from nox.core.state import Mode, StateManager
 from nox.core.toolloop import ActiveTurn, ToolEvent, ToolLoop
 from nox.security.taint import FOLLOW_UP_CONVERSATION, UNTRUSTED_CONVERSATIONS
 from nox.voice.barge_in import is_stop_phrase
@@ -687,8 +687,8 @@ class Orchestrator:
         except Exception as exc:  # noqa: BLE001 - a failed turn is logged, never fatal
             log.warning("orchestrator.turn_failed", error=str(exc))
             if not self._safe_mode:  # after the kill switch silence is what the user asked for
-                # Only a provider's own error is told as the model's; a broken speaker or store
-                # is not "the model does not answer".
+                # Only a provider's own error is told as the model's; a broken store is not
+                # "the model does not answer".
                 cause = (
                     NoProviderCause.FAILED
                     if isinstance(exc, ProviderError)
@@ -980,7 +980,7 @@ class Orchestrator:
             # A failure notice is Nox's, not an answer: the question is kept in the history, the
             # notice is not, so the next turn's model never reads it as something it said.
             await self._record_turn(turn, answer=not failed)
-            if not failed and not turn.unrecordable and not follow_up:
+            if not (failed or follow_up or turn.unrecordable or turn.private):
                 self._notify_turn_complete(text, turn.response)
             return turn
         finally:
@@ -1125,16 +1125,12 @@ class Orchestrator:
     async def _say_failure(self, text: str, language: str, request_id: str) -> None:
         """Say the failure notice aloud, as the reply to a spoken turn - never as a proactive hint,
         so it is not held back by privacy mode or quiet hours, nor repeated away: only what
-        `failure_may_speak` forbids (mute, a running game) keeps it quiet. A speaker that fails
-        too is logged; there is nothing left to say it with."""
+        `failure_may_speak` forbids (mute, a running game) keeps it quiet."""
         if self.speaker is None:
             return
         if not self.failure_may_speak():
             return
-        try:
-            await self._speak(text, language, request_id)
-        except Exception as exc:  # noqa: BLE001 - the notice is the last resort, not a new failure
-            log.warning("orchestrator.failure_not_spoken", error=f"{type(exc).__name__}: {exc}")
+        await self._speak(text, language, request_id)
 
     async def _publish_turn_failed(
         self,
@@ -1348,7 +1344,10 @@ class Orchestrator:
         """
         facts = self._facts()
         caveats = self.tool_loop.caveats() if with_caveats and self.tool_loop is not None else ""
-        parts = [facts, note, self._profile(), context.block, caveats]
+        # On stream the answer is public: nothing about the user goes into the prompt.
+        on_stream = str(self.state.get("assistant.mode")) == Mode.STREAM.value
+        personal = () if on_stream else (self._profile(), context.block)
+        parts = [facts, note, *personal, caveats]
         return "\n\n".join(part for part in parts if part)
 
     def _facts(self) -> str:
@@ -1410,16 +1409,23 @@ class Orchestrator:
         return turn
 
     async def _speak(self, sentence: str, language: str, request_id: str) -> None:
+        """Say one sentence. A voice that fails costs the sound, never the answer."""
         assert self.speaker is not None
-        await self.speaker.say(
-            TtsRequest(
-                utterance_id=f"{request_id}:{uuid.uuid4().hex[:8]}",
-                text=sentence,
-                language=language,
-                channel=self.config.channel,
-                reply_window=request_id == self._voice_request_id,
+        try:
+            await self.speaker.say(
+                TtsRequest(
+                    utterance_id=f"{request_id}:{uuid.uuid4().hex[:8]}",
+                    text=sentence,
+                    language=language,
+                    channel=self.config.channel,
+                    reply_window=request_id == self._voice_request_id,
+                )
             )
-        )
+        except Exception as exc:  # noqa: BLE001 - the text still reaches the chat and history
+            # A speaker may report the cancellation of a stop as an error of its own.
+            if asyncio.current_task() in _cancelled_turns:
+                raise asyncio.CancelledError from exc
+            log.warning("orchestrator.speech_failed", error=f"{type(exc).__name__}: {exc}")
 
     def _note_privacy(self, turn: Turn) -> None:
         """Sticky privacy of the turn: private if cloud models were not allowed at any point, and
