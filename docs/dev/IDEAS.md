@@ -37,7 +37,7 @@ einen eigenen Entwurf mit Tests.
 **0A Sicherheits-Blocker**
 
 - **160 PIN auf jedem Weg**: Die Sicherheits-PIN lässt sich auf jeder Plattform geführt anlegen, ändern und zurücksetzen.
-- **166 Nie leer starten**: Datenbanken werden rotierend gesichert, kaputte Einstellungen lockern nichts, die Wiederherstellung ist geführt.
+- **166 Nie leer starten**: Datenbanken werden rotierend gesichert, kaputte Einstellungen lockern nichts, die Wiederherstellung ist geführt. *Stand: Sicherung und kein stiller Leerstart sind gemergt (#250).*
 - **169 Ehrliche Statuspunkte**: Grün gibt es nur bei frisch geprüften Daten, sonst steht dort "unbekannt" mit Grund.
 
 **0B Auslieferung 0.6.0**

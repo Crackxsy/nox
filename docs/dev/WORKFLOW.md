@@ -46,9 +46,12 @@ Pflicht ohne Ausnahme. Prüfliste:
 - **Fiktive Testdaten:** nur erfundene Namen, Orte, Adressen und Pfade.
 
 Befunde des Reviews werden im selben PR behoben oder als eigener Folge-PR mit Verweis angelegt.
+Das Repo ist öffentlich: Offene Sicherheitslücken werden nicht in Doku, Issues oder PR-Texten
+beschrieben (keine Befundlisten, Dateistellen oder Angriffswege), siehe [SECURITY.md](../SECURITY.md).
 
 ## 3. Merge
 
+- Vor jedem Merge `develop` in den Zweig mergen, pushen und die CI auf genau diesem Stand abwarten.
 - Merge nur, wenn **alle** Bedingungen erfüllt sind: Review ohne offene Befunde, CI grün mit
   mindestens 12 Checks, davon 0 rot und 0 offen. Steht der Merge-Status auf `UNKNOWN`, neu abfragen
   statt zu raten:
