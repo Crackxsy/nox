@@ -37,16 +37,14 @@ Rest = Literal["", "microphone_off", "quiet_hours"]
 
 #: How long something that happened stays on the figure's face.
 REACTION_S = 4.0
-#: Twitch events that are a reason to be excited; a chat command or a follow is not.
-HYPE_KINDS = frozenset({"raid", "sub", "bits", "cheer"})
+#: What a viewer can earn Funken for that is a reason to be excited; an ordinary message is not.
+HYPE_REASONS = frozenset({"raid", "sub", "bit"})
 #: Moments worth a face: event -> (expression, the payload values that count or None for all).
 REACTIONS: Mapping[str, tuple[str, tuple[str, frozenset[object]] | None]] = {
     E.CLIP_SAVED: ("proud", None),
     E.CODING_SESSION_ENDED: ("celebrating", ("outcome", frozenset({"ended"}))),
     E.CODING_SESSION_FAILED: ("sad", None),
-    E.OBS_CRASH_DETECTED: ("scared", None),
-    E.OBS_AUTO_RESTARTED: ("smug", ("succeeded", frozenset({True}))),
-    E.TWITCH_EVENT: ("hype", ("kind", HYPE_KINDS)),
+    E.STREAM_FUNKEN_AWARDED: ("hype", ("reason", HYPE_REASONS)),
     E.PROACTIVE_NOTIFICATION: ("curious", None),
 }
 
@@ -363,13 +361,17 @@ class PetService:
         await self._emit(reason=f"pet.interaction:{kind}")
 
     async def _on_moment(self, ev: Event) -> None:
-        """Something happened that is worth a face (`REACTIONS`). Not in the quiet hours, and
-        `flash` keeps a stopped, muted or zoned figure as it is."""
+        """Something happened that is worth a face (`REACTIONS`). Not in the quiet hours, not
+        while the microphone is off (the face would hide that word), and `flash` keeps a stopped,
+        muted or zoned figure as it is."""
         expression, only = REACTIONS[ev.name]
         if only is not None and ev.payload.get(only[0]) not in only[1]:
             return
-        if not self._in_quiet_hours():
-            await self.flash(expression, 0.9, REACTION_S)
+        if ev.name == E.PROACTIVE_NOTIFICATION and ev.payload.get("kind") == "urgent":
+            expression = "scared"
+        if self._in_quiet_hours() or self.rest() == "microphone_off":
+            return
+        await self.flash(expression, 0.9, REACTION_S)
 
     async def _on_transcript(self, ev: Event) -> None:
         """Only how sure the recognition was - never what was said - decides the posture."""

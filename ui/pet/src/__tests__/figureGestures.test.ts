@@ -94,6 +94,33 @@ describe('figure gestures', () => {
     expect(hops(run(animator, 6000, 3000, stream))).toBeLessThan(0.001);
   });
 
+  it.each([
+    ['muted', state({ functional: 'muted' })],
+    ['private', state({ functional: 'privacy' })],
+    ['stopped', state({ functional: 'unavailable' })],
+    ['asleep', state({ expression: 'sleeping' })],
+  ])('holds still under a click or a treat while %s', (_, s) => {
+    const [left, poked] = [settled(s), settled(s)];
+    poked.poke(3000);
+    const fed = { ...s, feeds: s.feeds + 1 };
+    const still = run(left, 3033, 600, s);
+    const clicked = run(poked, 3033, 600, fed);
+    const moving = (p: (typeof still)[number]) => [p.lift, p.glow, p.morphs.froh, p.tilt];
+    expect(clicked.map(moving)).toEqual(still.map(moving));
+  });
+
+  it('eases out of a gesture that is cut off instead of jumping to rest', () => {
+    const animator = settled();
+    animator.dance(3000);
+    const before = arm(run(animator, 3033, 1000).at(-1)!);
+    const listening = state({ functional: 'listening' });
+    const after = run(animator, 4054, 800, listening);
+    expect(animator.gesture).toBeNull();
+    expect(arm(after[0])).toBeGreaterThan(before * 0.7);
+    expect(arm(after[4])).toBeLessThan(arm(after[0]));
+    expect(arm(after.at(-1)!)).toBe(0);
+  });
+
   it('looks towards the pointer', () => {
     const animator = settled();
     animator.look({ x: 1, y: 0 });

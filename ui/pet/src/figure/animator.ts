@@ -8,7 +8,7 @@ import { clamp } from '../petState';
 import { approach, mulberry32 } from '../relief/math';
 import { SpeechEnvelope, VoiceTracker } from '../relief/speech';
 import { BONES, MORPHS, type Pose, type Turns, noMorphs } from './contract';
-import { GESTURE_MS, type GestureName, IDLE_GESTURES, type Motion, motionOf } from './gestures';
+import { GESTURE_MS, type GestureName, IDLE_GESTURES, type Motion, fading, motionOf } from './gestures';
 import type { Directive } from './mapping';
 
 const FACE_TAU = 0.12;
@@ -29,6 +29,12 @@ export const STRETCH_MS = 1500;
 /** A happy state is one burst of hops, not a figure that bounces for as long as it lasts. */
 export const HOP_MS = 1400;
 const POKE_MS = 650;
+/** A gesture that is cut off goes back to rest in this time instead of jumping there. */
+const RELEASE_MS = 300;
+/** States in which nothing anybody does moves the figure. */
+const STILL_BADGES: ReadonlySet<Directive['badge']> = new Set([
+  'offline', 'unavailable', 'error', 'muted', 'privacy',
+]);
 /** Seconds of idling before the next gesture: the first comes soon, then they are rare. */
 const FIRST_IDLE_S = [8, 6] as const;
 const NEXT_IDLE_S = [20, 25] as const;
@@ -64,6 +70,9 @@ export class FigureAnimator {
   private stretchSince: number | null = null;
   private readonly idleRng: () => number;
   private act: { name: GestureName; since: number } | null = null;
+  /** What the gesture added in the last frame, and which gesture that was. */
+  private shown: { motion: Motion; act: object } | null = null;
+  private released: { motion: Motion; since: number } | null = null;
   private nextGesture: number | null = null;
   private lastIdle: GestureName | null = null;
   /** The idle gestures still to come in this round: each one once before any comes again. */
@@ -115,6 +124,21 @@ export class FigureAnimator {
     return name;
   }
 
+  /** A gesture that ended early (or made way for another) is let go of over `RELEASE_MS`. */
+  private soften(nowMs: number, motion: Motion | null, snap: boolean): Motion | null {
+    if (this.shown && this.shown.act !== this.act) {
+      this.released = { motion: this.shown.motion, since: nowMs };
+    }
+    let out = motion;
+    if (this.released) {
+      const s = (nowMs - this.released.since) / RELEASE_MS;
+      if (s >= 1 || snap) this.released = null;
+      else out = fading(motion, this.released.motion, 1 - s);
+    }
+    this.shown = out && this.act ? { motion: out, act: this.act } : null;
+    return out;
+  }
+
   /**
    * The gesture for this frame. Idle gestures and the greeting need an idle figure with nothing to
    * say; they give way the moment there is something, so nothing ever waits for them. The dance
@@ -153,7 +177,9 @@ export class FigureAnimator {
     const t = nowMs / 1000;
     if (this.feeds !== null && input.feeds !== this.feeds) this.fedUntil = nowMs + FEED_MS;
     this.feeds = input.feeds;
-    const fed = nowMs < this.fedUntil && d.badge === null;
+    // asleep, muted, private, stopped: neither a treat nor a click moves the figure
+    const holdsStill = d.asleep || STILL_BADGES.has(d.badge);
+    const fed = nowMs < this.fedUntil && d.badge === null && !d.asleep;
 
     const face = { ...d.face };
     if (fed) face.froh = 1;
@@ -161,11 +187,11 @@ export class FigureAnimator {
     let poke = 0;
     if (this.pokedAt !== null) {
       const s = Math.max(0, nowMs - this.pokedAt) / POKE_MS;
-      if (s >= 1) this.pokedAt = null;
+      if (s >= 1 || holdsStill) this.pokedAt = null;
       else poke = Math.sin(Math.PI * Math.sqrt(s));
     }
-    if (poke > 0 && !d.asleep && d.badge === null) face.froh = Math.max(face.froh, 0.9);
-    const move = this.gestureAt(nowMs, input, d, o);
+    if (poke > 0) face.froh = Math.max(face.froh, 0.9);
+    const move = this.soften(nowMs, this.gestureAt(nowMs, input, d, o), !!o.snap || o.reduced);
 
     let blink = 0;
     if (d.blink) {

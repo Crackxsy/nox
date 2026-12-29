@@ -6,7 +6,7 @@
  * `IDLE_GESTURES`, and no state or event leads to it.
  */
 
-import type { FaceMorph, Turns } from './contract';
+import { BONES, type FaceMorph, type Turns } from './contract';
 
 /** What a gesture adds to the pose at one instant. */
 export interface Motion {
@@ -39,6 +39,28 @@ const smooth = (x: number): number => {
   const c = Math.min(1, Math.max(0, x));
   return c * c * (3 - 2 * c);
 };
+
+/** `now` with what is left (`k`, 1 -> 0) of a gesture that was cut off laid over it. */
+export function fading(now: Motion | null, old: Motion, k: number): Motion {
+  const w = smooth(k);
+  const turns: Turns = {};
+  for (const bone of BONES) {
+    const [a, b, c] = now?.turns[bone] ?? [0, 0, 0];
+    const [x, y, z] = old.turns[bone] ?? [0, 0, 0];
+    turns[bone] = [a + x * w, b + y * w, c + z * w];
+  }
+  const face = { ...now?.face };
+  for (const [name, weight] of Object.entries(old.face ?? {})) {
+    face[name as FaceMorph] = Math.max(face[name as FaceMorph] ?? 0, weight * w);
+  }
+  return {
+    turns,
+    face,
+    lift: (now?.lift ?? 0) + (old.lift ?? 0) * w,
+    tilt: (now?.tilt ?? 0) + (old.tilt ?? 0) * w,
+    mouth: Math.max(now?.mouth ?? 0, (old.mouth ?? 0) * w),
+  };
+}
 
 /** 0 -> 1 -> 0 over the gesture: up during the first `rise`, down during the last `fall`. */
 function envelope(s: number, rise: number, fall = rise): number {
