@@ -29,7 +29,7 @@ Status words: **done** (checked), **partly** (some of the evidence exists, the r
 | 11 | External security review delivered, findings triaged | open (owner) |
 | 12 | Security negative-test suite green in CI | partly |
 | 13 | Secrets scan clean on tree and history | done |
-| 14 | Dependency vulnerability scan | open |
+| 14 | Dependency vulnerability scan | done |
 | 15 | CI green, no secret leakage via logs | partly |
 | 16 | `CHANGELOG.md` and versioning | partly |
 | 17 | Support policy published | done |
@@ -135,15 +135,13 @@ Status words: **done** (checked), **partly** (some of the evidence exists, the r
       protection are enabled on the repository.
       _Evidence: CI job "Release hygiene" (a required check; for a pull request it scans the commits
       it adds, for a push the pushed branch), `docs/scan_policy_secrets.yaml`._
-- [ ] **14. Dependency vulnerability scan: no unaddressed critical or high finding** - **open.**
-      There is no `pip-audit` or `npm audit` step in CI; only the license audit and the secrets scan
-      are gates. What exists: Dependabot version updates for pip and npm
-      (`.github/dependabot.yml`) and Dependabot security updates on the repository. A manual
-      `npm audit` currently reports one high finding in a development-only tool of the dashboard
-      ([#221](https://github.com/Crackxsy/nox/issues/221)); nothing comparable has been run for the
-      Python dependencies. Add a CI step (or document why Dependabot alone is enough) and attach a
-      clean report.
-      _Evidence needed: a scan report from a CI run for both ecosystems._
+- [x] **14. Dependency vulnerability scan: no unaddressed critical or high finding** - CI checks the
+      pinned dependencies on every pull request, after every merge and once a week:
+      `scripts/audit_dependencies.py` runs `pip-audit` over `uv.lock` and the requirement locks (any
+      known vulnerability fails), and `npm audit` covers both UIs (shipped packages: any severity;
+      build and test tools: moderate and above). No advisory is excepted. Dependabot version and
+      security updates stay on.
+      _Evidence: the "Dependency audit" jobs (`.github/workflows/dependency-audit.yml`)._
 - [ ] **15. CI green on the public repository configuration, no secret leakage via logs** -
       **partly.** CI is green on `develop` (all jobs, `Docs`, `Installer (Windows)`, `Nox-OS
       image`), and the license audit is no longer red: the earlier failure over `piper-tts` ended
@@ -167,8 +165,7 @@ Status words: **done** (checked), **partly** (some of the evidence exists, the r
 - [x] **17. Support policy published** - see "Support policy" below and the README's "Support".
       _Evidence: this document, README._
 - [ ] **18. No known critical security vulnerability remains** - **open.** It cannot be checked
-      before the external review (item 11) or a written, accepted deferral of it, and the
-      dependency scan (item 14). Open security findings are tracked as issues with the label
+      before the external review (item 11) or a written, accepted deferral of it. Open security findings are tracked as issues with the label
       `security`.
 - [x] **19. No secrets, personal data or vault contents in the published repository or its
       history** - the public history starts with a squashed snapshot authored with a noreply
@@ -247,7 +244,7 @@ warranty disclaimer of the Apache License 2.0 (§7/§8) - no promise beyond that
   tags for the old changelog entries (16), the release that carries the Linux installer (25) and the
   decision on encryption at rest (26).
 - **Needs a non-development machine** (7, 8, 9): a fresh Windows 11 PC or VM, and a Raspberry Pi.
-- **Needs code:** a dependency scan in CI (14), the SBOM (24), the Windows installer in the release
+- **Needs code:** the SBOM (24), the Windows installer in the release
   workflow (23), and replacing Piper with a permissively licensed TTS engine so bundled builds can
   ship under Apache-2.0 alone ([#21](https://github.com/Crackxsy/nox/issues/21)) - the GPL notice in
   `NOTICE` is the interim answer, not the end state.
