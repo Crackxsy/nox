@@ -223,6 +223,11 @@ class HubSettings(BaseModel):
     event_rate_per_s: float = 200.0
     event_rate_burst: int = 400
     max_inflight_requests: int = Field(default=64, ge=1)
+    #: A voice worker's stop events have a budget of their own, and so many run at once; further
+    #: ones are followed up when one has finished.
+    urgent_rate_per_s: float = 2.0
+    urgent_rate_burst: int = 20
+    max_urgent_inflight: int = Field(default=4, ge=1)
     #: Connections that have not authenticated yet; the oldest gives way to a new one.
     max_pending_auth: int = Field(default=32, ge=1)
     core_version: str = nox.__version__
@@ -425,6 +430,7 @@ class ClientSession:
     #: A plugin's events: the exact names its manifest declares.
     emits: set[str] = field(default_factory=set)
     pending: dict[str, asyncio.Future[Envelope]] = field(default_factory=dict)
+    urgent_bucket: TokenBucket = field(default_factory=lambda: TokenBucket(2.0, 20))
     event_bucket: TokenBucket = field(default_factory=lambda: TokenBucket(200.0, 400))
     #: Charged for every dropped event; empty means the flood does not stop.
     flood_bucket: TokenBucket = field(default_factory=lambda: TokenBucket(200.0, 2000))
@@ -509,8 +515,10 @@ class IpcHub:
         self._lan_secret = generate_token()
         #: Connections still to authenticate, oldest first.
         self._pending_auth: dict[ServerConnection, None] = {}
-        #: Urgent events being published, as (session, name): a repeat adds nothing meanwhile.
-        self._urgent: set[tuple[str, str]] = set()
+        #: Urgent events per (session, name): how many are being published, and the latest one
+        #: that arrived while no more could start.
+        self._urgent_running: dict[tuple[str, str], int] = {}
+        self._urgent_waiting: dict[tuple[str, str], Envelope] = {}
         #: Per log event: (budget, lines left out since the last one written).
         self._log_budgets: dict[str, tuple[TokenBucket, int]] = {}
         #: Connections the network listener bridged in -> the device's address. Weak references:
@@ -877,6 +885,7 @@ class IpcHub:
             conn=conn,
             bucket=TokenBucket(s.rate_per_s, s.rate_burst, self._clock),
             event_bucket=TokenBucket(s.event_rate_per_s, s.event_rate_burst, self._clock),
+            urgent_bucket=TokenBucket(s.urgent_rate_per_s, s.urgent_rate_burst, self._clock),
             flood_bucket=TokenBucket(s.event_rate_per_s, 5 * s.event_rate_burst, self._clock),
             queue=asyncio.Queue(maxsize=s.send_queue_size),
             events=asyncio.Queue(maxsize=s.event_queue_size),
@@ -899,9 +908,9 @@ class IpcHub:
             pass
         return None
 
-    async def _charge(self, client: ClientSession) -> bool:
-        """Take one frame from the client's budget; ends the connection when there is none."""
-        if client.bucket.allow():
+    async def _charge(self, client: ClientSession, bucket: TokenBucket | None = None) -> bool:
+        """Take one frame from a budget of the client; ends the connection when there is none."""
+        if (bucket or client.bucket).allow():
             return True
         self._warn_limited("ipc_rate_limited", client=client.client_id, role=client.role)
         await self._send_now(
@@ -930,11 +939,15 @@ class IpcHub:
                 ),
             )
             return True
-        if env.kind is Kind.EVENT and client.role == "worker" and env.name in _URGENT_EVENTS:
-            key = (client.session_id, env.name)
-            if key not in self._urgent:
-                self._urgent.add(key)
-                self._spawn(self._publish_urgent(client, env, key))
+        if (
+            env.kind is Kind.EVENT
+            and env.name in _URGENT_EVENTS
+            and client.role == "worker"
+            and name_matches_any(env.name, service_patterns(client.services))
+        ):
+            if not await self._charge(client, client.urgent_bucket):
+                return False
+            self._start_urgent(client, env)
             return True
         if _awaited(client, env):
             pass  # what the core asked for costs the client nothing
@@ -985,15 +998,36 @@ class IpcHub:
                 return False
         return True
 
+    def _start_urgent(self, client: ClientSession, env: Envelope) -> None:
+        """Publish now, beside whatever else is running; over the cap, right after the next one."""
+        key = (client.session_id, env.name)
+        running = self._urgent_running.get(key, 0)
+        if running >= self._settings.max_urgent_inflight:
+            self._urgent_waiting[key] = env
+            return
+        self._urgent_running[key] = running + 1
+        self._spawn(self._publish_urgent(client, env, key))
+
     async def _publish_urgent(
         self, client: ClientSession, env: Envelope, key: tuple[str, str]
     ) -> None:
+        following: Envelope | None = env
         try:
-            await self._handle_inbound_event(client, env)
-        except Exception as exc:  # noqa: BLE001 - reported like any other failed event
-            log.error("ipc_event_failed", client=client.client_id, name=env.name, error=str(exc))
+            while following is not None:
+                try:
+                    await self._handle_inbound_event(client, following)
+                except Exception as exc:  # noqa: BLE001 - reported like any other failed event
+                    log.error(
+                        "ipc_event_failed",
+                        client=client.client_id,
+                        name=following.name,
+                        error=str(exc),
+                    )
+                following = self._urgent_waiting.pop(key, None)
         finally:
-            self._urgent.discard(key)
+            self._urgent_running[key] -= 1
+            if not self._urgent_running[key]:
+                del self._urgent_running[key]
 
     async def _event_pump(self, client: ClientSession) -> None:
         while True:

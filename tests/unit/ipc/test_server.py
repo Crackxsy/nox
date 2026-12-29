@@ -769,3 +769,73 @@ async def test_stop_phrases_are_never_dropped_or_queued_behind_a_flood(
         assert name in bus.names()
     finally:
         release.set()
+
+
+async def _voice_worker(
+    raw: RawFactory, tokens: TokenStore, hub: IpcHub, services: list[str]
+) -> RawClient:
+    w = await _worker(raw, tokens, hub)
+    await w.request("worker.register", {"service": "stt", "services": services})
+    return w
+
+
+async def _until(condition: Callable[[], bool]) -> None:
+    for _ in range(100):
+        if condition():
+            return
+        await asyncio.sleep(0.01)
+
+
+@pytest.mark.parametrize(("cap", "while_stuck", "at_the_end"), [(4, 3, 3), (2, 2, 3)])
+async def test_a_repeated_stop_takes_effect_while_the_first_still_runs(
+    hub_factory: HubFactory,
+    raw: RawFactory,
+    tokens: TokenStore,
+    bus: SimpleBus,
+    cap: int,
+    while_stuck: int,
+    at_the_end: int,
+) -> None:
+    release = asyncio.Event()
+
+    async def stuck(_: Event) -> None:
+        await release.wait()
+
+    bus.subscribe(E.VOICE_KILL_PHRASE, stuck)
+    hub = await hub_factory(max_urgent_inflight=cap)
+    w = await _voice_worker(raw, tokens, hub, ["voice"])
+    for _ in range(3):
+        await w.send(Kind.EVENT, E.VOICE_KILL_PHRASE, {})
+    await w.request(NAME_PING)
+    try:
+        await _until(lambda: bus.names().count(E.VOICE_KILL_PHRASE) >= while_stuck)
+        assert bus.names().count(E.VOICE_KILL_PHRASE) == while_stuck
+    finally:
+        release.set()
+    await _until(lambda: bus.names().count(E.VOICE_KILL_PHRASE) >= at_the_end)
+    assert bus.names().count(E.VOICE_KILL_PHRASE) == at_the_end
+
+
+@pytest.mark.parametrize(
+    ("services", "limits"),
+    [
+        (["voice"], {"urgent_rate_per_s": 0.001, "urgent_rate_burst": 5}),
+        # a worker that does not own the namespace gets no exception at all
+        (["stt"], {"event_rate_per_s": 0.001, "event_rate_burst": 5}),
+    ],
+)
+async def test_endless_stop_phrases_disconnect(
+    hub_factory: HubFactory,
+    raw: RawFactory,
+    tokens: TokenStore,
+    services: list[str],
+    limits: dict[str, float],
+) -> None:
+    hub = await hub_factory(**limits)
+    w = await _voice_worker(raw, tokens, hub, services)
+    with pytest.raises(ConnectionClosed):
+        for _ in range(200):
+            await w.send(Kind.EVENT, E.VOICE_STOP_PHRASE, {})
+        await asyncio.sleep(0.5)
+        await w.send(Kind.EVENT, E.VOICE_STOP_PHRASE, {})
+    assert await w.wait_closed() == 1008
