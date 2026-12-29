@@ -100,3 +100,21 @@ describe('the shipped figure', () => {
     expect(() => new FigureModel(model.root, [])).toThrow(/ruhe/);
   });
 });
+
+describe('figure model gestures', () => {
+  it('turns the arms of the shipped figure on top of the clip, and lets go again', async () => {
+    const gltf = await new GLTFLoader().parseAsync(asGlb(join(PUBLIC, getFigure('funzel')!.model)), '');
+    const model = new FigureModel(gltf.scene, gltf.animations);
+    const rest = () => model.quaternionOf('arm_R')!;
+    for (let i = 0; i < 5; i += 1) model.apply(pose(), 0.1);
+    const before = rest();
+    // held still, so the clip itself cannot move the arm between the readings
+    for (let i = 0; i < 5; i += 1) model.apply(pose({ speed: 0 }), 0.1);
+    const held = rest();
+    for (let i = 0; i < 5; i += 1) model.apply(pose({ speed: 0, turns: { arm_R: [0, 0, 2] } }), 0.1);
+    expect(rest().angleTo(held)).toBeCloseTo(2, 1);
+    model.apply(pose({ speed: 0 }), 0.1);
+    expect(rest().angleTo(held)).toBeCloseTo(0, 3);
+    expect(before.angleTo(held)).toBeLessThan(1);
+  });
+});

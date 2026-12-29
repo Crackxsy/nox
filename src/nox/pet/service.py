@@ -13,6 +13,7 @@ from nox.core.events import E, Event, EventBus, PetStateChanged
 from nox.core.logging import get_logger
 from nox.core.speech_policy import in_quiet_hours
 from nox.core.state import EXPRESSIONS, Mood, PetFunctional, StateManager
+from nox.proactive.models import INTERRUPT_ELIGIBLE
 
 log = get_logger(__name__)
 
@@ -34,6 +35,19 @@ Posture = Literal["", "unsure", "asking"]
 QUIET_REST_AFTER = timedelta(minutes=3)
 
 Rest = Literal["", "microphone_off", "quiet_hours"]
+
+#: How long something that happened stays on the figure's face.
+REACTION_S = 4.0
+#: What a viewer can earn Funken for that is a reason to be excited; an ordinary message is not.
+HYPE_REASONS = frozenset({"raid", "sub", "bit"})
+#: Moments worth a face: event -> (expression, the payload values that count or None for all).
+REACTIONS: Mapping[str, tuple[str, tuple[str, frozenset[object]] | None]] = {
+    E.CLIP_SAVED: ("proud", None),
+    E.CODING_SESSION_ENDED: ("celebrating", ("outcome", frozenset({"ended"}))),
+    E.CODING_SESSION_FAILED: ("sad", None),
+    E.STREAM_FUNKEN_AWARDED: ("hype", ("reason", HYPE_REASONS)),
+    E.PROACTIVE_NOTIFICATION: ("curious", None),
+}
 
 
 def expression_for(functional: PetFunctional, mood: Mood, mode: str) -> tuple[str, float]:
@@ -139,6 +153,7 @@ class PetService:
             sub(E.SECURITY_PERMISSION_REQUESTED, self._on_question),
             sub(E.SECURITY_PERMISSION_DECIDED, self._on_answer),
             sub(E.PRIVACY_CAPTURE_CHANGED, self._on_capture),
+            *(sub(name, self._on_moment) for name in REACTIONS),
         ]
         self._task = asyncio.create_task(self._mood_loop(), name="pet-mood")
         await self._emit(reason="start")
@@ -351,6 +366,20 @@ class PetService:
             # window turns the same event into a few seconds of the eating pose.
             self._nudge(affection=+0.12, mood=+0.08, energy=+0.10, stress=-0.04)
         await self._emit(reason=f"pet.interaction:{kind}")
+
+    async def _on_moment(self, ev: Event) -> None:
+        """Something happened that is worth a face (`REACTIONS`). Not in the quiet hours, not
+        while the microphone is off (the face would hide that word), and `flash` keeps a stopped,
+        muted or zoned figure as it is."""
+        expression, only = REACTIONS[ev.name]
+        if only is not None and ev.payload.get(only[0]) not in only[1]:
+            return
+        # only what may break into anything is a fright; a reminder or a finished task is not
+        if ev.name == E.PROACTIVE_NOTIFICATION and ev.payload.get("priority") in INTERRUPT_ELIGIBLE:
+            expression = "scared"
+        if self._in_quiet_hours() or self.rest() == "microphone_off":
+            return
+        await self.flash(expression, 0.9, REACTION_S)
 
     async def _on_transcript(self, ev: Event) -> None:
         """Only how sure the recognition was - never what was said - decides the posture."""

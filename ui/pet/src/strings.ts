@@ -33,6 +33,7 @@ const DE = {
   badge_asking: 'wartet auf Antwort',
   badge_mic_off: 'Mikrofon aus',
   badge_quiet_hours: 'Ruhezeit',
+  figure_hint: 'Klick: Hallo sagen · Doppelklick oder T: tanzen',
 } as const;
 
 export type PetKey = keyof typeof DE;
@@ -58,6 +59,7 @@ const EN: Record<PetKey, string> = {
   badge_asking: 'waiting for an answer',
   badge_mic_off: 'microphone off',
   badge_quiet_hours: 'quiet time',
+  figure_hint: 'Click: say hello · double click or T: dance',
 };
 
 export type PetT = (key: PetKey) => string;
