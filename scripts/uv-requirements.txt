@@ -1,0 +1,6 @@
+# The uv the release workflow installs (.github/workflows/release-assets.yml): the wheels for its
+# Linux and Windows x86-64 runners, with the SHA-256 PyPI publishes for them.
+# Install: pip install --require-hashes --no-deps --only-binary :all: -r <this>
+uv==0.12.18 \
+    --hash=sha256:fbe0489871e74ebfb70379a32526c62b9fb615acf13576b9f19bc09a142f62b0 \
+    --hash=sha256:0a3c4e415515bd4c24c7516523d9042a2957ce716423e193f8b2be9fb8773340

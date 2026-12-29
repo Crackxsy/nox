@@ -121,6 +121,8 @@ def test_the_triggers_are_a_release_a_hand_run_and_pull_requests_to_the_machiner
         "scripts/build_app_bundle.py",
         "scripts/signing-requirements.txt",
         "installer/**",
+        "scripts/unpack_ui_bundle.py",
+        "scripts/uv-requirements.txt",
         "src/nox/__init__.py",
         "src/nox/release/**",
     ):
@@ -295,3 +297,39 @@ def test_the_plan_names_the_installer_after_the_version_in_the_code() -> None:
 def test_the_dry_run_holds_only_what_a_node_downloads_to_the_nodes_size_limit() -> None:
     run = _run_of("rehearse", "Checksums, sizes and the checks an installation makes")
     assert 'assert name.endswith(".exe") or size <= limit' in run
+
+
+def test_the_interfaces_are_unpacked_outside_the_checkout_and_checked() -> None:
+    run = _run_of("installer", "Unpack the dashboard and pet built above")
+    assert 'sha256sum --quiet -c "nox-ui-$TAG.tar.gz.sha256"' in run
+    assert 'python -I scripts/unpack_ui_bundle.py "bundle/nox-ui-$TAG.tar.gz"' in run
+    assert '--work "$RUNNER_TEMP/ui"' in run
+    assert "tar " not in _text(_workflow()["jobs"]["installer"])
+
+
+def test_tracked_files_are_unchanged_before_anything_is_built() -> None:
+    names = [step.get("name") for step in _steps("installer")]
+    check = "Tracked files are unchanged"
+    assert names.index("Unpack the dashboard and pet built above") < names.index(check)
+    assert names.index(check) < names.index("Build the payload (installer/build.py)")
+    run = _run_of("installer", check)
+    assert "git status --porcelain --untracked-files=no" in run
+    assert "exit 1" in run
+    assert "if" not in _steps("installer")[names.index(check)]
+
+
+def test_uv_is_installed_by_hash_only() -> None:
+    installs = [
+        " ".join(str(step["run"]).split())
+        for job in _workflow()["jobs"].values()
+        for step in job["steps"]
+        if "pip install" in str(step.get("run", ""))
+    ]
+    assert len(installs) == 4
+    for run in installs:
+        assert "--require-hashes" in run and "--no-deps" in run, run
+        assert "--only-binary :all:" in run, run
+    assert sum("scripts/uv-requirements.txt" in run for run in installs) == 2
+    text = (WORKFLOW.parents[2] / "scripts" / "uv-requirements.txt").read_text("utf-8")
+    assert re.search(r"^uv==[0-9.]+ \\$", text, re.MULTILINE)
+    assert len(re.findall(r"--hash=sha256:[0-9a-f]{64}", text)) == 2

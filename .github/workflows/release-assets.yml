@@ -43,6 +43,8 @@ on:
       - "scripts/signing-requirements.txt"
       - "scripts/install-linux.sh"
       - "installer/**"
+      - "scripts/unpack_ui_bundle.py"
+      - "scripts/uv-requirements.txt"
       - "src/nox/__init__.py"
       - "src/nox/release/**"
 
@@ -163,8 +165,16 @@ jobs:
           TAG: ${{ needs.plan.outputs.tag }}
         run: |
           (cd bundle && sha256sum --quiet -c "nox-ui-$TAG.tar.gz.sha256")
-          tar -xzf "bundle/nox-ui-$TAG.tar.gz"
-          test -f ui/dashboard/dist/index.html && test -f ui/pet/dist/index.html
+          python -I scripts/unpack_ui_bundle.py "bundle/nox-ui-$TAG.tar.gz" --work "$RUNNER_TEMP/ui"
+
+      # What is built is exactly the tag: the unpacked interfaces are the only addition.
+      - name: Tracked files are unchanged
+        shell: bash
+        run: |
+          changed="$(git status --porcelain --untracked-files=no)"
+          if [ -n "$changed" ]; then
+            echo "tracked files changed:"; echo "$changed"; exit 1
+          fi
 
       # A dry run of a development version: name the installer as the pretended release would.
       - name: The version this rehearsal pretends to cut
@@ -174,8 +184,10 @@ jobs:
           VERSION: ${{ needs.plan.outputs.version }}
         run: python -I scripts/release_train.py set "$VERSION"
 
-      - name: Install uv
-        run: python -m pip install uv==0.12.18
+      - name: Install uv (pinned by SHA-256)
+        run: >-
+          python -m pip install --require-hashes --no-deps --only-binary :all:
+          -r scripts/uv-requirements.txt
 
       - name: Inno Setup (pinned by SHA-256)
         shell: pwsh
@@ -565,7 +577,8 @@ jobs:
           VERSION: ${{ needs.plan.outputs.version }}
         run: |
           python -I source/scripts/release_train.py --repo source set "$VERSION"
-          python -m pip install --quiet uv==0.12.18
+          python -m pip install --quiet --require-hashes --no-deps --only-binary :all: \
+            -r source/scripts/uv-requirements.txt
           python -m uv lock --check --project source
 
       - name: The node bundle
