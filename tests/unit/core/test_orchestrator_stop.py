@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
+from collections.abc import AsyncIterator
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
+from nox.ai.base import AiChunk, AiRequest
 from nox.core.events import E
-from tests.unit.fakes import FakeTurns, wait_until
+from tests.unit.fakes import FakeBus, FakeRouter, FakeTurns, wait_until
 from tests.unit.fakes import make_orchestrator as make
 
 
@@ -175,4 +178,42 @@ async def test_a_second_stop_does_not_cut_the_clean_up_short(second: str) -> Non
 
     assert [row[1:] for row in turns.rows] == [("user", "erzähl mir etwas Langes")]
     assert tools.ended
+    await orch.stop()
+
+
+class DeadlineExpiring(FakeRouter):
+    """A model that runs into its own time limit and is slow to let go; then the way around."""
+
+    def __init__(self, bus: FakeBus) -> None:
+        super().__init__(bus)
+        self.letting_go = asyncio.Event()
+
+    async def _hang(self) -> None:
+        try:
+            await asyncio.sleep(30)
+        finally:
+            self.letting_go.set()
+            await asyncio.sleep(0.1)
+
+    async def stream(self, request: AiRequest) -> AsyncIterator[AiChunk]:
+        self.requests.append(request)
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(self._hang(), 0.01)
+        yield AiChunk(request_id=request.request_id, delta="Ausweichantwort.")
+        yield AiChunk(request_id=request.request_id, delta="", done=True)
+
+
+async def test_a_stop_while_an_expired_time_limit_is_winding_down_is_not_lost() -> None:
+    orch, bus, _router, speaker, _turns = make()
+    router = DeadlineExpiring(bus)
+    orch.router = router
+    await orch.start()
+    thinking = asyncio.create_task(orch.handle_text("erzähl mir etwas", channel="voice"))
+    await asyncio.wait_for(router.letting_go.wait(), 1.0)
+
+    await asyncio.wait_for(orch.handle_text("stopp", channel="voice"), 1.0)
+
+    with pytest.raises(asyncio.CancelledError):
+        await thinking
+    assert speaker.said == []
     await orch.stop()

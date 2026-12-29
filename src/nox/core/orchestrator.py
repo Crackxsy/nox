@@ -19,6 +19,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import NamedTuple, Protocol
+from weakref import WeakSet
 
 from nox.ai.base import AiRequest, AiRole, Message, Router, ToolCallRequest, ToolDefinition
 from nox.ai.errors import (
@@ -249,10 +250,16 @@ class _Conversation:
     followed_up: bool = False
 
 
+#: The turns `_cancel_once` has cancelled. Not `Task.cancelling()`: that also counts a time limit
+#: inside the turn that is just expiring, and a stop in that moment would be lost.
+_cancelled_turns: WeakSet[asyncio.Task[Turn]] = WeakSet()
+
+
 def _cancel_once(task: asyncio.Task[Turn]) -> None:
     """Cancel `task` unless it already was: a turn that is tidying up after one cancellation must
     not have that cut short by the next stop, barge-in or caller that gives up."""
-    if not task.done() and task.cancelling() == 0:
+    if not task.done() and task not in _cancelled_turns:
+        _cancelled_turns.add(task)
         task.cancel()
 
 
