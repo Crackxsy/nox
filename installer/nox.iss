@@ -113,6 +113,8 @@ Source: "{#BuildSandboxRulesDir}\nox-sandbox-rules.ps1"; DestDir: "{app}\sandbox
 ; message box) instead of `pythonw` failing silently. Installing over an older version replaces
 ; these shortcuts, the autostart entry included.
 Name: "{group}\Nox"; Filename: "{app}\runtime\pythonw.exe"; Parameters: """{app}\app\start_nox.pyw"""; WorkingDir: "{app}\app"; IconFilename: "{app}\runtime\pythonw.exe"; Check: IsCoreMode
+; A forgotten PIN: the way back without typing a command (nox.pin_reset asks, Nox stopped).
+Name: "{group}\{cm:PinResetName}"; Filename: "{cmd}"; Parameters: "/k nox.cmd pin reset"; WorkingDir: "{app}"; Check: IsCoreMode
 Name: "{group}\{cm:UninstallProgram,Nox}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\Nox"; Filename: "{app}\runtime\pythonw.exe"; Parameters: """{app}\app\start_nox.pyw"""; WorkingDir: "{app}\app"; IconFilename: "{app}\runtime\pythonw.exe"; Tasks: desktopicon
 Name: "{userstartup}\Nox"; Filename: "{app}\runtime\pythonw.exe"; Parameters: """{app}\app\start_nox.pyw"""; WorkingDir: "{app}\app"; Tasks: autostart
@@ -170,6 +172,8 @@ Type: filesandordirs; Name: "{app}\sandbox"
 Type: filesandordirs; Name: "{localappdata}\Nox\node\app"
 
 [CustomMessages]
+english.PinResetName=Nox - reset the PIN
+german.PinResetName=Nox – PIN zurücksetzen
 english.SandboxRulesGroup=Security:
 german.SandboxRulesGroup=Sicherheit:
 english.SandboxRulesTask=Keep sandboxed commands away from this computer's local services and the home network (asks for administrator rights once)

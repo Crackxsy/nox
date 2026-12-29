@@ -31,4 +31,6 @@ export const enFirst: Record<FirstKey, string> = {
   first_talk_mic_off: 'The microphone is switched off. You turn it on under Settings › Privacy and security.',
   first_talk_mic_trouble: 'The microphone is not answering right now. More under Settings › System.',
   first_talk_voice_down: 'Voice is not running right now. More under Settings › System.',
+  first_pin_title: 'Security PIN (optional)',
+  first_pin_unsaved: 'The PIN is not saved yet: press "Set PIN" or "Skip".',
 };

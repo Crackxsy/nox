@@ -405,12 +405,18 @@ Protects: hard-prohibition-adjacent settings, profile rule edits, an audit-log r
 after a *security-path* kill (see "Kill switch" above — a user-initiated kill needs no PIN).
 Stored as an Argon2id hash in the keyring (`nox/security/pin`); 5 failed attempts trigger a 15
 minute lockout, itself audited, and a correct PIN starts the count again. A new PIN has at least
-6 characters. It is set, changed and removed on the computer Nox runs on with `nox pin set` and
-`nox pin remove` while Nox is running (both ask with hidden input; changing and removing need the
-old PIN, and wrong ones count towards the lockout). A shorter one set earlier keeps working; after it is used, the health entry
+6 characters. It is set, changed and removed on the computer Nox runs on - never from a paired
+device - in the dashboard (the first start offers it; later Settings, "Privacy and security") or with
+`nox pin set` and `nox pin remove` while Nox is running (both ask with hidden input). Changing and
+removing need the old PIN, and wrong ones count towards the lockout. Removing it switches off network
+access (`ipc.lan.enabled`, `ipc.lan.allow_public_clients`) and computer control
+(`desktop.computer_use.enabled`) at once; if that cannot be saved, the PIN stays. With a PIN set,
+switching on a learned skill asks for it. A shorter one set earlier keeps working; after it is used, the health entry
 `security.pin` suggests a longer one.
 
-**Forgotten PIN.** `nox pin reset` removes it without the old one, and only at the computer Nox runs
+**Forgotten PIN.** Quit Nox and open "Nox - reset the PIN" in the Windows Start menu (it runs
+`nox pin reset`; elsewhere run that command yourself). It removes the PIN without the old one,
+switches off the same network access and computer control, and works only at the computer Nox runs
 on: there is no IPC request for it (no dashboard or phone can ask), it asks for a terminal, Nox
 stopped, and a typed confirmation. The audit entry `pin.reset` is written first; if it cannot be
 written, the PIN stays. It lifts no stop. The terminal check is no boundary against a program in

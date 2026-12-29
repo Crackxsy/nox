@@ -12,7 +12,16 @@
 
 import { Suspense, lazy } from 'react';
 
-import { type Key, type Lang, type T, fill, modeHeadline, privacyLabel, withHealthCopy } from '../i18n';
+import {
+  type Key,
+  type Lang,
+  type T,
+  fill,
+  modeHeadline,
+  privacyLabel,
+  withHealthCopy,
+  withPinCopy,
+} from '../i18n';
 import type { IpcClient } from '../ipc';
 import type { DashboardState } from '../model';
 import { ConfigForm } from '../pages/settings/ConfigForm';
@@ -77,6 +86,21 @@ export interface SettingsAreaProps {
   providersFailed: boolean;
   onRefreshProviders: () => void;
 }
+
+// With the PIN copy, fetched when the privacy page opens: heading and fields together, so the
+// heading's copy is there when it renders.
+const PinSection = lazy(() =>
+  withPinCopy(() => import('../pages/settings/PinManage')).then(({ default: Manage }) => ({
+    default: (props: { t: T; client: IpcClient | null; onChanged: () => void }) => (
+      <section className="sec" aria-labelledby="h-set-pin">
+        <h2 id="h-set-pin" className="sec-title">
+          {props.t('pinmanage_title')}
+        </h2>
+        <Manage {...props} />
+      </section>
+    ),
+  })),
+);
 
 function str(value: unknown): string {
   return typeof value === 'string' ? value : '';
@@ -227,6 +251,9 @@ export default function SettingsArea(props: SettingsAreaProps) {
           </section>
           <p className="hint">{captureLine(t, state.capture)}</p>
           {forms}
+          <Suspense fallback={null}>
+            <PinSection t={t} client={device ? null : client} onChanged={data.reload} />
+          </Suspense>
           <ConsentTile t={t} lang={lang} client={client} pinConfigured={data.pinConfigured} />
           <details className="more">
             <summary>{t('ux_set_telegram')}</summary>

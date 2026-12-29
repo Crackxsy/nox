@@ -9,6 +9,13 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 ## [Unreleased]
 
 ### Security
+- **Removing or resetting the PIN switches off network access and computer control**, at once and in
+  `user.yaml`. If that cannot be saved, the PIN stays.
+- **With a PIN set, switching on any learned skill asks for it**, not only one with a new host or a
+  stored key.
+- **The PIN is set, changed and removed in the dashboard**, at the first start and under Settings,
+  "Privacy and security"; a paired device still cannot. A forgotten PIN has a Start menu entry,
+  "Nox - reset the PIN".
 - **The dashboard asks for the security PIN.** A security or privacy setting, a preset change and
   adding, approving or switching on an MCP server were refused with a PIN set, because no PIN could
   be entered. A dialog now asks after the refusal and says when the PIN is wrong or locked, or that

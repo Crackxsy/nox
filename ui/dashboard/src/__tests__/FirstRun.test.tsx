@@ -110,6 +110,15 @@ describe('the first run: privacy and downloads', () => {
     );
   });
 
+  it('offers a security PIN after the privacy choice, and it can be skipped', async () => {
+    await toPrivacy({ 'voice.model.status': PRESENT, 'voice.hearing.status': PRESENT });
+    await click(t('ux_first_next'));
+    expect(heading()).toBe(t('first_pin_title'));
+    expect(await screen.findByLabelText(t('pinmanage_new'))).toBeTruthy();
+    await click(t('ux_first_skip'));
+    expect(heading()).toBe(t('first_talk_title'));
+  });
+
   it('warns about nothing when both models are there', async () => {
     await toPrivacy({ 'voice.model.status': PRESENT, 'voice.hearing.status': PRESENT });
     await pick(/^Offline/);

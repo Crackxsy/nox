@@ -19,7 +19,8 @@ What counts as relaxing, and what deliberately does not:
 
 Without a PIN configured - a fresh install - nothing is gated: there is no secret to prove, and a
 gate that cannot be satisfied is a lock-out, not a protection. The exception are the switches in
-`PIN_FIRST_SETTINGS`, which cannot be turned on until a PIN exists. `nox pin set` sets one.
+`PIN_FIRST_SETTINGS`, which cannot be turned on until a PIN exists and go off when it is removed.
+The dashboard and `nox pin set` set one.
 """
 
 from __future__ import annotations

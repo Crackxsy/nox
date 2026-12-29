@@ -93,7 +93,7 @@ MESSAGES: dict[str, dict[str, str]] = {
         "pin_short": "Die PIN braucht mindestens 6 Zeichen. Nichts geändert.",
         "pin_locked": "Zu viele falsche Versuche. In ein paar Minuten noch einmal.",
         "pin_saved": "Die PIN ist gesetzt.",
-        "pin_removed": "Die PIN ist entfernt.",
+        "pin_removed": "Die PIN ist entfernt. Netzwerkzugriff und Computersteuerung sind aus.",
         "pin_missing": "Es ist keine PIN gesetzt.",
         "pin_failed": "Die PIN lässt sich gerade nicht ändern: {error}",
         "resume_no_terminal": "nox resume braucht ein Terminal, in dem du selbst tippst "
@@ -150,7 +150,7 @@ MESSAGES: dict[str, dict[str, str]] = {
         "pin_short": "The PIN needs at least 6 characters. Nothing changed.",
         "pin_locked": "Too many wrong attempts. Try again in a few minutes.",
         "pin_saved": "The PIN is set.",
-        "pin_removed": "The PIN is removed.",
+        "pin_removed": "The PIN is removed. Network access and computer control are now off.",
         "pin_missing": "No PIN is set.",
         "pin_failed": "The PIN cannot be changed right now: {error}",
         "resume_no_terminal": "nox resume needs a terminal you type into yourself "

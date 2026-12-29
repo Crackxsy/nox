@@ -186,6 +186,9 @@ export const api = {
   secretsStatus: (c: IpcClient) => c.request('secrets.status', {}),
   /** `{configured}` — whether a secret change has to carry a PIN (#23). */
   pinStatus: (c: IpcClient) => c.request('security.pin.status', {}),
+  /** An empty `newPin` removes the PIN; a change or removal carries the one in force. */
+  pinSet: (c: IpcClient, currentPin: string, newPin: string) =>
+    c.request('security.pin.set', { current_pin: currentPin, new_pin: newPin }),
   // The PIN is only ever a request field: it is passed in per call, sent when there is one, and
   // never stored anywhere in this UI. An empty string is no PIN at all, so it is not sent —
   // that way the core answers "PIN required" instead of "PIN wrong".
