@@ -283,14 +283,6 @@ export const de = {
   settings_group_remote: 'Geräte',
   pin_required: 'PIN nötig – bitte eingeben und erneut versuchen.',
   pin_wrong: 'PIN falsch – nichts wurde geändert.',
-  pingate_title: 'Sicherheits-PIN eingeben',
-  pingate_lede: 'Diese Änderung betrifft die Sicherheit. Die PIN wird nur dafür benutzt und nicht gespeichert.',
-  pingate_submit: 'Bestätigen',
-  pingate_checking: 'Wird geprüft …',
-  pingate_wrong: 'PIN falsch – nichts wurde geändert. Nach fünf Fehlversuchen ist die PIN 15 Minuten gesperrt.',
-  pingate_locked: 'Zu viele Fehlversuche: Die PIN ist für 15 Minuten gesperrt. Nichts wurde geändert. Versuch es später noch einmal.',
-  pingate_set_first: 'Dafür braucht es zuerst eine Sicherheits-PIN. Lege sie am Rechner, auf dem Nox läuft, mit „nox pin set“ fest.',
-  pingate_unchecked: 'Die PIN konnte nicht geprüft werden – nichts wurde geändert. „nox doctor“ nennt die Ursache.',
   twitch_state_idle: 'nicht verbunden',
   twitch_state_pending: 'wartet auf Bestätigung',
   twitch_state_authorized: 'verbunden',
@@ -645,4 +637,6 @@ export type NodeKey = keyof typeof import('./de.nodes').deNodes;
 export type HealthKey = keyof typeof import('./de.health').deHealth;
 /** What only the first start says: fetched with it (`de.first.ts`). */
 export type FirstKey = keyof typeof import('./de.first').deFirst;
-export type Key = CoreKey | MoreKey | NodeKey | HealthKey | FirstKey;
+/** The PIN dialog: fetched when a change first needs it (`de.pin.ts`). */
+export type PinKey = keyof typeof import('./de.pin').dePin;
+export type Key = CoreKey | MoreKey | NodeKey | HealthKey | FirstKey | PinKey;

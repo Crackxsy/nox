@@ -7,17 +7,20 @@
  * refusal (`ok: false`) is shown with the core's reason, verbatim.
  */
 
-import { useCallback, useState } from 'react';
+import { Suspense, lazy, useCallback, useState } from 'react';
 
 import { useIpcAction } from '../../hooks';
 import { type T, fill } from '../../i18n';
 import { type IpcClient, api } from '../../ipc';
 import { type McpServerList, parseActionResult, parseMcpServers } from '../../model';
+import { ChunkBoundary } from '../../shell/ChunkBoundary';
 import { usePinGate } from '../../shell/pinGate';
 import { Tile } from '../../ui';
-import { McpAddForm } from './McpAddForm';
 import { McpServerCard } from './McpServerCard';
 import { loadError, useReload } from './shared';
+
+// Its own chunk: only "Fähigkeit hinzufügen" needs it, and the area stays within its budget.
+const McpAddForm = lazy(() => import('./McpAddForm').then((m) => ({ default: m.McpAddForm })));
 
 export interface McpSectionProps {
   t: T;
@@ -119,18 +122,22 @@ export function McpSection({ t, client, revision, pinConfigured }: McpSectionPro
 
         {adding && (
           <div className="tile">
-            <McpAddForm
-              t={t}
-              client={client}
-              takenIds={servers.map((server) => server.id)}
-              pinConfigured={pinConfigured}
-              onAdded={(id) => {
-                setAdding(false);
-                setNotice(fill(t('caps_add_done'), id));
-                if (client) void load(client);
-              }}
-              onCancel={() => setAdding(false)}
-            />
+            <ChunkBoundary t={t}>
+              <Suspense fallback={null}>
+                <McpAddForm
+                  t={t}
+                  client={client}
+                  takenIds={servers.map((server) => server.id)}
+                  pinConfigured={pinConfigured}
+                  onAdded={(id) => {
+                    setAdding(false);
+                    setNotice(fill(t('caps_add_done'), id));
+                    if (client) void load(client);
+                  }}
+                  onCancel={() => setAdding(false)}
+                />
+              </Suspense>
+            </ChunkBoundary>
           </div>
         )}
       </div>
