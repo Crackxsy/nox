@@ -7,12 +7,15 @@ from concurrent.futures import Future
 from pathlib import Path
 from typing import Any
 
+import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QWidget
 
 from nox.shell.app import ShellApp
 
 NODE = "a" * 32
+#: What the supervisor answers when it takes a `sup.kill`.
+ACK = {"name": "sup.ack", "payload": {"ok": True, "accepted": True}}
 
 
 def write_runtime(tmp_path: Path, token: str = "session-token-1234567890") -> None:
@@ -110,7 +113,7 @@ def test_the_notice_stays_while_the_core_does_not_answer_and_stop_uses_the_super
 ) -> None:
     factory, created = fake_bridge_factory
     killed: list[str] = []
-    app = make_app(tmp_path, factory, supervisor_kill=lambda *_a: killed.append("kill") or {})
+    app = make_app(tmp_path, factory, supervisor_kill=lambda *_a: killed.append("kill") or ACK)
     qapp.processEvents()
     control(app, True)
     created[0].fail_calls = True
@@ -193,4 +196,47 @@ def test_a_reconnect_takes_the_cores_word_for_the_session(
     app._retry_bridge()
     qapp.processEvents()
     assert banners() == []
+    app.quit()
+
+
+def test_the_clients_own_reconnect_asks_for_the_sessions_again(
+    qapp: Any, tmp_path: Path, fake_bridge_factory: Any
+) -> None:
+    factory, created = fake_bridge_factory
+    status = {"active": False}
+    app = make_app(tmp_path, answering(factory, status))
+    qapp.processEvents()
+    status["active"] = True  # it started while the connection was down
+    app.calls.clear()
+    created[0].reconnect()
+    qapp.processEvents()
+    assert [name for name, _ in app.calls] == ["node.computer.status", "desktop.computer.status"]
+    assert len(banners()) == 1
+    status["active"] = False
+    created[0].reconnect()
+    qapp.processEvents()
+    assert banners() == []
+    app.quit()
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        {},
+        {"name": "sup.error", "payload": {"code": "not_found", "message": "no"}},
+        {"name": "sup.ack", "payload": {"ok": False}},
+    ],
+)
+def test_the_notice_stays_when_the_supervisor_does_not_confirm_the_stop(
+    qapp: Any, tmp_path: Path, fake_bridge_factory: Any, reply: dict[str, Any]
+) -> None:
+    factory, created = fake_bridge_factory
+    app = make_app(tmp_path, factory, supervisor_kill=lambda *_a: reply)
+    qapp.processEvents()
+    control(app, True)
+    created[0].fail_calls = True
+    app._ping()
+    qapp.processEvents()
+    assert app.kill_switch("banner") == "failed"
+    assert len(banners()) == 1
     app.quit()

@@ -475,6 +475,8 @@ class IpcClientThread:
         self._args = (url, token, role, id)
         self._events = events
         self._dict_callbacks: list[Callable[[dict[str, Any]], None]] = []
+        self._reconnect_callbacks: list[Callable[[], None]] = []
+        self._has_connected = False
         self._patterns = list(patterns)
         self._reconnect = reconnect
         self._on_connection_change = on_connection_change
@@ -491,6 +493,21 @@ class IpcClientThread:
     def on_event(self, callback: Callable[[dict[str, Any]], None]) -> None:
         """Register a callback receiving each event as a dict (shell IpcBridge protocol)."""
         self._dict_callbacks.append(callback)
+
+    def on_reconnect(self, callback: Callable[[], None]) -> None:
+        """Register a callback for every connection after the first. Events sent while the
+        connection was down are lost: ask again for what matters."""
+        self._reconnect_callbacks.append(callback)
+
+    def _connection_changed(self, connected: bool) -> None:
+        if self._on_connection_change is not None:
+            self._on_connection_change(connected)
+        if not connected:
+            return
+        if self._has_connected:
+            for cb in list(self._reconnect_callbacks):
+                cb()
+        self._has_connected = True
 
     def _fan_out(self, env: Envelope) -> None:
         if self._events is not None:
@@ -537,7 +554,7 @@ class IpcClientThread:
             role,
             id_,
             reconnect=self._reconnect,
-            on_connection_change=self._on_connection_change,
+            on_connection_change=self._connection_changed,
         )
         client.on("**", self._fan_out)
         if self._patterns:

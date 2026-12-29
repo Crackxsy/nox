@@ -92,6 +92,14 @@ def send_supervisor_kill(
     )
 
 
+def kill_confirmed(reply: dict[str, Any]) -> bool:
+    """True only when the supervisor's answer says it takes the `sup.kill`."""
+    payload = reply.get("payload")
+    return (
+        reply.get("name") == "sup.ack" and isinstance(payload, dict) and payload.get("ok") is True
+    )
+
+
 def send_supervisor_stop(
     host: str, port: int, token: str, *, reason: str, timeout: float = 2.0
 ) -> dict[str, Any]:

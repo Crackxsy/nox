@@ -252,3 +252,27 @@ async def test_answer_survives_unicode_console_logging_failure(
             await worker.close()
     finally:
         shutdown_logging()
+
+
+def test_client_thread_tells_about_a_reconnect_but_not_the_first_connect(
+    tokens: TokenStore, registry: Any, runtime_dir: Path, hub_ref: dict[str, IpcHub]
+) -> None:
+    hub, _bus, loop, thread = _run_hub_in_thread(tokens, registry, runtime_dir)
+    hub_ref["hub"] = hub
+    again = threading.Event()
+    calls: list[int] = []
+    ct = IpcClientThread(hub.url, tokens.session_token, "shell", "shell:1")
+    ct.on_reconnect(lambda: (calls.append(1), again.set()))
+    try:
+        ct.start(timeout=5)
+        assert calls == []
+        session = hub._find("shell:1")
+        assert session is not None
+        asyncio.run_coroutine_threadsafe(session.conn.close(), loop).result(5)
+        assert again.wait(5)
+        assert calls == [1] and ct.connected
+    finally:
+        ct.stop()
+        asyncio.run_coroutine_threadsafe(hub.stop(), loop).result(5)
+        loop.call_soon_threadsafe(loop.stop)
+        thread.join(5)

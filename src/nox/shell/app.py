@@ -60,6 +60,7 @@ from nox.shell.runtime import (
 )
 from nox.shell.supervisor_client import (
     SupervisorUnavailableError,
+    kill_confirmed,
     send_supervisor_kill,
     send_supervisor_stop,
 )
@@ -109,6 +110,7 @@ class _Signals(QObject):
     event_received = Signal(object)  # envelope dict, emitted from the bridge thread
     hotkey = Signal(object, bool)  # (HotkeyAction, pressed), emitted from pynput thread
     ping = Signal(bool)
+    reconnected = Signal()  # the client came back on its own, emitted from the bridge thread
     observed = Signal(object)  # an `Observed`, emitted from the observer thread
 
 
@@ -155,6 +157,7 @@ class ShellApp:
 
         self._signals = _Signals()
         self._signals.event_received.connect(self._on_event_main)
+        self._signals.reconnected.connect(self._ask_who_is_controlled)
         self._signals.hotkey.connect(self._on_hotkey_main)
         self._signals.ping.connect(self._on_ping_result)
         self._signals.observed.connect(self._on_observed)
@@ -270,6 +273,7 @@ class ShellApp:
                 ws_url(self.endpoints.ws_port, self.endpoints.host), self.token, "shell", CLIENT_ID
             )
             bridge.on_event(self._on_event_thread)
+            bridge.on_reconnect(self._signals.reconnected.emit)
             bridge.start()
         except BridgeUnavailableError as exc:
             log.warning("shell.bridge_unavailable", reason=str(exc))
@@ -317,7 +321,10 @@ class ShellApp:
 
     def _subscribe(self) -> None:
         self._request("ipc.subscribe", {"patterns": SUBSCRIPTIONS})
-        # Which paired PCs Nox controls right now; later changes arrive as events.
+        self._ask_who_is_controlled()
+
+    def _ask_who_is_controlled(self) -> None:
+        """Which PCs Nox controls right now; later changes arrive as events."""
         for status in (NODE_STATUS, OWN_STATUS):
             fut = self._request(status, {})
             if fut is not None:
@@ -637,10 +644,16 @@ class ShellApp:
             self.tray.notify("Nox", "Kill switch failed: no supervisor token", critical=True)
             return "failed"
         try:
-            self._supervisor_kill(host, port, sup_token)
+            reply = self._supervisor_kill(host, port, sup_token)
         except SupervisorUnavailableError as exc:
             log.error("shell.kill_supervisor_unreachable", reason=str(exc))
             self.tray.notify("Nox", "Kill switch failed: supervisor unreachable", critical=True)
+            return "failed"
+        if not kill_confirmed(reply):
+            log.error("shell.kill_not_confirmed")
+            self.tray.notify(
+                "Nox", "Kill switch failed: not confirmed by the supervisor", critical=True
+            )
             return "failed"
         # The core that held this PC's session is stopped and sends no notice about it.
         self.model.own_control = False

@@ -33,6 +33,7 @@ class FakeBridge:
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self._callbacks: list[Callable[[dict[str, Any]], None]] = []
         self.fail_calls = False
+        self._reconnected: list[Callable[[], None]] = []
 
     def start(self) -> None:
         self.started = True
@@ -51,6 +52,14 @@ class FakeBridge:
 
     def on_event(self, callback: Callable[[dict[str, Any]], None]) -> None:
         self._callbacks.append(callback)
+
+    def on_reconnect(self, callback: Callable[[], None]) -> None:
+        self._reconnected.append(callback)
+
+    def reconnect(self) -> None:
+        """The client came back on its own, as `IpcClient` does after a dropped connection."""
+        for cb in self._reconnected:
+            cb()
 
     def emit(self, name: str, payload: dict[str, Any]) -> None:
         env = {
