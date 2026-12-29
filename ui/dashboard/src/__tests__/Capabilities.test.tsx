@@ -316,8 +316,6 @@ describe("adding an MCP server", () => {
     fireEvent.click(
       await screen.findByRole("button", { name: t("caps_add_open") }),
     );
-    // The form is its own chunk.
-    await screen.findByLabelText(t("caps_add_id"));
     return fake;
   }
 
