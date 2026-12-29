@@ -8,8 +8,9 @@ arguments - and hands the "which thing" half to `nox.home.targets`.
   arguments), an :class:`IntentRefusal` (the sentence was about a lock, an alarm or a garage door)
   or `None`.
 * `None` means "this matcher does not understand it", and the caller is expected to fall back to
-  the model. It never guesses: a sentence that names a room but no kind of device
-  ("mach das Wohnzimmer aus") is `None`, not a coin flip over the lights.
+  the model or ask back. It never guesses: a sentence that names a room but no kind of device
+  ("mach das Wohnzimmer aus") is `None`, not a coin flip over the lights. So is a question, a
+  negation and a sentence naming a place or device the home does not have.
 * Matching is pure and synchronous. It takes a snapshot of entities/areas the caller already has,
   so a match costs no I/O and is trivially testable and measurable.
 """
@@ -48,6 +49,11 @@ __all__ = [
 _PERCENT_RE: Final[re.Pattern[str]] = re.compile(r"(\d{1,3})\s*(?:%|prozent|percent)")
 _DEGREES_RE: Final[re.Pattern[str]] = re.compile(r"(\d{1,2}(?:[.,]\d)?)\s*(?:grad|degrees|celsius)")
 _ON_NUMBER_RE: Final[re.Pattern[str]] = re.compile(r"(?:auf|to|at)\s+(\d{1,2}(?:[.,]\d)?)")
+
+#: Second-person verb forms that turn a sentence ending in "?" into a request.
+_REQUEST_VERBS: Final[frozenset[str]] = frozenset(
+    {"kannst", "konntest", "wurdest", "konnt", "wurdet"}
+)
 
 
 # ---- what a match is ------------------------------------------------------------------------
@@ -112,6 +118,20 @@ def _refusal(tokens: Sequence[str]) -> IntentRefusal | None:
     return None
 
 
+def _asks(text: str, tokens: Sequence[str]) -> bool:
+    """A question mark without a request ("kannst du ...?", "can you ...?").
+
+    Questions that need no question mark ("ist das Licht an") carry a word that is in no
+    vocabulary, so `nox.home.targets` drops them; "Licht im Bad an?" has only the mark.
+    """
+    if "?" not in text:
+        return False
+    pairs = zip(tokens, tokens[1:], strict=False)
+    return first_of(tokens, _REQUEST_VERBS) is None and not any(
+        pair in lexicon.PHRASE_PAIRS for pair in pairs
+    )
+
+
 def _plural(count: int) -> str:
     return "Gerät" if count == 1 else "Geräte"
 
@@ -155,6 +175,9 @@ def _media_action(tokens: Sequence[str], text: str) -> tuple[str, int | None] | 
 
 
 def _cover_action(tokens: Sequence[str]) -> str | None:
+    opening = first_of(tokens, lexicon.OPEN_WORDS_STRONG) is not None
+    if opening and first_of(tokens, lexicon.CLOSE_WORDS_STRONG) is not None:
+        return None
     if first_of(tokens, lexicon.COVER_CLOSE) is not None:
         return "close"
     if first_of(tokens, lexicon.COVER_OPEN) is not None:
@@ -169,8 +192,10 @@ def _on_off(tokens: Sequence[str]) -> bool | None:
     from the other table as a prefix of some German verbs, and switching off is the answer that
     must never be wrong.
     """
-    if first_of(tokens, lexicon.TURN_OFF) is not None:
-        return False
+    off = first_of(tokens, lexicon.TURN_OFF) is not None
+    # "ein" is mostly the article, so it does not contradict an "aus".
+    if off:
+        return None if first_of(tokens, lexicon.TURN_ON - {"ein"}) is not None else False
     if first_of(tokens, lexicon.TURN_ON) is not None:
         return True
     return None
@@ -353,13 +378,16 @@ def resolve_intent(text: str, snapshot: IntentSnapshot) -> Intent:
     Pure and synchronous: the same text and snapshot always produce the same answer, and no
     network, disk or clock is involved.
     """
-    folded = fold(text)
-    tokens = normalize(text)
+    spelled = text.replace("%", " prozent ").replace("°C", " grad ").replace("°", " grad ")
+    folded = fold(spelled)
+    tokens = normalize(spelled)
     if not tokens:
         return None
     refusal = _refusal(tokens)
     if refusal is not None:
         return refusal
+    if _asks(text, tokens):
+        return None
     for matcher in _MATCHERS:
         result = matcher(tokens, folded, snapshot)
         if result is not None:

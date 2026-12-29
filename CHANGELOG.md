@@ -8,6 +8,14 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 
 ## [Unreleased]
 
+### Fixed
+- **Home commands: a room, a question, a "not".** "Alle Lichter im Wohnzimmer aus" switched the
+  whole home, "Ist das Licht in der Küche an" switched the light on, and "nicht ausmachen" switched
+  it off. A sentence is now only executed when every word of it is accounted for: a named room
+  limits "alle", "außer"/"except" leaves rooms or devices out, and a question, a negation, a
+  condition, a delay or an unknown room switches nothing (the reply is "not understood"). Polite
+  requests ("kannst du das Licht anmachen?") stay commands.
+
 ### Added
 - **Private mode.** A switch for one conversation ("Nox, privat" at this computer's microphone,
   or the dashboard's privacy menu; off after every start). While it is on, Nox uses local

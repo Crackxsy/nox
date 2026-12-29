@@ -9,6 +9,10 @@ Matching is narrow on purpose. Case and diacritics are folded, the utterance is 
 candidate name with `difflib` over sliding windows, and a candidate must reach
 :data:`MATCH_THRESHOLD` before it counts - which catches "wohnzimer" and "kueche" without ever
 turning "Büro" into "Bad". Everything here is pure: no I/O, no clock, no state.
+
+A sentence is only acted on when every word of it is accounted for, either by a name found here or
+by the closed vocabulary in `nox.home.lexicon`. "Alle Lichter im Arbeitszimmer aus" in a home
+without such a room leaves one word over, so nothing is switched rather than everything.
 """
 
 from __future__ import annotations
@@ -188,10 +192,10 @@ class _Sentence:
         )
 
 
-def _similarity(
+def _windows(
     matcher: SequenceMatcher[str], utterance: Sequence[str], candidate: tuple[str, ...]
-) -> float:
-    """Best `difflib` ratio between the candidate name and any same-length window of the utterance.
+) -> list[tuple[float, int, int]]:
+    """Every stretch of the utterance that reads like the candidate name: (ratio, start, end).
 
     A window rather than the whole sentence: "mach das licht im wohnzimmer aus" against
     "wohnzimmer" scores 0.4 as a whole and 1.0 on the right window, and the second number is the
@@ -201,12 +205,11 @@ def _similarity(
     reused and only its *first* sequence changes per window, so `difflib`'s index of the second
     one is built once per candidate instead of once per comparison; and each window is dropped by
     `real_quick_ratio`/`quick_ratio` - both upper bounds on the real ratio - before the real
-    comparison runs. Anything below :data:`MATCH_THRESHOLD` therefore comes back as `0.0` rather
-    than as its true score, which is all either caller looks at.
+    comparison runs. Only windows reaching :data:`MATCH_THRESHOLD` are returned.
     """
     width = min(len(candidate), MAX_CANDIDATE_WORDS)
     matcher.set_seq2(" ".join(candidate[:MAX_CANDIDATE_WORDS]))
-    best = 0.0
+    found: list[tuple[float, int, int]] = []
     for size in {max(1, width - 1), width, width + 1}:
         for start in range(0, max(1, len(utterance) - size + 1)):
             window = " ".join(utterance[start : start + size])
@@ -217,10 +220,10 @@ def _similarity(
                 continue
             if matcher.quick_ratio() < MATCH_THRESHOLD:
                 continue
-            best = max(best, matcher.ratio())
-            if best >= 1.0:
-                return best
-    return best
+            score = matcher.ratio()
+            if score >= MATCH_THRESHOLD:
+                found.append((score, start, min(start + size, len(utterance))))
+    return found
 
 
 @lru_cache(maxsize=4096)
@@ -252,15 +255,13 @@ def _shares_a_word(sentence: _Sentence, candidate: tuple[str, ...]) -> bool:
     return False
 
 
-def _candidates(snapshot: IntentSnapshot, domain: str | None) -> list[_Candidate]:
+def _candidates(snapshot: IntentSnapshot) -> list[_Candidate]:
     items = [
         _Candidate(display=area, tokens=normalize(area), is_area=True, entity=None)
         for area in snapshot.areas
         if area
     ]
     for entity in snapshot.entities:
-        if domain is not None and entity.domain != domain:
-            continue
         if not entity.name:
             continue
         items.append(
@@ -274,60 +275,209 @@ def _candidates(snapshot: IntentSnapshot, domain: str | None) -> list[_Candidate
     return [item for item in items if item.tokens]
 
 
-def _best_candidate(
-    tokens: Sequence[str], snapshot: IntentSnapshot, domain: str | None
-) -> tuple[_Candidate, float] | None:
-    """The highest-scoring area or entity name, or `None` when nothing reaches the threshold."""
+@dataclass(frozen=True, slots=True)
+class _Hit:
+    """One candidate name found at `tokens[start:end]`."""
+
+    score: float
+    start: int
+    end: int
+    candidate: _Candidate
+
+
+@dataclass(frozen=True, slots=True)
+class _Mentions:
+    """What a fully understood sentence points at."""
+
+    rooms: tuple[str, ...]
+    named: tuple[KnownEntity, ...]
+    excluded_rooms: tuple[str, ...]
+    excluded: tuple[KnownEntity, ...]
+    everything: bool
+    score: float
+
+
+def _hits(tokens: Sequence[str], candidates: Iterable[_Candidate]) -> list[_Hit]:
     sentence = _Sentence.of(tokens)
     matcher: SequenceMatcher[str] = SequenceMatcher(autojunk=False)
-    best: tuple[_Candidate, float] | None = None
-    for candidate in _candidates(snapshot, domain):
-        if not _shares_a_word(sentence, candidate.tokens):
-            continue
-        score = _similarity(matcher, tokens, candidate.tokens)
-        if score < MATCH_THRESHOLD:
-            continue
-        # Ties go to the more specific name: a two-word entity beats the one-word area it sits in.
-        if best is None or (score, len(candidate.tokens)) > (best[1], len(best[0].tokens)):
-            best = (candidate, score)
-    return best
+    return [
+        _Hit(score, start, end, candidate)
+        for candidate in candidates
+        if _shares_a_word(sentence, candidate.tokens)
+        for score, start, end in _windows(matcher, tokens, candidate.tokens)
+    ]
 
 
-def _best_entity(
+def _take(hits: Iterable[_Hit], used: set[int]) -> list[list[_Hit]]:
+    """Claim words for names, best and longest first; equal names on the same words stay a group."""
+    spans: dict[tuple[int, int], list[_Hit]] = {}
+    for hit in hits:
+        spans.setdefault((hit.start, hit.end), []).append(hit)
+    ranked = sorted(
+        spans.items(),
+        key=lambda item: (-max(h.score for h in item[1]), item[0][0] - item[0][1], item[0][0]),
+    )
+    taken: list[list[_Hit]] = []
+    for (start, end), group in ranked:
+        words = set(range(start, end))
+        if words & used:
+            continue
+        used |= words
+        best = max(hit.score for hit in group)
+        taken.append([hit for hit in group if hit.score == best])
+    return taken
+
+
+def _place_follows(tokens: Sequence[str], hits: Sequence[_Hit], position: int) -> bool:
+    """Whether "in <room>" starts at `position`."""
+    if position >= len(tokens) or tokens[position] not in ("in", "im", "bei", "beim", "auf"):
+        return False
+    start = position + 1
+    if start < len(tokens) and tokens[start] in ("der", "dem", "den", "the"):
+        start += 1
+    return any(hit.start == start and hit.candidate.is_area for hit in hits)
+
+
+def _exclusions(tokens: Sequence[str], hits: Sequence[_Hit], used: set[int]) -> list[_Hit] | None:
+    """The names behind "außer"/"except", or `None` when what follows is not a known name."""
+    skippable = frozenset("in im der die das den dem the bei beim vom von".split()) | frozenset(
+        lexicon.DOMAIN_HINTS
+    )
+    found: list[_Hit] = []
+    for marker, token in enumerate(tokens):
+        if token not in lexicon.EXCEPT_WORDS:
+            continue
+        used.add(marker)
+        position = marker + 1
+        while True:
+            here = [
+                h for h in hits if h.start == position and not used & set(range(h.start, h.end))
+            ]
+            if not here:
+                if position < len(tokens) and tokens[position] in skippable:
+                    used.add(position)
+                    position += 1
+                    continue
+                return None
+            best = max(here, key=lambda h: (h.score, h.end - h.start))
+            same = [h for h in here if (h.end, h.score) == (best.end, best.score)]
+            areas = [h for h in same if h.candidate.is_area]
+            found.extend(areas or same)
+            used |= set(range(position, best.end))
+            position = best.end
+            if not areas and _place_follows(tokens, hits, position):
+                return None  # "außer der Stehlampe im Flur": only that lamp, or only that room?
+            if position < len(tokens) and tokens[position] in ("und", "and"):
+                if any(h.start > position for h in hits):
+                    used.add(position)
+                    position += 1
+                    continue
+            break
+    return found
+
+
+def _is_known_word(
+    tokens: Sequence[str], index: int, domains: frozenset[str], everything: bool
+) -> bool:
+    """Whether one word outside every name belongs to a command for one of `domains`."""
+    word = tokens[index]
+    before = tokens[index - 1] if index else ""
+    after = tokens[index + 1] if index + 1 < len(tokens) else ""
+    if word.isdigit():
+        if after in lexicon.NUMBER_UNITS:
+            return True
+        if "climate" not in domains:
+            return False
+        # "auf 21", "auf 21,5 grad"
+        return before in ("auf", "to", "at") or after.isdigit()
+    hinted = lexicon.DOMAIN_HINTS.get(word)
+    if hinted is not None and (hinted in domains or domains & {"scene", "script", "automation"}):
+        return True
+    if word == "s":  # "mach's"
+        return before in ("mach", "schalt", "stell", "dreh")
+    if (word, after) in lexicon.PHRASE_PAIRS or (before, word) in lexicon.PHRASE_PAIRS:
+        return True
+    if everything and word in lexicon.WHOLE_HOME_WORDS:
+        return True
+    return any(
+        word in table
+        for table in (
+            lexicon.FILLER_WORDS,
+            lexicon.ALL_QUANTIFIERS,
+            lexicon.TURN_ON,
+            lexicon.TURN_OFF,
+            lexicon.DIM_WORDS,
+            lexicon.BRIGHTNESS_UP,
+            lexicon.BRIGHTNESS_DOWN,
+            lexicon.COLOR_TEMP_WARMER,
+            lexicon.COLOR_TEMP_COOLER,
+            lexicon.MEDIA_PLAY,
+            lexicon.MEDIA_PAUSE,
+            lexicon.MEDIA_NEXT,
+            lexicon.MEDIA_PREVIOUS,
+            lexicon.VOLUME_UP,
+            lexicon.VOLUME_DOWN,
+            lexicon.CLIMATE_WORDS,
+            lexicon.COVER_OPEN,
+            lexicon.COVER_CLOSE,
+            lexicon.SCENE_WORDS,
+            lexicon.SCRIPT_WORDS,
+        )
+    )
+
+
+def _read(
     tokens: Sequence[str], snapshot: IntentSnapshot, domains: frozenset[str]
-) -> tuple[KnownEntity, float] | None:
-    """The highest-scoring *entity* name in one of `domains`, ignoring area names entirely.
+) -> _Mentions | None:
+    """Every name the sentence mentions, or `None` when any word of it stays unexplained."""
+    hits = _hits(tokens, _candidates(snapshot))
+    used: set[int] = set()
+    excluded = _exclusions(tokens, hits, used)
+    if excluded is None:
+        return None
+    wanted = [
+        hit
+        for hit in hits
+        if hit.candidate.entity is None or hit.candidate.entity.domain in domains
+    ]
+    groups = _take(wanted, used)
+    everything = first_of(tokens, lexicon.ALL_QUANTIFIERS) is not None
+    if any(
+        index not in used and not _is_known_word(tokens, index, domains, everything)
+        for index in range(len(tokens))
+    ):
+        return None
 
-    This is what makes "schalte die Stehlampe an" work: the sentence names no kind of device, only
-    a thing, and the thing's own domain decides which tool runs.
-    """
-    sentence = _Sentence.of(tokens)
-    matcher: SequenceMatcher[str] = SequenceMatcher(autojunk=False)
-    best: tuple[KnownEntity, float] | None = None
-    for entity in snapshot.entities:
-        if entity.domain not in domains or not entity.name:
+    rooms: dict[str, None] = {}
+    for group in groups:
+        for hit in group:
+            if hit.candidate.is_area:
+                rooms.setdefault(hit.candidate.display, None)
+    named: list[KnownEntity] = []
+    scores: list[float] = []
+    for group in groups:
+        scores.append(group[0].score)
+        if any(hit.candidate.is_area for hit in group):
             continue
-        candidate = normalize(entity.name)
-        if not candidate or not _shares_a_word(sentence, candidate):
-            continue
-        score = _similarity(matcher, tokens, candidate)
-        if score < MATCH_THRESHOLD:
-            continue
-        if best is None or score > best[1]:
-            best = (entity, score)
-    return best
-
-
-def _entities_for(
-    target: _Candidate, snapshot: IntentSnapshot, domain: str
-) -> tuple[KnownEntity, ...]:
-    if not target.is_area:
-        entity = target.entity
-        return (entity,) if entity is not None and entity.domain == domain else ()
-    return tuple(
-        entity
-        for entity in snapshot.entities
-        if entity.area == target.display and entity.domain == domain
+        entities = [hit.candidate.entity for hit in group if hit.candidate.entity is not None]
+        words = tokens[group[0].start : group[0].end]
+        # "die Lampe im Bad" means the kind of device even if something is simply called "Lampe".
+        if (rooms or everything) and all(word in lexicon.DOMAIN_HINTS for word in words):
+            entities = [entity for entity in entities if entity.area in rooms]
+        elif rooms:
+            entities = [entity for entity in entities if entity.area in rooms]
+            if not entities:
+                return None  # the named device is not in the named room
+        if len(entities) > 1 and not everything:
+            return None  # two devices answer to this name
+        named.extend(entities)
+    return _Mentions(
+        rooms=tuple(rooms),
+        named=tuple(named),
+        excluded_rooms=tuple(h.candidate.display for h in excluded if h.candidate.is_area),
+        excluded=tuple(h.candidate.entity for h in excluded if h.candidate.entity is not None),
+        everything=everything,
+        score=min(scores, default=1.0),
     )
 
 
@@ -343,9 +493,9 @@ def _usable(entities: Iterable[KnownEntity]) -> tuple[str, ...]:
 
 def domain_hint(tokens: Sequence[str]) -> str | None:
     """The Home Assistant domain a device word in the sentence names, or `None`."""
-    for token in tokens:
+    for index, token in enumerate(tokens):
         domain = lexicon.DOMAIN_HINTS.get(token)
-        if domain is not None:
+        if domain is not None and not _switch_is_the_verb(tokens, index):
             return domain
     return None
 
@@ -358,47 +508,66 @@ def first_of(tokens: Sequence[str], words: frozenset[str]) -> str | None:
     return None
 
 
-def _match_all_of_domain(
-    tokens: Sequence[str], snapshot: IntentSnapshot, domain: str
-) -> tuple[KnownEntity, ...] | None:
-    if first_of(tokens, lexicon.ALL_QUANTIFIERS) is None:
-        return None
-    return tuple(entity for entity in snapshot.entities if entity.domain == domain)
-
-
 def resolve_targets(
     tokens: Sequence[str], snapshot: IntentSnapshot, domain: str
 ) -> tuple[tuple[str, ...], str, float] | None:
-    """Entity ids, a label for the summary and the confidence - or `None` when nothing matched."""
-    everything = _match_all_of_domain(tokens, snapshot, domain)
-    if everything is not None:
-        ids = _usable(everything)
-        return (ids, "überall", 1.0) if ids else None
-    best = _best_candidate(tokens, snapshot, domain)
-    if best is None:
+    """Entity ids, a label for the summary and the confidence - or `None` when in doubt.
+
+    A named device wins over a named room, a named room over "alle": "alle" only ever means the
+    whole home when the sentence names no place.
+    """
+    mentions = _read(tokens, snapshot, frozenset({domain}))
+    if mentions is None:
         return None
-    candidate, score = best
-    ids = _usable(_entities_for(candidate, snapshot, domain))
+    of_domain = [entity for entity in snapshot.entities if entity.domain == domain]
+    if mentions.named:
+        chosen, label = list(mentions.named), ", ".join(e.name for e in mentions.named)
+    elif mentions.rooms:
+        chosen = [entity for entity in of_domain if entity.area in mentions.rooms]
+        label = ", ".join(mentions.rooms)
+    elif mentions.everything:
+        chosen, label = of_domain, "überall"
+    else:
+        return None
+    left_out = {entity.entity_id for entity in mentions.excluded}
+    ids = _usable(
+        entity
+        for entity in chosen
+        if entity.entity_id not in left_out and entity.area not in mentions.excluded_rooms
+    )
     if not ids:
         return None
-    return ids, candidate.display, score
+    exceptions = [*mentions.excluded_rooms, *(entity.name for entity in mentions.excluded)]
+    if exceptions:
+        label = f"{label} außer {', '.join(exceptions)}"
+    return ids, label, mentions.score
 
 
 def scene_or_script(
     tokens: Sequence[str], snapshot: IntentSnapshot, domain: str
 ) -> tuple[KnownEntity, float] | None:
     """One named `scene`, `script` or `automation` entity - never a whole area."""
-    best = _best_candidate(tokens, snapshot, domain)
-    if best is None or best[0].is_area or best[0].entity is None:
-        return None
-    entity = best[0].entity
-    if forbidden_reason(entity.entity_id, entity.attributes) is not None:
-        return None
-    return entity, best[1]
+    return best_entity(tokens, snapshot, frozenset({domain}))
 
 
 def best_entity(
     tokens: Sequence[str], snapshot: IntentSnapshot, domains: frozenset[str]
 ) -> tuple[KnownEntity, float] | None:
-    """See `_best_entity`; the public name this package imports."""
-    return _best_entity(tokens, snapshot, domains)
+    """The one entity in `domains` the sentence names, or `None` when there is not exactly one.
+
+    This is what makes "schalte die Stehlampe an" work: the sentence names no kind of device, only
+    a thing, and the thing's own domain decides which tool runs.
+    """
+    mentions = _read(tokens, snapshot, domains)
+    if mentions is None or len(mentions.named) != 1 or mentions.excluded:
+        return None
+    entity = mentions.named[0]
+    if mentions.excluded_rooms or forbidden_reason(entity.entity_id, entity.attributes) is not None:
+        return None
+    return entity, mentions.score
+
+
+def _switch_is_the_verb(tokens: Sequence[str], index: int) -> bool:
+    """ "switch off the light": another device word says what is meant."""
+    others = (lexicon.DOMAIN_HINTS.get(t) for i, t in enumerate(tokens) if i != index)
+    return tokens[index] == "switch" and any(other not in (None, "switch") for other in others)
