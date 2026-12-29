@@ -534,3 +534,31 @@ async def test_pasted_words_keep_the_conversation_untrusted(db: Database, tmp_pa
 
     assert later == "tool:unconfirmed"
     assert other == "tool"
+
+
+async def test_the_offer_says_which_tools_return_note_text(db: Database, tmp_path: Path) -> None:
+    tools = ToolRegistry()
+    tools.register(make_vault_read_tool(tmp_path, Zones()))
+    security = SecurityContext.build(
+        NoxConfig(), conn=db.connection, connection_lock=db.lock, profiles_dir=PROFILES
+    )
+    orchestrator = SimpleNamespace(tool_loop=None)
+    install_capabilities(
+        SimpleNamespace(
+            tool_registry=tools,
+            tool_executor=None,
+            security=security,
+            registry=RequestRegistry(),
+            orchestrator=orchestrator,
+            state=SimpleNamespace(get=lambda _path: "companion"),
+            config=NoxConfig(),
+            extensions={},
+        )
+    )
+    try:
+        offered = {tool.name: tool for tool in orchestrator.tool_loop.current_offer()}
+    finally:
+        security.close()
+
+    assert offered["vault.read"].private_content
+    assert not offered["capabilities.list"].private_content

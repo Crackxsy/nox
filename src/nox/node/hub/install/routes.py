@@ -211,6 +211,8 @@ def _hand_specs(
                 node_risk=write_risk_of if name == "file.write" else None,
                 remember_on_node=name not in _NEVER_REMEMBERED,
                 precheck=_PRECHECKS.get(name),
+                # Holds where this core has no file tools of its own, too.
+                private_content=name in ("file.list", "file.read"),
             )
         )
     return specs

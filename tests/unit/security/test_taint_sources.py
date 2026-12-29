@@ -5,24 +5,31 @@ air."""
 from __future__ import annotations
 
 from datetime import timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
 from pydantic import BaseModel
 
 from nox.ai.tooluse import OfferedTool
+from nox.core.config.files import FilesConfig
 from nox.core.orchestrator import TurnContext
 from nox.core.toolloop import REFUSED_ON_AIR, ToolLoop
+from nox.files.tools import register_file_tools
 from nox.memory.capture import heard_only_trusted_words, note_conversation_words, turn_origin
+from nox.memory.tools import register_memory_tools
+from nox.node.hub.install.routes import _hand_specs, install_routes
 from nox.plans.book import PlanBook
 from nox.plans.model import Plan, Taint
 from nox.plans.runner import plan_handler
 from nox.plans.tools import register_plan_tools
+from nox.pm.tools import register_pm_tools
 from nox.security.model import Decision, PermissionRequest, Risk, TemporaryGrant
 from nox.security.permissions import DefaultPermissionEngine
 from nox.security.taint import current_conversation
 from nox.tools.registry import ToolRegistry
 from tests.unit.fakes import MutableClock, make_orchestrator
+from tests.unit.node.support import FakeRegistry
 from tests.unit.plans.doubles import FakeQueue, FakeTasks, plan
 
 QUESTION = "Erzähl mir etwas über Leuchttürme"
@@ -51,7 +58,7 @@ def _loop(engine: DefaultPermissionEngine | None = None, *names: str) -> ToolLoo
     async def call(name: str, arguments: dict[str, Any]) -> _Outcome:
         return _Outcome()
 
-    offered = [OfferedTool(name=n, description=n, schema={}) for n in names]
+    offered = [OfferedTool(name=n, description=n, schema={}, private_content=True) for n in names]
     loop = ToolLoop(offer=lambda: offered, call=call)
     if engine is not None:
         loop.note_text = engine.mark_note_text
@@ -208,7 +215,41 @@ async def test_a_burdened_plan_without_a_marker_runs_nothing() -> None:
 # -- on air ---------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("name", ["memory.search", "vault.read"])
+def test_every_tool_that_returns_note_text_is_marked(tmp_path: Path) -> None:
+    registry = ToolRegistry()
+    none: Any = None
+    register_memory_tools(
+        registry, retrieval=none, memory=none, writer=none, vault_dir=tmp_path, zones=none
+    )
+    register_pm_tools(registry, repo=none, index=none, focus=none, bus=none)
+    register_file_tools(registry, FilesConfig)
+
+    marked = {n for n in registry.names() if (s := registry.get(n)) and s.private_content}
+
+    assert marked == {
+        "memory.search",
+        "vault.read",
+        "file.list",
+        "file.read",
+        "pm.project.list",
+        "pm.epic.list",
+        "pm.story.list",
+        "pm.story.get",
+        "pm.focus.today",
+    }
+
+
+@pytest.mark.parametrize("name", ["file.list", "file.read"])
+def test_a_route_to_devices_only_keeps_the_mark(name: str) -> None:
+    routed = ToolRegistry()
+    install_routes(routed, _hand_specs(lambda _name: None, FakeRegistry([]), dict))
+
+    spec = routed.get(name)
+
+    assert spec is not None and spec.private_content
+
+
+@pytest.mark.parametrize("name", ["memory.search", "vault.read", "file.read", "pm.story.get"])
 async def test_notes_and_memory_are_closed_on_air(name: str) -> None:
     loop = _loop(None, name)
     live = [True]

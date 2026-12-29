@@ -111,6 +111,8 @@ class ToolSpec:
     #: What a confirmation shows instead of the raw arguments - only to hide something that
     #: neither a name nor a pattern can tell is secret. None shows the arguments as they are.
     preview: Callable[[dict[str, Any]], Mapping[str, Any]] | None = None
+    #: The result can carry the user's notes, memory or files: closed while Nox is on air.
+    private_content: bool = False
 
 
 class ToolDescription(BaseModel):

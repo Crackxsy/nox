@@ -62,6 +62,8 @@ class OfferedTool(BaseModel):
     #: Only looks something up on this machine: no side effect, nothing sent anywhere. Unknown
     #: counts as not read-only.
     read_only: bool = False
+    #: The result can carry the user's notes, memory or files (`ToolSpec.private_content`).
+    private_content: bool = False
 
 
 class ToolCall(BaseModel):

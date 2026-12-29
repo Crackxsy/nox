@@ -53,11 +53,9 @@ REFUSED_NEEDS_NAME = (
     "things up is allowed; ask the user to repeat the request with your name"
 )
 REFUSED_ON_AIR = (
-    "turn.on_air: a stream is live, so notes and memory stay closed because viewers could see "
-    "them; tell the user to ask again after the stream"
+    "turn.on_air: a stream is live, so notes, memory and files stay closed because viewers could "
+    "see them; tell the user to ask again after the stream"
 )
-#: Reads of the user's notes and memory: refused while others may be watching.
-CLOSED_ON_AIR = frozenset({"memory.search", "vault.read"})
 
 
 class ToolOutcome(Protocol):
@@ -288,7 +286,7 @@ class ToolLoop:
             # Checked here and not by offering less: the offer is part of the warm model session.
             log.info("toolloop.follow_up_refused", tool=name)
             return ToolRun(name, ok=False, error=REFUSED_NEEDS_NAME, refused=True)
-        if name in CLOSED_ON_AIR and turn.on_air is not None and turn.on_air():
+        if turn.offered[name].private_content and turn.on_air is not None and turn.on_air():
             log.info("toolloop.on_air_refused", tool=name)
             return ToolRun(name, ok=False, error=REFUSED_ON_AIR, refused=True)
         refusal = turn.budget.admit(name, arguments)

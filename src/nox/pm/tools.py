@@ -96,6 +96,7 @@ def make_project_list_tool(repo: PmVaultRepo) -> ToolSpec:
         risk=Risk.READ,
         side_effects=False,
         local=True,
+        private_content=True,
         handler=handler,
     )
 
@@ -113,6 +114,7 @@ def make_epic_list_tool(index: PmIndex) -> ToolSpec:
         risk=Risk.READ,
         side_effects=False,
         local=True,
+        private_content=True,
         handler=handler,
         targets=lambda p: str(p.get("status") or ""),
     )
@@ -137,6 +139,7 @@ def make_story_list_tool(index: PmIndex) -> ToolSpec:
         risk=Risk.READ,
         side_effects=False,
         local=True,
+        private_content=True,
         handler=handler,
         targets=lambda p: str(p.get("epic_id") or ""),
     )
@@ -158,6 +161,7 @@ def make_story_get_tool(index: PmIndex, state: StateManager | None) -> ToolSpec:
         risk=Risk.READ,
         side_effects=False,
         local=True,
+        private_content=True,
         handler=handler,
         targets=lambda p: str(p.get("id") or ""),
     )
@@ -233,6 +237,7 @@ def make_focus_today_tool(focus: FocusService) -> ToolSpec:
         risk=Risk.READ,
         side_effects=False,
         local=True,
+        private_content=True,
         handler=handler,
     )
 

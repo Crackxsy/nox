@@ -279,6 +279,13 @@ target:
     draws its own menu or binds single keys to actions, and `desktop.type_text` outside a dialog,
     can still trigger them.
 
+**On air.** While a stream is live, a conversation's tool calls that can return the user's notes,
+memory or files are refused: `memory.search`, `vault.read`, `file.list`, `file.read` (all folders,
+not only the vault) and the `pm.*` tools that read the vault. A tool carries this mark itself
+(`private_content`). **Not covered:** other tools that can show private text (window titles,
+calendar and reminders, screen captures, plugin and MCP tools), the item a confirmed `pm.story.*`
+write returns, stored results of plans, and anything already on the screen.
+
 `game.input.send` remains in the immutable hard-prohibition list, which no profile, configuration,
 plugin or model can lift.
 

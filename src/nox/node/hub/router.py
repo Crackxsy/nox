@@ -346,6 +346,7 @@ def routed_spec(
     precheck: Callable[[dict[str, Any]], str | None] | None = None,
     around: NodeAround | None = None,
     node_action: Callable[[dict[str, Any]], str] | None = None,
+    private_content: bool = False,
 ) -> ToolSpec:
     """One routable tool: the core's own spec (if the core has the tool) plus every node that
     offers it. `input_model` describes the arguments when the core has no spec of its own.
@@ -518,6 +519,7 @@ def routed_spec(
         risk=risk if core is None else core.risk,
         side_effects=side_effects,
         rememberable=rememberable and template.rememberable,
+        private_content=private_content or template.private_content,
         targets=None,
         scope=scope,
         prepare=prepare,

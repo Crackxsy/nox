@@ -73,6 +73,7 @@ def make_memory_search_tool(retrieval: RetrievalService) -> ToolSpec:
         risk=Risk.READ,
         side_effects=False,
         local=True,
+        private_content=True,
         handler=handler,
         targets=lambda payload: str(payload.get("query") or ""),
     )
@@ -169,6 +170,7 @@ def make_vault_read_tool(vault_dir: Path, zones: ZoneMatcher) -> ToolSpec:
         risk=Risk.READ,
         side_effects=False,
         local=True,
+        private_content=True,
         handler=handler,
         targets=lambda payload: str(payload.get("path") or ""),
     )

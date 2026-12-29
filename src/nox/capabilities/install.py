@@ -197,6 +197,8 @@ def install(core: CoreLike) -> ExtensionRuntime:
                 read_only=capability.risk is Risk.READ
                 and not capability.side_effects
                 and capability.local,
+                private_content=(spec := core.tool_registry.get(capability.name)) is not None
+                and spec.private_content,
             )
             for capability in snapshot.capabilities
             if capability.state is CapabilityState.AVAILABLE
