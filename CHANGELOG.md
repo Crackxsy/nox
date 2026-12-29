@@ -8,6 +8,13 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 
 ## [Unreleased]
 
+### Added
+- **The release carries the Windows installer.** The release workflow builds
+  `Nox-Setup-<version>.exe` from the tag, installs, upgrades and uninstalls it on a throw-away
+  runner, and attaches it with its SHA-256; it is listed in the signed manifest like the other
+  files. The installer is still not code-signed. Install guide in English and German
+  (`docs/INSTALL_WINDOWS.md`), release notes in `docs/releases/`.
+
 ### Security
 - **The dashboard asks for the security PIN.** A security or privacy setting, a preset change and
   adding, approving or switching on an MCP server were refused with a PIN set, because no PIN could
