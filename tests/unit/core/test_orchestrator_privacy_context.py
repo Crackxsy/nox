@@ -4,12 +4,18 @@ personal, and a broken voice does not cost the answer."""
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator
+from typing import Any
 
 import pytest
 
-from nox.core.orchestrator import TurnContext
+from nox.ai.base import AiChunk, AiRequest, ToolCallRequest
+from nox.ai.tooluse import OfferedTool
+from nox.core.events import E, Event
+from nox.core.orchestrator import Orchestrator, TurnContext
+from nox.core.toolloop import ToolLoop
 from nox.voice.base import TtsRequest
-from tests.unit.fakes import FakeSpeaker
+from tests.unit.fakes import FakeBus, FakeRouter, FakeSpeaker
 from tests.unit.fakes import make_orchestrator as make
 
 QUESTION = "Erzähl mir etwas über Leuchttürme"
@@ -150,3 +156,193 @@ async def test_a_new_conversation_drops_the_one_set_aside_too() -> None:
     assert sorted(ended) == sorted([companion, on_stream])
     await orch.state.update("assistant.mode", "companion")
     assert orch.conversation_for("chat") != companion
+
+
+# -- on air, whatever the mode -------------------------------------------------------------------
+
+
+def _personal(orch: Orchestrator) -> list[str]:
+    learned: list[str] = []
+    orch.profile_block = lambda: "PROFILE: Alex Beispiel mag Tee"
+    orch.on_turn_complete = lambda user, _answer: learned.append(user)
+    return learned
+
+
+async def _set_mode(orch: Orchestrator, mode: str) -> None:
+    await orch.state.update("assistant.mode", mode)
+    payload = {"path": "assistant.mode", "old": "", "new": mode, "version": 1}
+    await orch.bus.publish(Event(name=E.STATE_CHANGED, payload=payload))
+
+
+async def _go_live(orch: Orchestrator) -> None:
+    await orch.bus.publish(Event(name=E.STREAM_STARTED, payload={"mode": "live"}))
+
+
+@pytest.mark.parametrize("game_first", [True, False])
+async def test_on_air_counts_in_every_mode(game_first: bool) -> None:
+    orch, _, router, _, _ = make()
+    learned = _personal(orch)
+    await orch.start()
+    if game_first:
+        await _set_mode(orch, "rocket_league")
+        await _go_live(orch)
+    else:
+        await _go_live(orch)
+        await _set_mode(orch, "rocket_league")
+
+    await orch.handle_text(QUESTION, speak=False)
+
+    assert orch.on_air()
+    assert "PROFILE:" not in router.requests[-1].context
+    assert learned == []
+    await orch.bus.publish(Event(name=E.STREAM_ENDED, payload={}))
+    await orch.handle_text("Und jetzt?", speak=False)
+    assert not orch.on_air()
+    assert "PROFILE:" in router.requests[-1].context
+    assert learned == ["Und jetzt?"]
+    await orch.stop()
+
+
+async def test_nothing_is_learned_in_stream_mode() -> None:
+    orch, _, _, _, _ = make()
+    learned = _personal(orch)
+    await _set_mode(orch, "stream")
+    await orch.start()
+
+    await orch.handle_text(QUESTION, speak=False)
+
+    assert learned == []
+    await orch.stop()
+
+
+class EndlessRouter(FakeRouter):
+    def __init__(self, bus: FakeBus) -> None:
+        super().__init__(bus)
+        self.started = asyncio.Event()
+
+    async def stream(self, request: AiRequest) -> AsyncIterator[AiChunk]:
+        self.requests.append(request)
+        self.started.set()
+        await asyncio.sleep(30)
+        yield AiChunk(request_id=request.request_id, delta="", done=True)
+
+
+@pytest.mark.parametrize("by_mode", [True, False])
+async def test_going_on_air_ends_a_running_turn(by_mode: bool) -> None:
+    orch, bus, _, speaker, _ = make()
+    orch.router = router = EndlessRouter(bus)
+    await orch.start()
+    running = asyncio.create_task(orch.handle_text(QUESTION))
+    await asyncio.wait_for(router.started.wait(), 5)
+
+    await (_set_mode(orch, "stream") if by_mode else _go_live(orch))
+
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(running, 5)
+    assert speaker.interrupts
+    await orch.stop()
+
+
+class SwitchingGate:
+    """A spoken switch: the turn itself puts Nox on stream."""
+
+    def __init__(self, orch: Orchestrator) -> None:
+        self.orch = orch
+
+    def claims(self, text: str) -> bool:
+        return True
+
+    async def handle(self, text: str, language: str) -> str:
+        await _set_mode(self.orch, "stream")
+        await asyncio.sleep(0.01)
+        return "Wir sind auf Sendung."
+
+
+async def test_the_turn_that_switches_is_not_ended_by_its_own_switch() -> None:
+    orch, _, _, _, _ = make()
+    orch.mode_gate = SwitchingGate(orch)
+    await orch.start()
+
+    turn = await orch.handle_text("Lass uns streamen", speak=False)
+
+    assert turn.response == "Wir sind auf Sendung."
+    await orch.stop()
+
+
+class ToolThenText(FakeRouter):
+    async def stream(self, request: AiRequest) -> AsyncIterator[AiChunk]:
+        if not self.requests:
+            self.requests.append(request)
+            calls = [ToolCallRequest(id="c1", name="mode.set", arguments={})]
+            yield AiChunk(request_id=request.request_id, delta="", done=True, tool_calls=calls)
+            return
+        async for chunk in super().stream(request):
+            yield chunk
+
+
+@pytest.mark.parametrize("announced", [True, False])
+async def test_no_model_step_follows_a_switch_to_on_air(announced: bool) -> None:
+    orch, bus, _, _, _ = make()
+    _personal(orch)
+    orch.router = router = ToolThenText(bus)
+
+    async def call(_name: str, _arguments: dict[str, Any]) -> Any:
+        if announced:
+            await _set_mode(orch, "stream")
+        else:  # nobody said so: the check before the step still sees it
+            await orch.state.update("assistant.mode", "stream")
+        return type("Outcome", (), {"ok": True, "data": {}, "error": None})()
+
+    tool = OfferedTool(name="mode.set", description="", schema={})
+    orch.tool_loop = ToolLoop(offer=lambda: [tool], call=call)
+    await orch.start()
+
+    turn = await orch.handle_text("Schalte um", speak=False)
+
+    assert len(router.requests) == 1
+    assert turn.response
+    await orch.stop()
+
+
+async def test_a_switch_while_the_history_is_read_starts_over() -> None:
+    orch, _, router, _, turns = make()
+    _personal(orch)
+    await orch.start()
+    await orch.handle_text("Alex Beispiel mag Tee", speak=False)
+    read = turns.recent_turns
+
+    async def switching(*args: Any, **kw: Any) -> Any:
+        past = await read(*args, **kw)
+        await orch.state.update("assistant.mode", "stream")
+        return past
+
+    turns.recent_turns = switching  # type: ignore[method-assign]
+    await orch.handle_text(QUESTION, speak=False)
+
+    request = router.requests[-1]
+    assert [m.content for m in request.messages[1:]] == [QUESTION]
+    assert "PROFILE:" not in request.context
+    await orch.stop()
+
+
+# -- untrusted words -----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("text", [QUESTION, "neues Gespräch"])
+async def test_untrusted_words_mark_the_conversation_they_land_in(text: str) -> None:
+    orch, _, _, _, turns = make()
+    marked: list[tuple[str, str | None]] = []
+    orch.tool_loop = ToolLoop(
+        offer=list,
+        call=None,  # type: ignore[arg-type]
+        taint=lambda conversation, content=None: marked.append((conversation, content)),
+    )
+    await orch.start()
+
+    turn = await orch.handle_text(text, speak=False, untrusted=True)
+
+    assert marked == [(turn.conversation, None)]
+    assert turns.conversations[-1] == turn.conversation
+    await orch.handle_text(QUESTION, speak=False)
+    assert len(marked) == 1
+    await orch.stop()

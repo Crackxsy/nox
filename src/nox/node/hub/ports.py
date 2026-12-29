@@ -133,6 +133,7 @@ class OrchestratorPort(Protocol):
         channel: str = ...,
         barge_in: bool = True,
         context_note: str = "",
+        untrusted: bool = False,
     ) -> object: ...
 
 

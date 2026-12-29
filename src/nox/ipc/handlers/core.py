@@ -536,13 +536,11 @@ class CoreHandlers:
         # Each dashboard client is a conversation of its own (history, model context, taint).
         registry = self._core.registry
         assert registry is not None
-        if self._core.security is not None and registry.policy.chat_untrusted(ctx.client):
-            # While Nox controls a paired PC, a message from there may have been typed by Nox
-            # itself: the conversation counts as holding unreadable untrusted content, so no
-            # lookup in it counts as the user's own (`TaintLedger.user_directed`) and every
-            # off-machine call asks (`nox.node.hub.session_access`).
-            conversation = self._core.orchestrator.conversation_for(f"chat:{ctx.client_id}")
-            self._core.security.engine.mark_tainted(conversation, None)
+        # While Nox controls a paired PC, a message from there may have been typed by Nox
+        # itself: the conversation then holds unreadable untrusted content, so no lookup in it
+        # counts as the user's own (`TaintLedger.user_directed`) and every off-machine call asks
+        # (`nox.node.hub.session_access`).
+        untrusted = registry.policy.chat_untrusted(ctx.client)
         with turn_origin("chat"):  # facts learned from it count as the user's own words
             turn = await self._core.orchestrator.handle_text(
                 p.text,
@@ -550,6 +548,7 @@ class CoreHandlers:
                 speak=p.speak,
                 on_chunk=on_chunk,
                 channel=f"chat:{ctx.client_id}",
+                untrusted=untrusted,
             )
         return {
             "request_id": turn.request_id,

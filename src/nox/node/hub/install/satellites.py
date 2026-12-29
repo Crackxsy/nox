@@ -135,10 +135,6 @@ def install_satellites(
             during_session = bool(hub.session_active())
         except Exception:  # noqa: BLE001 - cannot tell: as if one ran
             during_session = True
-        if during_session:
-            # While Nox controls a paired PC, the same rule as for paired-device chat:
-            # the conversation holds unreadable untrusted content.
-            security.engine.mark_tainted(orchestrator.conversation_for(channel), None)
         # Waits for the turn in flight instead of cancelling it (and a question it may wait on),
         # and interrupts no speech here; the conversation counts as tainted from its first turn
         # (`nox.security.taint.UNTRUSTED_CONVERSATIONS`).
@@ -150,6 +146,9 @@ def install_satellites(
             channel=channel,
             barge_in=False,
             context_note=note,
+            # While Nox controls a paired PC, the same rule as for paired-device chat:
+            # the conversation holds unreadable untrusted content.
+            untrusted=during_session,
         )
 
     def publish(name: str, payload: dict[str, Any]) -> None:
