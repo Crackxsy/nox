@@ -35,6 +35,10 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   "abbrechen", "cancel") now ends the answer while the model or a tool is still at work, not only
   once Nox speaks, and is no longer sent to the model as a new question. Said without the name it
   ends a spoken request only, never a typed one.
+- **A tool call a plugin makes follows the same rules as every other one.** It went to the tool
+  directly after the permission check. It now has its input checked, is written to the audit log
+  under the plugin's name, has a time limit and is stopped by the kill switch. An "allow" you
+  had Nox remember for your own request does not count for it.
 - **Home commands: a room, a question, a "not".** "Alle Lichter im Wohnzimmer aus" switched the
   whole home, "Ist das Licht in der Küche an" switched the light on, and "nicht ausmachen" switched
   it off. A sentence is now only executed when every word of it is accounted for: a named room

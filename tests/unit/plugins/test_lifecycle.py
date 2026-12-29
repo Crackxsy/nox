@@ -29,6 +29,8 @@ from nox.plugins.manager import (
     PluginToolDeclaration,
 )
 from nox.security.model import Decision, Risk
+from nox.tools.executor import ToolExecutor
+from nox.tools.registry import ToolRegistry
 from tests.unit.fakes import FakeBus
 from tests.unit.plugins.conftest import (
     FakeEngine,
@@ -38,6 +40,7 @@ from tests.unit.plugins.conftest import (
     make_profile,
     write_manifest,
 )
+from tests.unit.tools.conftest import FakeKillSwitch
 
 
 class FakeSecrets:
@@ -50,6 +53,14 @@ class FakeSecrets:
         return self.values.get(name)
 
 
+class FakeToolAudit:
+    def __init__(self) -> None:
+        self.entries: list[dict[str, Any]] = []
+
+    def append(self, **entry: Any) -> None:
+        self.entries.append(entry)
+
+
 class Harness:
     """A PluginManager wired to fakes plus the handles the tests assert on."""
 
@@ -58,6 +69,9 @@ class Harness:
         self.hub = hub
         self.bus = bus
         self.processes: list[FakeProcess] = []
+        self.engine: FakeEngine
+        self.tool_audit: FakeToolAudit
+        self.killswitch: FakeKillSwitch
 
     def context(self, plugin_id: str = "demo") -> RequestContext:
         client_id = f"plugin:{plugin_id}"
@@ -99,13 +113,19 @@ def build(
         terminate_timeout_s=0.5,
         **settings,
     )
+    engine = engine or FakeEngine()
+    tools = ToolRegistry()
+    tool_audit = FakeToolAudit()
+    killswitch = FakeKillSwitch(bus)
     manager = PluginManager(
+        tool_registry=tools,
+        executor=ToolExecutor(tools, engine, tool_audit, bus, killswitch),  # type: ignore[arg-type]
         plugins_dir=plugins_dir,
         bus=bus,
         hub=hub,
         tokens=FakeTokens(),
         registry=RequestRegistry(),
-        engine=engine or FakeEngine(),
+        engine=engine,
         secrets=secrets or FakeSecrets(),
         audit=audit,
         settings=harness_settings,
@@ -113,6 +133,7 @@ def build(
         **({"privacy_state": privacy_state} if privacy_state is not None else {}),
     )
     harness = Harness(manager, hub, bus)
+    harness.engine, harness.tool_audit, harness.killswitch = engine, tool_audit, killswitch
 
     def factory(command: Sequence[str], env: Mapping[str, str]) -> FakeProcess:
         assert "--plugin" in command
