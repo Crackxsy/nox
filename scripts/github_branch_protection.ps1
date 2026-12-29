@@ -58,7 +58,10 @@ param(
         'Release hygiene (third-party license audit, secrets scan)',
         'Privacy guard (no personal data)',
         'E2E (Playwright live-core smoke)',
-        'Docs (relative links)'
+        'Docs (relative links)',
+        'Dependency audit (Python)',
+        'Dependency audit (npm, pet)',
+        'Dependency audit (npm, dashboard)'
     ),
     [switch]$NoStrict,
     [switch]$DryRun
