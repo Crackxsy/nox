@@ -25,6 +25,7 @@ import os
 import secrets as _secrets
 import sys
 import tempfile
+import threading
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -336,6 +337,9 @@ class PinManager:
         if self._argon2 is None:
             log.warning("security.pin_hash_downgraded", reason=self._argon2_reason)
         self._attempts: PinAttemptStore = attempts or InMemoryPinAttemptStore()
+        #: One PIN operation at a time: verifications run in threads, and reading the count,
+        #: checking and writing it back must not interleave - nor a rehash with a new PIN.
+        self._lock = threading.RLock()
 
     @property
     def algorithm(self) -> str:
@@ -356,27 +360,30 @@ class PinManager:
             return True
 
     def is_locked(self) -> bool:
-        state = self._attempts.load()
-        if state.locked_until is None:
-            return False
-        if self._clock() >= state.locked_until:
-            self._attempts.clear()
-            return False
-        return True
+        with self._lock:
+            state = self._attempts.load()
+            if state.locked_until is None:
+                return False
+            if self._clock() >= state.locked_until:
+                self._attempts.clear()
+                return False
+            return True
 
     def set_pin(self, pin: str, *, by: str = "user") -> None:
         if len(pin) < self._min_length:
             raise ValueError(f"PIN must have at least {self._min_length} characters")
-        self._store.set(PIN_SECRET_NAME, self._hash(pin))
-        self._attempts.clear()
-        self.weak_pin_seen = False
+        with self._lock:
+            self._store.set(PIN_SECRET_NAME, self._hash(pin))
+            self._attempts.clear()
+            self.weak_pin_seen = False
         self._audit.append(
             actor=by, action="pin.set", target="pin", details={"algorithm": self.algorithm}
         )
         log.info("security.pin_set", algorithm=self.algorithm)
 
     def clear_pin(self, *, by: str = "user") -> None:
-        self._store.delete(PIN_SECRET_NAME)
+        with self._lock:
+            self._store.delete(PIN_SECRET_NAME)
         self._audit.append(actor=by, action="pin.clear", target="pin")
 
     async def verify_pin_async(self, pin: str, *, by: str = "user") -> PinStatus:
@@ -388,8 +395,13 @@ class PinManager:
         return await asyncio.to_thread(self.verify_pin, pin, by=by)
 
     def verify_pin(self, pin: str, *, by: str = "user") -> PinStatus:
-        state = self._attempts.load()
-        if self.is_locked():
+        with self._lock:
+            return self._verify_locked(pin, by=by)
+
+    def _verify_locked(self, pin: str, *, by: str) -> PinStatus:
+        locked = self.is_locked()
+        state = self._attempts.load()  # after `is_locked`, which forgets a lockout that passed
+        if locked:
             return PinStatus(
                 ok=False,
                 locked=True,
@@ -418,6 +430,10 @@ class PinManager:
                 remaining_attempts=self._remaining(state),
                 reason=f"PIN hashing backend missing ({self._argon2_reason})",
             )
+        # Counted before it is checked, so a process ended meanwhile has had no free guess.
+        failed = state.failed + 1
+        locked_until = self._clock() + self._lockout if failed >= self._max_attempts else None
+        self._attempts.save(PinAttemptState(failed=failed, locked_until=locked_until))
         if self._verify(stored, pin):
             self._attempts.clear()
             self._audit.append(actor=by, action="pin.verify", target="pin")
@@ -426,11 +442,8 @@ class PinManager:
                 self.weak_pin_seen = True
                 log.warning("security.pin_short", minimum=self._min_length)
             return PinStatus(ok=True, remaining_attempts=self._max_attempts)
-        failed = state.failed + 1
         details = {"failed_attempts": str(failed)}
-        if failed >= self._max_attempts:
-            locked_until = self._clock() + self._lockout
-            self._attempts.save(PinAttemptState(failed=failed, locked_until=locked_until))
+        if locked_until is not None:
             details["locked_until"] = locked_until.isoformat()
             self._audit.append(
                 actor=by,
@@ -448,7 +461,6 @@ class PinManager:
                 remaining_attempts=0,
                 reason="too many failed attempts",
             )
-        self._attempts.save(PinAttemptState(failed=failed, locked_until=None))
         self._audit.append(
             actor=by,
             action="pin.verify",

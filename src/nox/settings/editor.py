@@ -29,7 +29,12 @@ from nox.core.config.migrations import migrate_layer
 from nox.core.config.tolerant import repair_layer
 from nox.core.events import E, Event, EventBus
 from nox.core.logging import get_logger
-from nox.security.gate import SECURITY_SETTING_PREFIXES, PinRequiredError, SecurityChangeGate
+from nox.security.gate import (
+    PIN_FIRST_SETTINGS,
+    SECURITY_SETTING_PREFIXES,
+    PinRequiredError,
+    SecurityChangeGate,
+)
 from nox.security.model import AuditLog
 from nox.settings.layers import deep_merge, load_existing_user_layer, write_user_config
 from nox.settings.schema import (
@@ -195,12 +200,17 @@ class ConfigEditor:
 
     async def _authorize(self, values: Mapping[str, Any], *, by: str, pin: str | None) -> None:
         """A security or privacy setting - or any `presets.*` setting - needs the PIN, when one is
-        configured.
+        configured. The switches in `PIN_FIRST_SETTINGS` are not turned on without one.
 
         These are the paths that can weaken what protects the user: the security profile, the
         capture devices. The gate itself decides whether a PIN is required at all; see
         `nox.security.gate`.
         """
+        opening = [path for path in PIN_FIRST_SETTINGS if values.get(path) is True]
+        if opening and (self._gate is None or not self._gate.has_pin()):
+            raise PermissionError(
+                f"set a security PIN first (nox pin set), then switch on: {', '.join(opening)}"
+            )
         if self._gate is None or not self._gate.is_required():
             return
         if not security_paths(values) and not preset_paths(values):
