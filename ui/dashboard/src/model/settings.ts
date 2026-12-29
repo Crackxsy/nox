@@ -189,6 +189,24 @@ export function pinErrorKey(
   return pinSent ? 'pin_wrong' : 'pin_required';
 }
 
+/**
+ * Why the core's PIN gate refused `config.set` or `mcp.servers.add/approve/enable`, or `null` for
+ * any other failure. A refusal with its own `details.reason` (a policy verdict) is not the gate's.
+ */
+export type PinRefusal = 'required' | 'wrong' | 'locked' | 'set_first' | 'unchecked';
+
+export function pinRefusal(e: unknown): PinRefusal | null {
+  if (!isRecord(e) || e.code !== 'permission.denied' || typeof e.message !== 'string') return null;
+  if (isRecord(e.details) && typeof e.details.reason === 'string') return null;
+  const message = e.message;
+  if (/\bset a security PIN first\b/i.test(message)) return 'set_first';
+  if (/\brequires the security PIN$/.test(message)) return 'required';
+  if (/\bdenied: wrong PIN$/.test(message)) return 'wrong';
+  if (/\bdenied: (locked out|too many failed attempts)$/.test(message)) return 'locked';
+  if (/\bneeds the security PIN\b|\bdenied: (secret store|PIN hashing)\b/.test(message)) return 'unchecked';
+  return null;
+}
+
 export interface TwitchDeviceCode {
   userCode: string;
   verificationUri: string;
