@@ -151,3 +151,70 @@ async def test_nothing_is_marked_fired_while_nothing_could_deliver_it(
     assert [r.text for r in repo.list_open()] == ["Jetzt"]  # still open, not lost
     deliverable["ok"] = True
     assert len(await scheduler.tick()) == 1 and spoken == ["Jetzt"]
+
+
+async def test_an_undelivered_callout_stays_open_and_is_not_repeated_every_poll(
+    repo: ReminderRepository,
+) -> None:
+    calls: list[str] = []
+    seen = {"yes": False}
+    now = {"at": NOW}
+
+    async def fire(reminder: ReminderRow) -> bool:
+        calls.append(reminder.text)
+        return seen["yes"]
+
+    repo.add(text="Jetzt", due_at=NOW - timedelta(seconds=30), source="tool")
+    scheduler = ReminderScheduler(repo, fire=fire, clock=lambda: now["at"])
+    assert await scheduler.tick() == []
+    assert await scheduler.tick() == [] and calls == ["Jetzt"]  # held back, not spammed
+    assert [(r.text, r.source) for r in repo.list_open()] == [("Jetzt", "tool")]
+    seen["yes"] = True
+    now["at"] = NOW + timedelta(minutes=10)
+    assert len(await scheduler.tick()) == 1 and repo.list_open() == []
+
+
+async def test_a_callout_cut_off_by_a_crash_is_replayed_exactly_once(
+    repo: ReminderRepository,
+) -> None:
+    class Crash(BaseException):
+        pass
+
+    calls: list[str] = []
+
+    async def fire(reminder: ReminderRow) -> None:
+        calls.append(reminder.source)
+        raise Crash  # nothing after the callout runs, as in a killed process
+
+    repo.add(text="Jetzt", due_at=NOW - timedelta(seconds=30), source="tool")
+    for _restart in range(2):
+        with pytest.raises(Crash):
+            await ReminderScheduler(repo, fire=fire, clock=lambda: NOW).tick()
+    assert await ReminderScheduler(repo, fire=fire, clock=lambda: NOW).tick() == []
+    assert calls == ["tool", "tool"] and repo.list_open() == []
+
+
+async def test_a_voice_that_never_works_is_not_retried_without_end(
+    repo: ReminderRepository,
+) -> None:
+    from nox.day.reminders import MAX_FIRE_ATTEMPTS
+
+    calls: list[str] = []
+    screen = {"there": False}
+    now = {"at": NOW}
+
+    async def fire(reminder: ReminderRow) -> bool:
+        calls.append(reminder.text)
+        return screen["there"]
+
+    repo.add(text="Jetzt", due_at=NOW - timedelta(seconds=30))
+    scheduler = ReminderScheduler(
+        repo, fire=fire, clock=lambda: now["at"], on_screen=lambda: screen["there"]
+    )
+    for _ in range(MAX_FIRE_ATTEMPTS * 4):
+        await scheduler.tick()
+        now["at"] += timedelta(minutes=10)
+    assert len(calls) == MAX_FIRE_ATTEMPTS
+    assert [r.text for r in repo.list_open()] == ["Jetzt"]  # kept for a screen
+    screen["there"] = True
+    assert len(await scheduler.tick()) == 1 and repo.list_open() == []

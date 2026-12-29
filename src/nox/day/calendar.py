@@ -443,6 +443,8 @@ class _Feed:
     error: str = ""
     configured: bool = False
     truncated: bool = False
+    #: A fetch is running right now.
+    loading: bool = False
 
 
 def _safe_error(exc: BaseException) -> str:
@@ -505,6 +507,7 @@ class CalendarService:
         self._lookahead_days = lookahead_days
         self._clock = clock or (lambda: datetime.now().astimezone())
         self._refreshing = asyncio.Lock()
+        self._pending: asyncio.Task[None] | None = None
 
     # ---- what is known ---------------------------------------------------------------------------
 
@@ -520,7 +523,7 @@ class CalendarService:
                 label=f.source.label,
                 configured=f.configured,
                 fetched_at=f.fetched_at,
-                error=f.error,
+                error=f.error or ("not loaded yet" if f.loading and f.fetched_at is None else ""),
                 count=len(f.events),
                 truncated=f.truncated,
             )
@@ -564,13 +567,23 @@ class CalendarService:
 
     async def ensure_fresh(self, timeout_s: float = 8.0) -> None:
         """Refresh if the cache is older than the refresh interval, but never wait longer than
-        `timeout_s` - a tool answer built from a quarter-hour-old cache beats no answer."""
-        if not self.is_stale():
-            return
+        `timeout_s` - a tool answer built from a quarter-hour-old cache beats no answer. A slow
+        fetch goes on in the background; a feed with nothing cached yet says so in `status`."""
+        if self._pending is None or self._pending.done():
+            if not self.is_stale() and not any(f.loading for f in self._feeds.values()):
+                return
+            # With a fetch already running this waits for it: `refresh` queues on the lock.
+            self._pending = asyncio.create_task(self.refresh(only_stale=True))
         try:
-            await asyncio.wait_for(self.refresh(only_stale=True), timeout_s)
+            await asyncio.wait_for(asyncio.shield(self._pending), timeout_s)
         except TimeoutError:
             log.info("calendar.refresh_slow", timeout_s=timeout_s)
+
+    async def aclose(self) -> None:
+        """Cancel a fetch `ensure_fresh` left running."""
+        if self._pending is not None and not self._pending.done():
+            self._pending.cancel()
+            await asyncio.gather(self._pending, return_exceptions=True)
 
     async def run(self) -> None:
         """Background loop: refresh now, then every `refresh_s`."""
@@ -594,6 +607,7 @@ class CalendarService:
         tz = _zone_of(now)
         window_start = _local_midnight(now)
         window_end = window_start + timedelta(days=self._lookahead_days + 1)
+        feed.loading = True
         try:
             text = await self._fetch(url)
             parsed = await asyncio.to_thread(
@@ -608,6 +622,8 @@ class CalendarService:
             feed.error = _safe_error(exc)
             log.warning("calendar.fetch_failed", source=feed.source.id, error=feed.error)
             return
+        finally:
+            feed.loading = False
         feed.events, feed.truncated = parsed.events, parsed.truncated
         feed.fetched_at, feed.error = now, ""
         log.info(

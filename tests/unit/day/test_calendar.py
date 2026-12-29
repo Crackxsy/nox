@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -403,3 +404,31 @@ def test_when_the_feed_budget_is_spent_single_appointments_are_still_read() -> N
     assert "Zahnarzt" in [e.title for e in parsed.events]  # a single event
     assert "Mathe" not in [e.title for e in parsed.events]  # the weekly series was skipped
     assert parsed.truncated
+
+
+async def test_a_slow_feed_keeps_loading_and_is_never_an_empty_day() -> None:
+    release = asyncio.Event()
+
+    class _SlowStream(_FakeStream):
+        async def __aenter__(self) -> Any:
+            await release.wait()
+            return await super().__aenter__()
+
+    class _SlowClient(_FakeClient):
+        def stream(self, *args: Any, **kwargs: Any) -> Any:
+            stream = super().stream(*args, **kwargs)
+            stream.__class__ = _SlowStream
+            return stream
+
+    service = CalendarService(
+        [CalendarSource("google", "Google Kalender", "nox/calendar/google_ics_url")],
+        secret=lambda _name: "https://calendar.example/basic.ics",
+        client_factory=lambda **_kw: _SlowClient(FEED),
+        clock=lambda: datetime(2026, 10, 15, 8, 0, tzinfo=TZ),
+    )
+    await service.ensure_fresh(timeout_s=0.2)
+    assert service.status()[0].error == "not loaded yet"
+    release.set()
+    await service.ensure_fresh(timeout_s=5.0)
+    assert service.today() and service.status()[0].error == ""
+    await service.aclose()
