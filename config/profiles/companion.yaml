@@ -114,6 +114,11 @@ permissions:
       tool: "home*"
       action: "media"
       decision: allow
+    - id: companion.home.cover_stop
+      tool: "home*"
+      action: "cover.stop"
+      decision: allow
+      reason: "stopping a cover must never wait for an answer"
     - id: companion.home.cover
       tool: "home*"
       action: "cover"
