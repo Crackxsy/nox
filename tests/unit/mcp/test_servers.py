@@ -414,6 +414,28 @@ async def test_halt_stops_everything_and_nothing_restarts_until_resume(
         await mgr.stop()
 
 
+async def test_halt_fails_when_a_server_was_not_stopped(
+    tmp_path: Path, registry: ToolRegistry
+) -> None:
+    holder = Holder([server()])
+    mgr = manager(tmp_path, registry, holder)
+    await mgr.start()
+    process = mgr._servers["fake"].process  # noqa: SLF001
+    assert process is not None
+    terminate = process.terminate
+
+    async def refused(timeout_s: float = 2.0) -> None:
+        raise OSError("access denied")
+
+    process.terminate = refused  # type: ignore[method-assign]
+    try:
+        with pytest.raises(RuntimeError, match="fake"):
+            await mgr.halt()
+        assert registry.names() == []
+    finally:
+        await terminate()
+
+
 async def test_a_crashing_server_ends_failed_or_stopped_without_tools(
     tmp_path: Path, registry: ToolRegistry
 ) -> None:

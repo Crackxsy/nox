@@ -290,14 +290,16 @@ class KillSwitchService:
 
     async def _run_hook(self, name: str, hook: StopHook) -> str:
         try:
-            await asyncio.wait_for(hook(), self._hook_timeout)
+            async with asyncio.timeout(self._hook_timeout) as budget:
+                await hook()
         except TimeoutError:
             log.warning("security.stop_hook_timeout", hook=name, timeout_s=self._hook_timeout)
             return "timeout"
         except Exception as exc:  # noqa: BLE001 - one failing hook must not stop the others
             log.warning("security.stop_hook_failed", hook=name, error=type(exc).__name__)
             return f"error:{type(exc).__name__}"
-        return "ok"
+        # A hook that swallows its cancellation returns as if it had finished.
+        return "timeout" if budget.expired() else "ok"
 
     async def resume(self, *, pin_ok: bool, by: str = "user", since: int | None = None) -> bool:
         """Leave safe mode.

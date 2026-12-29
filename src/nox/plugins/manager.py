@@ -305,6 +305,10 @@ def _input_model_for(name: str, schema: Mapping[str, Any]) -> type[BaseModel]:
 # ---- lifecycle -----------------------------------------------------------------------------------
 
 
+class PluginStopError(RuntimeError):
+    """A stop left something behind: a plugin's stop failed, or its process still runs."""
+
+
 class PluginState(StrEnum):
     DISCOVERED = "discovered"
     VALIDATED = "validated"
@@ -684,7 +688,10 @@ class PluginManager:
         if self._unsubscribe is not None:
             self._unsubscribe()
             self._unsubscribe = None
-        await self.stop_all(reason)
+        try:
+            await self.stop_all(reason)
+        except PluginStopError as exc:  # a shutdown goes on; the job object ends the rest
+            log.warning("plugin.stop_incomplete", error=str(exc))
         for rec in self._records.values():
             if rec.monitor is not None:
                 rec.monitor.cancel()
@@ -695,14 +702,25 @@ class PluginManager:
     async def stop_all(
         self, reason: str = "kill_switch", *, ack_timeout_s: float | None = None
     ) -> None:
-        """Kill-switch hook: `plugin.stop` to every worker, then terminate what has not stopped."""
+        """Kill-switch hook: `plugin.stop` to every worker, then terminate what has not stopped.
+        Every plugin is tried; `PluginStopError` when one failed or its process still runs."""
         live = [rec for rec in self._records.values() if rec.state in _LIVE_STATES]
-        if not live:
-            return
-        await asyncio.gather(
+        results = await asyncio.gather(
             *(self._stop_plugin(rec, reason, ack_timeout_s) for rec in live),
             return_exceptions=True,
         )
+        left = {
+            rec.plugin_id
+            for rec, result in zip(live, results, strict=True)
+            if isinstance(result, BaseException)
+        }
+        left |= {
+            rec.plugin_id
+            for rec in self._records.values()
+            if rec.process is not None and rec.process.poll() is None
+        }
+        if left:
+            raise PluginStopError(f"not stopped: {', '.join(sorted(left))}")
 
     async def _on_mode_changed(self, _event: Event) -> None:
         await self.apply_profile()
@@ -978,6 +996,10 @@ class PluginManager:
         except TimeoutError:
             log.warning("plugin.terminate_timeout", plugin=rec.plugin_id)
             proc.kill()
+            with contextlib.suppress(TimeoutError):  # a killed process takes a moment to be gone
+                await asyncio.wait_for(
+                    asyncio.to_thread(proc.wait), timeout=self.settings.terminate_timeout_s
+                )
 
     def _unregister_tools(self, rec: PluginRecord) -> None:
         for name in rec.tools:
