@@ -368,6 +368,8 @@ def fingerprint(server: McpServerConfig) -> str:
         "env": dict(sorted(server.env.items())),
         "headers": dict(sorted(server.headers.items())),
         "network": server.network,
+        # Only when listed: a server without targets keeps the approval it has.
+        **({"hosts": list(server.hosts)} if server.hosts else {}),
     }
     blob = json.dumps(material, sort_keys=True, ensure_ascii=False).encode("utf-8")
     return hashlib.sha256(blob).hexdigest()

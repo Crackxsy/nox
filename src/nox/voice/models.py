@@ -28,10 +28,13 @@ import os
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, NamedTuple
+from typing import TYPE_CHECKING, Literal, NamedTuple
 
 from nox.paths import nox_home
 from nox.voice._logging import get_logger
+
+if TYPE_CHECKING:
+    import httpx
 
 log = get_logger(__name__)
 
@@ -296,6 +299,38 @@ def _check_cancel(cancel: CancelFn | None) -> None:
         raise DownloadAbortedError(reason)
 
 
+#: The model host and the CDNs it redirects to, HTTPS only.
+DOWNLOAD_HOSTS: tuple[str, ...] = ("huggingface.co:443", "*.huggingface.co:443", "*.hf.co:443")
+
+
+def _guarded_client() -> httpx.Client:
+    """A client that asks the egress guard before every request, each redirect included.
+
+    Downloads also run outside the core (CLI, worker, node), so the guard is built here with the
+    model hosts as its whole allow-list. The privacy mode stays the caller's check (`cancel`).
+    """
+    import httpx  # noqa: PLC0415 - only a download needs it
+
+    from nox.core.state import PrivacyMode  # noqa: PLC0415
+    from nox.security.egress import EgressDenied, EgressGuard  # noqa: PLC0415
+    from nox.security.model import Profile  # noqa: PLC0415
+
+    class _Balanced:
+        mode = PrivacyMode.BALANCED
+
+    profile = Profile(id="model-download", rules=[], egress_allowlist=list(DOWNLOAD_HOSTS))
+    guard = EgressGuard(profile=lambda: profile, privacy=_Balanced())
+
+    def authorize(request: httpx.Request) -> None:
+        url = request.url
+        port = url.port or (443 if url.scheme == "https" else 80)
+        if url.scheme != "https":
+            raise EgressDenied(url.host, port, "model_download.https", "downloads use HTTPS")
+        guard.authorize(url.host, port, scheme=url.scheme, method=request.method)
+
+    return httpx.Client(follow_redirects=True, timeout=120.0, event_hooks={"request": [authorize]})
+
+
 def download_files(
     target_dir: Path,
     files: dict[str, ModelFile],
@@ -316,8 +351,6 @@ def download_files(
     run's byte counts; `cancel`, when given, can stop the run between two chunks (`EXIT_ABORTED`,
     nothing of the current file is kept). Returns a process exit code.
     """
-    import httpx
-
     from nox.voice.engine_status import loggable_error  # noqa: PLC0415 - it imports this module
 
     target_dir.mkdir(parents=True, exist_ok=True)
@@ -342,7 +375,10 @@ def download_files(
         try:
             _check_cancel(cancel)
             digest = hashlib.sha256()
-            with httpx.stream("GET", source.url, follow_redirects=True, timeout=120.0) as response:
+            with (
+                _guarded_client() as client,
+                client.stream("GET", source.url) as response,
+            ):
                 response.raise_for_status()
                 declared = _declared_length(response)
                 if limit is not None and declared is not None and declared > limit:

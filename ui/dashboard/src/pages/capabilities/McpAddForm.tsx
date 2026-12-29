@@ -264,6 +264,27 @@ export function McpAddForm({ t, client, takenIds, pinConfigured, onAdded, onCanc
           {t('caps_add_network_hint')}
         </p>
       )}
+      {program && draft.network && (
+        <div className="field field--spaced">
+          <label htmlFor={field('hosts')} className="label">
+            {t('caps_add_hosts')}
+          </label>
+          <textarea
+            id={field('hosts')}
+            className="textarea mono-input"
+            rows={3}
+            autoCapitalize="off"
+            spellCheck={false}
+            disabled={disabled}
+            aria-describedby={field('hosts-hint')}
+            value={draft.hosts}
+            onChange={(e) => set({ hosts: e.target.value })}
+          />
+          <p id={field('hosts-hint')} className="hint">
+            {t('caps_add_hosts_hint')}
+          </p>
+        </div>
+      )}
 
       <fieldset className="caps-rows field--spaced">
         <legend className="label">{t(program ? 'caps_add_env' : 'caps_add_headers')}</legend>

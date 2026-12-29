@@ -64,6 +64,8 @@ export function McpServerCard({
   const what = program ? commandText(server.command) : server.url;
   const disabled = !connected || busy !== null;
   const domId = `mcp-${server.id}`;
+  const hosts =
+    program && server.network ? server.hosts.join(', ') || t('caps_mcp_hosts_none') : null;
 
   return (
     <Tile level={4} id={domId} title={server.name}>
@@ -90,6 +92,14 @@ export function McpServerCard({
         <dd>{server.version ? <code className="mono">{server.version}</code> : t('caps_mcp_version_none')}</dd>
         <dt>{t('caps_mcp_network')}</dt>
         <dd>{t(server.network ? 'caps_mcp_network_yes' : 'caps_mcp_network_no')}</dd>
+        {hosts !== null && (
+          <>
+            <dt>{t('caps_mcp_hosts')}</dt>
+            <dd>
+              <code className="mono">{hosts}</code>
+            </dd>
+          </>
+        )}
         {server.secrets.length > 0 && (
           <>
             <dt>{t('caps_mcp_secrets')}</dt>
@@ -111,6 +121,7 @@ export function McpServerCard({
             {what}
             {'\n'}
             {fill(t('caps_mcp_approve_version'), server.version || t('caps_mcp_version_none'))}
+            {hosts !== null && `\n${t('caps_mcp_hosts')}: ${hosts}`}
           </pre>
           <button
             type="button"

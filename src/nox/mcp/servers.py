@@ -41,7 +41,7 @@ from nox.ai.prompting import untrusted
 from nox.core.config.hands import McpConfig, McpServerConfig
 from nox.core.logging import get_logger
 from nox.mcp.client import HttpTransport, McpClient, McpClientError, RemoteTool, Transport
-from nox.mcp.launch import LaunchedServer, ServerLauncher
+from nox.mcp.launch import LaunchedServer, ServerLauncher, egress_targets
 from nox.mcp.policy import (
     PolicyError,
     check_server,
@@ -444,14 +444,23 @@ class McpServerManager:
                     "version": cfg.version,
                     "enabled": cfg.enabled,
                     "network": cfg.network if cfg.command else True,
+                    "hosts": list(cfg.hosts),
                     "state": server.state.value,
-                    "reason": server.reason,
+                    "reason": self._shown_reason(server),
                     "sandboxed": self.sandboxed if cfg.command else False,
                     "secrets": sorted(secret_refs({**cfg.env, **cfg.headers}).values()),
                     "tools": tools,
                 }
             )
         return rows
+
+    def _shown_reason(self, server: _Server) -> str:
+        """The state's reason, with what the host list does not open for a sandboxed server."""
+        note = ""
+        cfg = server.config
+        if cfg.command and cfg.network and self.sandboxed:
+            note = _host_note(cfg.hosts)
+        return "; ".join(part for part in (server.reason, note) if part)
 
     async def add(self, cfg: McpServerConfig, *, by: str) -> dict[str, Any]:
         """A new server from the dashboard. Checked, saved, and left waiting for approval."""
@@ -658,6 +667,7 @@ class McpServerManager:
                 env=env,
                 network=cfg.network,
                 server_id=cfg.id,
+                hosts=cfg.hosts,
             )
             self._check_still_wanted(server)
             transport: Transport = server.process.transport()
@@ -895,6 +905,19 @@ class McpServerManager:
             )
         except Exception as exc:  # noqa: BLE001 - an audit failure is logged; the action stands
             log.error("mcp.audit_failed", action=action, error=type(exc).__name__)
+
+
+def _host_note(hosts: Sequence[str]) -> str:
+    """What a sandboxed server with `network: true` cannot reach because of its `hosts`."""
+    if not hosts:
+        return "no connection: no host is listed"
+    invalid = [entry for entry in hosts if not egress_targets([entry])]
+    if not invalid:
+        return ""
+    named = untrusted_text(", ".join(invalid), 200)
+    if len(invalid) == len(hosts):
+        return f"no connection: none of the listed hosts is valid ({named})"
+    return f"not opened, not a valid host: {named}"
 
 
 def configured(servers: Sequence[McpServerConfig]) -> list[dict[str, Any]]:

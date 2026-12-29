@@ -33,6 +33,7 @@ class ServerAdd(BaseModel):
     env: dict[str, str] = Field(default_factory=dict, max_length=32)
     headers: dict[str, str] = Field(default_factory=dict, max_length=16)
     network: bool = True
+    hosts: list[str] = Field(default_factory=list, max_length=32)
     read_only_tools: list[str] = Field(default_factory=list, max_length=64)
     pin: str | None = Field(default=None, max_length=128)
 
