@@ -238,6 +238,7 @@ async def test_chat_goes_through_the_orchestrator_and_answers(service, pairing, 
     await pair(service, pairing)
 
     await service.handle(msg("wie war dein Tag?", update_id=2))
+    await service.wait_idle()
 
     assert channel.texts[-1] == "Antwort auf: wie war dein Tag?"
 
@@ -264,6 +265,7 @@ async def test_a_failing_ai_is_reported_honestly(
     await pair(service, pairing)
 
     await service.handle(msg("hallo", update_id=2))
+    await service.wait_idle()
 
     assert "nicht verfügbar" in channel.texts[-1]
 
