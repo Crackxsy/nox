@@ -62,8 +62,10 @@ MESSAGES: dict[str, dict[str, str]] = {
         "proceed": "Dann trotzdem fortfahren. Ohne Warnung und als App geht es, wenn das Gerät\n"
         "  das Nox-Zertifikat installiert; das Dashboard zeigt nach dem Koppeln, wie.",
         "others": "Andere Adressen dieses Rechners:",
-        "off": "Der Netzwerkzugriff ist aus. In user.yaml unter ipc: lan: enabled: true setzen,\n"
-        "dann Nox neu starten (auf dem Pi: sudo systemctl restart nox).",
+        "off": "Der Netzwerkzugriff ist aus. Am Rechner im Dashboard einschalten: Einstellungen >\n"
+        "Privatsphäre und Sicherheit > Mehr Optionen > Andere Geräte im Heimnetz dürfen Nox\n"
+        "öffnen. Ohne Bildschirm: in user.yaml unter ipc: lan: enabled: true setzen.\n"
+        "Danach Nox neu starten (auf dem Pi: sudo systemctl restart nox).",
         "starting": "Der Netzwerkzugriff startet gerade. Gleich noch einmal versuchen.",
         "bad_pin": "Die PIN stimmt nicht.",
         "failed": "Koppeln geht gerade nicht: {error}",
@@ -119,8 +121,10 @@ MESSAGES: dict[str, dict[str, str]] = {
         "proceed": "Then continue anyway. No warning, and installing it as an app, works once the\n"
         "  device installs the Nox certificate; the dashboard shows how after pairing.",
         "others": "Other addresses of this machine:",
-        "off": "Network access is off. Set ipc: lan: enabled: true in user.yaml, then restart Nox\n"
-        "(on the Pi: sudo systemctl restart nox).",
+        "off": "Network access is off. Switch it on in the dashboard on the computer: Settings >\n"
+        "Privacy and security > More options > Other devices in the home network may open Nox.\n"
+        "Without a screen: set ipc: lan: enabled: true in user.yaml.\n"
+        "Then restart Nox (on the Pi: sudo systemctl restart nox).",
         "starting": "Network access is starting. Try again in a few seconds.",
         "bad_pin": "That PIN is not right.",
         "failed": "Pairing is not possible right now: {error}",

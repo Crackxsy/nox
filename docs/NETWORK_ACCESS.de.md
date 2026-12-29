@@ -132,6 +132,9 @@ kann sich genauso selbst abmelden; *andere* Geräte entfernt es nur mit der PIN.
 Ein **verlorenes oder gestohlenes Handy**: am Rechner, auf dem Nox läuft, entfernen, oder auf einem
 Server ohne Bildschirm mit `nox devices` (listet sie auf) und `nox unpair <Name oder ID>`.
 
+Ein Gerät, das sich **90 Tage** lang nicht verbunden hat, wird von selbst entfernt und steht so in
+der Liste. Zum Weiterbenutzen neu koppeln.
+
 ## Wenn es nicht klappt
 
 - **Der Browser warnt beim ersten Öffnen.** Erwartet – siehe „Ein Gerät koppeln“, Schritt 3. Mit

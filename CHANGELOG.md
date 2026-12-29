@@ -55,6 +55,12 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   overwrite the text and empty the write-ahead log. Backups made earlier keep it until they expire.
 - **Changes to what Nox knows about you are audited:** adding, confirming and forgetting a fact,
   by number and without its text.
+- **Paired devices expire when unused.** A phone or tablet that has not been seen for 90 days is
+  removed, shown as removed in the list and has to be paired again. This also applies to devices
+  paired earlier.
+- **Network pairing limits.** A pairing request is given up on as soon as it is too long, and a
+  new device still gets an attempt when the shared limit is used up.
+- `nox pair` says where to switch network access on in the dashboard.
 - **The dashboard asks for the security PIN.** A security or privacy setting, a preset change and
   adding, approving or switching on an MCP server were refused with a PIN set, because no PIN could
   be entered. A dialog now asks after the refusal and says when the PIN is wrong or locked, or that

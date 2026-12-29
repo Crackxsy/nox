@@ -534,3 +534,11 @@ def test_a_reclaim_runs_once_per_roots_note(
     token = asyncio.run(devices.redeem(start.code, name="Laptop")).token
     assert apply_reclaim(core, mark=mark, root_uid=me) is None
     assert token is not None and devices.verify(token) is not None
+
+
+async def test_the_claim_limit_has_no_extra_attempt_for_a_new_address(
+    devices: LanDevices, helper: Helper, pin: PinManager
+) -> None:
+    service = ClaimService(gate=Gate(), devices=devices, helper=helper, pin=pin)
+    statuses = [(await service.claim(b"{", f"10.0.0.{i}"))[0] for i in range(21)]
+    assert statuses == [400] * 20 + [429]
