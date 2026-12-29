@@ -21,8 +21,9 @@ brings a panic back early, and `reassert()` fires the stop again once everything
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Coroutine
 from datetime import UTC, datetime
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -94,6 +95,8 @@ class KillSwitchService:
         self._restored = False
         #: How often `engage` ran, so a resume can tell that a stop arrived while it waited.
         self._stops = 0
+        #: Stops under way; held so that one outlives a caller that is cancelled.
+        self._running: set[asyncio.Task[KillReport]] = set()
         record = state.load() if state is not None else None
         if record is not None and record.engaged:
             self._engaged = self._restored = True
@@ -177,6 +180,19 @@ class KillSwitchService:
         )
         # Written first, without awaiting anything: a crash in the lines below must not lose it.
         failure = self._keep()
+        return await self._outliving_the_caller(self._stop_everything(report, failure))
+
+    async def _outliving_the_caller(self, stop: Coroutine[Any, Any, KillReport]) -> KillReport:
+        """Run a stop in its own task. One of the hooks may end whoever asked - a plugin that
+        sent the kill is stopped by it - and that must not cancel the rest of the stop."""
+        task = asyncio.get_running_loop().create_task(stop)
+        self._running.add(task)
+        task.add_done_callback(self._running.discard)
+        return await asyncio.shield(task)
+
+    async def _stop_everything(self, report: KillReport, failure: str) -> KillReport:
+        origin, reason = report.origin, report.reason
+        already = report.already_engaged
         # The event goes out first: the permission engine, the UI and the workers all react to it,
         # and every millisecond here is a millisecond in which something may still act.
         try:
@@ -241,11 +257,9 @@ class KillSwitchService:
         """A panic read from disk: offline and the panic flag again, before anything starts."""
         if not (self._restored and self._panic) or self._privacy is None:
             return
-        try:
-            await self._privacy.set_panic(True, by="system")
-            await self._privacy.set_mode(PrivacyMode.OFFLINE, by="system")
-        except Exception:  # noqa: BLE001 - the engaged switch already blocks; the boot goes on
-            log.exception("security.restore_privacy_error")
+        # The engaged switch already blocks, so the boot goes on when a step fails.
+        await self._panic_step(self._privacy.set_panic(True, by="system"))
+        await self._panic_step(self._privacy.set_mode(PrivacyMode.OFFLINE, by="system"))
 
     async def reassert(self) -> None:
         """Fire the engaged stop again for listeners and hooks that did not exist when it did."""
@@ -290,14 +304,16 @@ class KillSwitchService:
 
     async def _run_hook(self, name: str, hook: StopHook) -> str:
         try:
-            await asyncio.wait_for(hook(), self._hook_timeout)
+            async with asyncio.timeout(self._hook_timeout) as budget:
+                await hook()
         except TimeoutError:
             log.warning("security.stop_hook_timeout", hook=name, timeout_s=self._hook_timeout)
             return "timeout"
         except Exception as exc:  # noqa: BLE001 - one failing hook must not stop the others
             log.warning("security.stop_hook_failed", hook=name, error=type(exc).__name__)
             return f"error:{type(exc).__name__}"
-        return "ok"
+        # A hook that swallows its cancellation returns as if it had finished.
+        return "timeout" if budget.expired() else "ok"
 
     async def resume(self, *, pin_ok: bool, by: str = "user", since: int | None = None) -> bool:
         """Leave safe mode.
@@ -376,20 +392,25 @@ class KillSwitchService:
         return self._stops == seen
 
     async def panic(self, *, by: str = "user", reason: str = "panic") -> KillReport:
+        return await self._outliving_the_caller(self._panic_now(by, reason))
+
+    async def _panic_now(self, by: str, reason: str) -> KillReport:
         report = await self.engage(by, reason, security_path=True, panic=True)
-        try:
-            if self._privacy is not None:
-                await self._privacy.set_mode(PrivacyMode.OFFLINE, by="system")
-                await self._privacy.set_panic(True, by=by)
-            await publish(
-                self._bus, E.SECURITY_PANIC, {"by": by, "reason": reason, "hide_pet": True}
-            )
-            self._audit.append(
-                actor=by, action="panic.engage", target="", details={"reason": reason}
-            )
-        except Exception:  # noqa: BLE001 - panic must never raise
-            log.exception("security.panic_error")
+        if self._privacy is not None:
+            await self._panic_step(self._privacy.set_mode(PrivacyMode.OFFLINE, by="system"))
+            await self._panic_step(self._privacy.set_panic(True, by=by))
+        payload = {"by": by, "reason": reason, "hide_pet": True}
+        await self._panic_step(publish(self._bus, E.SECURITY_PANIC, payload))
+        self._audit.append(actor=by, action="panic.engage", target="", details={"reason": reason})
         return report
+
+    @staticmethod
+    async def _panic_step(step: Awaitable[Any]) -> None:
+        """One failing step must not skip the next, and panic never raises."""
+        try:
+            await step
+        except Exception:  # noqa: BLE001
+            log.exception("security.panic_error")
 
 
 def _parsed(stamp: str) -> datetime | None:

@@ -2,7 +2,9 @@
 
 Uses only the stdlib so the child does not depend on the package under test.
 Args: --beats N (heartbeats before hanging, default forever), --interval S, --ack (answer sup.kill
-with sup.ack and exit), --restart-ack (ack every sup.kill but exit 0 only for `mode=restart`,
+with sup.ack, report sup.done and exit), --stop-fails (ack the kill, then report sup.done with
+ok false), --stop-hangs (ack the kill and never report), --restart-ack (ack every sup.kill but exit
+0 only for `mode=restart`,
 simulating the core's clean shutdown so the supervisor respawns it), --stop-ack (exit 0 on
 sup.stop, simulating a graceful NoxCore.stop(); when absent, sup.stop is received and ignored -
 simulating a hung core), --boot-delay S (sleep before connecting at all, simulating a slow cold
@@ -57,6 +59,8 @@ async def main() -> int:
     parser.add_argument("--beats", type=int, default=10**9)
     parser.add_argument("--interval", type=float, default=0.1)
     parser.add_argument("--ack", action="store_true")
+    parser.add_argument("--stop-fails", action="store_true")
+    parser.add_argument("--stop-hangs", action="store_true")
     parser.add_argument("--restart-ack", action="store_true")
     parser.add_argument("--stop-ack", action="store_true")
     parser.add_argument("--boot-delay", type=float, default=0.0)
@@ -85,10 +89,15 @@ async def main() -> int:
                 return
             msg = json.loads(line)
             name = msg.get("name")
-            if name == "sup.kill" and (args.ack or args.restart_ack):
+            acks = args.ack or args.restart_ack or args.stop_fails or args.stop_hangs
+            if name == "sup.kill" and acks:
                 writer.write(envelope("sup.ack", "response", {"ok": True}, corr=msg["id"]))
                 await writer.drain()
                 mode = str(msg.get("payload", {}).get("mode", ""))
+                if mode != "restart" and (args.ack or args.stop_fails):
+                    done = {"ok": not args.stop_fails}
+                    writer.write(envelope("sup.done", "response", done, corr=msg["id"]))
+                    await writer.drain()
                 if args.ack or mode == "restart":
                     # --restart-ack exits only for mode=restart: a restart request is a clean
                     # shutdown the supervisor answers by respawning, not a kill switch.

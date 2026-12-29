@@ -177,3 +177,14 @@ def test_the_null_device_is_not_a_terminal(monkeypatch: pytest.MonkeyPatch) -> N
         monkeypatch.setattr(sys, "stdout", sink)
 
         assert not interactive_terminal()
+
+
+async def test_a_healthy_core_reports_the_watchdogs_stop_as_done(tmp_path: Path) -> None:
+    """With the real stop hooks: raising here would make the supervisor terminate the core."""
+    core = NoxCore(_config(tmp_path), voice=False, profiles_dir=PROFILES_DIR)
+    await asyncio.wait_for(core.start(), timeout=60)
+    try:
+        await asyncio.wait_for(core._on_supervisor_kill("kill switch by tray", "tray"), timeout=10)
+        _assert_stopped(core)
+    finally:
+        await asyncio.wait_for(core.stop(), timeout=30)

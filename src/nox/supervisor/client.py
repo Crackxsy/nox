@@ -2,13 +2,15 @@
 
 Authenticates once per connection: sends `sup.auth {token, role, pid}` as the first frame and
 waits for `sup.auth_ok` before doing anything else; every frame after that (`sup.heartbeat`,
-`sup.ack`) carries no token. Sends `sup.heartbeat` every `interval_s` and answers `sup.kill` with
-`sup.ack` immediately - the ack means "received and acting", which is what the supervisor's 2 s
-window measures - then dispatches on the frame's `mode`: `mode=restart` (the watchdog's graceful
-restart request) calls the synchronous `on_restart` hook, which signals a clean shutdown so the
-supervisor respawns the core; every other mode (`safe_mode`, panic, the kill switch) runs the
-injected `on_kill` coroutine (entering SAFE_MODE, stopping workers) as a task. A restart request is
-not a kill - engaging the kill switch for one left Nox mute in safe mode with nothing restarted
+`sup.ack`, `sup.done`) carries no token. Sends `sup.heartbeat` every `interval_s` and answers
+`sup.kill` with `sup.ack` immediately - the ack means "received and acting", which is what the
+supervisor's 2 s window measures - then dispatches on the frame's `mode`: `mode=restart` (the
+watchdog's graceful restart request) calls the synchronous `on_restart` hook, which signals a clean
+shutdown so the supervisor respawns the core; every other mode (`safe_mode`, panic, the kill switch)
+runs the injected `on_kill` coroutine (entering SAFE_MODE, stopping workers) as a task and reports
+the outcome with `sup.done`: `ok` only when the coroutine returned, so it raises when the stop is
+incomplete and the supervisor terminates the process tree. A restart request is not a kill -
+engaging the kill switch for one left Nox mute in safe mode with nothing restarted
 (a field log, 2026-09-15).
 `sup.stop {reason}` (supervisor -> core) calls the synchronous `on_stop`
 hook, which only needs to signal the core's own shutdown path - `NoxCore.stop()` runs from the
@@ -234,8 +236,10 @@ class SupervisorClient:
                     self._on_restart(reason)
                 else:
                     self._log.warning("supervisor.restart_unhandled", reason=reason)
-            elif self._on_kill is not None:
-                task = asyncio.create_task(self._run_kill(reason, by), name="nox-kill-handler")
+            else:
+                task = asyncio.create_task(
+                    self._run_kill(reason, by, writer, envelope.id), name="nox-kill-handler"
+                )
                 self._kill_tasks.add(task)
                 task.add_done_callback(self._kill_tasks.discard)
         elif envelope.name == m.NAME_STOP:
@@ -249,12 +253,24 @@ class SupervisorClient:
         else:
             self._log.debug("supervisor.unhandled", name=envelope.name)
 
-    async def _run_kill(self, reason: str, by: str) -> None:
-        assert self._on_kill is not None
+    async def _run_kill(
+        self, reason: str, by: str, writer: asyncio.StreamWriter, corr: str
+    ) -> None:
+        """Run the stop, then tell the supervisor whether it was carried out."""
+        done = False
+        if self._on_kill is not None:
+            try:
+                await self._on_kill(reason, by)
+                done = True
+            except Exception as exc:  # noqa: BLE001 - the kill handler must never crash the client
+                self._log.error(
+                    "supervisor.kill_handler_failed", error=f"{type(exc).__name__}: {exc}"
+                )
+        report = m.make(m.NAME_DONE, {"ok": done}, self._src, kind=Kind.RESPONSE, corr=corr)
         try:
-            await self._on_kill(reason, by)
-        except Exception as exc:  # noqa: BLE001 - the kill handler must never crash the client
-            self._log.error("supervisor.kill_handler_failed", error=f"{type(exc).__name__}: {exc}")
+            await self._send(writer, report)
+        except OSError as exc:  # without the report the supervisor terminates, which is right
+            self._log.warning("supervisor.done_not_sent", error=str(exc))
 
     async def _send(self, writer: asyncio.StreamWriter, envelope: Envelope) -> None:
         writer.write(m.encode(envelope))

@@ -57,11 +57,11 @@ class SkillsRuntime:
 
     def watch(self, core: Any) -> None:
         self._unsubs = [
-            core.bus.subscribe(E.SECURITY_KILL_SWITCH, self._on_kill),
+            core.security.killswitch.register_stop_hook("skills.build", self._on_kill),
             core.bus.subscribe(E.SYSTEM_STARTED, self._on_started),
         ]
 
-    async def _on_kill(self, _event: Event) -> None:
+    async def _on_kill(self) -> None:
         await self.service.halt()
 
     async def _on_started(self, _event: Event) -> None:

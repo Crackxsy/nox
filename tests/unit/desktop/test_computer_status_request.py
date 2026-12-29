@@ -34,7 +34,11 @@ async def test_the_status_says_whether_a_session_on_this_pc_runs(
     requests = Requests()
     core = SimpleNamespace(
         config=config,
-        security=SimpleNamespace(engine=engine, audit=SimpleNamespace(append=nothing)),
+        security=SimpleNamespace(
+            engine=engine,
+            audit=SimpleNamespace(append=nothing),
+            killswitch=SimpleNamespace(register_stop_hook=nothing),
+        ),
         tool_registry=ToolRegistry(),
         registry=requests,
         bus=None,

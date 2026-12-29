@@ -35,6 +35,16 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   releases single ones.
 - A coding session now runs with its own fixed settings only. The workspace's Claude Code
   settings and project instructions (`CLAUDE.md`) are no longer loaded.
+- **An emergency stop through the watchdog counts only once it has happened.** The core confirmed
+  the watchdog's stop on receipt, so a stop that then failed or hung went unnoticed. The core now
+  also reports the outcome, and without a success report in time the watchdog ends the processes.
+  A plugin or MCP server that did not stop now counts as a failed stop, and so do the Claude Code
+  session, a running skill build and computer use, whose stops now show in the kill report.
+  An MCP server process that did not end is kept and ended again by the next stop, no second one is
+  started beside it, and a server still starting is ended too. A kill ends a skill build at once,
+  with everything it started. A skill still starting in its sandbox does not come up, and a stop
+  asked for by a plugin goes on although it stops that plugin too. Switching off or removing a
+  server or a skill takes effect even when saving or stopping fails, and says so.
 - First start: "Next" on the privacy step no longer loosens a level that was tightened elsewhere
   while the step was open.
 - First start: the last page says how to talk to Nox, with the push-to-talk key that is set, and

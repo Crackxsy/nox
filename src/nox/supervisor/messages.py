@@ -4,7 +4,8 @@ Names (Process Model §Supervisor): `sup.auth` (first frame on every connection:
 pid}`), `sup.auth_ok` (response), `sup.heartbeat` (core -> supervisor, event), `sup.kill`
 (supervisor -> core request; also shell/tray -> supervisor request), `sup.stop` (shell/tray ->
 supervisor request, and supervisor -> core request: `{reason}`, graceful shutdown), `sup.ack`
-(response), `sup.status` (request/response), `sup.resume` (request: leave safe mode), `sup.error`
+(response: the core received the kill), `sup.done` (response: the stop has been carried out,
+`{ok}`), `sup.status` (request/response), `sup.resume` (request: leave safe mode), `sup.error`
 (error).
 
 Handshake-once auth: a connection authenticates exactly once, with the first frame it sends.
@@ -32,6 +33,7 @@ NAME_HEARTBEAT = "sup.heartbeat"
 NAME_KILL = "sup.kill"
 NAME_STOP = "sup.stop"
 NAME_ACK = "sup.ack"
+NAME_DONE = "sup.done"
 NAME_STATUS = "sup.status"
 NAME_RESUME = "sup.resume"
 NAME_ERROR = "sup.error"

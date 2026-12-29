@@ -12,16 +12,21 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import pytest
+
 from nox.app import NoxCore
 from nox.core.config import NoxConfig
+from nox.security.killswitch import KillReport
 
 
 class _FakeKillSwitch:
     def __init__(self) -> None:
         self.engaged: list[tuple[str, str]] = []
+        self.report = KillReport(engaged=True, hooks={"workers.terminate": "ok"})
 
-    async def engage(self, origin: str, reason: str) -> None:
+    async def engage(self, origin: str, reason: str) -> KillReport:
         self.engaged.append((origin, reason))
+        return self.report
 
 
 def make_core() -> tuple[NoxCore, _FakeKillSwitch]:
@@ -45,8 +50,24 @@ async def test_kill_still_engages_the_kill_switch() -> None:
     assert not core.shutdown_requested.is_set()
 
 
+@pytest.mark.parametrize(
+    "report",
+    [
+        KillReport(engaged=True, hooks={"orchestrator": "ok", "workers.terminate": "timeout"}),
+        KillReport(engaged=True, hooks={"plugins.stop": "error:RuntimeError"}),
+        KillReport(engaged=True, partial_failure="OSError: the stop could not be written down"),
+    ],
+)
+async def test_an_incomplete_stop_is_reported_to_the_supervisor(report: KillReport) -> None:
+    core, killswitch = make_core()
+    killswitch.report = report
+    with pytest.raises(RuntimeError):
+        await core._on_supervisor_kill("kill switch by tray", "tray")
+
+
 async def test_kill_before_security_exists_shuts_down_instead_of_crashing() -> None:
     """The client now runs from the first boot step, before `SecurityContext` is built."""
     core = NoxCore(NoxConfig(), voice=False, extensions=False)
-    await core._on_supervisor_kill("kill switch", "hotkey")
+    with pytest.raises(RuntimeError):  # nothing was stopped yet: the supervisor terminates
+        await core._on_supervisor_kill("kill switch", "hotkey")
     assert core.shutdown_requested.is_set()

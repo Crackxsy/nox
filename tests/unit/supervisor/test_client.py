@@ -248,3 +248,70 @@ async def test_kill_without_mode_still_engages_the_kill_switch(
             break
     assert kills == [("panic", "tray")] and restarts == []
     await client.stop()
+
+
+async def until(received: list[Envelope], name: str) -> Envelope:
+    for _ in range(100):
+        for envelope in received:
+            if envelope.name == name:
+                return envelope
+        await asyncio.sleep(0.02)
+    raise AssertionError(f"no {name}")
+
+
+@pytest.mark.parametrize("fails", [False, True])
+async def test_kill_is_acked_at_once_and_reported_done_only_after_the_handler(
+    server: tuple[FakeSupervisor, int], fails: bool
+) -> None:
+    fake, port = server
+    release = asyncio.Event()
+
+    async def on_kill(reason: str, by: str) -> None:
+        await release.wait()
+        if fails:
+            raise RuntimeError("stop incomplete")
+
+    client = SupervisorClient("127.0.0.1", port, TOKEN, on_kill=on_kill, interval_s=0.05)
+    client.start()
+    try:
+        assert await client.wait_connected(2.0)
+        await asyncio.wait_for(fake.got_first.wait(), 2.0)
+        await _kill_and_check(fake, release, fails=fails)
+    finally:
+        await client.stop()
+
+
+async def _kill_and_check(fake: FakeSupervisor, release: asyncio.Event, *, fails: bool) -> None:
+    assert fake.writer is not None
+    kill = m.make(m.NAME_KILL, {"reason": "test"}, SUP_SRC, kind=Kind.REQUEST)
+    fake.writer.write(m.encode(kill))
+    await fake.writer.drain()
+
+    ack = await until(fake.received, m.NAME_ACK)
+    await asyncio.sleep(0.1)
+    assert ack.corr == kill.id
+    assert not any(e.name == "sup.done" for e in fake.received)
+
+    release.set()
+    done = await until(fake.received, "sup.done")
+    assert done.corr == kill.id and done.payload["ok"] is (not fails)
+
+
+async def test_a_kill_without_a_handler_is_reported_as_not_done(
+    server: tuple[FakeSupervisor, int],
+) -> None:
+    fake, port = server
+    client = SupervisorClient("127.0.0.1", port, TOKEN, interval_s=0.05)
+    client.start()
+    try:
+        assert await client.wait_connected(2.0)
+        await asyncio.wait_for(fake.got_first.wait(), 2.0)
+
+        assert fake.writer is not None
+        fake.writer.write(m.encode(m.make(m.NAME_KILL, {}, SUP_SRC, kind=Kind.REQUEST)))
+        await fake.writer.drain()
+
+        done = await until(fake.received, "sup.done")
+        assert done.payload["ok"] is False
+    finally:
+        await client.stop()
