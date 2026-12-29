@@ -11,6 +11,7 @@ itself.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from typing import Any
 
@@ -73,12 +74,29 @@ def register_computer_tools(
 ) -> Callable[[str], None]:
     """Register the four tools; returns `end(reason)` for the kill switch and the settings."""
     state: dict[str, str] = {}
+    timers: list[asyncio.TimerHandle] = []
 
     def end(reason: str) -> None:
+        while timers:
+            timers.pop().cancel()
         computer.end_session(reason)
         grant_id = state.pop("grant", None)
         if grant_id:
             revoke(grant_id)
+
+    def expire() -> None:
+        """The session's time is up: end it now, so that the notice on screen goes away
+        without waiting for another action."""
+        left = computer.seconds_left()
+        if left > 0:
+            timers[:] = [asyncio.get_running_loop().call_later(left, expire)]
+        else:
+            end("session over")
+
+    def spent(result: dict[str, Any]) -> dict[str, Any]:
+        if not computer.active:  # that was the last action of the budget
+            end("session over")
+        return result
 
     def checked(result: Callable[[], dict[str, Any]]) -> dict[str, Any]:
         try:
@@ -105,20 +123,25 @@ def register_computer_tools(
                 "stop": f"{cfg.stop_hotkey} stops it at once",
             }
 
-        return checked(run)
+        result = checked(run)
+        if computer.active:
+            timers.append(asyncio.get_running_loop().call_later(computer.seconds_left(), expire))
+        return result
 
     async def pointer(arguments: dict[str, Any]) -> dict[str, Any]:
         payload = PointerInput.model_validate(arguments)
-        return checked(
+        result = checked(
             lambda: {
                 "ok": True,
                 "done": computer.pointer(payload.action, payload.x, payload.y, payload.amount),
             }
         )
+        return spent(result) if result["ok"] else result
 
     async def keys(arguments: dict[str, Any]) -> dict[str, Any]:
         payload = KeysInput.model_validate(arguments)
-        return checked(lambda: {"ok": True, "pressed": computer.keys(payload.combo)})
+        result = checked(lambda: {"ok": True, "pressed": computer.keys(payload.combo)})
+        return spent(result) if result["ok"] else result
 
     async def stop(_arguments: dict[str, Any]) -> dict[str, Any]:
         was_open = computer.active

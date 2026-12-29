@@ -13,6 +13,7 @@ import os
 import webbrowser
 from collections.abc import Callable, Iterable
 from concurrent.futures import Future, ThreadPoolExecutor
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +21,7 @@ from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtWidgets import QApplication
 
 from nox.core.state import PrivacyMode, SystemLevel
+from nox.shell.control_banner import ControlBanner
 from nox.shell.dialogs import PermissionDialog
 from nox.shell.hotkeys import GlobalHotkeys, HotkeyTracker
 from nox.shell.ipc_bridge import BridgeFactory, BridgeUnavailableError, IpcBridge, create_bridge
@@ -59,6 +61,7 @@ from nox.shell.runtime import (
 )
 from nox.shell.supervisor_client import (
     SupervisorUnavailableError,
+    kill_confirmed,
     send_supervisor_kill,
     send_supervisor_resume,
     send_supervisor_stop,
@@ -83,8 +86,10 @@ SUBSCRIPTIONS = [
     # variant so the setting takes effect without restarting Nox.
     "settings.changed",
 ]
-#: The answer to `node.computer.status`, fed through the event path (`_on_node_status`).
+#: The answer to `node.computer.status`, fed through the event path (`_on_status`).
 NODE_STATUS = "node.computer.status"
+#: The same question about this PC, asked of the desktop tools.
+OWN_STATUS = "desktop.computer.status"
 #: Answers from the bridge thread, handed to the main thread under these names.
 SYSTEM_LEVEL = "shell.system_level"
 RESUME_REFUSED = "shell.resume_refused"
@@ -111,6 +116,7 @@ class _Signals(QObject):
     event_received = Signal(object)  # envelope dict, emitted from the bridge thread
     hotkey = Signal(object, bool)  # (HotkeyAction, pressed), emitted from pynput thread
     ping = Signal(bool)
+    reconnected = Signal()  # the client came back on its own, emitted from the bridge thread
     observed = Signal(object)  # an `Observed`, emitted from the observer thread
 
 
@@ -159,6 +165,7 @@ class ShellApp:
 
         self._signals = _Signals()
         self._signals.event_received.connect(self._on_event_main)
+        self._signals.reconnected.connect(self._ask_again)
         self._signals.hotkey.connect(self._on_hotkey_main)
         self._signals.ping.connect(self._on_ping_result)
         self._signals.observed.connect(self._on_observed)
@@ -182,6 +189,10 @@ class ShellApp:
             on_resume=self.resume_after_stop,
             language=self.language,
         )
+        # On screen while Nox uses mouse and keyboard, whatever the pet does.
+        self.control_banner: ControlBanner | None = None
+        #: The session token of the core that reported those sessions.
+        self._control_token: str | None = None
         self.pet: PetWindow | None = None
         if create_pet_window:
             self.pet = pet_window_factory(
@@ -254,6 +265,8 @@ class ShellApp:
             except Exception:
                 log.exception("shell.bridge_stop_failed")
         self._persist_state()
+        if self.control_banner is not None:
+            self.control_banner.hide()
         self.tray.hide()
         app = QApplication.instance()
         if app is not None:
@@ -272,6 +285,7 @@ class ShellApp:
                 ws_url(self.endpoints.ws_port, self.endpoints.host), self.token, "shell", CLIENT_ID
             )
             bridge.on_event(self._on_event_thread)
+            bridge.on_reconnect(self._signals.reconnected.emit)
             bridge.start()
         except BridgeUnavailableError as exc:
             log.warning("shell.bridge_unavailable", reason=str(exc))
@@ -281,6 +295,13 @@ class ShellApp:
             self._schedule_reconnect()
             return
         self.bridge = bridge
+        if self._control_token not in (None, self.token):
+            # A restarted core holds no session: whatever still runs is reported anew.
+            self.model.own_control = False
+            self.model.node_control = []
+            self._sync_control_banner()
+            self.tray.refresh(self.model)
+        self._control_token = self.token
         self._ping_failures = 0
         self._reconnect_timer.stop()
         self._subscribe()
@@ -312,17 +333,18 @@ class ShellApp:
 
     def _subscribe(self) -> None:
         self._request("ipc.subscribe", {"patterns": SUBSCRIPTIONS})
-        # Which paired PCs Nox controls right now; later changes arrive as events.
-        fut = self._request("node.computer.status", {})
-        if fut is not None:
-            fut.add_done_callback(self._on_node_status)
+        self._ask_again()
+
+    def _ask_again(self) -> None:
+        """What was announced while nobody listened: the running sessions and a stop."""
+        self._ask_who_is_controlled()
         # A core that started stopped announced it before anybody listened.
         level = self._request("state.get", {"path": "system.level"})
         if level is not None:
             level.add_done_callback(self._on_level_answer)
 
     def _on_level_answer(self, fut: Future[Any]) -> None:
-        """Bridge thread, like `_on_node_status`."""
+        """Bridge thread, like `_on_status`."""
         if fut.exception() is None and isinstance(fut.result(), dict):
             self._signals.event_received.emit({"name": SYSTEM_LEVEL, "payload": fut.result()})
 
@@ -344,13 +366,20 @@ class ShellApp:
         )
         self.tray.notify("Nox", stopped, critical=True)
 
-    def _on_node_status(self, fut: Future[Any]) -> None:
+    def _ask_who_is_controlled(self) -> None:
+        """Which PCs Nox controls right now; later changes arrive as events."""
+        for status in (NODE_STATUS, OWN_STATUS):
+            fut = self._request(status, {})
+            if fut is not None:
+                fut.add_done_callback(partial(self._on_status, status))
+
+    def _on_status(self, name: str, fut: Future[Any]) -> None:
         """Bridge thread: hand the answer to the main thread like an event."""
         if fut.exception() is not None:
             return
         result = fut.result()
         if isinstance(result, dict):
-            self._signals.event_received.emit({"name": NODE_STATUS, "payload": result})
+            self._signals.event_received.emit({"name": name, "payload": result})
 
     def _load_pet_page(self) -> None:
         assert self.pet is not None
@@ -436,8 +465,21 @@ class ShellApp:
         changed = self.model.apply_event(name, payload)
         if changed:
             self.tray.refresh(self.model)
+        if changed & {"own_control", "node_control"}:
+            self._sync_control_banner()
         if name == "security.kill_switch":
             self._notify_stopped()
+
+    def _sync_control_banner(self) -> None:
+        if self.control_banner is None:
+            if not self.model.controlling:
+                return
+            self.control_banner = ControlBanner(
+                on_stop=self._kill_from_banner, language=self.language
+            )
+        self.control_banner.set_control(
+            here=self.model.own_control, node=bool(self.model.node_control)
+        )
 
     def _apply_settings_changed(self, payload: dict[str, Any]) -> None:
         """: apply a changed `pet.variant` by reloading the pet page with the new variant.
@@ -646,11 +688,21 @@ class ShellApp:
             self.tray.notify("Nox", "Kill switch failed: no supervisor token", critical=True)
             return "failed"
         try:
-            self._supervisor_kill(host, port, sup_token)
+            reply = self._supervisor_kill(host, port, sup_token)
         except SupervisorUnavailableError as exc:
             log.error("shell.kill_supervisor_unreachable", reason=str(exc))
             self.tray.notify("Nox", "Kill switch failed: supervisor unreachable", critical=True)
             return "failed"
+        if not kill_confirmed(reply):
+            log.error("shell.kill_not_confirmed")
+            self.tray.notify(
+                "Nox", "Kill switch failed: not confirmed by the supervisor", critical=True
+            )
+            return "failed"
+        # The core that held this PC's session is stopped and sends no notice about it.
+        self.model.own_control = False
+        self._sync_control_banner()
+        self.tray.refresh(self.model)
         return path
 
     def _kill_from_tray(self) -> None:
@@ -669,7 +721,7 @@ class ShellApp:
             fut.add_done_callback(self._on_resume_answer)
 
     def _on_resume_answer(self, fut: Future[Any]) -> None:
-        """Bridge thread, like `_on_node_status`."""
+        """Bridge thread, like `_on_status`."""
         if fut.exception() is None and isinstance(fut.result(), dict):
             if fut.result().get("ok") is False:
                 self._signals.event_received.emit({"name": RESUME_REFUSED, "payload": {}})
@@ -719,6 +771,9 @@ class ShellApp:
                 else "Nox is restarting and still stopped. Then choose Resume once more."
             )
         self.tray.notify("Nox", text)
+
+    def _kill_from_banner(self) -> None:
+        self.kill_switch("banner")
 
     def _default_supervisor_kill(self, host: str, port: int, token: str) -> dict[str, Any]:
         return send_supervisor_kill(host, port, token, reason="user", origin="shell")

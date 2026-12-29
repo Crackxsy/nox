@@ -71,6 +71,13 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 - **A restart no longer lifts a stop or a panic.** Both are written down and stay until you resume
   them, also when the stored file is damaged or gone. Resume in the dashboard or the tray menu, or
   run `nox resume` on a machine without a screen.
+- While Nox controls mouse and keyboard, on this PC or a paired one, the desktop now says so:
+  a notice on top of other windows with a stop button, and its own tray icon. A session on this
+  PC also ends by itself when its time or action budget is used up, instead of only at the next
+  action.
+- A plugin publishes only the events its manifest declares, in its own namespace or in one of
+  the shared ones (`clip`, `game`, `stream`). Remote messages are accepted from the Telegram
+  plugin only.
 - A voice or plugin worker no longer applies a registration reply of a connection that was lost
   before the reply was processed. Such a reply could open microphone, camera, screen or cloud
   again, or leave the private mode, although the worker had just closed everything.

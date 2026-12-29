@@ -66,7 +66,7 @@ WORKER_TOOL_CALL = "tool.call"
 class HubLike(Protocol):
     @property
     def url(self) -> str: ...
-    def declare_services(self, client_id: str, services: Iterable[str]) -> None: ...
+    def declare_events(self, client_id: str, names: Iterable[str]) -> None: ...
     async def request(
         self,
         client_id: str,
@@ -1024,7 +1024,7 @@ class PluginManager:
         rec.client_id = ctx.client_id
         rec.registered_connection = self._connection_of(rec)
         self._transition(rec, PluginState.REGISTERED)
-        self._hub.declare_services(ctx.client_id, sorted(manifest.event_namespaces()))
+        self._hub.declare_events(ctx.client_id, manifest.events.emits)
         self._unregister_tools(rec)
         try:
             self._register_tools(rec, manifest, p.tools)
