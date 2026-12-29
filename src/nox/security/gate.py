@@ -18,8 +18,8 @@ What counts as relaxing, and what deliberately does not:
   teach the user to type it without reading.
 
 Without a PIN configured - a fresh install - nothing is gated: there is no secret to prove, and a
-gate that cannot be satisfied is a lock-out, not a protection. `nox onboard` and the Settings page
-are where a PIN is set.
+gate that cannot be satisfied is a lock-out, not a protection. The exception are the switches in
+`PIN_FIRST_SETTINGS`, which cannot be turned on until a PIN exists. `nox pin set` sets one.
 """
 
 from __future__ import annotations
@@ -33,6 +33,7 @@ from nox.security.secrets import PinManager
 log = get_logger(__name__)
 
 __all__ = [
+    "PIN_FIRST_SETTINGS",
     "SECURITY_SETTING_PREFIXES",
     "PinRequiredError",
     "SecurityChangeGate",
@@ -41,12 +42,21 @@ __all__ = [
 
 #: Configuration paths whose change is a security change.
 #: `ipc.lan.` opens the dashboard to the home network; `desktop.computer_use.` lets Nox move the
-#: mouse and press keys.
+#: mouse and press keys; `plugins.` decides which code Nox starts.
 SECURITY_SETTING_PREFIXES: tuple[str, ...] = (
     "security.",
     "privacy.",
     "ipc.lan.",
     "desktop.computer_use.",
+    "plugins.",
+)
+
+#: Switches that let others in or let Nox act on the computer: turning one on needs a PIN to
+#: exist, whether or not changes ask for it. Turning one off never does.
+PIN_FIRST_SETTINGS: tuple[str, ...] = (
+    "ipc.lan.enabled",
+    "ipc.lan.allow_public_clients",
+    "desktop.computer_use.enabled",
 )
 
 #: Privacy modes ordered from most to least protective. A move toward the end relaxes.
@@ -90,6 +100,11 @@ class SecurityChangeGate:
     def configured(self) -> bool:
         """Whether the setting is on at all, independently of whether a PIN exists."""
         return self._required
+
+    def has_pin(self) -> bool:
+        """Whether a PIN is known to exist; an unreadable store does not count
+        (`PinManager.is_proven`, unlike `is_required`)."""
+        return self._pin.is_proven()
 
     def is_required(self) -> bool:
         """Whether a relaxing change needs a PIN right now."""
