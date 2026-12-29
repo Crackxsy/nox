@@ -100,7 +100,7 @@ export interface FirstRunProps {
   t: T;
   lang: Lang;
   client: IpcClient | null;
-  /** The privacy level in force now: preselected, so "Weiter" never changes it unasked. */
+  /** The privacy level in force now: shown until one is chosen, so "Weiter" never changes it unasked. */
   currentPrivacy?: string | null;
   onDone: () => void;
 }
@@ -110,13 +110,18 @@ export default function FirstRun({ t, lang, client, currentPrivacy, onDone }: Fi
   const [index, setStep] = useState(0);
   const step = STEPS[index]!;
   const [name, setName] = useState('');
-  const startPrivacy = currentPrivacy && (PRIVACY_MODES as readonly string[]).includes(currentPrivacy) ? currentPrivacy : 'balanced';
-  const [privacy, setPrivacy] = useState<string>(startPrivacy);
+  const livePrivacy = currentPrivacy && (PRIVACY_MODES as readonly string[]).includes(currentPrivacy) ? currentPrivacy : 'balanced';
+  // Only an explicit choice is kept: the level in force may change elsewhere while this is open.
+  const [chosen, setChosen] = useState<string | null>(null);
   // Only the level in force or a stricter one (PRIVACY_MODES runs from open to strict): relaxing
   // privacy belongs in Einstellungen, where the core can ask for the PIN and "Alles erlaubt" for
   // an explicit yes.
-  const strictness = (PRIVACY_MODES as readonly string[]).indexOf(startPrivacy);
-  const privacyModes = PRIVACY_MODES.filter((_, i) => i >= strictness);
+  const rank = (mode: string) => (PRIVACY_MODES as readonly string[]).indexOf(mode);
+  const privacyModes = PRIVACY_MODES.filter((_, i) => i >= rank(livePrivacy));
+  // A choice counts only while it is stricter than the level in force: a tightening that came
+  // from elsewhere after it is never taken back.
+  const tightens = chosen !== null && rank(chosen) > rank(livePrivacy);
+  const privacy = tightens ? chosen : livePrivacy;
   const [engine, setEngine] = useState('');
   const [engines, setEngines] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
@@ -159,7 +164,7 @@ export default function FirstRun({ t, lang, client, currentPrivacy, onDone }: Fi
       setError('');
       try {
         if (step === 'name' && name.trim()) await api.configSet(client, { 'identity.user_display_name': name.trim() });
-        if (step === 'privacy' && privacy !== startPrivacy) await api.setPrivacy(client, privacy, '', false);
+        if (step === 'privacy' && tightens) await api.setPrivacy(client, privacy, '', false);
         if (step === 'voice' && engine) await api.configSet(client, { 'voice.tts.engine': engine });
       } catch (e) {
         setError(errorText(t('error_prefix'), e));
@@ -221,7 +226,7 @@ export default function FirstRun({ t, lang, client, currentPrivacy, onDone }: Fi
                     name={`${base}-privacy`}
                     value={mode}
                     checked={privacy === mode}
-                    onChange={() => setPrivacy(mode)}
+                    onChange={() => setChosen(mode)}
                   />
                   <span className="opt-t">
                     {privacyLabel(t, mode)}
@@ -259,7 +264,7 @@ export default function FirstRun({ t, lang, client, currentPrivacy, onDone }: Fi
             </div>
           )}
           {step === 'think' && (
-            <ThinkStep t={t} lang={lang} client={client} cloudBlocked={NO_DOWNLOADS.includes(startPrivacy)} />
+            <ThinkStep t={t} lang={lang} client={client} cloudBlocked={NO_DOWNLOADS.includes(livePrivacy)} />
           )}
           {step === 'talk' && <TalkStep t={t} lang={lang} client={client} />}
           {step === 'download' && (

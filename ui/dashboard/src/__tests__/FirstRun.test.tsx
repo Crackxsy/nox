@@ -4,6 +4,7 @@
  */
 
 import { act, render, screen } from '@testing-library/react';
+import type { ReactElement } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import FirstRun from '../areas/FirstRun';
@@ -113,5 +114,50 @@ describe('the first run: privacy and downloads', () => {
     await toPrivacy({ 'voice.model.status': PRESENT, 'voice.hearing.status': PRESENT });
     await pick(/^Offline/);
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+});
+
+describe('the first run: a privacy level changed elsewhere', () => {
+  /** Opens at Standard; `change` is what a voice command or another view does meanwhile. */
+  async function atPrivacy() {
+    const { client, calls } = fake({ 'voice.model.status': PRESENT, 'voice.hearing.status': PRESENT });
+    const view = (level: string) => (
+      <FirstRun t={t} lang="de" client={client} currentPrivacy={level} onDone={vi.fn()} />
+    );
+    let rerender: (ui: ReactElement) => void = () => undefined;
+    await act(async () => {
+      ({ rerender } = render(view('balanced')));
+    });
+    for (let i = 0; i < 4; i += 1) await click(t('ux_first_next'));
+    const change = async (level: string) => act(async () => rerender(view(level)));
+    return { calls, change };
+  }
+
+  const checked = (name: RegExp) => (screen.getByRole('radio', { name }) as HTMLInputElement).checked;
+
+  it('shows the stricter level and does not loosen it again', async () => {
+    const { calls, change } = await atPrivacy();
+    await change('offline');
+    expect(checked(/^Offline/)).toBe(true);
+    await click(t('ux_first_next'));
+    expect(calls).not.toContain('privacy.set');
+  });
+
+  it('does not take back a tightening that came after the choice', async () => {
+    const { calls, change } = await atPrivacy();
+    await pick(/^Nur lokal/);
+    await change('offline');
+    expect(checked(/^Offline/)).toBe(true);
+    await click(t('ux_first_next'));
+    expect(calls).not.toContain('privacy.set');
+  });
+
+  it('still saves a chosen level that is stricter than the one in force', async () => {
+    const { calls, change } = await atPrivacy();
+    await pick(/^Offline/);
+    await change('private');
+    expect(checked(/^Offline/)).toBe(true);
+    await click(t('ux_first_next'));
+    expect(calls).toContain('privacy.set');
   });
 });

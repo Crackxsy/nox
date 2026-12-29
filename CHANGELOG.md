@@ -9,6 +9,8 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 ## [Unreleased]
 
 ### Fixed
+- First start: "Next" on the privacy step no longer loosens a level that was tightened elsewhere
+  while the step was open.
 - First start: the last page says how to talk to Nox, with the push-to-talk key that is set, and
   says when speaking will not work yet (microphone off, files missing, restart needed).
 - Switching to "Local only" or "Offline" now stops a local model download that is already
