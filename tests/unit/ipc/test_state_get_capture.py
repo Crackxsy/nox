@@ -20,7 +20,7 @@ def _ctx(role: str) -> RequestContext:
     return RequestContext(client_id=role, role=role, request=envelope)
 
 
-def _handlers(privacy: PrivacyService) -> CoreHandlers:
+def _handlers(privacy: PrivacyService | None) -> CoreHandlers:
     state = FakeState()
     core = SimpleNamespace(
         state=SimpleNamespace(snapshot=state.state.model_dump, get=state.get),
@@ -54,3 +54,10 @@ async def test_the_snapshot_says_whether_the_cloud_is_allowed_as_the_events_do(
     reply = await _handlers(privacy).state_get(_ctx("dashboard"), StateGet())
     assert reply["privacy"]["cloud_request_active"] is allowed
     assert privacy.effective_capture().cloud is allowed
+
+
+async def test_without_the_privacy_service_the_snapshot_is_not_taken_for_permission() -> None:
+    reply = await _handlers(None).state_get(_ctx("dashboard"), StateGet())
+    assert reply["privacy"]["microphone"] is False
+    assert reply["privacy"]["camera"] is False
+    assert reply["privacy"]["screen"] is False

@@ -214,6 +214,8 @@ def _capture_in_force(core: NoxCore, snapshot: dict[str, Any]) -> None:
     """The state tree does not follow the capture switches (only their events do), so a snapshot
     takes them from the privacy service: a page that loads says what is allowed now."""
     privacy = getattr(getattr(core, "security", None), "privacy", None)
+    if privacy is None:
+        return
     allows = getattr(privacy, "allows_capture", None)
     if allows is None:
         return
