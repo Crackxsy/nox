@@ -37,7 +37,7 @@ def test_the_good_template_passes(tmp_path: Path) -> None:
         ("low_risk", "medium or high"),
         ("undeclared_egress", "does not declare"),
         ("loopback_egress", "local network"),
-        ("foreign_event", "own namespace"),
+        ("foreign_event", "may emit into"),
     ],
 )
 def test_each_broken_rule_is_refused(tmp_path: Path, template: str, expected: str) -> None:
