@@ -102,6 +102,7 @@ describe('a refusal by the core', () => {
 
 describe('unsaved settings', () => {
   const config = {
+    userConfigPath: '',
     values: { 'identity.name': 'Nox' },
     schema: [
       {
