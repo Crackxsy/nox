@@ -14,7 +14,8 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   it off. A sentence is now only executed when every word of it is accounted for: a named room
   limits "alle", "außer"/"except" leaves rooms or devices out, and a question, a negation, a
   condition, a delay or an unknown room switches nothing (the reply is "not understood"). Polite
-  requests ("kannst du das Licht anmachen?") stay commands.
+  requests ("kannst du das Licht anmachen?") stay commands. "Flurlicht" is read as the light in the
+  Flur, and "Licht aus" without a room works where all lights are in one place.
 
 ### Added
 - **Private mode.** A switch for one conversation ("Nox, privat" at this computer's microphone,

@@ -39,6 +39,7 @@ __all__ = [
     "normalize",
     "resolve_targets",
     "scene_or_script",
+    "split_compounds",
 ]
 
 #: A candidate name must reach this similarity before it is accepted as the target. Chosen so that
@@ -294,7 +295,54 @@ class _Mentions:
     excluded_rooms: tuple[str, ...]
     excluded: tuple[KnownEntity, ...]
     everything: bool
+    joined: bool
     score: float
+
+
+def split_compounds(tokens: Sequence[str], snapshot: IntentSnapshot) -> tuple[str, ...]:
+    """ "Flurlicht" -> "flur", "licht", when "Flur" is a room and nothing is called "Flurlicht"."""
+    names = {word for entity in snapshot.entities for word in normalize(entity.name)}
+    rooms = {words[0] for words in map(normalize, snapshot.areas) if len(words) == 1}
+    split: list[str] = []
+    for token in tokens:
+        parts = [token]
+        if token not in names | rooms and token not in lexicon.DOMAIN_HINTS:
+            for device in lexicon.DOMAIN_HINTS:
+                prefix = token.removesuffix(device)
+                # "Küchenlampe", "Wohnungslicht": the joining letter is not part of the room.
+                stems = (prefix, prefix.removesuffix("n"), prefix.removesuffix("s"))
+                room = next((stem for stem in stems if stem in rooms), None)
+                if prefix != token and room is not None:
+                    parts = [room, device]
+                    break
+        split.extend(parts)
+    return tuple(split)
+
+
+def _joins_two_things(
+    tokens: Sequence[str], groups: Sequence[Sequence[_Hit]], named: Iterable[KnownEntity]
+) -> bool:
+    """Whether an "und" separates a named device from a room, "alle" or a plain device word."""
+    ids = {entity.entity_id for entity in named}
+    devices = [
+        group[0]
+        for group in groups
+        if any(h.candidate.entity and h.candidate.entity.entity_id in ids for h in group)
+    ]
+    in_names = {i for group in groups for i in range(group[0].start, group[0].end)}
+    others = [
+        index
+        for index, token in enumerate(tokens)
+        if token in lexicon.ALL_QUANTIFIERS
+        or (token in lexicon.DOMAIN_HINTS and index not in in_names)
+    ]
+    others += [group[0].start for group in groups if any(h.candidate.is_area for h in group)]
+    return any(
+        tokens[between] in ("und", "and")
+        for device in devices
+        for other in others
+        for between in range(min(device.start, other), max(device.start, other))
+    )
 
 
 def _hits(tokens: Sequence[str], candidates: Iterable[_Candidate]) -> list[_Hit]:
@@ -395,8 +443,11 @@ def _is_known_word(
         return True
     if word == "s":  # "mach's"
         return before in ("mach", "schalt", "stell", "dreh")
-    if (word, after) in lexicon.PHRASE_PAIRS or (before, word) in lexicon.PHRASE_PAIRS:
+    pairs = lexicon.REQUEST_PAIRS | lexicon.WISH_PAIRS
+    if (word, after) in pairs or (before, word) in pairs:
         return True
+    if word == "noch":
+        return first_of(tokens, lexicon.COMMAND_VERBS) is not None
     if everything and word in lexicon.WHOLE_HOME_WORDS:
         return True
     return any(
@@ -477,6 +528,7 @@ def _read(
         excluded_rooms=tuple(h.candidate.display for h in excluded if h.candidate.is_area),
         excluded=tuple(h.candidate.entity for h in excluded if h.candidate.entity is not None),
         everything=everything,
+        joined=_joins_two_things(tokens, groups, named),
         score=min(scores, default=1.0),
     )
 
@@ -514,10 +566,11 @@ def resolve_targets(
     """Entity ids, a label for the summary and the confidence - or `None` when in doubt.
 
     A named device wins over a named room, a named room over "alle": "alle" only ever means the
-    whole home when the sentence names no place.
+    whole home when the sentence names no place. "Das Licht" alone means something only where all
+    of them are in one place.
     """
     mentions = _read(tokens, snapshot, frozenset({domain}))
-    if mentions is None:
+    if mentions is None or mentions.joined:
         return None
     of_domain = [entity for entity in snapshot.entities if entity.domain == domain]
     if mentions.named:
@@ -527,6 +580,15 @@ def resolve_targets(
         label = ", ".join(mentions.rooms)
     elif mentions.everything:
         chosen, label = of_domain, "überall"
+    elif any(lexicon.DOMAIN_HINTS.get(token) == domain for token in tokens) and not (
+        mentions.excluded or mentions.excluded_rooms
+    ):
+        usable = set(_usable(of_domain))
+        chosen = [entity for entity in of_domain if entity.entity_id in usable]
+        areas = {entity.area for entity in chosen}
+        if not chosen or (len(chosen) > 1 and (len(areas) > 1 or "" in areas)):
+            return None  # several places: which one?
+        label = chosen[0].area or chosen[0].name
     else:
         return None
     left_out = {entity.entity_id for entity in mentions.excluded}
@@ -559,7 +621,7 @@ def best_entity(
     a thing, and the thing's own domain decides which tool runs.
     """
     mentions = _read(tokens, snapshot, domains)
-    if mentions is None or len(mentions.named) != 1 or mentions.excluded:
+    if mentions is None or mentions.joined or len(mentions.named) != 1 or mentions.excluded:
         return None
     entity = mentions.named[0]
     if mentions.excluded_rooms or forbidden_reason(entity.entity_id, entity.attributes) is not None:

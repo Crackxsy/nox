@@ -169,3 +169,110 @@ def test_a_negation_switches_nothing(text: str) -> None:
 )
 def test_in_doubt_nothing_is_switched(text: str) -> None:
     assert resolve_intent(text, HOUSE) is None
+
+
+# ---- everyday phrasings, each next to the sentence that must stay without effect -----------------
+
+#: The same home plus an office.
+WITH_OFFICE = IntentSnapshot(
+    entities=(*HOUSE.entities, KnownEntity("light.buero", "Schreibtischlampe", "Büro")),
+    areas=(*HOUSE.areas, "Büro"),
+)
+
+#: Every light is in one room, so "Licht aus" can only mean these.
+ONE_ROOM = IntentSnapshot(
+    entities=(
+        KnownEntity("light.z_decke", "Deckenlampe", "Zimmer"),
+        KnownEntity("light.z_steh", "Stehlampe", "Zimmer"),
+        KnownEntity("switch.kaffee", "Kaffeemaschine", "Küche"),
+    ),
+    areas=("Zimmer", "Küche"),
+)
+
+
+@pytest.mark.parametrize(
+    ("command", "ids", "counter"),
+    [
+        (
+            "mach mir bitte mal das Licht an im Flur",
+            "light.flur",
+            "mach mir bitte nicht das Licht an im Flur",
+        ),
+        ("mach das Licht in meinem Büro an", "light.buero", "ist das Licht in meinem Büro an"),
+        ("mach unser Licht im Flur an", "light.flur", "ist unser Licht im Flur an"),
+        ("ähm Licht im Flur aus", "light.flur", "ähm ist das Licht im Flur aus"),
+        (
+            "also mach mal das Licht im Flur an ja",
+            "light.flur",
+            "also mach mal das Licht im Flur nicht an ja",
+        ),
+        ("knips die Stehlampe an", "light.wz_steh", "knips die Stehlampe nicht an"),
+        (
+            "ich möchte das Licht im Flur aus",
+            "light.flur",
+            "ich möchte das Licht im Flur nicht aus",
+        ),
+        ("mach noch das Licht im Flur an", "light.flur", "Licht im Flur noch an"),
+        ("Licht im Flur ausmachen, okay?", "light.flur", "Licht im Flur aus, okay?"),
+        (
+            "make the light in the Flur brighter",
+            "light.flur",
+            "did you make the light in the Flur brighter",
+        ),
+        ("shut off the light in the Flur", "light.flur", "don't shut off the light in the Flur"),
+        (
+            "I want the light in the Flur off",
+            "light.flur",
+            "I don't want the light in the Flur off",
+        ),
+        ("um turn on the light in the Flur", "light.flur", "um is the light in the Flur on"),
+        ("mach das Flurlicht an", "light.flur", "ist das Flurlicht an"),
+        ("schalt das Licht im Flur ab", "light.flur", "schalt das Licht im Flur nicht ab"),
+        (
+            "mach das Licht im Flur aus",
+            "light.flur",
+            "mach das Licht im Flur um 20 Uhr aus",
+        ),
+        ("die Stehlampe im Wohnzimmer aus", "light.wz_steh", "die Stehlampe im Flur aus"),
+    ],
+)
+def test_everyday_phrasings_switch_and_their_counterparts_do_not(
+    command: str, ids: str, counter: str
+) -> None:
+    result = resolve_intent(command, WITH_OFFICE)
+    assert isinstance(result, IntentMatch), f"{command!r} did not match: {result!r}"
+    assert sorted(result.entity_ids) == sorted(ids.split())
+    assert resolve_intent(counter, WITH_OFFICE) is None
+
+
+@pytest.mark.parametrize(
+    ("command", "counter"),
+    [
+        ("Licht aus", "Licht aus?"),
+        ("unser Licht aus", "ist unser Licht aus"),
+        ("kannst du die Lampe ausmachen?", "kannst du die Lampe nicht ausmachen?"),
+        ("dimm das Licht auf 30 Prozent", "ist das Licht auf 30 Prozent"),
+        ("turn on the light", "did you turn on the light"),
+    ],
+)
+def test_without_a_room_only_an_unambiguous_one_is_switched(command: str, counter: str) -> None:
+    result = resolve_intent(command, ONE_ROOM)
+    assert isinstance(result, IntentMatch), f"{command!r} did not match: {result!r}"
+    assert sorted(result.entity_ids) == ["light.z_decke", "light.z_steh"]
+    assert resolve_intent(counter, ONE_ROOM) is None
+    # lights in several rooms: ask back
+    assert resolve_intent(command, HOUSE) is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "das Licht im Wohnzimmer und die Stehlampe aus",
+        "das Licht im Wohnzimmer und die Flurlampe aus",
+        "die Stehlampe und das Licht im Flur aus",
+        "alle Lichter und die Stehlampe aus",
+        "die Stehlampe und das Licht aus",
+    ],
+)
+def test_no_part_of_a_command_is_dropped_silently(text: str) -> None:
+    assert resolve_intent(text, HOUSE) is None

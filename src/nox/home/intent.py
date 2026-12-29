@@ -34,6 +34,7 @@ from nox.home.targets import (
     normalize,
     resolve_targets,
     scene_or_script,
+    split_compounds,
 )
 
 __all__ = [
@@ -127,8 +128,11 @@ def _asks(text: str, tokens: Sequence[str]) -> bool:
     if "?" not in text:
         return False
     pairs = zip(tokens, tokens[1:], strict=False)
+    tagged = tokens[-1] in lexicon.TAG_WORDS
+    if tagged and first_of(tokens, lexicon.COMMAND_VERBS) is not None:
+        return False
     return first_of(tokens, _REQUEST_VERBS) is None and not any(
-        pair in lexicon.PHRASE_PAIRS for pair in pairs
+        pair in lexicon.REQUEST_PAIRS for pair in pairs
     )
 
 
@@ -388,6 +392,7 @@ def resolve_intent(text: str, snapshot: IntentSnapshot) -> Intent:
         return refusal
     if _asks(text, tokens):
         return None
+    tokens = split_compounds(tokens, snapshot)
     for matcher in _MATCHERS:
         result = matcher(tokens, folded, snapshot)
         if result is not None:
