@@ -204,6 +204,10 @@ class MusicGate:
         self._routed = routed
         self._mark = mark
 
+    def claims(self, text: str) -> bool:
+        """Whether `text` is a playback command; runs nothing."""
+        return match_music_intent(text) is not None
+
     async def handle(self, text: str, language: str, conversation: str) -> str | None:
         command = match_music_intent(text)
         if command is None:

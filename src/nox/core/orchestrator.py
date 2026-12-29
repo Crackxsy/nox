@@ -91,6 +91,8 @@ class PresetGate(Protocol):
 class MusicCommands(Protocol):
     """Like `PresetGate`, for playback commands; a title it names taints `conversation`."""
 
+    def claims(self, text: str) -> bool: ...
+
     async def handle(self, text: str, language: str, conversation: str) -> str | None: ...
 
 
@@ -801,7 +803,7 @@ class Orchestrator:
                     started=started,
                 )
 
-        if self.music_gate is not None and not satellite:
+        if self.music_gate is not None and not satellite and not follow_up:
             spoken = await self.music_gate.handle(text, language, turn.conversation)
             if spoken is not None:
                 turn.fast_path = "music"
@@ -906,7 +908,7 @@ class Orchestrator:
 
     def _is_shortcut(self, text: str) -> bool:
         """Whether `text` asks for a new conversation or is the command of a shortcut."""
-        gates = (self.preset_gate, self.mode_gate, self.settings_gate)
+        gates = (self.preset_gate, self.mode_gate, self.settings_gate, self.music_gate)
         return is_new_conversation_request(text) or any(
             gate is not None and gate.claims(text) for gate in gates
         )
