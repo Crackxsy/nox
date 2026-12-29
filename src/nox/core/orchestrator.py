@@ -90,8 +90,9 @@ class PresetGate(Protocol):
     async def handle(self, text: str, language: str) -> str | None: ...
 
 
-class MusicCommands(Protocol):
-    """Like `PresetGate`, for playback commands; a title it names taints `conversation`."""
+class MarkingGate(Protocol):
+    """Like `PresetGate`, for presets and playback: an answer with words that are not Nox's own (a
+    title, a tool's reason) taints `conversation`."""
 
     def claims(self, text: str) -> bool: ...
 
@@ -342,7 +343,7 @@ class Orchestrator:
     on_turn_complete: Callable[[str, str], None] | None = None
     #: Set by `nox.presets.install` so a registered phrase reaches its preset before any
     #: model is asked. `None` = no presets.
-    preset_gate: PresetGate | None = None
+    preset_gate: MarkingGate | None = None
     #: Set by `NoxCore` so "lass uns streamen" switches to stream mode instead of being talked
     #: about (`nox.core.mode_intents`). Asked after the presets: a phrase the user registered
     #: themselves wins over the built-in one. Same contract as `PresetGate`.
@@ -352,7 +353,7 @@ class Orchestrator:
     settings_gate: PresetGate | None = None
     #: Set by `nox.media.install`: spoken playback commands (`nox.media.intent`). Asked after
     #: the settings gate.
-    music_gate: MusicCommands | None = None
+    music_gate: MarkingGate | None = None
     #: Set by `NoxCore`: tones, movements and the silent receipt (`nox.core.feedback`).
     feedback: Feedback | None = None
     #: Set by `nox.capabilities.install` so that everything reachable from the dashboard is
@@ -824,7 +825,7 @@ class Orchestrator:
                     else None
                 )
             else:
-                spoken = await self.preset_gate.handle(text, language)
+                spoken = await self.preset_gate.handle(text, language, turn.conversation)
             if spoken is not None:
                 turn.fast_path = "preset"
                 say = speak_enabled

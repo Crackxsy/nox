@@ -292,7 +292,7 @@ class _Gates:
         self.satellite: list[tuple[str, str]] = []
         self.mode: list[str] = []
 
-    async def handle(self, text: str, language: str) -> str | None:
+    async def handle(self, text: str, language: str, conversation: str = "") -> str | None:
         self.preset.append(text)
         return "Gaming ist an."
 
@@ -370,7 +370,7 @@ async def test_only_a_preset_marked_for_satellites_runs_there_as_an_untrusted_tu
         {"items": [preset("cosy", "kuschelabend", True), preset("tv", "fernsehabend", False)]}
     )
     runner = PresetRunner(settings=lambda: config, call_tool=call_tool, set_mode=set_mode, say=say)
-    gate = VoicePresetGate(runner)
+    gate = VoicePresetGate(runner, mark=lambda _where, _text: None)
     node = f"voice:node:{PI}#c0ffee"
     assert await gate.handle_from_satellite("fernsehabend", "de", conversation=node) is None
     assert calls == []  # not marked: nothing runs from a satellite

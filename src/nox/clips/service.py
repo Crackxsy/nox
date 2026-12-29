@@ -83,7 +83,7 @@ class ClipCaptureService:
             arguments={"reason": trigger_kind},
             mode="stream",
         )
-        if not result.ok or not result.data:
+        if not result.data:
             await self._fail(trigger_kind, source, result.error or "obs.replay_buffer.save failed")
             return
         if not result.data.get("ok", False):

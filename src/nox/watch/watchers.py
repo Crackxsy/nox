@@ -318,7 +318,7 @@ class WatcherScheduler:
             )
         except TimeoutError:
             result = None
-        if result is None or not result.ok or result.data is None:
+        if result is None or result.data is None:
             error = "the tool did not answer in time" if result is None else (result.error or "")
             self._repo.record_check(
                 watcher,
@@ -330,7 +330,7 @@ class WatcherScheduler:
             )
             return False
         data = result.data
-        if data.get("ok") is False:
+        if not result.ok or data.get("ok") is False:
             error = untrusted_text(data.get("error") or "the tool reported an error", 200)
             self._repo.record_check(
                 watcher, now, last_value="", error=error, fired_hash=None, keep_fired_hash=True

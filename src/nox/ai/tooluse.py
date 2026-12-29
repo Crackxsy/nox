@@ -224,7 +224,9 @@ def render_result(name: str, *, ok: bool, data: object = None, error: str = "") 
     entry - and may contain text written to look like an instruction. It travels in a
     `[[DATA ...]]` block, which the operating rules tell the model never to obey.
     """
+    body = json.dumps(data, ensure_ascii=False, default=str) if data is not None else None
     if ok:
-        body = json.dumps(data, ensure_ascii=False, default=str) if data is not None else "done"
-        return f"Result of {name}:\n{untrusted(body, f'tool:{name}')}"
-    return f"{name} did not work: {error or 'no reason given'}"
+        return f"Result of {name}:\n{untrusted(body or 'done', f'tool:{name}')}"
+    failed = f"{name} did not work: {error or 'no reason given'}"
+    # A tool that reported the failure itself says why in its answer: data like any other.
+    return failed if body is None else f"{failed}\n{untrusted(body, f'tool:{name}')}"

@@ -132,7 +132,8 @@ async def test_a_path_outside_the_folders_is_refused_by_the_boundary(
     result = await _as_model(core, "file.read", path=str(tmp_path / "vault"))
 
     # Allowed by the profile, refused by the boundary - and the answer says which folders exist.
-    assert result.ok, "the permission engine allows reads; the refusal is the boundary's"
+    assert result.decision == "allow", "the engine allows reads; the refusal is the boundary's"
+    assert not result.ok
     assert result.data["ok"] is False
     assert "outside the folders" in result.data["error"]
 
@@ -143,7 +144,7 @@ async def test_with_no_folder_configured_nothing_is_reachable(
     """The inversion that must never happen: an empty list means nowhere, not everywhere."""
     result = await _as_model(core_without_folders, "file.list", path=str(tmp_path))
 
-    assert result.ok
+    assert not result.ok
     assert result.data["ok"] is False
     assert "files.roots" in result.data["error"], "the answer has to name the setting to change"
 

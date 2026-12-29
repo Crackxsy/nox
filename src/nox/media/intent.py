@@ -240,10 +240,10 @@ class MusicGate:
             arguments["device"] = "core"
         result = await self._execute("media.control", arguments)
         data = result.data or {}
-        if result.ok and data.get("error") == "needs_device" and data.get("candidates") == ["core"]:
+        if data.get("error") == "needs_device" and data.get("candidates") == ["core"]:
             result = await self._execute("media.control", {**arguments, "device": "core"})
             data = result.data or {}
-        if not result.ok:
+        if not result.ok and result.data is None:
             return _failure(result, pick)
         if "ok" not in data:
             return None  # the routing has a question (which device?): the model can ask it
@@ -266,7 +266,7 @@ class MusicGate:
 
     async def _now(self, command: MusicCommand, pick: int, conversation: str) -> str | None:
         result = await self._execute("media.now_playing", {})
-        if not result.ok:
+        if not result.ok and result.data is None:
             return _failure(result, pick)
         data = result.data or {}
         if data.get("ok") is not True:

@@ -199,7 +199,7 @@ class Gate:
     def __init__(self, answer: str) -> None:
         self.answer = answer
 
-    async def handle(self, text: str, language: str) -> str:
+    async def handle(self, text: str, language: str, conversation: str = "") -> str:
         return self.answer
 
 
