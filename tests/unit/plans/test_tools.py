@@ -11,11 +11,13 @@ from typing import Any
 import pytest
 from pydantic import BaseModel
 
-from nox.plans.book import PlanBook
+from nox.data.repos import TaskRow, TaskStatus
+from nox.plans.book import KIND, PlanBook
 from nox.plans.tools import register_plan_tools
 from nox.security.model import Risk
+from nox.tools.executor import reported_failure
 from nox.tools.registry import ToolRegistry, ToolSpec
-from tests.unit.plans.doubles import FakeQueue, FakeTasks
+from tests.unit.plans.doubles import NOW, FakeQueue, FakeTasks, plan
 
 
 class _Input(BaseModel):
@@ -156,3 +158,23 @@ async def test_the_risk_levels_match_what_the_tools_actually_do(
         assert spec.risk is Risk.READ and not spec.side_effects, name
     assert registry.get("plans.propose").risk is Risk.LOW
     assert not registry.get("plans.propose").side_effects
+
+
+async def test_the_status_of_a_failed_plan_is_an_answer_not_a_failure(
+    registry: ToolRegistry,
+) -> None:
+    row = TaskRow(
+        id="t1",
+        kind=KIND,
+        payload=plan().model_dump(),
+        status=TaskStatus.FAILED,
+        error="Aufraeumen: step 0 (time.now) tool.error",
+        created_at=NOW,
+        updated_at=NOW,
+    )
+    register_plan_tools(registry, PlanBook(queue=FakeQueue(), tasks=FakeTasks([row])))
+
+    answer = await registry.get("plans.status").handler({"plan": "p1"})
+
+    assert answer["ok"] is True and answer["error"] == row.error
+    assert not reported_failure(answer)
