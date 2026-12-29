@@ -48,7 +48,15 @@ async def test_the_configured_periods_reach_the_audit_log(monkeypatch: Any) -> N
 async def test_without_periods_the_audit_log_is_left_alone(monkeypatch: Any) -> None:
     monkeypatch.setattr("nox.core.boot.retention.purge_all_expired", lambda *_: {})
     audit = _Audit()
+    warned: list[str] = []
+    monkeypatch.setattr(
+        "nox.core.boot.retention.log",
+        SimpleNamespace(
+            warning=lambda event, **_: warned.append(event), info=lambda *_, **__: None
+        ),
+    )
 
     await purge_expired_text(_Turns(), SimpleNamespace(), audit)  # type: ignore[arg-type]
 
     assert audit.inner.calls == []
+    assert warned == ["retention.audit_not_configured"]

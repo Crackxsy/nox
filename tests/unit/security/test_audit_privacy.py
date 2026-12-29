@@ -67,7 +67,8 @@ def test_each_kind_of_entry_is_kept_for_its_own_period(
 
     assert audit.purge_expired(security_days=730, normal_days=14) == 3
 
-    assert [e.target for e in audit.entries()] == ["2 refused", "4 changed", "6 fresh"]
+    kept = [e.target for e in audit.entries() if e.tool != "audit"]
+    assert kept == ["2 refused", "4 changed", "6 fresh"]
     assert audit.verify_chain()
     assert audit.verify_since_checkpoint().ok
     _add(audit, "7")
@@ -85,9 +86,10 @@ def test_a_second_run_joins_what_the_first_one_left(
     clock.advance(800 * DAY_S)
     _add(audit, "7 newest")
 
-    assert audit.purge_expired(security_days=730, normal_days=14) == 3
+    # Three entries and the row the first run wrote about its removals.
+    assert audit.purge_expired(security_days=730, normal_days=14) == 4
 
-    assert [e.target for e in audit.entries()] == ["7 newest"]
+    assert [e.target for e in audit.entries() if e.tool != "audit"] == ["7 newest"]
     assert audit.verify_chain() and audit.verify_since_checkpoint().ok
 
 
@@ -102,7 +104,7 @@ def test_the_newest_entry_and_the_newest_stop_stay(
 
     assert audit.purge_expired(security_days=730, normal_days=14) == 1
 
-    assert [e.seq for e in audit.entries()] == [1, 3]
+    assert [e.seq for e in audit.entries()] == [1, 3, 4]  # 4 names the removal
     assert audit.stop_left_in_force() == "kill_switch.kept"
     assert audit.verify_chain()
 

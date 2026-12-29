@@ -31,7 +31,7 @@ async def purge_expired_text(
     turns: DbTurnStore, db: Database, audit: AuditLog, *, audit_config: AuditConfig | None = None
 ) -> dict[str, int]:
     """One run. A failing part is logged and does not keep the others from running. Without
-    `audit_config` the audit log is left as it is."""
+    `audit_config` the audit log is left as it is, with a warning."""
     counts: dict[str, int] = {}
     try:
         counts["turns"] = await turns.purge_expired()
@@ -50,7 +50,10 @@ async def purge_expired_text(
         log.warning("retention.purge_failed", what="stream", error=f"{type(exc).__name__}: {exc}")
     # A queued log hands out the store that holds the rows.
     store = getattr(audit, "inner", audit)
-    if audit_config is not None and hasattr(store, "purge_expired"):
+    if audit_config is None:
+        if hasattr(store, "purge_expired"):
+            log.warning("retention.audit_not_configured")
+    elif hasattr(store, "purge_expired"):
         try:
             counts["audit_log"] = await asyncio.to_thread(
                 store.purge_expired,
