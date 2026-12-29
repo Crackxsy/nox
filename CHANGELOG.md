@@ -55,6 +55,8 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   `media.now_playing`; titles count as untrusted text and are not read out in panic or safe mode.
 
 ### Fixed
+- With node network on, a tool run on this computer gets its own preparation again (the page of a
+  browser action, whether a field takes a secret, the resolved file path).
 - A status change finds a story by its exact id (`ST-1-1` no longer matches `ST-1-10`).
 - One unreadable or duplicate note no longer empties the project index; skipped notes and a failed
   reindex show in the `pm` health check.
