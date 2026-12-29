@@ -251,7 +251,11 @@ class HelixTransport(httpx.AsyncBaseTransport):
 
 
 def make_watcher(
-    transport: HelixTransport, mode: list[str], lives: list[int], creds: Any = ("cid", "tok")
+    transport: HelixTransport,
+    mode: list[str],
+    lives: list[int],
+    creds: Any = ("cid", "tok"),
+    states: list[bool] | None = None,
 ) -> TwitchLiveWatcher:
     async def on_live() -> None:
         lives.append(1)
@@ -262,6 +266,7 @@ def make_watcher(
         client_factory=lambda **kw: httpx.AsyncClient(transport=transport, **kw),
         current_mode=lambda: mode[0],
         on_live=on_live,
+        on_state=(states if states is not None else []).append,
         interval_s=60.0,
     )
 
@@ -278,11 +283,20 @@ async def test_twitch_live_check_fires_once_per_live_period() -> None:
     assert request.headers["Authorization"] == "Bearer tok"
 
 
-async def test_twitch_live_check_is_silent_while_streaming_or_signed_out() -> None:
-    transport, lives = HelixTransport(live=True), []
-    assert await make_watcher(transport, ["stream"], lives).check_once() is None
-    assert await make_watcher(transport, ["companion"], lives, creds=None).check_once() is None
-    assert transport.requests == [] and lives == []
+async def test_twitch_live_check_is_silent_when_signed_out() -> None:
+    transport, lives, states = HelixTransport(live=True), [], []
+    watcher = make_watcher(transport, ["companion"], lives, creds=None, states=states)
+    assert await watcher.check_once() is None
+    assert transport.requests == [] and lives == [] and states == []
+
+
+async def test_twitch_live_check_keeps_reporting_while_streaming() -> None:
+    transport, lives, states = HelixTransport(live=True), [], []
+    watcher = make_watcher(transport, ["stream"], lives, states=states)
+    assert await watcher.check_once() is True
+    transport.live = False
+    assert await watcher.check_once() is False
+    assert states == [True, False] and lives == []
 
 
 # ---- notices -------------------------------------------------------------------------------

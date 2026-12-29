@@ -323,7 +323,7 @@ stream:                          # the stream bot. Every rate below is a conserv
   auto_session:                  # start the stream session when OBS or the channel goes live
     enabled: true
     from_modes: [companion, idle]   # modes Nox leaves for stream mode by itself; never a game
-    twitch_live_poll_s: 60.0     # ask Twitch while not streaming; 0 = only OBS starts it
+    twitch_live_poll_s: 60.0     # ask Twitch whether the channel is live; 0 = only OBS tells
   ai_voice_disclosure:           # say on stream that Nox's voice is AI-generated (the Supertonic
     enabled: true                # model license, OpenRAIL-M, requires it); once per stream session
     chat_text: ""                # chat line; empty = built-in sentence in the identity's language

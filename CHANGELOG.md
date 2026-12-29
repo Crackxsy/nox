@@ -31,7 +31,8 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   turn that was private at any point, including in modes without cloud access. While a stream runs
   or Nox is in stream mode, whatever the other mode, nothing is learned, the profile and retrieved
   memories are left out of the prompt, the conversation is kept apart from the one off air, and a
-  turn that began off air is ended. A failing voice no longer costs the
+  turn that began off air is ended or says no more than that Nox is on air. A live Twitch
+  channel counts as a running stream, also without OBS. A failing voice no longer costs the
   answer. A note that cannot be read is skipped and no longer ends the vault scan, and
   `nox: ignore` also holds with a byte order mark or stray spaces around the `---` lines. A note
   that opens with `---` but has no readable frontmatter block is not indexed.

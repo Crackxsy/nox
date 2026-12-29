@@ -172,7 +172,12 @@ def install(core: Any) -> StreamControlRuntime:
         return str(client_id), str(token).removeprefix("oauth:")
 
     async def twitch_live() -> None:
-        await auto.live(source="twitch")
+        if auto_cfg.enabled:
+            await auto.live(source="twitch")
+
+    def twitch_state(live: bool) -> None:
+        if core.orchestrator is not None:
+            core.orchestrator.set_live_source("twitch", live)
 
     watcher = TwitchLiveWatcher(
         channel=lambda: str(config.stream.twitch.channel),
@@ -180,7 +185,8 @@ def install(core: Any) -> StreamControlRuntime:
         client_factory=lambda **kw: cast(httpx.AsyncClient, core.security.egress.client(**kw)),
         current_mode=mode,
         on_live=twitch_live,
-        interval_s=float(auto_cfg.twitch_live_poll_s) if auto_cfg.enabled else 0.0,
+        on_state=twitch_state,
+        interval_s=float(auto_cfg.twitch_live_poll_s),
     )
     if "twitch" in config.plugins.enabled:
         watcher.start()

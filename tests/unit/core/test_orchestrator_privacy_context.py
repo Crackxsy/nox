@@ -4,6 +4,7 @@ personal, and a broken voice does not cost the answer."""
 from __future__ import annotations
 
 import asyncio
+import contextvars
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -345,4 +346,151 @@ async def test_untrusted_words_mark_the_conversation_they_land_in(text: str) -> 
     assert turns.conversations[-1] == turn.conversation
     await orch.handle_text(QUESTION, speak=False)
     assert len(marked) == 1
+    await orch.stop()
+
+
+# -- going on air in the middle of one model step --------------------------------------------------
+
+REPLY = "I am on air now, so I stop here."
+
+
+class LiveMidStream(FakeRouter):
+    """A single-step provider: Nox goes on air between two of its chunks, unannounced."""
+
+    def __init__(self, bus: FakeBus, orch: Orchestrator, chunks: list[str]) -> None:
+        super().__init__(bus)
+        self.orch, self.parts, self.pulled, self.closed = orch, chunks, 0, False
+
+    async def stream(self, request: AiRequest) -> AsyncIterator[AiChunk]:
+        self.requests.append(request)
+        try:
+            for index, part in enumerate(self.parts):
+                if index == 1:
+                    await self.orch.state.update("assistant.mode", "stream")
+                self.pulled += 1
+                yield AiChunk(
+                    request_id=request.request_id, delta=part, done=index == len(self.parts) - 1
+                )
+        finally:
+            self.closed = True
+
+
+async def test_nothing_more_is_said_once_on_air_in_the_middle_of_a_step() -> None:
+    orch, bus, _, speaker, _ = make()
+    parts = ["Erster Satz. ", "Zweiter Satz. ", "Dritter Satz."]
+    orch.router = router = LiveMidStream(bus, orch, parts)
+    chunks: list[str] = []
+    await orch.start()
+
+    turn = await orch.handle_text(QUESTION, language="en", on_chunk=chunks.append)
+
+    assert [r.text for r in speaker.said] == ["Erster Satz.", REPLY]
+    assert turn.response == REPLY
+    assert "Zweiter" not in "".join(chunks)
+    assert router.pulled == 2 and router.closed
+    await orch.stop()
+
+
+async def test_no_further_sentence_of_a_chunk_is_said_once_on_air() -> None:
+    orch, bus, _, _, _ = make()
+    orch.router = FakeRouter(bus)
+
+    class SwitchingSpeaker(FakeSpeaker):
+        async def say(self, request: TtsRequest) -> None:
+            await super().say(request)
+            await orch.state.update("assistant.mode", "stream")
+
+    orch.speaker = speaker = SwitchingSpeaker()
+    await orch.start()
+
+    turn = await orch.handle_text(QUESTION, language="en")
+
+    assert [r.text for r in speaker.said] == ["Hallo.", REPLY]
+    assert turn.response == REPLY
+    await orch.stop()
+
+
+class ObsBridge(FakeRouter):
+    """A provider that runs its tools itself: one OBS call through the tool loop, then words."""
+
+    def __init__(self, bus: FakeBus, orch: Orchestrator, arguments: dict[str, Any]) -> None:
+        super().__init__(bus)
+        self.orch, self.arguments = orch, arguments
+
+    async def stream(self, request: AiRequest) -> AsyncIterator[AiChunk]:
+        self.requests.append(request)
+        loop = self.orch.tool_loop
+        assert loop is not None
+        turn = loop._turns[request.tool_turn]
+        await loop.execute(turn, "obs.request", self.arguments)
+        # OBS reports from outside the turn's task.
+        await asyncio.create_task(_go_live(self.orch), context=contextvars.Context())
+        await asyncio.sleep(0.01)
+        yield AiChunk(request_id=request.request_id, delta="Alex Beispiel.", done=True)
+
+
+@pytest.mark.parametrize(
+    ("request_type", "ok", "ends"),
+    [
+        ("StartStream", True, False),
+        ("ToggleStream", True, False),
+        ("StartStream", False, True),
+        ("GetStats", True, True),
+    ],
+)
+async def test_only_a_call_that_started_an_output_keeps_the_turn(
+    request_type: str, ok: bool, ends: bool
+) -> None:
+    orch, bus, _, speaker, _ = make()
+
+    async def call(_name: str, _arguments: dict[str, Any]) -> Any:
+        return type("Outcome", (), {"ok": ok, "data": {}, "error": None})()
+
+    tool = OfferedTool(name="obs.request", description="", schema={})
+    orch.tool_loop = ToolLoop(offer=lambda: [tool], call=call)
+    orch.router = ObsBridge(bus, orch, {"request_type": request_type})
+    await orch.start()
+
+    running = orch.handle_text("Bitte los", language="en")
+    if ends:
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(running, 5)
+    else:
+        assert (await asyncio.wait_for(running, 5)).response == REPLY
+    assert "Alex Beispiel." not in [r.text for r in speaker.said]
+    await orch.stop()
+
+
+# -- live sources --------------------------------------------------------------------------------
+
+
+async def test_a_stream_without_obs_is_on_air_until_its_own_end() -> None:
+    orch, _, _, _, _ = make()
+    await orch.start()
+
+    orch.set_live_source("twitch", True)
+    assert orch.on_air()
+    await _go_live(orch)
+    await orch.bus.publish(Event(name=E.STREAM_ENDED, payload={}))
+    assert orch.on_air()
+    orch.set_live_source("twitch", False)
+    assert not orch.on_air()
+
+    await _go_live(orch)
+    orch.set_live_source("twitch", False)
+    assert orch.on_air()
+    await orch.stop()
+
+
+async def test_a_live_report_ends_a_running_turn() -> None:
+    orch, bus, _, _, _ = make()
+    orch.router = router = EndlessRouter(bus)
+    await orch.start()
+    running = asyncio.create_task(orch.handle_text(QUESTION))
+    await asyncio.wait_for(router.started.wait(), 5)
+
+    orch.set_live_source("twitch", True)
+
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(running, 5)
     await orch.stop()
