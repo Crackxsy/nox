@@ -8,7 +8,10 @@ user.
 from __future__ import annotations
 
 import asyncio
+import json
 import os
+from pathlib import Path
+from typing import Any
 
 import psutil
 import pytest
@@ -52,8 +55,8 @@ async def test_a_session_past_its_limit_is_stopped_and_fails(
         await plugin.stop()
 
 
-def test_a_session_reads_the_workspaces_settings_and_not_the_persons_own() -> None:
-    """Unattended means deterministic: personal hooks and permissions once refused every edit."""
+def test_a_session_loads_only_its_own_fixed_settings() -> None:
+    """Unattended means deterministic: no settings file, neither the person's nor the folder's."""
     from nox_plugin_coding.session import build_session_args
 
     args = build_session_args(
@@ -64,4 +67,26 @@ def test_a_session_reads_the_workspaces_settings_and_not_the_persons_own() -> No
         resume=None,
         model="sonnet",
     )
-    assert args[args.index("--setting-sources") + 1] == "project"
+    assert args[args.index("--setting-sources") + 1] == ""
+    assert json.loads(args[args.index("--settings") + 1]) == {"autoMemoryEnabled": False}
+    assert "--disable-slash-commands" in args
+
+
+async def test_a_session_starts_with_auto_memory_off(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from nox_plugin_coding.session import SessionRunner, SessionUnavailableError
+
+    seen: dict[str, Any] = {}
+
+    async def spawn(*_args: str, **kwargs: Any) -> None:
+        seen.update(kwargs["env"])
+        raise FileNotFoundError
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
+    runner = SessionRunner(command_override=["claude"], env={"KEPT": "yes"})
+
+    with pytest.raises(SessionUnavailableError):
+        await runner.start(workspace=str(tmp_path), prompt="hello")
+
+    assert seen == {"KEPT": "yes", "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"}
