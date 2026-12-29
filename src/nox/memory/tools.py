@@ -6,14 +6,30 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Protocol
 
+import yaml
 from pydantic import BaseModel, Field
 
+from nox.memory.capture import (
+    PROFILE_TYPES,
+    TRUSTED_ORIGINS,
+    asked_to_remember,
+    current_turn_origin,
+    heard_only_trusted_words,
+    sanitise_fact,
+)
+from nox.memory.frontmatter import FrontmatterError, is_ignored, parse_note
 from nox.memory.importance import MemoryType
-from nox.memory.items import MemoryService, MemoryWriteRefusedError
+from nox.memory.items import (
+    UNCONFIRMED,
+    MemoryService,
+    MemoryWriteRefusedError,
+    is_unconfirmed,
+)
 from nox.memory.retrieval import RetrievalService
 from nox.memory.vault_index import VaultIndexer
 from nox.memory.vault_writer import VaultWriter, VaultWriteRefusedError
 from nox.security.model import Risk
+from nox.security.taint import current_conversation
 from nox.tools.registry import ToolRegistry, ToolSpec
 
 
@@ -67,8 +83,8 @@ def make_memory_search_tool(retrieval: RetrievalService) -> ToolSpec:
 
 class MemoryWriteInput(BaseModel):
     text: str = Field(min_length=1)
-    type: str = MemoryType.CONVERSATION.value
-    source: str = "tool"
+    #: One of `PROFILE_TYPES`; anything else is stored as `user`, so it is listed and deletable.
+    type: str = MemoryType.USER.value
     confidence: float = Field(default=0.5, ge=0.0, le=1.0)
     explicit: bool | None = None
 
@@ -76,16 +92,34 @@ class MemoryWriteInput(BaseModel):
 def make_memory_write_tool(memory: MemoryService) -> ToolSpec:
     async def handler(arguments: dict[str, Any]) -> dict[str, Any]:
         parsed = MemoryWriteInput.model_validate(arguments)
+        text = sanitise_fact(parsed.text)
+        if not text:
+            return {"ok": False, "reason": "not one short plain sentence"}
+        kind = next((t for t in PROFILE_TYPES if t.value == parsed.type), MemoryType.USER)
+        # Only words known to be the user's own are stored as confirmed. A call outside a turn (or
+        # from a provider's tool bridge) has no known origin, and earlier pasted or forwarded words
+        # are still in the conversation's history.
+        trusted = current_turn_origin() in TRUSTED_ORIGINS and heard_only_trusted_words(
+            current_conversation()
+        )
+        source = "tool" if trusted else "tool" + UNCONFIRMED
         try:
             row = await memory.create(
-                parsed.text,
-                type=parsed.type,
-                source=parsed.source,
+                text,
+                type=kind,
+                source=source,
                 explicit=parsed.explicit,
+                lifts_block=asked_to_remember(),
             )
         except MemoryWriteRefusedError as exc:
             return {"ok": False, "reason": str(exc)}
-        return {"ok": True, "id": row.id, "importance": row.importance, "type": row.type}
+        return {
+            "ok": True,
+            "id": row.id,
+            "importance": row.importance,
+            "type": row.type,
+            "unconfirmed": is_unconfirmed(row.source),
+        }
 
     return ToolSpec(
         name="memory.write",
@@ -118,7 +152,15 @@ def make_vault_read_tool(vault_dir: Path, zones: ZoneMatcher) -> ToolSpec:
             return {"ok": False, "reason": "privacy zone"}
         if not resolved.is_file():
             return {"ok": False, "reason": "not found"}
-        return {"ok": True, "path": parsed.path, "text": resolved.read_text(encoding="utf-8")}
+        try:
+            text = resolved.read_text(encoding="utf-8-sig")
+            note = parse_note(resolved, _tidy_frontmatter(text))
+        except (OSError, UnicodeDecodeError, yaml.YAMLError, FrontmatterError):
+            # Whether the note opts out cannot be told, so it is not handed out.
+            return {"ok": False, "reason": "note cannot be read"}
+        if is_ignored(note):
+            return {"ok": False, "reason": "note is marked as ignored"}
+        return {"ok": True, "path": parsed.path, "text": text}
 
     return ToolSpec(
         name="vault.read",
@@ -167,6 +209,20 @@ def make_vault_append_inbox_tool(
         handler=handler,
         targets=lambda payload: str(payload.get("title") or ""),
     )
+
+
+def _tidy_frontmatter(text: str) -> str:
+    """`text` with bare frontmatter delimiter lines, so spaces around them cannot hide the block.
+
+    A note that opens one and never closes it raises: what it says about itself cannot be read.
+    """
+    lines = text.split("\n")
+    if lines[0].strip() != "---":
+        return text
+    for end in range(1, len(lines)):
+        if lines[end].rstrip() == "---":
+            return "\n".join(["---", *lines[1:end], "---", *lines[end + 1 :]])
+    raise FrontmatterError("frontmatter is not closed")
 
 
 def register_memory_tools(

@@ -36,13 +36,20 @@ import uuid
 from collections.abc import Awaitable, Callable, Iterator
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from typing import Any
 
 from nox.ai.base import AiRequest, AiResponse, AiRole, Message
 from nox.core.logging import get_logger
 from nox.data.repos import MemoryItemRepository, MemoryItemRow
 from nox.memory.embeddings import EmbeddingService
-from nox.memory.importance import MemoryType
-from nox.memory.items import MemoryService, MemoryWriteRefusedError
+from nox.memory.importance import MemoryType, is_explicit_command
+from nox.memory.items import (
+    UNCONFIRMED,
+    MemoryService,
+    MemoryWriteRefusedError,
+    is_unconfirmed,
+    normalise_fact,
+)
 
 log = get_logger(__name__)
 
@@ -52,10 +59,15 @@ __all__ = [
     "CapturedFact",
     "FactCapture",
     "UserProfile",
+    "asked_to_remember",
     "confirmed_source",
+    "current_turn_origin",
     "extract_facts_json",
+    "heard_only_trusted_words",
     "is_unconfirmed",
     "normalise_fact",
+    "note_conversation_words",
+    "note_turn_text",
     "sanitise_fact",
     "turn_origin",
 ]
@@ -77,7 +89,6 @@ DUPLICATE_SCORE = 0.92
 MAX_FACT_CHARS = 200
 
 _SOURCE = "capture"
-_UNCONFIRMED = ":unconfirmed"
 
 #: Where a turn came from: `voice` (the microphone - the default, since the voice path is the one
 #: that does not say), `chat` (the dashboard), `remote` (the phone bridge), `paste` (a chat message
@@ -90,8 +101,6 @@ TRUSTED_ORIGINS = frozenset({"voice", "chat"})
 #: A chat message longer than this, or with this many line breaks, reads like pasted text.
 _PASTE_CHARS = 400
 _PASTE_LINES = 3
-_WHITESPACE = re.compile(r"\s+")
-_PUNCTUATION = re.compile(r"[^\w\s]")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 #: A fact that starts like markup or an instruction is not a fact. Facts are plain sentences.
 _MARKUP_STARTS = ("#", "-", "*", ">", "[", "{", "<")
@@ -118,14 +127,68 @@ def _looks_pasted(text: str) -> bool:
     return len(text) > _PASTE_CHARS or text.count("\n") >= _PASTE_LINES
 
 
-def is_unconfirmed(source: str) -> bool:
-    """A captured fact that waits for the user's confirmation before it reaches the prompt."""
-    return source.startswith(f"{_SOURCE}:") and source.endswith(_UNCONFIRMED)
+def _origin_of(text: str) -> str:
+    origin = _TURN_ORIGIN.get()
+    if origin in TRUSTED_ORIGINS and _looks_pasted(text.strip()):
+        return "paste"
+    return origin
+
+
+#: Conversations that have held words from an untrusted origin. Such words stay in the history, so
+#: the conversation keeps that trust level. Ids are never reused.
+_UNTRUSTED_WORDS: set[str] = set()
+
+
+def note_conversation_words(conversation: str, text: str) -> None:
+    """Called with each turn's words and the conversation they belong to."""
+    if conversation and _origin_of(text) not in TRUSTED_ORIGINS:
+        _UNTRUSTED_WORDS.add(conversation)
+
+
+def heard_only_trusted_words(conversation: str) -> bool:
+    return conversation not in _UNTRUSTED_WORDS
+
+
+@dataclass(frozen=True, slots=True)
+class _TurnWords:
+    """What is known about the words of the running turn."""
+
+    origin: str
+    asked_to_remember: bool
+    turn: asyncio.Task[Any]
+
+
+_TURN_WORDS: ContextVar[_TurnWords | None] = ContextVar("nox_turn_words", default=None)
+
+
+def note_turn_text(text: str) -> None:
+    """Called with the user's words before the turn's tools run (the prompt adapter)."""
+    task = asyncio.current_task()
+    if task is not None:
+        _TURN_WORDS.set(_TurnWords(_origin_of(text), is_explicit_command(text), task))
+
+
+def _live_turn() -> _TurnWords | None:
+    # Work started by a turn inherits its context; once the turn is over it speaks for nobody.
+    words = _TURN_WORDS.get()
+    return None if words is None or words.turn.done() else words
+
+
+def current_turn_origin() -> str:
+    """The origin of the running turn's words, or "" when unknown - which is not trusted."""
+    words = _live_turn()
+    return "" if words is None else words.origin
+
+
+def asked_to_remember() -> bool:
+    """Whether the running turn is the user's own and asks for something to be remembered."""
+    words = _live_turn()
+    return words is not None and words.origin in TRUSTED_ORIGINS and words.asked_to_remember
 
 
 def confirmed_source(source: str) -> str:
     """`source` with the unconfirmed mark removed (unchanged when there is none)."""
-    return source.removesuffix(_UNCONFIRMED) if is_unconfirmed(source) else source
+    return source.removesuffix(UNCONFIRMED) if is_unconfirmed(source) else source
 
 
 @dataclass(frozen=True, slots=True)
@@ -133,11 +196,6 @@ class CapturedFact:
     text: str
     type: MemoryType
     confidence: float
-
-
-def normalise_fact(text: str) -> str:
-    """Lower-case, no punctuation, single spaces: two spellings of one fact compare equal."""
-    return _WHITESPACE.sub(" ", _PUNCTUATION.sub(" ", text.lower())).strip()
 
 
 def sanitise_fact(text: str) -> str:
@@ -205,7 +263,7 @@ class UserProfile:
         self._user_name = user_name
         self._max_chars = max_chars
 
-    def items(self, limit: int = 200) -> list[MemoryItemRow]:
+    def items(self, limit: int | None = None) -> list[MemoryItemRow]:
         """Most important first, then newest first."""
         return self._repo.list_by_types([t.value for t in PROFILE_TYPES], limit=limit)
 
@@ -300,9 +358,7 @@ class FactCapture:
         del assistant_text  # not a source of facts, see `_Exchange`
         if not user_text.strip():
             return
-        origin = _TURN_ORIGIN.get()
-        if origin in TRUSTED_ORIGINS and _looks_pasted(user_text.strip()):
-            origin = "paste"
+        origin = _origin_of(user_text)
         self._pending.append(_Exchange(user_text.strip(), origin))
         self._schedule(0.0 if len(self._pending) >= self.batch_turns else self.settle_s)
 
@@ -374,7 +430,7 @@ class FactCapture:
         facts = await self._extract(exchanges)
         source = f"{_SOURCE}:{origin}"
         if origin not in TRUSTED_ORIGINS:
-            source += _UNCONFIRMED
+            source += UNCONFIRMED
         stored = 0
         try:
             for fact in facts:
@@ -418,6 +474,8 @@ class FactCapture:
         return [f for f in facts if f.confidence >= 0.5][: self.max_facts]
 
     async def _is_known(self, text: str) -> bool:
+        if self.memory.is_forgotten(text):
+            return True
         wanted = normalise_fact(text)
         if any(normalise_fact(row.text) == wanted for row in self.profile.items()):
             return True

@@ -550,6 +550,22 @@ class MemoryItemRepository:
         cur = self._db.execute("DELETE FROM memory_items WHERE vault_path = ?", (vault_path,))
         return int(cur.rowcount)
 
+    def add_forgotten(self, digest: str) -> None:
+        self._db.execute(
+            "INSERT OR REPLACE INTO memory_forgotten (digest, forgotten_at) VALUES (?, ?)",
+            (digest, _iso(_now())),
+        )
+
+    def remove_forgotten(self, digest: str) -> None:
+        self._db.execute("DELETE FROM memory_forgotten WHERE digest = ?", (digest,))
+
+    def is_forgotten(self, digest: str) -> bool:
+        row = self._db.fetch_one("SELECT 1 FROM memory_forgotten WHERE digest = ?", (digest,))
+        return row is not None
+
+    def has_forgotten(self) -> bool:
+        return self._db.fetch_one("SELECT 1 FROM memory_forgotten LIMIT 1") is not None
+
     def search_fts(self, query: str, limit: int = 10) -> list[MemoryItemRow]:
         """FTS5 fallback search (no embeddings available/loaded)."""
         rows = self._db.fetch_all(
@@ -563,15 +579,16 @@ class MemoryItemRepository:
         cur = self._db.execute("UPDATE memory_items SET source = ? WHERE id = ?", (source, item_id))
         return int(cur.rowcount) == 1
 
-    def list_by_types(self, types: list[str], *, limit: int = 200) -> list[MemoryItemRow]:
-        """Items of the given types, most important first and newest first within a tie."""
+    def list_by_types(self, types: list[str], *, limit: int | None = 200) -> list[MemoryItemRow]:
+        """Items of the given types, most important first and newest first within a tie.
+        `limit=None` returns all of them."""
         if not types:
             return []
         marks = ",".join("?" for _ in types)
         rows = self._db.fetch_all(
             f"SELECT * FROM memory_items WHERE type IN ({marks}) "  # noqa: S608 - placeholders only
             "ORDER BY importance DESC, created_at DESC, id DESC LIMIT ?",
-            (*types, limit),
+            (*types, -1 if limit is None else limit),
         )
         return [MemoryItemRow(**dict(r)) for r in rows]
 

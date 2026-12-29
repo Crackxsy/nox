@@ -66,6 +66,15 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   answer. A note that cannot be read is skipped and no longer ends the vault scan, and
   `nox: ignore` also holds with a byte order mark or stray spaces around the `---` lines. A note
   that opens with `---` but has no readable frontmatter block is not indexed.
+- **Private mode refuses every tool that keeps text.** Reminders, plans, watches, clip tags and
+  similar were still saved while it was on.
+- **Memory keeps to what you confirmed.** Unconfirmed facts no longer reach the model through
+  search, anything that keeps text (memory, note, reminder, plan) asks first when the
+  conversation holds text from outside, and
+  "remember this" is listed where you can delete it (earlier invisible notes appear there to be
+  confirmed). Forgotten facts are not learned again, every fact stays listed past 200, new privacy
+  zones and `nox: ignore` apply when notes are read, expired entries are deleted hourly, and the
+  health page says when search is keyword only.
 - **A stop ends a running answer reliably.** Also when a tool is just running into its time limit
   or the answer was interrupted before: "Stopp", the kill switch, quitting and ending private mode
   cancel it again, and the kill switch ends running tools without waiting for the answer first.
