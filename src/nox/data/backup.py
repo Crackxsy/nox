@@ -15,8 +15,11 @@ Every copy is the current account's alone - file mode 0600 on POSIX, an access l
 this account on Windows (`nox.ipc.tokens.restrict_to_owner`) - and so is a backup folder Nox
 creates. A copy that cannot be restricted is not made.
 
-Only files named by `BACKUP_NAME` are ever listed or deleted - nothing else in the folder is
-touched.
+Next to a copy there may be a zip of the notes and settings (`nox.data.backup_files`). It shares
+the copy's name, rotates with it and is purged with it.
+
+Only files named by `BACKUP_NAME` and `ARCHIVE_NAME` are ever listed or deleted - nothing else in
+the folder is touched.
 """
 
 from __future__ import annotations
@@ -37,6 +40,7 @@ from nox.core.logging import get_logger
 from nox.ipc.tokens import restrict_to_owner
 
 __all__ = [
+    "ARCHIVE_NAME",
     "BACKUP_NAME",
     "SIDE_FILES",
     "BackupError",
@@ -46,6 +50,7 @@ __all__ = [
     "DbCheck",
     "PreMigrationBackupError",
     "PRIVATE_DIR_MODE",
+    "archive_of",
     "check_database_file",
     "copy_database",
     "create_backup",
@@ -63,6 +68,7 @@ DbStatus = Literal["ok", "missing", "empty", "corrupt", "unreadable"]
 
 _STAMP = "%Y%m%dT%H%M%S%fZ"
 BACKUP_NAME = re.compile(r"^nox-(\d{8}T\d{12}Z)-(auto|manual|pre-migration|pre-restore)\.db$")
+ARCHIVE_NAME = re.compile(r"^(nox-(\d{8}T\d{12}Z)-[a-z-]+)\.files\.zip(\.partial)?$")
 _PARTIAL_SUFFIX = ".partial"
 #: The page copy that is cleaned before it becomes the partial copy.
 _RAW_SUFFIX = ".raw"
@@ -323,6 +329,19 @@ def _partials(backups_dir: Path) -> Iterator[Path]:
                 yield file
 
 
+def archive_of(backup: Path) -> Path:
+    """Where the notes and settings that belong to the database copy `backup` are."""
+    return backup.with_name(f"{backup.stem}.files.zip")
+
+
+def _archives(backups_dir: Path) -> Iterator[tuple[Path, re.Match[str]]]:
+    if backups_dir.is_dir():
+        for file in backups_dir.iterdir():
+            match = ARCHIVE_NAME.match(file.name)
+            if match is not None and file.is_file() and not file.is_symlink():
+                yield file, match
+
+
 def create_backup(
     db_path: Path, backups_dir: Path, kind: BackupKind, *, now: datetime | None = None
 ) -> BackupInfo:
@@ -410,12 +429,22 @@ def prune_backups(
         too_old = moment - info.created_at > max_age
         too_many = index >= keep_count and info.path not in protect
         if too_old or too_many:
+            archive_of(info.path).unlink(missing_ok=True)
             info.path.unlink()
             removed.append(info.path)
     for partial in _partials(backups_dir):
         with contextlib.suppress(FileNotFoundError):
             if moment.timestamp() - partial.stat().st_mtime > 3600:
                 partial.unlink()
+    for archive, match in list(_archives(backups_dir)):
+        # Half-written after an hour; without its database copy, as long as a copy may live.
+        if match.group(3):
+            if moment.timestamp() - archive.stat().st_mtime > 3600:
+                archive.unlink(missing_ok=True)
+        elif not (backups_dir / f"{match.group(1)}.db").exists():
+            created = datetime.strptime(match.group(2), _STAMP).replace(tzinfo=UTC)
+            if moment - created > max_age:
+                archive.unlink(missing_ok=True)
     return removed
 
 
@@ -423,6 +452,7 @@ def purge_backups(backups_dir: Path) -> int:
     """Delete every backup, half-written ones included. Returns how many files went."""
     files = [info.path for info in list_backups(backups_dir)]
     files.extend(_partials(backups_dir))
+    files.extend(archive for archive, _ in _archives(backups_dir))
     for file in files:
         file.unlink(missing_ok=True)
     return len(files)

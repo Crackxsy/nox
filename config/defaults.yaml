@@ -38,6 +38,8 @@ backup:
   keep_count: 7
   max_age_days: 14               # older copies are deleted (the newest always stays), so what you
                                  # delete leaves the backups within this many days
+  include_files: true            # also the vault, user.yaml and your own profiles
+  files_max_mb: 500              # per backup; what does not fit is left out and reported
 
 security:
   # companion | coding | stream | research | work | offline | rocket_league

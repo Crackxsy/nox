@@ -315,6 +315,17 @@ def restore(
     backup_restore(name, yes)
 
 
+@backup_app.command("files")
+def backup_files(
+    name: str = typer.Argument(..., help="A name from `nox backup list`, or `latest`."),
+    to: Path = typer.Option(..., "--to", help="A new or empty folder to unpack into."),
+) -> None:
+    """Unpack the notes and settings of a backup. Nothing of yours is written over."""
+    from nox.data.backup_cli import unpack_files  # noqa: PLC0415
+
+    raise typer.Exit(unpack_files(_backups(), name, to, say=typer.echo))
+
+
 @backup_app.command("purge")
 def backup_purge(
     damaged: bool = typer.Option(

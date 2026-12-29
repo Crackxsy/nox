@@ -126,6 +126,10 @@ class BackupConfig(StrictSection):
     #: A backup older than this is deleted (the newest one always stays), so what you deleted
     #: leaves the backups within this many days.
     max_age_days: int = Field(default=14, ge=1, le=365)
+    #: Also copy the vault, `user.yaml` and own profiles (`nox.data.backup_files`).
+    include_files: bool = True
+    #: How much of them one backup holds at most, uncompressed; the rest is left out and reported.
+    files_max_mb: int = Field(default=500, ge=1, le=4000)
 
 
 # ---- ipc ----------------------------------------------------------------------------------------

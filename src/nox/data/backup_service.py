@@ -28,10 +28,12 @@ from nox.data.backup import (
     BackupInfo,
     BackupKind,
     BackupProblem,
+    archive_of,
     create_backup,
     list_backups,
     prune_backups,
 )
+from nox.data.backup_files import FileSources, archive_files, read_summary
 from nox.data.recovery import RecoveryNotice, load_notice
 
 __all__ = ["BACKUP_COMPONENT", "BackupManager", "BackupScheduler"]
@@ -65,10 +67,13 @@ class BackupManager:
         policy: BackupConfig,
         *,
         clock: Clock = _utcnow,
+        files: FileSources | None = None,
     ) -> None:
         self.db_path = db_path
         self.backups_dir = backups_dir
         self.policy = policy
+        #: The notes and settings to copy next to the database, if any.
+        self.files = files
         self._clock = clock
         #: One backup or rotation at a time, whoever asks.
         self._lock = threading.Lock()
@@ -106,8 +111,26 @@ class BackupManager:
             self.last_error = ""
             self.last_problem = None
             log.info("backup.created", kind=kind, backup=info.name, bytes=info.size)
+            self._copy_files(info)
             self._rotate()
             return info
+
+    def _includes_files(self) -> bool:
+        return self.files is not None and self.policy.include_files
+
+    def _copy_files(self, info: BackupInfo) -> None:
+        """The zip of notes and settings. Its failure never costs the database copy - nor the
+        start before an update; `status` reports the newest copy without one."""
+        if self.files is None or not self.policy.include_files:
+            return
+        try:
+            archive_files(
+                self.files,
+                archive_of(info.path),
+                max_bytes=self.policy.files_max_mb * 1024 * 1024,
+            )
+        except BackupError as exc:
+            log.error("backup.files_failed", problem=exc.problem, error=str(exc))
 
     def rotate(self) -> list[Path]:
         with self._lock:
@@ -133,13 +156,18 @@ class BackupManager:
         return removed
 
     def _protected(self) -> set[Path]:
-        """While a recovery notice is unread, the newest backup from before it keeps its place:
+        """While copies of the files fail, the newest backup that has one keeps its place.
+
+        While a recovery notice is unread, the newest backup from before it keeps its place:
         backups of a fresh, empty database must not push the last good one out by number."""
+        backups = self.backups()
+        with_files = [info.path for info in backups if archive_of(info.path).is_file()]
+        kept = set(with_files[:1])
         notice = self.notice()
-        if notice is None or not notice.pending:
-            return set()
-        before = [info for info in self.backups() if info.created_at < notice.at]
-        return {before[0].path} if before else set()
+        if notice is not None and notice.pending:
+            before = [info for info in backups if info.created_at < notice.at]
+            kept.update(info.path for info in before[:1])
+        return kept
 
     def due(self) -> bool:
         if not self.policy.enabled or not self.db_path.is_file() or self.held():
@@ -179,6 +207,13 @@ class BackupManager:
             hours = max(0, int(age.total_seconds() // 3600))
             detail = f"last backup {hours} h ago, {len(backups)} kept"
             return HealthStatus.LIMITED, note_detail(BACKUP_COMPONENT, "backup_overdue", detail)
+        if self._includes_files():
+            # A restore's own safety copy is of the database alone.
+            newest = next((info for info in backups if info.kind != "pre-restore"), None)
+            if newest is not None:
+                summary = read_summary(archive_of(newest.path))
+                if summary is None or summary.skipped:
+                    return HealthStatus.LIMITED, "backup_files_incomplete"
         return HealthStatus.AVAILABLE, OK
 
     def health_check(self) -> Check:

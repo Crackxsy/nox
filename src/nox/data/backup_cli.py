@@ -13,6 +13,7 @@ from pathlib import Path
 
 from nox.core.config import NoxConfig
 from nox.data.backup import BackupError, BackupInfo, is_valid_backup, purge_backups
+from nox.data.backup_files import archive_of, extract_files, read_summary, sources_for
 from nox.data.backup_service import BackupManager
 from nox.data.recovery import DAMAGED_DIR, acknowledge, discard_staging, restore_backup
 
@@ -25,6 +26,7 @@ __all__ = [
     "restore",
     "show_list",
     "show_status",
+    "unpack_files",
 ]
 
 Say = Callable[[str], None]
@@ -39,12 +41,21 @@ def manager_for(config: NoxConfig) -> BackupManager:
         Path(config.paths.database_dir) / "nox.db",
         Path(config.paths.backups_dir),
         config.backup,
+        files=sources_for(config),
     )
 
 
 def _line(info: BackupInfo) -> str:
     when = info.created_at.astimezone().strftime("%Y-%m-%d %H:%M")
-    return f"{info.name}  {when}  {info.kind}  {info.size / 1_000_000:.1f} MB"
+    return f"{info.name}  {when}  {info.kind}  {info.size / 1_000_000:.1f} MB  {_holds(info)}"
+
+
+def _holds(info: BackupInfo) -> str:
+    summary = read_summary(archive_of(info.path))
+    if summary is None:
+        return "database only"
+    missing = f", {summary.skipped} left out" if summary.skipped else ""
+    return f"+ {summary.files} files{missing}"
 
 
 def create_now(manager: BackupManager, say: Say) -> int:
@@ -54,6 +65,7 @@ def create_now(manager: BackupManager, say: Say) -> int:
         say(f"No backup: {exc}")
         return 1
     say(f"Backup made: {info.path}")
+    say(f"Holds: {_holds(info)}")
     return 0
 
 
@@ -64,6 +76,28 @@ def show_list(manager: BackupManager, say: Say) -> int:
         return 0
     for info in backups:
         say(_line(info))
+    return 0
+
+
+def unpack_files(manager: BackupManager, name: str, target: Path, *, say: Say) -> int:
+    """Unpack the notes and settings of a backup into a new folder; the user's own stay as they
+    are."""
+    try:
+        if name == "latest":
+            found = [info for info in manager.backups() if archive_of(info.path).is_file()]
+            if not found:
+                raise BackupError("there is no backup with notes and settings")
+            info = found[0]
+        else:
+            info = _pick(manager, name)
+            if not archive_of(info.path).is_file():
+                raise BackupError(f"{info.name} holds the database only")
+        count = extract_files(archive_of(info.path), target)
+    except BackupError as exc:
+        say(f"Not unpacked: {exc}")
+        return 1
+    say(f"Unpacked {count} files from {info.name} into {target}")
+    say("Copy back what you need. This folder is not rotated or purged: delete it afterwards.")
     return 0
 
 
@@ -136,7 +170,8 @@ def restore(
         say(
             "Restoring replaces the database with this copy. What came after it is not in it; "
             "the current database is backed up first. Paired devices, nodes and recording "
-            "consents have to be set up again. Stop Nox before you go on."
+            "consents have to be set up again. Notes and settings stay as they are "
+            "(nox backup files unpacks them). Stop Nox before you go on."
         )
         if not assume_yes and not confirm("Restore this backup?"):
             say("Nothing was changed.")

@@ -8,6 +8,12 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 
 ## [Unreleased]
 
+### Fixed
+- **Backups hold the notes and settings.** A backup held the database only. A zip next to each
+  copy now holds the vault, `user.yaml` and own profiles, rotated and purged with it
+  (`backup.include_files`, `backup.files_max_mb`); `nox backup files <name> --to <folder>` unpacks
+  it without writing over anything. The health page says when the newest one is incomplete.
+
 ### Security
 - **The dashboard asks for the security PIN.** A security or privacy setting, a preset change and
   adding, approving or switching on an MCP server were refused with a PIN set, because no PIN could

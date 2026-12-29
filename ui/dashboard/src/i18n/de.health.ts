@@ -72,6 +72,7 @@ export const deHealth = {
   health_reason_backup_failed: 'Die letzte Sicherung ist fehlgeschlagen. Details stehen im lokalen Protokoll',
   health_reason_backup_no_space: 'Die letzte Sicherung ist fehlgeschlagen: nicht genug Platz',
   health_reason_backup_not_private: 'Die letzte Sicherung ließ sich nicht nur für dein Konto lesbar machen und wurde nicht angelegt',
+  health_reason_backup_files_incomplete: 'Die neueste Sicherung enthält nicht alle Notizen und Einstellungen. Mehr: „nox backup list“',
   health_reason_backups_off: 'Automatische Sicherungen sind ausgeschaltet',
   health_reason_backup_pending: 'Noch keine Sicherung. Die erste folgt in Kürze',
   health_reason_backup_overdue: 'Die letzte Sicherung ist älter als geplant',

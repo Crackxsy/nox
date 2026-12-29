@@ -1,0 +1,227 @@
+"""The notes and settings that are backed up next to the database."""
+
+from __future__ import annotations
+
+import os
+import sys
+import zipfile
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+from nox.core.config import BackupConfig
+from nox.core.events import HealthStatus
+from nox.data import backup_cli
+from nox.data.backup import BackupError, list_backups, purge_backups
+from nox.data.backup_files import FileSources, archive_of, extract_files, read_summary
+from nox.data.backup_service import BackupManager
+from nox.data.db import Database
+
+NOTE = "Fictional note about a paper lantern."
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = datetime(2030, 3, 1, 12, 0, tzinfo=UTC)
+
+    def __call__(self) -> datetime:
+        return self.now
+
+
+def write(path: Path, text: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def manager(tmp_path: Path, clock: Clock | None = None, **policy: object) -> BackupManager:
+    write(tmp_path / "home" / "user.yaml", "assistant: {}\n")
+    write(tmp_path / "home" / "profiles" / "quiet.yaml", "id: quiet\n")
+    write(tmp_path / "home" / "vault" / "ideas" / "lantern.md", NOTE)
+    target = BackupManager(
+        tmp_path / "database" / "nox.db",
+        tmp_path / "backups",
+        BackupConfig.model_validate(policy),
+        clock=clock or Clock(),
+        files=FileSources(
+            vault_dir=tmp_path / "home" / "vault",
+            user_config=tmp_path / "home" / "user.yaml",
+            exclude=(tmp_path / "backups", tmp_path / "database"),
+        ),
+    )
+    db = Database(target.db_path)
+    db.migrate()
+    db.close()
+    return target
+
+
+def members(archive: Path) -> set[str]:
+    with zipfile.ZipFile(archive) as zf:
+        return set(zf.namelist()) - {"manifest.json"}
+
+
+def test_a_backup_holds_the_vault_the_settings_and_the_profiles(tmp_path: Path) -> None:
+    info = manager(tmp_path).create("manual")
+    assert members(archive_of(info.path)) == {
+        "settings/user.yaml",
+        "settings/profiles/quiet.yaml",
+        "vault/ideas/lantern.md",
+    }
+    summary = read_summary(archive_of(info.path))
+    assert summary is not None
+    assert (summary.files, summary.skipped) == (3, 0)
+    assert [entry.path for entry in list_backups(tmp_path / "backups")] == [info.path]
+
+
+def test_hidden_folders_and_the_backup_folder_stay_out(tmp_path: Path) -> None:
+    target = manager(tmp_path)
+    assert target.files is not None
+    write(target.files.vault_dir / ".trash" / "gone.md", "deleted")
+    write(target.files.vault_dir / ".obsidian" / "plugin.json", "{}")
+    inside = target.files.vault_dir / "own-backups"
+    write(inside / "old.bin", "x")
+    wider = FileSources(target.files.vault_dir, target.files.user_config, exclude=(inside,))
+    target.files = wider
+    info = target.create("manual")
+    assert not any(
+        part in name
+        for name in members(archive_of(info.path))
+        for part in (".trash", ".obsidian", "own-backups")
+    )
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="a junction is a Windows thing")
+def test_a_linked_folder_is_not_followed_and_is_reported(tmp_path: Path) -> None:
+    import _winapi  # noqa: PLC0415
+
+    target = manager(tmp_path)
+    assert target.files is not None
+    write(tmp_path / "elsewhere" / "foreign.md", "not part of the vault")
+    _winapi.CreateJunction(str(tmp_path / "elsewhere"), str(target.files.vault_dir / "link"))
+    info = target.create("manual")
+    assert not any("foreign" in name for name in members(archive_of(info.path)))
+    summary = read_summary(archive_of(info.path))
+    assert summary is not None
+    assert summary.skipped == 1
+
+
+def test_what_does_not_fit_is_left_out_and_health_says_so(tmp_path: Path) -> None:
+    target = manager(tmp_path, files_max_mb=1)
+    assert target.files is not None
+    (target.files.vault_dir / "big.bin").write_bytes(b"0" * (2 * 1024 * 1024))
+    info = target.create("manual")
+    assert "vault/ideas/lantern.md" in members(archive_of(info.path))
+    assert "vault/big.bin" not in members(archive_of(info.path))
+    assert target.status() == (HealthStatus.LIMITED, "backup_files_incomplete")
+
+
+def test_a_failing_file_copy_keeps_the_database_backup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = manager(tmp_path)
+
+    def full(*_args: object, **_kwargs: object) -> None:
+        raise BackupError("no room", "no_space")
+
+    monkeypatch.setattr("nox.data.backup_service.archive_files", full)
+    info = target.create("pre-migration")
+    assert info.path.is_file()
+    assert not archive_of(info.path).exists()
+    assert target.status() == (HealthStatus.LIMITED, "backup_files_incomplete")
+
+
+def test_switched_off_means_the_database_only(tmp_path: Path) -> None:
+    target = manager(tmp_path, include_files=False)
+    info = target.create("manual")
+    assert not archive_of(info.path).exists()
+    assert target.status() == (HealthStatus.AVAILABLE, "ok")
+
+
+def test_a_file_copy_leaves_with_its_database_backup(tmp_path: Path) -> None:
+    clock = Clock()
+    target = manager(tmp_path, clock, max_age_days=5)
+    old = target.create("manual")
+    clock.now += timedelta(days=6)
+    new = target.create("manual")
+    assert not old.path.exists()
+    assert not archive_of(old.path).exists()
+    assert archive_of(new.path).is_file()
+
+
+def test_the_last_file_copy_is_not_pushed_out_by_number(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = Clock()
+    target = manager(tmp_path, clock, keep_count=2)
+    good = target.create("manual")
+
+    def fail(*_args: object, **_kwargs: object) -> None:
+        raise BackupError("no")
+
+    monkeypatch.setattr("nox.data.backup_service.archive_files", fail)
+    for _ in range(3):
+        clock.now += timedelta(hours=1)
+        target.create("manual")
+    assert archive_of(good.path).is_file()
+
+
+def test_purge_deletes_the_file_copies_and_their_leftovers(tmp_path: Path) -> None:
+    target = manager(tmp_path)
+    info = target.create("manual")
+    leftover = archive_of(info.path)
+    leftover = leftover.with_name(leftover.name + ".partial")
+    leftover.write_bytes(b"half")
+    purge_backups(target.backups_dir)
+    assert list(target.backups_dir.iterdir()) == []
+
+
+def test_unpacking_writes_into_a_new_folder_only(tmp_path: Path) -> None:
+    target = manager(tmp_path)
+    info = target.create("manual")
+    out = tmp_path / "out"
+    assert extract_files(archive_of(info.path), out) == 3
+    assert (out / "vault" / "ideas" / "lantern.md").read_text(encoding="utf-8") == NOTE
+    with pytest.raises(BackupError):
+        extract_files(archive_of(info.path), out)
+
+
+@pytest.mark.parametrize("name", ["../escape.md", "/abs.md", "vault/../../escape.md", "c:x.md"])
+def test_unpacking_refuses_a_name_that_leaves_the_folder(tmp_path: Path, name: str) -> None:
+    archive = tmp_path / "bad.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr(name, "x")
+    with pytest.raises(BackupError):
+        extract_files(archive, tmp_path / "inner" / "out")
+    assert not (tmp_path / "inner" / "escape.md").exists()
+    assert not (tmp_path / "escape.md").exists()
+
+
+def test_the_command_unpacks_the_newest_file_copy(tmp_path: Path) -> None:
+    target = manager(tmp_path)
+    lines: list[str] = []
+    assert backup_cli.create_now(target, lines.append) == 0
+    out = tmp_path / "out"
+    assert backup_cli.unpack_files(target, "latest", out, say=lines.append) == 0
+    assert (out / "settings" / "user.yaml").is_file()
+    assert any("3 files" in line for line in lines)
+
+
+def test_the_command_says_when_there_is_no_file_copy(tmp_path: Path) -> None:
+    target = manager(tmp_path, include_files=False)
+    target.create("manual")
+    lines: list[str] = []
+    assert backup_cli.unpack_files(target, "latest", tmp_path / "out", say=lines.append) == 1
+    assert not (tmp_path / "out").exists()
+
+
+def test_an_installation_leaves_its_own_folders_out(tmp_path: Path) -> None:
+    from nox.core.config import load_config  # noqa: PLC0415
+    from nox.paths import defaults_path  # noqa: PLC0415
+
+    config = load_config(defaults_path(), None)
+    target = backup_cli.manager_for(config)
+    assert target.files is not None
+    assert target.files.vault_dir == Path(config.paths.vault_dir)
+    assert Path(config.paths.backups_dir) in target.files.exclude
+    assert str(target.files.user_config).startswith(os.environ["NOX_HOME"])
