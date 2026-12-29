@@ -14,7 +14,7 @@ import json
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -31,6 +31,10 @@ class Decision(StrEnum):
     ALLOW = "allow"
     CONFIRM = "confirm"  # user confirms via GUI/voice-with-hotkey/Telegram-limited; timeout = deny
     DENY = "deny"
+
+
+#: What a call takes a picture or sound of ("" for none), as in the `privacy.capture.*` switches.
+CaptureKind = Literal["", "screen", "camera", "microphone"]
 
 
 class AutonomyLevel(int):
@@ -86,6 +90,11 @@ class PermissionRequest(BaseModel):
     #: True when this call sends data off the machine (`ToolSpec.network`): privacy mode
     #: OFFLINE/PRIVATE refuses it like a cloud tool, and a tainted conversation confirms it.
     network: bool = False
+    #: The call stores words of the conversation (`ToolSpec.persists_content`): refused in private
+    #: mode, and asked about once the conversation holds untrusted content.
+    persists_content: bool = False
+    #: What the call takes a picture or sound of (`ToolSpec.captures`).
+    captures: CaptureKind = ""
     #: The conversation the call belongs to (`nox.security.taint`); empty outside a conversation
     #: (a dashboard click). Taint is tracked per conversation.
     conversation: str = ""

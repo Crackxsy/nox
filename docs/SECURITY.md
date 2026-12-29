@@ -108,6 +108,13 @@ Evaluation order, first match wins:
 6. **Default by risk**: `read` → allow, `low` → allow, `medium` → ask for confirmation,
    `high` → ask for confirmation, `critical` → deny.
 
+The privacy rules go by what a call does: whether it uses the network, stores words of the
+conversation, or takes a picture or sound. Nox's own tools and the bundled plugins have a row each in
+`nox.tools.effects`; a plugin cannot state its own. A tool without a row counts as storing unless it
+only reads, and as a network tool - for a plugin, if its manifest lists any `network.egress`. The
+capability report builds its question with the same function as the executor
+(`nox.tools.requests.build_request`).
+
 A remembered answer covers one tool and action on exactly the target it was given for: the file,
 device or recipient, and every argument. Only for Nox's own tools listed in
 `nox.security.model.argument_binding` may a mere value, such as the text to write or a brightness,
@@ -337,7 +344,8 @@ for instance by work the tainted conversation set up to run later outside it. Th
 accepted: during a computer-use session on a node, every message from a paired device takes the
 remembered commands with it, and they have to be approved again. In a tainted conversation no
 remembered grant above LOW applies (it asks again), and "remember" is neither offered nor
-honoured: checked when the question is asked and again when it is answered, so a conversation whose taint
+honoured. The same holds above LOW in a clean conversation, whose next content is the result of that
+very call. Taint is checked when the question is asked and again when it is answered, so a conversation whose taint
 was cleared in between ("new conversation", idle timeout) cannot turn a question untrusted content
 prompted into a remembered grant. Any call that sends data off the machine from a tainted
 conversation asks - so injected text cannot exfiltrate silently.

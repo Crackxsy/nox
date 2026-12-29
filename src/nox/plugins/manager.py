@@ -58,6 +58,7 @@ from nox.plugins.scopes import scope_for
 from nox.security.model import PermissionRequest, Profile, Risk
 from nox.security.privacy import privacy_state_for_workers
 from nox.tools import executor as tool_errors
+from nox.tools.effects import TOOL_EFFECTS
 
 WORKER_TOKEN_ENV = "NOX_WORKER_TOKEN"  # noqa: S105 - an env var name, not a secret
 
@@ -205,6 +206,7 @@ class PluginToolSpec:
     handler: Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]
     timeout_s: float | None = None
     scope: Callable[[dict[str, Any]], Any] | None = None
+    network: bool | None = None
 
 
 class ToolRegistryLike(Protocol):
@@ -1238,6 +1240,9 @@ class PluginManager:
                 ),
                 timeout_s=permission.timeout_s,
                 scope=scope_for(rec.plugin_id, declaration.name, manifest.config),
+                # Without a row in `nox.tools.effects`: a network tool if the plugin may connect
+                # anywhere at all.
+                network=None if declaration.name in TOOL_EFFECTS else bool(manifest.network.egress),
             )
             self.tools.register(spec)
             rec.tools.append(declaration.name)

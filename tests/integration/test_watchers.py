@@ -56,6 +56,7 @@ async def _boot(tmp_path: Path, base: int, reports: list[str]) -> Any:
             handler=page,
             # A watcher only takes a tool that declares it changes nothing (unknown = may change).
             side_effects=False,
+            network=False,
         )
     )
     service = core.extensions["proactive"].service
