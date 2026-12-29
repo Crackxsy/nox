@@ -16,14 +16,14 @@ desktop companion.
 
 ## 1. Install
 
-**Today the route is from source**, and it is four steps:
+From release 0.6.0 on, the release carries a Windows installer with an embedded Python runtime:
+[`INSTALL_WINDOWS.md`](INSTALL_WINDOWS.md) says step by step how to download, check and run it.
+Until that release is published, the route is from source:
 [`docs/GETTING_STARTED.md`](GETTING_STARTED.md).
 
-There is **no download yet**: no release has an installer attached. The repository contains an Inno
-Setup script that builds a Windows installer with an embedded Python runtime (`installer/`). You
-can build it yourself, and CI builds it and runs a silent install, an install over itself and an
-uninstall on a clean runner. It is **not signed**, and nobody has yet tried it by hand on a clean
-machine (open point: [#30](https://github.com/Crackxsy/nox/issues/30)). What it does:
+CI installs the installer, installs over it and uninstalls it on a clean runner. It is **not
+signed**, and nobody has yet tried it by hand on a clean machine (open point:
+[#30](https://github.com/Crackxsy/nox/issues/30)). What it does:
 
 - installs the program **for your user only**, under `%LOCALAPPDATA%\Programs\Nox`, and needs no
   administrator rights for that,
@@ -368,9 +368,10 @@ All of this is under Settings → *Voice* (in German: *Stimme*), and most of it 
   it. `python -m nox.worker --service voice --selftest` checks devices and a three-second
   recording; the capture indicator shows whether the microphone is really on.
 - **If Windows or your antivirus objects**: the installer is not code-signed, so SmartScreen may
-  say "Windows protected your PC" - *More info → Run anyway* is the way through if you built the
-  installer yourself; do not run an `Nox-Setup` file from anywhere you do not trust, since there
-  is no official download yet. Antivirus products - Microsoft Defender among them - can quarantine
+  say "Windows protected your PC" - *More info → Run anyway* is the way through for a file you
+  built yourself or downloaded from the project's release page and checked against its SHA-256
+  ([`INSTALL_WINDOWS.md`](INSTALL_WINDOWS.md)); do not run a `Nox-Setup` file from anywhere
+  else. Antivirus products - Microsoft Defender among them - can quarantine
   or block a freshly unpacked `python.exe` / `pythonw.exe` (the embedded runtime of an installed
   copy, or `.venv\Scripts\python.exe` of a checkout), because it is an unfamiliar program started
   by another program. Symptoms: Nox never starts, or stops right after the start,

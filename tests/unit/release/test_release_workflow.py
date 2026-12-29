@@ -120,6 +120,9 @@ def test_the_triggers_are_a_release_a_hand_run_and_pull_requests_to_the_machiner
         "scripts/sign_release.py",
         "scripts/build_app_bundle.py",
         "scripts/signing-requirements.txt",
+        "installer/**",
+        "scripts/unpack_ui_bundle.py",
+        "scripts/uv-requirements.txt",
         "src/nox/__init__.py",
         "src/nox/release/**",
     ):
@@ -140,7 +143,7 @@ def test_what_can_sign_or_publish_runs_for_a_published_release_only(name: str) -
     assert powerful == expected
 
 
-@pytest.mark.parametrize("name", ["plan", "build", "rehearse"])
+@pytest.mark.parametrize("name", ["plan", "build", "installer", "rehearse"])
 def test_the_jobs_of_a_dry_run_cannot_reach_the_key_or_a_release(name: str) -> None:
     job = _workflow()["jobs"][name]
     assert "environment" not in job
@@ -199,8 +202,9 @@ def test_a_release_tag_is_checked_before_anything_is_built() -> None:
     jobs = _workflow()["jobs"]
     assert 'check-tag "$RELEASE_TAG" --prerelease "$PRERELEASE"' in _run_of("plan", "The version")
     assert jobs["build"]["needs"] == "plan"
-    assert jobs["manifest"]["needs"] == "build"
-    assert jobs["upload"]["needs"] == ["build", "manifest"]
+    assert jobs["installer"]["needs"] == ["plan", "build"]
+    assert jobs["manifest"]["needs"] == ["plan", "build", "installer"]
+    assert jobs["upload"]["needs"] == ["plan", "build", "installer", "manifest"]
 
 
 def test_a_candidate_never_counts_as_the_previous_release() -> None:
@@ -223,3 +227,112 @@ def test_an_unsigned_manifest_is_never_published_and_the_run_fails() -> None:
     refuse = next(s for s in steps if s.get("name") == "Refuse to publish an unsigned release")
     assert refuse["if"] == "needs.manifest.outputs.signed != 'true'"
     assert "exit 1" in refuse["run"]
+
+
+# ---- the Windows installer --------------------------------------------------------------------
+
+INSTALLER_FILE = '"files/$INSTALLER"'
+
+
+def test_the_installer_is_built_from_the_tag_and_tried_before_it_leaves_its_job() -> None:
+    job = _workflow()["jobs"]["installer"]
+    assert job["runs-on"] == "windows-latest"
+    assert "if" not in job, "the dry run builds the installer too"
+    names = [step.get("name") for step in job["steps"]]
+    order = [
+        "Unpack the dashboard and pet built above",
+        "Build the payload (installer/build.py)",
+        "installer/requirements.lock matches uv.lock",
+        "Compile the installer (ISCC)",
+        "The installer's SHA-256",
+        "Install, doctor, upgrade, uninstall",
+    ]
+    assert [name for name in names if name in order] == order
+    assert job["steps"][0]["with"]["ref"] == "${{ github.event.release.tag_name || github.sha }}"
+    # The interfaces come from the build job: no npm code runs where the installer is made.
+    assert "npm " not in _text(job)
+    checksum = _run_of("installer", "The installer's SHA-256")
+    assert 'sha256sum "$INSTALLER" > "$INSTALLER.sha256"' in checksum
+
+
+def test_the_installer_job_never_changes_the_checkout_it_builds() -> None:
+    """A changed tracked file costs the installer its commit stamp (installer/build.py)."""
+    assert "release_train.py" not in _text(_workflow()["jobs"]["installer"])
+    run = _run_of("plan", "The version")
+    assert run.count('code_version="$(python3 -I scripts/release_train.py show') == 1
+    assert 'code_version="$version"' not in run
+
+
+def test_the_release_builds_with_the_same_pinned_inno_setup_as_the_installer_workflow() -> None:
+    other = yaml.safe_load((WORKFLOW.parent / "installer-windows.yml").read_text("utf-8"))
+    env = _workflow()["jobs"]["installer"]["env"]
+    for name in ("INNO_URL", "INNO_SHA256"):
+        assert env[name] == other["env"][name]
+    step = "Inno Setup (pinned by SHA-256)"
+    theirs = next(s for s in other["jobs"]["installer"]["steps"] if s.get("name") == step)
+    assert _run_of("installer", step) == theirs["run"]
+
+
+@pytest.mark.parametrize("job", ["manifest", "rehearse"])
+def test_the_installer_is_checked_and_listed_in_the_manifest(job: str) -> None:
+    files = _run_of(job, "The files the release publishes")
+    assert 'sha256sum --quiet -c "$INSTALLER.sha256"' in files
+    assert 'cp "setup/$INSTALLER" files/' in files
+    signing = next(s for s in _steps(job) if "sign_release.py" in str(s.get("run", "")))
+    assert INSTALLER_FILE in signing["run"]
+    assert signing["env"]["INSTALLER"] == "${{ needs.plan.outputs.installer }}"
+
+
+def test_the_installer_is_attached_with_its_checksum() -> None:
+    upload = _run_of("upload", "Upload")
+    assert '"setup/$INSTALLER" "setup/$INSTALLER.sha256"' in upload
+    checked = _run_of("upload", "The manifest lists exactly the files that are uploaded")
+    assert '"setup/$INSTALLER" <<' in checked
+
+
+def test_the_plan_names_the_installer_after_the_version_in_the_code() -> None:
+    plan = _workflow()["jobs"]["plan"]
+    assert plan["outputs"]["installer"] == "${{ steps.plan.outputs.installer }}"
+    run = _run_of("plan", "The version")
+    assert 'echo "installer=Nox-Setup-$code_version.exe" >> "$GITHUB_OUTPUT"' in run
+
+
+def test_the_dry_run_holds_only_what_a_node_downloads_to_the_nodes_size_limit() -> None:
+    run = _run_of("rehearse", "Checksums, sizes and the checks an installation makes")
+    assert 'assert name.endswith(".exe") or size <= limit' in run
+
+
+def test_the_interfaces_are_unpacked_outside_the_checkout_and_checked() -> None:
+    run = _run_of("installer", "Unpack the dashboard and pet built above")
+    assert 'sha256sum --quiet -c "nox-ui-$TAG.tar.gz.sha256"' in run
+    assert 'python -I scripts/unpack_ui_bundle.py "bundle/nox-ui-$TAG.tar.gz"' in run
+    assert '--work "$RUNNER_TEMP/ui"' in run
+    assert "tar " not in _text(_workflow()["jobs"]["installer"])
+
+
+def test_tracked_files_are_unchanged_before_anything_is_built() -> None:
+    names = [step.get("name") for step in _steps("installer")]
+    check = "Tracked files are unchanged"
+    assert names.index("Unpack the dashboard and pet built above") < names.index(check)
+    assert names.index(check) < names.index("Build the payload (installer/build.py)")
+    run = _run_of("installer", check)
+    assert "git status --porcelain --untracked-files=no" in run
+    assert "exit 1" in run
+    assert "if" not in _steps("installer")[names.index(check)]
+
+
+def test_uv_is_installed_by_hash_only() -> None:
+    installs = [
+        " ".join(str(step["run"]).split())
+        for job in _workflow()["jobs"].values()
+        for step in job["steps"]
+        if "pip install" in str(step.get("run", ""))
+    ]
+    assert len(installs) == 4
+    for run in installs:
+        assert "--require-hashes" in run and "--no-deps" in run, run
+        assert "--only-binary :all:" in run, run
+    assert sum("scripts/uv-requirements.txt" in run for run in installs) == 2
+    text = (WORKFLOW.parents[2] / "scripts" / "uv-requirements.txt").read_text("utf-8")
+    assert re.search(r"^uv==[0-9.]+ \\$", text, re.MULTILINE)
+    assert len(re.findall(r"--hash=sha256:[0-9a-f]{64}", text)) == 2

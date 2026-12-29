@@ -46,6 +46,12 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   part of a split Telegram text counts against the rate limit. A switch to private while the Home
   Assistant session is still being opened leaves none behind, and with rooms restricted a scene or
   group is refused unless every member is in an allowed room.
+### Added
+- **The release carries the Windows installer.** The release workflow builds
+  `Nox-Setup-<version>.exe` from the tag, installs, upgrades and uninstalls it on a throw-away
+  runner, and attaches it with its SHA-256; it is listed in the signed manifest like the other
+  files. The installer is still not code-signed. Install guide in English and German
+  (`docs/INSTALL_WINDOWS.md`), release notes in `docs/releases/`.
 
 ### Security
 - **Recording consents run out after 30 days.** Stored consents count from the day they were
