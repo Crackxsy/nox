@@ -29,7 +29,7 @@ from nox.core.health_reasons import OK, note_detail
 from nox.core.logging import get_logger
 from nox.core.orchestrator import TurnContext
 from nox.data.repos import MemoryItemRepository
-from nox.memory.capture import FactCapture, UserProfile
+from nox.memory.capture import FactCapture, UserProfile, note_turn_text
 from nox.memory.embeddings import EmbeddingService
 from nox.memory.ipc import register_memory_ipc
 from nox.memory.items import MemoryService
@@ -99,6 +99,7 @@ class _PromptAdapter:
         setattr(self._orchestrator, _ADAPTER_MARKER, None)
 
     async def __call__(self, query: str) -> TurnContext:
+        note_turn_text(query)  # before the first await: in the turn's own context
         try:
             result = await asyncio.wait_for(
                 self._retrieval.retrieve(query, k=self._k), timeout=self._timeout_s
@@ -264,7 +265,13 @@ def install(core: _Core) -> MemoryRuntime:
         indexer=indexer,
         watcher=VaultWatcher(indexer, vault_dir, debounce_s=cfg.vault_watch_debounce_s),
         writer=VaultWriter(core.db, vault_dir, zones=privacy),
-        memory=MemoryService(memory_repo, privacy, embeddings=embeddings, bus=core.bus),
+        memory=MemoryService(
+            memory_repo,
+            privacy,
+            embeddings=embeddings,
+            bus=core.bus,
+            secrets=core.security.secrets,
+        ),
         retrieval=retrieval,
         retention=RetentionJob(
             memory_repo,

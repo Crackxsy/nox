@@ -366,12 +366,20 @@ def test_request_model_is_frozen() -> None:
 
 
 @pytest.mark.parametrize(
-    "tool,action", [("memory.write", "write"), ("vault.append_inbox", "append_inbox")]
+    "tool,action",
+    [
+        ("memory.write", "write"),
+        ("vault.append_inbox", "append_inbox"),
+        ("reminder.set", "set"),
+        ("clip.tag", "tag"),
+        ("plans.propose", "propose"),
+    ],
 )
 def test_a_tainted_conversation_confirms_what_would_be_kept(
     engine: DefaultPermissionEngine, tool: str, action: str
 ) -> None:
-    request = req(tool, action, Risk.MEDIUM, conversation="c1")
+    risk = Risk.MEDIUM if tool.startswith(("memory", "vault")) else Risk.LOW
+    request = req(tool, action, risk, conversation="c1")
     before = engine.check(request)
     engine.mark_tainted("c1", "text from a web page")
 

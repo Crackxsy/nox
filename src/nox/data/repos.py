@@ -563,6 +563,9 @@ class MemoryItemRepository:
         row = self._db.fetch_one("SELECT 1 FROM memory_forgotten WHERE digest = ?", (digest,))
         return row is not None
 
+    def has_forgotten(self) -> bool:
+        return self._db.fetch_one("SELECT 1 FROM memory_forgotten LIMIT 1") is not None
+
     def search_fts(self, query: str, limit: int = 10) -> list[MemoryItemRow]:
         """FTS5 fallback search (no embeddings available/loaded)."""
         rows = self._db.fetch_all(

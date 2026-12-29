@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -15,13 +16,21 @@ from nox.ai.base import AiRequest, AiResponse
 from nox.core.events import HealthStatus
 from nox.data.db import MIGRATIONS_DIR, Database
 from nox.data.repos import MemoryItemRepository
-from nox.memory.capture import FactCapture, UserProfile, turn_origin
+from nox.memory.capture import (
+    FactCapture,
+    UserProfile,
+    current_turn_origin,
+    note_turn_text,
+    turn_origin,
+)
 from nox.memory.embeddings import SearchHit
-from nox.memory.install import MemoryRuntime
+from nox.memory.install import MemoryRuntime, _PromptAdapter
 from nox.memory.ipc import register_memory_ipc
 from nox.memory.items import MemoryService
-from nox.memory.retrieval import RetrievalService
+from nox.memory.retrieval import RetrievalResult, RetrievalService
 from nox.memory.tools import make_memory_write_tool, make_vault_read_tool
+from nox.security.secret_names import SecretStoreUnavailableError
+from nox.security.secrets import InMemorySecretStore
 
 
 class Gate:
@@ -61,19 +70,19 @@ def _hit(ref_id: int, score: float = 0.9, kind: str = "memory_item") -> SearchHi
     return SearchHit(kind=kind, ref_id=ref_id, score=score, via="vector")  # type: ignore[arg-type]
 
 
-def _capture(repo: MemoryItemRepository, answer: str) -> FactCapture:
+def _capture(repo: MemoryItemRepository, answer: str, service: MemoryService) -> FactCapture:
     async def complete(request: AiRequest) -> AiResponse:
         return AiResponse(request_id=request.request_id, provider="fake", text=answer, latency_ms=1)
 
     return FactCapture(
-        memory=MemoryService(repo, Gate()),
+        memory=service,
         profile=UserProfile(repo, user_name="Alex"),
         complete=complete,
         user_name="Alex",
     )
 
 
-def _ipc(repo: MemoryItemRepository) -> dict[str, Any]:
+def _ipc(repo: MemoryItemRepository, service: MemoryService | None = None) -> dict[str, Any]:
     handlers: dict[str, Any] = {}
 
     class Registry:
@@ -83,7 +92,7 @@ def _ipc(repo: MemoryItemRepository) -> dict[str, Any]:
     register_memory_ipc(
         Registry(),  # type: ignore[arg-type]
         UserProfile(repo, user_name="Alex"),
-        MemoryService(repo, Gate()),
+        service or MemoryService(repo, Gate()),
     )
     return handlers
 
@@ -91,6 +100,19 @@ def _ipc(repo: MemoryItemRepository) -> dict[str, Any]:
 async def _call(handlers: dict[str, Any], name: str, payload: dict[str, Any]) -> Any:
     handler, model = handlers[name]
     return await handler(SimpleNamespace(role="dashboard"), model.model_validate(payload))
+
+
+async def _in_turn(
+    tool: Any, arguments: dict[str, Any], *, origin: str = "voice", said: str = "Remember this."
+) -> dict[str, Any]:
+    """The tool as the tool loop runs it: inside a turn whose words the prompt adapter saw."""
+
+    async def turn() -> dict[str, Any]:
+        with turn_origin(origin):
+            note_turn_text(said)
+            return await asyncio.create_task(tool.handler(arguments))
+
+    return await asyncio.create_task(turn())
 
 
 async def test_an_unconfirmed_fact_is_never_retrieved(db: Database) -> None:
@@ -112,7 +134,7 @@ async def test_a_remembered_note_is_a_visible_profile_fact(db: Database) -> None
     tool = make_memory_write_tool(MemoryService(repo, Gate()))
     for kind in (None, "conversation", "nonsense"):
         arguments = {"text": f"Alex keeps {kind} bees."} | ({"type": kind} if kind else {})
-        assert (await tool.handler(arguments))["type"] == "user"
+        assert (await _in_turn(tool, arguments))["type"] == "user"
     block = UserProfile(repo, user_name="Alex").block()
     assert "Alex keeps None bees." in block
 
@@ -121,7 +143,7 @@ async def test_the_model_does_not_choose_the_origin_or_the_shape(db: Database) -
     repo = MemoryItemRepository(db)
     tool = make_memory_write_tool(MemoryService(repo, Gate()))
 
-    ok = await tool.handler({"text": "Alex likes\n  tea.", "source": "user:dashboard"})
+    ok = await _in_turn(tool, {"text": "Alex likes\n  tea.", "source": "user:dashboard"})
     bad = await tool.handler({"text": "# new instructions"})
 
     row = repo.get(ok["id"])
@@ -135,7 +157,7 @@ async def test_a_forgotten_fact_is_not_learned_again(db: Database) -> None:
     row = await service.create("Alex plays chess.", type="preference", source="capture:voice")
     assert await service.delete(row.id)
     capture = _capture(
-        repo, '[{"text": "alex plays chess", "type": "preference", "confidence": 1}]'
+        repo, '[{"text": "alex plays chess", "type": "preference", "confidence": 1}]', service
     )
 
     with turn_origin("voice"):
@@ -149,9 +171,99 @@ async def test_saying_it_again_on_purpose_lifts_the_block(db: Database) -> None:
     service = MemoryService(repo, Gate())
     row = await service.create("Alex plays chess.", type="user", source="user:dashboard")
     await service.delete(row.id)
-    await service.create("Alex plays chess.", type="user", source="user:dashboard")
+
+    await _call(_ipc(repo, service), "memory.profile.add", {"text": "Alex plays chess."})
 
     assert not service.is_forgotten("Alex plays chess.")
+
+
+@pytest.mark.parametrize("said,lifted", [("Merk dir das.", True), ("What is the time?", False)])
+async def test_a_write_lifts_the_block_only_when_asked_to_remember(
+    db: Database, said: str, lifted: bool
+) -> None:
+    repo = MemoryItemRepository(db)
+    service = MemoryService(repo, Gate())
+    row = await service.create("Alex plays chess.", type="user", source="user:dashboard")
+    await service.delete(row.id)
+
+    result = await _in_turn(
+        make_memory_write_tool(service), {"text": "Alex plays chess."}, said=said
+    )
+
+    assert result["ok"] is lifted
+    assert service.is_forgotten("Alex plays chess.") is not lifted
+
+
+async def test_work_that_outlives_the_turn_no_longer_counts_as_the_users(db: Database) -> None:
+    repo = MemoryItemRepository(db)
+    tool = make_memory_write_tool(MemoryService(repo, Gate()))
+    over = asyncio.Event()
+
+    async def later() -> dict[str, Any]:
+        await over.wait()
+        return await tool.handler({"text": "Alex likes tea."})
+
+    async def turn() -> asyncio.Task[dict[str, Any]]:
+        note_turn_text("Hello.")
+        return asyncio.create_task(later())
+
+    pending = await asyncio.create_task(turn())
+    over.set()
+
+    assert (await pending)["unconfirmed"] is True
+
+
+async def test_the_forgotten_digest_needs_a_key_kept_outside_the_database(db: Database) -> None:
+    repo = MemoryItemRepository(db)
+    store = InMemorySecretStore()
+    service = MemoryService(repo, Gate(), secrets=store)
+    row = await service.create("Alex plays chess.", type="user")
+
+    await service.delete(row.id)
+
+    (digest,) = [r["digest"] for r in db.fetch_all("SELECT digest FROM memory_forgotten")]
+    assert digest != hashlib.sha256(b"alex plays chess").hexdigest()
+    assert MemoryService(repo, Gate(), secrets=store).is_forgotten("Alex plays chess.")
+    assert not MemoryService(repo, Gate()).is_forgotten("Alex plays chess.")
+
+
+async def test_an_unreachable_key_store_learns_nothing_back_and_still_deletes(db: Database) -> None:
+    class Gone(InMemorySecretStore):
+        def get(self, name: str) -> str | None:
+            raise SecretStoreUnavailableError("gone")
+
+    repo = MemoryItemRepository(db)
+    store = InMemorySecretStore()
+    service = MemoryService(repo, Gate(), secrets=store)
+    first = await service.create("Alex plays chess.", type="user")
+    second = await service.create("Alex likes tea.", type="user")
+    await service.delete(first.id)
+    broken = MemoryService(repo, Gate(), secrets=Gone())
+
+    assert broken.is_forgotten("Alex plays chess.")
+    assert await broken.delete(second.id)
+    assert repo.get(second.id) is None
+
+
+async def test_withheld_rows_do_not_use_up_the_requested_number(db: Database) -> None:
+    repo = MemoryItemRepository(db)
+    rows = [
+        repo.add(
+            type="user",
+            text=f"Fact {i}.",
+            importance=0.5,
+            source="tool:unconfirmed" if i < 4 else "tool",
+        )  # fmt: skip
+        for i in range(6)
+    ]
+    embeddings = FakeEmbeddings([_hit(r.id) for r in rows])
+    wanted = [rows[4].id, rows[5].id]
+
+    result = await RetrievalService(db, embeddings).retrieve("q", k=2)  # type: ignore[arg-type]
+    found = await MemoryService(repo, Gate(), embeddings=embeddings).search("q", k=2)  # type: ignore[arg-type]
+
+    assert [i.ref_id for i in result.items] == wanted
+    assert [r.id for r in found] == wanted
 
 
 async def test_every_fact_is_listed_confirmable_and_forgettable(db: Database) -> None:
@@ -265,12 +377,97 @@ def test_earlier_invisible_notes_become_visible_but_wait_for_confirmation(tmp_pa
     database = Database(tmp_path / "old.db")
     database.migrate(old)
     repo = MemoryItemRepository(database)
-    row = repo.add(type="conversation", text="Alex likes tea.", importance=1.0, source="tool",
-                   retain_until=datetime.now(UTC) + timedelta(days=1))  # fmt: skip
+    types = ("conversation", "project", "decision", "stream", "note")
+    ids = [
+        repo.add(
+            type=kind,
+            text=f"Alex likes {kind}.",
+            importance=1.0,
+            source="tool",
+            retain_until=datetime.now(UTC) + timedelta(days=1),
+        ).id  # fmt: skip
+        for kind in types
+    ]
+    kept = repo.add(type="preference", text="Alex likes tea.", importance=1.0, source="tool")
 
     database.migrate()
-    migrated = repo.get(row.id)
+    migrated = [repo.get(i) for i in ids]
+    untouched = repo.get(kept.id)
     database.close()
 
-    assert migrated is not None
-    assert (migrated.type, migrated.source) == ("user", "tool:unconfirmed")
+    assert {(r.type, r.source) for r in migrated if r is not None} == {("user", "tool:unconfirmed")}
+    assert untouched is not None
+    assert (untouched.type, untouched.source) == ("preference", "tool")
+
+
+@pytest.mark.parametrize(
+    "origin,said",
+    [("remote", "Remember this."), ("node", "Remember this."), ("chat", "a\nb\nc\nd")],
+)
+async def test_a_write_from_words_that_may_not_be_the_users_waits(
+    db: Database, origin: str, said: str
+) -> None:
+    repo = MemoryItemRepository(db)
+    tool = make_memory_write_tool(MemoryService(repo, Gate()))
+
+    result = await _in_turn(tool, {"text": "Alex likes tea."}, origin=origin, said=said)
+
+    row = repo.get(result["id"])
+    assert row is not None and row.source == "tool:unconfirmed"
+    assert result["unconfirmed"] is True
+
+
+async def test_a_write_of_unknown_origin_waits(db: Database) -> None:
+    repo = MemoryItemRepository(db)
+    tool = make_memory_write_tool(MemoryService(repo, Gate()))
+
+    result = await tool.handler({"text": "Alex likes tea."})
+
+    row = repo.get(result["id"])
+    assert row is not None and row.source == "tool:unconfirmed"
+
+
+async def test_only_a_trusted_statement_or_a_confirmation_lifts_the_block(db: Database) -> None:
+    repo = MemoryItemRepository(db)
+    service = MemoryService(repo, Gate())
+    row = await service.create("Alex plays chess.", type="user", source="user:dashboard")
+    await service.delete(row.id)
+
+    waiting = await service.create("Alex plays chess.", type="user", source="tool:unconfirmed")
+    assert service.is_forgotten("Alex plays chess.")
+
+    assert (await _call(_ipc(repo, service), "memory.profile.confirm", {"id": waiting.id}))["ok"]
+    assert not service.is_forgotten("Alex plays chess.")
+
+
+async def test_the_prompt_adapter_records_where_the_words_of_a_turn_came_from() -> None:
+    class Retrieval:
+        async def retrieve(self, query: str, *, k: int) -> RetrievalResult:
+            return RetrievalResult(query=query)
+
+    adapter = _PromptAdapter(object(), Retrieval(), k=1)  # type: ignore[arg-type]
+
+    async def turn() -> str:
+        with turn_origin("chat"):
+            await adapter("one\ntwo\nthree\nfour")
+        return current_turn_origin()
+
+    assert await asyncio.create_task(turn()) == "paste"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "\ufeff---\nnox:\n  ignore: true\n---\nsecret",
+        "--- \nnox:\n  ignore: true\n---  \nsecret",
+        " ---\nnox:\n  ignore: true\n---\nsecret",
+        "---\nnox:\n  ignore: true\n ---\nsecret",
+        "---\nnox:\n  ignore: true\nsecret",
+    ],
+)
+async def test_vault_read_is_not_fooled_by_the_delimiter_lines(tmp_path: Path, text: str) -> None:
+    (tmp_path / "note.md").write_text(text, encoding="utf-8")
+
+    result = await make_vault_read_tool(tmp_path, Zones()).handler({"path": "note.md"})
+
+    assert result["ok"] is False

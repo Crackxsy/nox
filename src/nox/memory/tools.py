@@ -9,10 +9,21 @@ from typing import Any, Protocol
 import yaml
 from pydantic import BaseModel, Field
 
-from nox.memory.capture import PROFILE_TYPES, sanitise_fact
+from nox.memory.capture import (
+    PROFILE_TYPES,
+    TRUSTED_ORIGINS,
+    asked_to_remember,
+    current_turn_origin,
+    sanitise_fact,
+)
 from nox.memory.frontmatter import FrontmatterError, is_ignored, parse_note
 from nox.memory.importance import MemoryType
-from nox.memory.items import MemoryService, MemoryWriteRefusedError
+from nox.memory.items import (
+    UNCONFIRMED,
+    MemoryService,
+    MemoryWriteRefusedError,
+    is_unconfirmed,
+)
 from nox.memory.retrieval import RetrievalService
 from nox.memory.vault_index import VaultIndexer
 from nox.memory.vault_writer import VaultWriter, VaultWriteRefusedError
@@ -83,11 +94,26 @@ def make_memory_write_tool(memory: MemoryService) -> ToolSpec:
         if not text:
             return {"ok": False, "reason": "not one short plain sentence"}
         kind = next((t for t in PROFILE_TYPES if t.value == parsed.type), MemoryType.USER)
+        # Only words known to be the user's own are stored as confirmed. A call outside a turn (or
+        # from a provider's tool bridge) has no known origin.
+        source = "tool" if current_turn_origin() in TRUSTED_ORIGINS else "tool" + UNCONFIRMED
         try:
-            row = await memory.create(text, type=kind, source="tool", explicit=parsed.explicit)
+            row = await memory.create(
+                text,
+                type=kind,
+                source=source,
+                explicit=parsed.explicit,
+                lifts_block=asked_to_remember(),
+            )
         except MemoryWriteRefusedError as exc:
             return {"ok": False, "reason": str(exc)}
-        return {"ok": True, "id": row.id, "importance": row.importance, "type": row.type}
+        return {
+            "ok": True,
+            "id": row.id,
+            "importance": row.importance,
+            "type": row.type,
+            "unconfirmed": is_unconfirmed(row.source),
+        }
 
     return ToolSpec(
         name="memory.write",
@@ -121,8 +147,8 @@ def make_vault_read_tool(vault_dir: Path, zones: ZoneMatcher) -> ToolSpec:
         if not resolved.is_file():
             return {"ok": False, "reason": "not found"}
         try:
-            text = resolved.read_text(encoding="utf-8")
-            note = parse_note(resolved, text)
+            text = resolved.read_text(encoding="utf-8-sig")
+            note = parse_note(resolved, _tidy_frontmatter(text))
         except (OSError, UnicodeDecodeError, yaml.YAMLError, FrontmatterError):
             # Whether the note opts out cannot be told, so it is not handed out.
             return {"ok": False, "reason": "note cannot be read"}
@@ -177,6 +203,20 @@ def make_vault_append_inbox_tool(
         handler=handler,
         targets=lambda payload: str(payload.get("title") or ""),
     )
+
+
+def _tidy_frontmatter(text: str) -> str:
+    """`text` with bare frontmatter delimiter lines, so spaces around them cannot hide the block.
+
+    A note that opens one and never closes it raises: what it says about itself cannot be read.
+    """
+    lines = text.split("\n")
+    if lines[0].strip() != "---":
+        return text
+    for end in range(1, len(lines)):
+        if lines[end].rstrip() == "---":
+            return "\n".join(["---", *lines[1:end], "---", *lines[end + 1 :]])
+    raise FrontmatterError("frontmatter is not closed")
 
 
 def register_memory_tools(

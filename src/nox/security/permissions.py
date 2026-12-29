@@ -821,8 +821,8 @@ def tainted_escalation(ctx: EvaluationContext, result: PermissionResult) -> Perm
     in the context - and the curated read-only shell exception, which exists to save a click, not
     to let a web page run commands.
 
-    A third one stays on the machine but lasts: a memory or vault write would carry injected text
-    into later conversations, so it is confirmed too.
+    A third one stays on the machine but lasts: a call that keeps words (the tools private mode
+    refuses) would carry injected text into later conversations, so it is confirmed too.
 
     A user-directed lookup (`EvaluationContext.user_directed`) is exempt: its query, URL or
     arguments come from what the user said this turn, so injected text did not choose them.
@@ -833,7 +833,7 @@ def tainted_escalation(ctx: EvaluationContext, result: PermissionResult) -> Perm
     if ctx.cloud or request.network:
         reason = "the conversation holds untrusted content and this call sends data out"
         return PermissionResult(decision=Decision.CONFIRM, rule_id="taint.egress", reason=reason)
-    if ctx.memory_write:
+    if ctx.memory_write or request.tool in PRIVATE_SESSION_WRITE_TOOLS:
         reason = "the conversation holds untrusted content and this call would keep it"
         return PermissionResult(
             decision=Decision.CONFIRM, rule_id="taint.memory_write", reason=reason

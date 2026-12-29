@@ -28,7 +28,8 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 
 ### Fixed
 - **Memory keeps to what you confirmed.** Unconfirmed facts no longer reach the model through
-  search, a memory or note write asks first when the conversation holds text from outside, and
+  search, anything that keeps text (memory, note, reminder, plan) asks first when the
+  conversation holds text from outside, and
   "remember this" is listed where you can delete it (earlier invisible notes appear there to be
   confirmed). Forgotten facts are not learned again, every fact stays listed past 200, new privacy
   zones and `nox: ignore` apply when notes are read, expired entries are deleted hourly, and the

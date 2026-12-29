@@ -18,7 +18,7 @@ from nox.data.repos import MemoryItemRow
 from nox.ipc.dispatch import EmptyPayload, RequestContext, RequestRegistry
 from nox.ipc.errors import ERR_PERMISSION, IpcError
 from nox.ipc.roles import LOCAL_UI_ROLES, UI_ROLES
-from nox.memory.capture import PROFILE_TYPES, UserProfile, confirmed_source, is_unconfirmed
+from nox.memory.capture import PROFILE_TYPES, UserProfile, is_unconfirmed
 from nox.memory.importance import MemoryType
 from nox.memory.items import MemoryService, MemoryWriteRefusedError
 
@@ -73,7 +73,11 @@ def register_memory_ipc(
         try:
             # Typed in by the user: as important as "merk dir", which is what it is.
             row = await memory.create(
-                payload.text.strip(), type=kind, source=f"user:{ctx.role}", explicit=True
+                payload.text.strip(),
+                type=kind,
+                source=f"user:{ctx.role}",
+                explicit=True,
+                lifts_block=True,
             )
         except MemoryWriteRefusedError as exc:
             raise IpcError(ERR_PERMISSION, str(exc)) from exc
@@ -91,7 +95,7 @@ def register_memory_ipc(
         row = fact(payload.id)
         if row is None or not is_unconfirmed(row.source):
             return {"ok": False, "reason": "not an unconfirmed fact"}
-        ok = memory.repo.set_source(row.id, confirmed_source(row.source))
+        ok = memory.confirm(row)
         log.info("memory.profile_confirmed", id=row.id, by=ctx.role, ok=ok)
         return {"ok": ok}
 

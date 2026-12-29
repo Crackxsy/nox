@@ -36,12 +36,13 @@ import uuid
 from collections.abc import Awaitable, Callable, Iterator
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from typing import Any
 
 from nox.ai.base import AiRequest, AiResponse, AiRole, Message
 from nox.core.logging import get_logger
 from nox.data.repos import MemoryItemRepository, MemoryItemRow
 from nox.memory.embeddings import EmbeddingService
-from nox.memory.importance import MemoryType
+from nox.memory.importance import MemoryType, is_explicit_command
 from nox.memory.items import (
     UNCONFIRMED,
     MemoryService,
@@ -58,10 +59,13 @@ __all__ = [
     "CapturedFact",
     "FactCapture",
     "UserProfile",
+    "asked_to_remember",
     "confirmed_source",
+    "current_turn_origin",
     "extract_facts_json",
     "is_unconfirmed",
     "normalise_fact",
+    "note_turn_text",
     "sanitise_fact",
     "turn_origin",
 ]
@@ -119,6 +123,50 @@ def turn_origin(origin: str) -> Iterator[None]:
 
 def _looks_pasted(text: str) -> bool:
     return len(text) > _PASTE_CHARS or text.count("\n") >= _PASTE_LINES
+
+
+def _origin_of(text: str) -> str:
+    origin = _TURN_ORIGIN.get()
+    if origin in TRUSTED_ORIGINS and _looks_pasted(text.strip()):
+        return "paste"
+    return origin
+
+
+@dataclass(frozen=True, slots=True)
+class _TurnWords:
+    """What is known about the words of the running turn."""
+
+    origin: str
+    asked_to_remember: bool
+    turn: asyncio.Task[Any]
+
+
+_TURN_WORDS: ContextVar[_TurnWords | None] = ContextVar("nox_turn_words", default=None)
+
+
+def note_turn_text(text: str) -> None:
+    """Called with the user's words before the turn's tools run (the prompt adapter)."""
+    task = asyncio.current_task()
+    if task is not None:
+        _TURN_WORDS.set(_TurnWords(_origin_of(text), is_explicit_command(text), task))
+
+
+def _live_turn() -> _TurnWords | None:
+    # Work started by a turn inherits its context; once the turn is over it speaks for nobody.
+    words = _TURN_WORDS.get()
+    return None if words is None or words.turn.done() else words
+
+
+def current_turn_origin() -> str:
+    """The origin of the running turn's words, or "" when unknown - which is not trusted."""
+    words = _live_turn()
+    return "" if words is None else words.origin
+
+
+def asked_to_remember() -> bool:
+    """Whether the running turn is the user's own and asks for something to be remembered."""
+    words = _live_turn()
+    return words is not None and words.origin in TRUSTED_ORIGINS and words.asked_to_remember
 
 
 def confirmed_source(source: str) -> str:
@@ -293,9 +341,7 @@ class FactCapture:
         del assistant_text  # not a source of facts, see `_Exchange`
         if not user_text.strip():
             return
-        origin = _TURN_ORIGIN.get()
-        if origin in TRUSTED_ORIGINS and _looks_pasted(user_text.strip()):
-            origin = "paste"
+        origin = _origin_of(user_text)
         self._pending.append(_Exchange(user_text.strip(), origin))
         self._schedule(0.0 if len(self._pending) >= self.batch_turns else self.settle_s)
 

@@ -265,7 +265,7 @@ window's title/process name) and that detection itself never leaves the machine.
 - **What Nox learned about you**: Settings → *Was Nox über dich weiß* lists every fact and lets you
   forget each one; nothing is learned while the privacy mode forbids memory writes. A forgotten fact
   is not learned again from later conversations: Nox keeps a digest of it, not its text. Entering it
-  yourself or asking Nox to remember it brings it back.
+  yourself, confirming it or asking Nox to remember it brings it back.
 - **Transcripts, logs, cache, database, clips, models**: all under the data folder - the
   `database`, `index`, `logs`, `cache`, `backups`, `data` (clips) and `models` subfolders, with
   `personality.md` and your `user.yaml` next to them. Logs and raw transcripts expire on their own

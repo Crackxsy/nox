@@ -27,6 +27,7 @@ from nox.memory.items import is_unconfirmed
 #: the worst case and still holds the three or four chunks that actually answer a question.
 DEFAULT_MAX_TOKENS = 600
 CHARS_PER_TOKEN = 4  # rough estimate; good enough for a hard budget cap, not exact tokenization
+_MAX_FETCH = 1000  # sqlite-vec limits a nearest-neighbour query
 
 #: Cosine similarity below which a vector hit is not worth a prompt token. Three bands are
 #: measurable on the benchmark corpus (`scripts/bench_chat.py`): a chunk that actually answers the
@@ -121,10 +122,15 @@ class RetrievalService:
         query = query.strip()
         if not query:
             return RetrievalResult(query=query, latency_ms=0.0)
-        found = await self._embeddings.search(query, k=k)
-        # Withheld rows are removed first: one of them must not raise the bar for the others.
-        readable = {hit: self._hydrate(hit.kind, hit.ref_id) for hit in found}
-        hits = [hit for hit in found if readable[hit][0] is not None]
+        # Withheld rows are removed first: one of them must neither raise the bar for the others
+        # nor take one of the `k` places, so ask for more when some were withheld.
+        for limit in (k, min(k * 8, _MAX_FETCH), min(k * 64, _MAX_FETCH)):
+            found = await self._embeddings.search(query, k=limit)
+            readable = {hit: self._hydrate(hit.kind, hit.ref_id) for hit in found}
+            hits = [hit for hit in found if readable[hit][0] is not None]
+            if len(hits) >= k or len(found) < limit:
+                break
+        hits = hits[:k]
         floor = self._vector_floor(hits)
         items: list[RetrievedItem] = []
         used = 0
