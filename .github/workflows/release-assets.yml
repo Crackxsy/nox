@@ -80,16 +80,16 @@ jobs:
             python3 -I scripts/release_train.py check-tag "$RELEASE_TAG" --prerelease "$PRERELEASE"
             tag="$RELEASE_TAG"
             version="${tag#v}"
-            code_version="$(python3 -I scripts/release_train.py show | sed -n 's/^version=//p')"
           else
             version="$(python3 -I scripts/release_train.py rehearsal-version)"
-            code_version="$version"
             tag="$(python3 -I scripts/release_train.py tag-of "$version")"
             echo "Dry run: pretending to cut $version ($tag). Nothing is signed or published."
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          # The installer is named after the version as the code spells it (0.7.0rc1).
+          # The installer is named after the version as the code spells it (0.7.0rc1, or the
+          # development version in a dry run: its checkout is built as it is).
+          code_version="$(python3 -I scripts/release_train.py show | sed -n 's/^version=//p')"
           echo "installer=Nox-Setup-$code_version.exe" >> "$GITHUB_OUTPUT"
 
   build:
@@ -175,14 +175,6 @@ jobs:
           if [ -n "$changed" ]; then
             echo "tracked files changed:"; echo "$changed"; exit 1
           fi
-
-      # A dry run of a development version: name the installer as the pretended release would.
-      - name: The version this rehearsal pretends to cut
-        if: github.event_name != 'release'
-        shell: bash
-        env:
-          VERSION: ${{ needs.plan.outputs.version }}
-        run: python -I scripts/release_train.py set "$VERSION"
 
       - name: Install uv (pinned by SHA-256)
         run: >-

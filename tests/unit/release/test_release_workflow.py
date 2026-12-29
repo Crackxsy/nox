@@ -255,9 +255,12 @@ def test_the_installer_is_built_from_the_tag_and_tried_before_it_leaves_its_job(
     assert 'sha256sum "$INSTALLER" > "$INSTALLER.sha256"' in checksum
 
 
-def test_only_the_rehearsal_changes_the_version_the_installer_is_built_with() -> None:
-    step = next(s for s in _steps("installer") if "release_train.py set" in str(s.get("run", "")))
-    assert step["if"] == "github.event_name != 'release'"
+def test_the_installer_job_never_changes_the_checkout_it_builds() -> None:
+    """A changed tracked file costs the installer its commit stamp (installer/build.py)."""
+    assert "release_train.py" not in _text(_workflow()["jobs"]["installer"])
+    run = _run_of("plan", "The version")
+    assert run.count('code_version="$(python3 -I scripts/release_train.py show') == 1
+    assert 'code_version="$version"' not in run
 
 
 def test_the_release_builds_with_the_same_pinned_inno_setup_as_the_installer_workflow() -> None:
