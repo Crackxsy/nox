@@ -103,7 +103,8 @@ def _table(entries: str) -> tuple[str, ...]:
 #: Any of these anywhere in a word locks it: "Rolltor", "Doorlock", "Gasventil", "Hausalarm".
 #: Deliberately too strict: an endings heuristic never closes every compound.
 _ENTRANCE_PARTS: Final = _table(
-    "tor tur gate door garage schloss lock alarm ventil valve sperr riegel"
+    "tor tur gate door garage schloss lock bolt alarm ventil valve sperr riegel abschliess "
+    "aufschliess"
 )
 #: Whole words that contain such a part and are harmless. Never matched inside a longer word.
 _HARMLESS_WORDS: Final = _table(

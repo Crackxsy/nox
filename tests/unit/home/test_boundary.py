@@ -217,6 +217,12 @@ def test_a_part_of_a_word_is_enough(name: str) -> None:
     assert forbidden_reason("switch.x", {"friendly_name": name}) is not None
 
 
+@pytest.mark.parametrize("word", sorted(lexicon.REFUSAL_WORDS))
+def test_every_refused_word_stays_locked_inflected_and_inside_a_compound(word: str) -> None:
+    for form in (word, f"{word}e", f"{word}s", f"{word}en", f"Keller{word}", f"{word}relais"):
+        assert forbidden_reason("switch.x", {"friendly_name": form}) is not None, form
+
+
 def test_any_name_or_the_room_is_enough() -> None:
     attributes = {"friendly_name": "Relais"}
     assert forbidden_reason("switch.x", attributes) is None

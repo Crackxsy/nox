@@ -398,3 +398,26 @@ def test_without_a_registry_or_a_name_a_switch_or_unclassed_cover_is_locked(enti
     for inventory in (unreadable, nameless):
         assert inventory.entities == ()
         assert inventory.hidden_reason(entity_id) is not None
+
+
+@pytest.mark.parametrize(
+    "device",
+    [
+        {"id": "d", "name": "Garagenrelais"},
+        {"id": "d", "name": "Relais", "name_by_user": "Hoftor"},
+        {"id": "d", "name": "Relais", "area_id": "g"},
+        {"id": "d", "name": "Relais", "area_id": "gone"},
+        {"id": "other", "name": "Relais"},
+    ],
+    ids=["name", "user-name", "area-behind-override", "unknown-area", "unknown-device"],
+)
+def test_the_device_counts_and_an_unresolved_one_is_locked(device: dict[str, str]) -> None:
+    from nox_plugin_home.inventory import build_inventory
+
+    inventory = build_inventory(
+        _row("switch.r1", {"friendly_name": "Relais"}),
+        areas=[{"area_id": "g", "name": "Garage"}, {"area_id": "k", "name": "Küche"}],
+        devices=[device],
+        entities=[{"entity_id": "switch.r1", "device_id": "d", "area_id": "k"}],
+    )
+    assert inventory.entities == ()
