@@ -47,7 +47,7 @@ class FakeHub:
 
     def __init__(self, url: str = "ws://127.0.0.1:47800/ws") -> None:
         self._url = url
-        self.services: dict[str, set[str]] = {}
+        self.emits: dict[str, set[str]] = {}
         self.requests: list[tuple[str, str, dict[str, Any]]] = []
         self.responses: dict[str, Any] = {}
 
@@ -55,8 +55,8 @@ class FakeHub:
     def url(self) -> str:
         return self._url
 
-    def declare_services(self, client_id: str, services: Iterable[str]) -> None:
-        self.services.setdefault(client_id, set()).update(services)
+    def declare_events(self, client_id: str, names: Iterable[str]) -> None:
+        self.emits[client_id] = set(names)
 
     async def request(
         self,

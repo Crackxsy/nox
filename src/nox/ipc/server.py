@@ -69,6 +69,7 @@ from nox.ipc.protocol import (
 from nox.ipc.roles import is_owner_role
 from nox.ipc.tokens import PLUGIN_ID_PREFIX, TokenStore, constant_time_equals, generate_token
 from nox.security.access import ClientContext
+from nox.security.namespaces import plugin_may_emit
 
 log = get_logger(__name__)
 
@@ -359,6 +360,8 @@ class ClientSession:
     connected_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     subscriptions: list[str] = field(default_factory=lambda: list(DEFAULT_SUBSCRIPTIONS))
     services: set[str] = field(default_factory=set)
+    #: A plugin's events: the exact names its manifest declares.
+    emits: set[str] = field(default_factory=set)
     pending: dict[str, asyncio.Future[Envelope]] = field(default_factory=dict)
     stream_handlers: dict[str, Callable[[dict[str, Any]], Any]] = field(default_factory=dict)
     inflight: dict[str, str] = field(default_factory=dict)  # request id -> name (for stream frames)
@@ -550,6 +553,13 @@ class IpcHub:
         if c is None:
             raise IpcError(ERR_UNAVAILABLE, f"client {client_id!r} is not connected")
         c.services.update(services)
+
+    def declare_events(self, client_id: str, names: Iterable[str]) -> None:
+        """Set the event names a plugin may publish (called on `plugin.register`)."""
+        c = self._find(client_id)
+        if c is None:
+            raise IpcError(ERR_UNAVAILABLE, f"client {client_id!r} is not connected")
+        c.emits = set(names)
 
     async def stream(
         self,
@@ -933,9 +943,13 @@ class IpcHub:
         return kept
 
     async def _handle_inbound_event(self, client: ClientSession, env: Envelope) -> None:
-        allowed = client.role in ("worker", "plugin") and name_matches_any(
-            env.name, service_patterns(client.services)
-        )
+        if client.role == "plugin":
+            plugin_id = client.client_id.removeprefix(PLUGIN_ID_PREFIX)
+            allowed = env.name in client.emits and plugin_may_emit(plugin_id, env.name)
+        else:
+            allowed = client.role == "worker" and name_matches_any(
+                env.name, service_patterns(client.services)
+            )
         if not allowed:
             self._enqueue(
                 client,

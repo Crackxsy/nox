@@ -159,7 +159,7 @@ async def test_full_lifecycle_transitions(harness: Harness) -> None:
     response = await harness.register()
     assert response["ok"] is True and response["tools"] == ["demo.ping"]
     assert record.history[-2:] == [PluginState.REGISTERED, PluginState.RUNNING]
-    assert harness.hub.services["plugin:demo"] == {"demo"}
+    assert harness.hub.emits["plugin:demo"] == {"demo.pong"}
     assert manager.tools.names() == ["demo.ping"]
     started = [e for e in harness.bus.published if e.name == E.PLUGIN_STARTED]
     assert started and started[0].payload["plugin_id"] == "demo"

@@ -166,13 +166,6 @@ def test_validate_tool_and_secret_names() -> None:
         validate_secret_name(manifest, "nox/demo/other")
 
 
-def test_event_namespaces_cover_id_and_declared_emit_prefixes() -> None:
-    manifest = parse_manifest(
-        {**VALID_MANIFEST, "events": {"emits": ["demo.pong", "stream.started"], "listens": []}}
-    )
-    assert manifest.event_namespaces() == frozenset({"demo", "stream"})
-
-
 def test_discovery_lists_only_directories_with_a_manifest(plugins_dir: Path) -> None:
     write_manifest(plugins_dir, "demo")
     write_manifest(plugins_dir, "other", entry="nox_plugin_other:create")
@@ -182,14 +175,41 @@ def test_discovery_lists_only_directories_with_a_manifest(plugins_dir: Path) -> 
 
 
 @pytest.mark.parametrize(
-    "change",
+    "name",
     [
-        {"events": {"emits": ["desktop.computer_use"]}},
-        {"events": {"emits": ["desktop.other"]}},
-        {"events": {"emits": ["node.computer.status"]}},
-        {"id": "desktop", "permissions": [], "secrets": [], "events": {}},
+        "desktop.computer_use",
+        "node.computer.status",
+        "security.permission_requested",
+        "privacy.mode_changed",
+        "system.stopping",
+        "state.changed",
+        "health.report",
+        "settings.changed",
+        "voice.muted",
+        "other.thing",
     ],
 )
-def test_the_cores_namespaces_are_reserved(change: dict[str, object]) -> None:
+def test_a_plugin_emits_only_into_its_own_and_the_shared_namespaces(name: str) -> None:
+    with pytest.raises(ManifestError, match="may emit into"):
+        parse_manifest({**VALID_MANIFEST, "events": {"emits": [name]}})
+
+
+def test_shared_namespaces_can_be_emitted_into() -> None:
+    emits = ["demo.pong", "clip.requested", "game.detected", "remote.message", "stream.started"]
+    assert parse_manifest({**VALID_MANIFEST, "events": {"emits": emits}}).events.emits == emits
+
+
+@pytest.mark.parametrize(
+    "plugin_id", ["desktop", "node", "security", "privacy", "system", "state", "settings", "ipc"]
+)
+def test_a_core_namespace_is_no_plugin_id(plugin_id: str) -> None:
+    manifest = {**VALID_MANIFEST, "id": plugin_id, "permissions": [], "secrets": [], "events": {}}
     with pytest.raises(ManifestError, match="reserved"):
-        parse_manifest({**VALID_MANIFEST, **change})
+        parse_manifest(manifest)
+
+
+def test_every_bundled_manifest_loads() -> None:
+    paths = discover_manifest_paths(Path(__file__).parents[3] / "plugins")
+    assert len(paths) >= 9
+    for path in paths:
+        load_manifest(path)

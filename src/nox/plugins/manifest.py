@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from nox.security.egress import NO_EGRESS, entry_matches, is_loopback, loopback_entry_matches
 from nox.security.model import Profile, Risk
+from nox.security.namespaces import CORE_NAMESPACES, plugin_may_emit
 from nox.security.prohibitions import is_hard_prohibited
 from nox.security.secrets import SECRET_NAME_RE
 
@@ -26,8 +27,6 @@ from nox.security.secrets import SECRET_NAME_RE
 SUPPORTED_API_VERSIONS: frozenset[int] = frozenset({1})
 API_VERSION = 1
 MANIFEST_FILE = "manifest.yaml"
-#: Namespaces the core alone speaks for: the desktop shows what Nox is doing from their events.
-RESERVED_NAMESPACES: frozenset[str] = frozenset({"desktop", "node"})
 
 _ID_RE = re.compile(r"^[a-z][a-z0-9_]{1,31}$")
 #: Dotted lowercase names (tools, events): at least two segments, e.g. `echo.ping`.
@@ -126,15 +125,6 @@ class PluginManifest(BaseModel):
                 return permission
         return None
 
-    def event_namespaces(self) -> frozenset[str]:
-        """Service namespaces the hub must grant this plugin: its id plus every emitted prefix.
-
-        The hub's inbound-event gate works on namespaces (`<ns>.**`); the exact `emits` list is
-        enforced by `PluginApi.events.emit` on top of it. Only namespaces the manifest itself
-        declares are granted, so a plugin can never publish outside what was validated here.
-        """
-        return frozenset({self.id, *(name.split(".", 1)[0] for name in self.events.emits)})
-
     def matches_profile(self, profile_id: str) -> bool:
         return not self.profiles or profile_id in self.profiles
 
@@ -144,7 +134,7 @@ class PluginManifest(BaseModel):
     def _validate_boundaries(self) -> PluginManifest:
         if not _ID_RE.match(self.id):
             raise ValueError(f"plugin id {self.id!r} must be lowercase [a-z][a-z0-9_]{{1,31}}")
-        if self.id in RESERVED_NAMESPACES:
+        if self.id in CORE_NAMESPACES:
             raise ValueError(f"plugin id {self.id!r} is reserved for the core")
         if self.api_version not in SUPPORTED_API_VERSIONS:
             raise ValueError(
@@ -167,8 +157,8 @@ class PluginManifest(BaseModel):
             if not _DOTTED_RE.match(name):
                 raise ValueError(f"event name {name!r} must be dotted lowercase")
         for name in self.events.emits:
-            if name.split(".", 1)[0] in RESERVED_NAMESPACES:
-                raise ValueError(f"event {name!r} is in a namespace reserved for the core")
+            if not plugin_may_emit(self.id, name):
+                raise ValueError(f"event {name!r} is outside the namespaces a plugin may emit into")
         for secret in self.secrets:
             if not SECRET_NAME_RE.match(secret):
                 raise ValueError(f"secret name {secret!r} must look like nox/<component>/<key>")
