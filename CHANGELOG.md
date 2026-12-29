@@ -10,7 +10,8 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 
 ### Security
 - A plugin that does not come with Nox is no longer treated like a shipped one because its tool
-  carries a known name: what its calls send and keep follows its manifest.
+  carries a known name. It counts as a network tool unless the sandbox holds it to no hosts, and
+  keeps what it is given unless it only reads.
 
 ### Security
 - **Privacy rules follow what a tool does, not what it is called.** Every tool of Nox and of its

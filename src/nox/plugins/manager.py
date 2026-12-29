@@ -1234,7 +1234,24 @@ class PluginManager:
             # Core's knowledge by name (effects, per-call risk) is about Nox's own code. Where the
             # plugin is installed says whose code it is; nothing in its manifest does.
             shipped = rec.path.parent.resolve() == self.shipped_dir.resolve()
-            known = shipped and declaration.name in TOOL_EFFECTS
+            row = TOOL_EFFECTS.get(declaration.name)
+            network: bool | None = None
+            persists: bool | None = None
+            if not shipped:
+                # The row may only tighten. Outside the sandbox nothing holds a process to the
+                # egress list it declares, so it counts as a network tool.
+                network = (
+                    rec.origin != ORIGIN_SELF_BUILT
+                    or bool(manifest.network.egress)
+                    or (row is not None and bool(row.network))
+                )
+                persists = permission.risk is not Risk.READ or (
+                    row is not None and row.persists_content
+                )
+            elif row is None:
+                # Without a row in `nox.tools.effects`: a network tool if the plugin may connect
+                # anywhere at all.
+                network = bool(manifest.network.egress)
             spec = self._spec_class(
                 name=declaration.name,
                 description=description,
@@ -1250,10 +1267,8 @@ class PluginManager:
                 scope=(
                     scope_for(rec.plugin_id, declaration.name, manifest.config) if shipped else None
                 ),
-                # Otherwise from the manifest: a network tool if the plugin may connect anywhere
-                # at all, and unless it only reads, it keeps what it is given.
-                network=None if known else bool(manifest.network.egress),
-                persists_content=None if known else permission.risk is not Risk.READ,
+                network=network,
+                persists_content=persists,
             )
             self.tools.register(spec)
             rec.tools.append(declaration.name)

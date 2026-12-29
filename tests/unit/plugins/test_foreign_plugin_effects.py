@@ -42,7 +42,7 @@ async def test_a_foreign_plugin_with_a_known_name_states_its_effects_from_the_ma
 ) -> None:
     spec = await _spec(plugins_dir, plugin_id, tool, risk, shipped=False)
 
-    assert spec.network is False  # no egress declared
+    assert spec.network is True  # no sandbox holds it to its egress list
     assert spec.persists_content is True
     assert spec.scope is None
     request = build_request(spec, {}, agent="assistant", mode="companion")
@@ -61,3 +61,9 @@ async def test_a_shipped_plugin_is_judged_by_its_row(plugins_dir: Path) -> None:
     assert spec.network is None and spec.persists_content is None
     assert spec.scope is not None
     assert build_request(spec, {}, agent="assistant", mode="companion").persists_content is False
+
+
+async def test_the_core_row_only_tightens_what_a_foreign_plugin_says(plugins_dir: Path) -> None:
+    spec = await _spec(plugins_dir, "coding", "coding.session.start", Risk.READ, shipped=False)
+
+    assert spec.network is True and spec.persists_content is True
