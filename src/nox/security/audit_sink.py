@@ -185,14 +185,16 @@ class QueuedAuditLog:
         return self._inner.verify_chain()
 
     def flush(self, timeout_s: float | None = None) -> bool:
-        """Block until the backlog is written. False when it was still draining."""
+        """Block until the backlog is written. False when it was still draining.
+
+        An entry the writer has taken off the queue counts until it is in the database."""
         deadline = timeout_s if timeout_s is not None else self._drain_timeout_s
         step = 0.01
         waited = 0.0
-        while not self._queue.empty() and waited < deadline:
+        while self._queue.unfinished_tasks and waited < deadline:
             time.sleep(step)
             waited += step
-        return self._queue.empty()
+        return not self._queue.unfinished_tasks
 
     def stop(self) -> bool:
         """Drain what is queued, stop the writer, and report whether everything was written."""
@@ -209,9 +211,12 @@ class QueuedAuditLog:
     def _run(self) -> None:
         while True:
             entry = self._queue.get()
-            if entry is None:
-                return
-            self._write(entry)
+            try:
+                if entry is None:
+                    return
+                self._write(entry)
+            finally:
+                self._queue.task_done()
 
     def _write(self, entry: _Entry) -> int:
         try:

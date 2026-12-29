@@ -8,7 +8,7 @@ from PySide6.QtCore import QRect, Qt
 from PySide6.QtGui import QAction, QActionGroup, QBrush, QColor, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QMenu, QSystemTrayIcon
 
-from nox.core.state import PrivacyMode
+from nox.core.state import PrivacyMode, SystemLevel
 from nox.shell.logic import TRAY_COLOURS, ShellModel, TrayTint, tray_tint, tray_tooltip
 
 #: Privacy modes as words, `(de, en)`. The menu used to show `mode.value.capitalize()`, i.e. the raw
@@ -61,6 +61,7 @@ class TrayController:
         on_quit: Callable[[], None],
         on_click_through: Callable[[bool], None],
         on_obs_overlay: Callable[[], None] | None = None,
+        on_resume: Callable[[], None] | None = None,
         language: str = "de",
     ) -> None:
         self._language = language
@@ -114,6 +115,13 @@ class TrayController:
         self.action_kill.triggered.connect(on_kill)
         self.menu.addAction(self.action_kill)
 
+        # Only while stopped. The one way back that works when the dashboard cannot be reached.
+        self.action_resume = QAction("Fortsetzen" if de else "Resume")
+        self.action_resume.setVisible(False)
+        if on_resume is not None:
+            self.action_resume.triggered.connect(on_resume)
+            self.menu.addAction(self.action_resume)
+
         self.action_quit = QAction("Beenden" if de else "Quit")
         self.action_quit.triggered.connect(on_quit)  # ShellApp.quit: sup.stop,, not a kill
         self.menu.addAction(self.action_quit)
@@ -137,6 +145,7 @@ class TrayController:
     def refresh(self, model: ShellModel) -> TrayTint:
         """Re-tint icon, tooltip and checked states from the model. Returns the tint applied."""
         tint = tray_tint(model)
+        self.action_resume.setVisible(model.system_level == SystemLevel.SAFE_MODE)
         if tint != self._tint:
             self.tray.setIcon(make_tray_icon(tint))
             self._tint = tint

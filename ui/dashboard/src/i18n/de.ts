@@ -521,7 +521,7 @@ export const de = {
   ux_stop_failed: 'Stopp hat nicht geklappt.',
   ux_stopped_title: 'Nox ist gestoppt.',
   ux_stopped_since: 'Seit {0} läuft nichts mehr.',
-  ux_stopped_body: 'Nur du kannst ihn wieder starten.',
+  ux_stopped_body: 'Auch nach einem Neustart. Nur du kannst ihn wieder starten: mit „Fortsetzen“.',
   ux_stopped_device: 'Fortsetzen geht nur am Rechner, auf dem Nox läuft.',
   ux_resume: 'Fortsetzen',
   ux_resuming: 'Startet …',

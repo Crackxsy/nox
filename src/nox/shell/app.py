@@ -9,6 +9,7 @@ core gracefully, then the shell process, then itself.
 
 from __future__ import annotations
 
+import os
 import webbrowser
 from collections.abc import Callable, Iterable
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -18,7 +19,7 @@ from typing import Any
 from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtWidgets import QApplication
 
-from nox.core.state import PrivacyMode
+from nox.core.state import PrivacyMode, SystemLevel
 from nox.shell.dialogs import PermissionDialog
 from nox.shell.hotkeys import GlobalHotkeys, HotkeyTracker
 from nox.shell.ipc_bridge import BridgeFactory, BridgeUnavailableError, IpcBridge, create_bridge
@@ -59,9 +60,11 @@ from nox.shell.runtime import (
 from nox.shell.supervisor_client import (
     SupervisorUnavailableError,
     send_supervisor_kill,
+    send_supervisor_resume,
     send_supervisor_stop,
 )
 from nox.shell.tray import TrayController
+from nox.supervisor.messages import ENV_SAFE_MODE
 
 log = get_logger(__name__)
 
@@ -82,6 +85,9 @@ SUBSCRIPTIONS = [
 ]
 #: The answer to `node.computer.status`, fed through the event path (`_on_node_status`).
 NODE_STATUS = "node.computer.status"
+#: Answers from the bridge thread, handed to the main thread under these names.
+SYSTEM_LEVEL = "shell.system_level"
+RESUME_REFUSED = "shell.resume_refused"
 PING_INTERVAL_MS = 5000
 RECONNECT_INTERVAL_MS = 3000
 PING_FAILURES_BEFORE_RECONNECT = 2
@@ -120,6 +126,7 @@ class ShellApp:
         permission_handler: PermissionHandler | None = None,
         supervisor_kill: SupervisorKill | None = None,
         supervisor_stop: SupervisorStop | None = None,
+        supervisor_resume: SupervisorKill | None = None,
         open_url: Callable[[str], object] = webbrowser.open,
         enable_hotkeys: bool = True,
         create_pet_window: bool = True,
@@ -144,6 +151,7 @@ class ShellApp:
         self._permission_handler = permission_handler or self._native_permission_dialog
         self._supervisor_kill = supervisor_kill or self._default_supervisor_kill
         self._supervisor_stop = supervisor_stop or self._default_supervisor_stop
+        self._supervisor_resume = supervisor_resume or send_supervisor_resume
         self._open_url = open_url
         self.calls: list[tuple[str, dict[str, Any]]] = []  # last requests (debug/tests)
         #: The permission dialogs on screen, by the id of their question.
@@ -171,6 +179,7 @@ class ShellApp:
             on_quit=self.quit,
             on_click_through=self.set_click_through,
             on_obs_overlay=self.setup_obs_overlay,
+            on_resume=self.resume_after_stop,
             language=self.language,
         )
         self.pet: PetWindow | None = None
@@ -209,6 +218,9 @@ class ShellApp:
 
     def start(self) -> None:
         self.tray.show()
+        # The supervisor relaunches the shell like this after it had to terminate the core.
+        if os.environ.get(ENV_SAFE_MODE) == "1":
+            self._on_system_level(SystemLevel.SAFE_MODE.value)
         if self.pet is not None:
             self._load_pet_page()
         self._connect_bridge()
@@ -304,6 +316,33 @@ class ShellApp:
         fut = self._request("node.computer.status", {})
         if fut is not None:
             fut.add_done_callback(self._on_node_status)
+        # A core that started stopped announced it before anybody listened.
+        level = self._request("state.get", {"path": "system.level"})
+        if level is not None:
+            level.add_done_callback(self._on_level_answer)
+
+    def _on_level_answer(self, fut: Future[Any]) -> None:
+        """Bridge thread, like `_on_node_status`."""
+        if fut.exception() is None and isinstance(fut.result(), dict):
+            self._signals.event_received.emit({"name": SYSTEM_LEVEL, "payload": fut.result()})
+
+    def _on_system_level(self, level: object) -> None:
+        if level not in {known.value for known in SystemLevel}:
+            return
+        newly = level == SystemLevel.SAFE_MODE.value != self.model.system_level.value
+        self.model.apply_event("state.changed", {"path": "system.level", "new": level})
+        self.tray.refresh(self.model)
+        if newly:
+            self._notify_stopped()
+
+    def _notify_stopped(self) -> None:
+        stopped = (
+            "Gestoppt – Nox tut nichts mehr. Zum Aufheben: Rechtsklick auf sein Symbol, "
+            "„Fortsetzen“."
+            if self.language.startswith("de")
+            else "Stopped – Nox does nothing. To lift it: right-click its icon, Resume."
+        )
+        self.tray.notify("Nox", stopped, critical=True)
 
     def _on_node_status(self, fut: Future[Any]) -> None:
         """Bridge thread: hand the answer to the main thread like an event."""
@@ -376,6 +415,12 @@ class ShellApp:
         payload = envelope.get("payload") or {}
         if not isinstance(payload, dict):
             return
+        if name == SYSTEM_LEVEL:
+            self._on_system_level(payload.get("value"))
+            return
+        if name == RESUME_REFUSED:
+            self._on_resume_refused()
+            return
         if name == "security.permission_requested":
             self._handle_permission(payload)
             return
@@ -392,12 +437,7 @@ class ShellApp:
         if changed:
             self.tray.refresh(self.model)
         if name == "security.kill_switch":
-            stopped = (
-                "Gestoppt – Nox tut nichts mehr, bis du ihn wieder startest."
-                if self.language.startswith("de")
-                else "Stopped – Nox does nothing until you start it again."
-            )
-            self.tray.notify("Nox", stopped, critical=True)
+            self._notify_stopped()
 
     def _apply_settings_changed(self, payload: dict[str, Any]) -> None:
         """: apply a changed `pet.variant` by reloading the pet page with the new variant.
@@ -615,6 +655,70 @@ class ShellApp:
 
     def _kill_from_tray(self) -> None:
         self.kill_switch("tray")
+
+    def resume_after_stop(self) -> None:
+        """The tray's "Resume": the core releases the stop. Without a core, the supervisor starts
+        one first - still stopped."""
+        de = self.language.startswith("de")
+        if not (self.model.connected and self.bridge is not None):
+            self._resume_via_supervisor()
+            return
+        failure = "Fortsetzen nicht möglich" if de else "Resume failed"
+        fut = self._request("security.resume", {}, failure_text=failure)
+        if fut is not None:
+            fut.add_done_callback(self._on_resume_answer)
+
+    def _on_resume_answer(self, fut: Future[Any]) -> None:
+        """Bridge thread, like `_on_node_status`."""
+        if fut.exception() is None and isinstance(fut.result(), dict):
+            if fut.result().get("ok") is False:
+                self._signals.event_received.emit({"name": RESUME_REFUSED, "payload": {}})
+
+    def _on_resume_refused(self) -> None:
+        """A security stop or a panic: the PIN is typed into the dashboard, not into the tray."""
+        self.tray.notify(
+            "Nox",
+            "Dafür braucht es die PIN: im Dashboard „Fortsetzen“."
+            if self.language.startswith("de")
+            else "This needs the PIN: press Resume in the dashboard.",
+        )
+        self.open_dashboard()
+
+    def _resume_via_supervisor(self) -> None:
+        de = self.language.startswith("de")
+        token = read_supervisor_token(self.runtime_dir)
+        host = self.endpoints.host if self.endpoints else "127.0.0.1"
+        port = (
+            self.endpoints.supervisor_port
+            if self.endpoints
+            else IpcEndpoints.model_fields["supervisor_port"].default
+        )
+        try:
+            if token is None:
+                raise SupervisorUnavailableError("no supervisor token")
+            reply = self._supervisor_resume(host, port, token)
+        except SupervisorUnavailableError as exc:
+            log.warning("shell.resume_supervisor_unreachable", reason=str(exc))
+            self.tray.notify(
+                "Nox",
+                "Nox beenden, neu starten, dann noch einmal „Fortsetzen“."
+                if de
+                else "Quit Nox, start it again, then choose Resume once more.",
+            )
+            return
+        if reply.get("payload", {}).get("ok") is False:
+            text = (
+                "Der Kern startet gerade. Gleich noch einmal „Fortsetzen“."
+                if de
+                else "The core is starting. Choose Resume again in a moment."
+            )
+        else:
+            text = (
+                "Nox startet neu und ist noch gestoppt. Danach noch einmal „Fortsetzen“."
+                if de
+                else "Nox is restarting and still stopped. Then choose Resume once more."
+            )
+        self.tray.notify("Nox", text)
 
     def _default_supervisor_kill(self, host: str, port: int, token: str) -> dict[str, Any]:
         return send_supervisor_kill(host, port, token, reason="user", origin="shell")

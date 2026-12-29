@@ -504,7 +504,7 @@ export const en: Record<CoreKey, string> = {
   ux_stop_failed: 'Stop did not go through.',
   ux_stopped_title: 'Nox is stopped.',
   ux_stopped_since: 'Nothing has run since {0}.',
-  ux_stopped_body: 'Only you can start it again.',
+  ux_stopped_body: 'Also after a restart. Only you can start it again: press Resume.',
   ux_stopped_device: 'Resuming only works on the computer Nox runs on.',
   ux_resume: 'Resume',
   ux_resuming: 'Starting …',

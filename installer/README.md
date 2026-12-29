@@ -81,6 +81,9 @@ Output: `installer/out/Nox-Setup-<version>.exe` (git-ignored, like `installer/bu
 - Start-menu shortcut running `runtime\pythonw.exe "{app}\app\start_nox.pyw"` - the launcher
   puts `{app}\app` on `sys.path` itself and, if Nox cannot start, writes the reason to
   `%LOCALAPPDATA%\Nox\startup-error.log` and shows it in a message box.
+- `{app}\nox.cmd` (full install; `nox-node.cmd` for a node) and `{app}` on the user's PATH, so
+  `nox resume`, `nox pin reset` or `nox doctor` work in a new terminal. It runs
+  `runtime\python.exe -I -m nox.cli`.
 - Optional (unchecked by default) autostart shortcut in the user's Startup folder - never turned
   on without the user explicitly checking the box during setup.
 - **Never touches the user's vault, database or data folders, or any other data path.**

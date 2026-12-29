@@ -177,11 +177,13 @@ def tray_tint(model: ShellModel) -> TrayTint:
 
 def tray_tooltip(model: ShellModel, language: str = "de") -> str:
     de = language.startswith("de")
+    stopped = "GESTOPPT: Rechtsklick → „Fortsetzen“" if de else "STOPPED: right-click → Resume"
     if not model.connected:
-        return "Nox – Kern nicht erreichbar" if de else "Nox – core unreachable"
+        text = "Nox – Kern nicht erreichbar" if de else "Nox – core unreachable"
+        return f"{text} | {stopped}" if model.system_level == SystemLevel.SAFE_MODE else text
     parts = [f"Nox – {model.privacy_mode.value}"]
     if model.system_level == SystemLevel.SAFE_MODE:
-        parts.append("SAFE MODE")
+        parts.append(stopped)
     caps = [n for n in ("microphone", "camera", "screen", "cloud") if getattr(model.capture, n)]
     if caps:
         parts.append(("Aufnahme: " if de else "capture: ") + ", ".join(caps))

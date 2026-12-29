@@ -165,10 +165,24 @@ permission.self_elevate
 - **Effect**: SAFE_MODE. Every in-flight AI request is cancelled, TTS stops in under 200 ms,
   workers/plugins stop, capture turns off, memory writes stop, the event is audited, and the pet
   shows `unavailable`.
-- **Resume** always requires an explicit user action, and only from a user-controlled path — the
-  supervisor (tray/hotkey), the shell, or the dashboard (IPC roles `supervisor`, `shell`,
-  `dashboard`). A resume request from `pet`, `worker`, `plugin`, `remote`, or anything originating
-  in the AI layer is rejected outright.
+- **Resume** always requires an explicit user action, and only from a user-controlled path on the
+  computer Nox runs on — the dashboard, **Resume** in the tray menu, or `nox resume` in a terminal
+  (IPC roles `dashboard`, `shell`, `supervisor`). `nox resume` asks for a terminal, which keeps scripts
+  and piped calls out; that is no boundary against a program in the same user account, which can
+  make a terminal of its own or talk to the core with the session token. A resume request from `pet`, `worker`, `plugin`, a paired device (`remote`), or
+  anything originating in the AI layer is rejected outright. A stop that arrives while a resume is
+  still being worked on wins.
+- **A restart lifts nothing.** An engagement is recorded twice: in the audit log and in
+  `kill_switch.json` in the data folder; the file comes first, so a stop never waits for the
+  database, and the supervisor writes it too, for a core that hangs. The core starts stopped if
+  either record says so, with the stricter flags of the two; a panic comes back as a panic, privacy
+  OFFLINE included. A file that cannot be read or parsed and an audit log that cannot be asked count
+  as a security stop, which needs the PIN where one is set. When a stop cannot be written to the
+  file, the marker `kill_switch.stop` keeps which kind it was (an unreadable marker: security stop).
+  To leave: **Resume** ("Fortsetzen") in the dashboard or the tray menu, or `nox resume`; nothing
+  else releases. A core the supervisor had to terminate is started again by the tray's Resume,
+  still stopped. If Nox is stopped again after every restart, the file or the database cannot be
+  written: fix the data folder (or delete `kill_switch.json` and `kill_switch.stop`), then resume.
 - **PIN requirement on resume**: only when the *security layer itself* triggered the kill —
   tamper detection, an audit-chain break, panic mode, or supervisor tamper. A user-initiated kill
   (hotkey, tray, voice, shell, dashboard) resumes without a PIN. Every engage and resume, allowed
@@ -329,6 +343,13 @@ minute lockout, itself audited, and a correct PIN starts the count again. A new 
 `nox pin remove` while Nox is running (both ask with hidden input; changing and removing need the
 old PIN, and wrong ones count towards the lockout). A shorter one set earlier keeps working; after it is used, the health entry
 `security.pin` suggests a longer one.
+
+**Forgotten PIN.** `nox pin reset` removes it without the old one, and only at the computer Nox runs
+on: there is no IPC request for it (no dashboard or phone can ask), it asks for a terminal, Nox
+stopped, and a typed confirmation. The audit entry `pin.reset` is written first; if it cannot be
+written, the PIN stays. It lifts no stop. The terminal check is no boundary against a program in
+the same user account: such a program can make a terminal of its own, and it could remove the PIN
+from the secret store by hand anyway. The command makes that way visible in the log.
 
 ## Command sandbox on Linux
 
