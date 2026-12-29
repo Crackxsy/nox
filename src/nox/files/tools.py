@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +34,7 @@ from nox.files.roots import (
     OutsideRootsError,
     Protection,
     default_protection,
+    holds_env_file,
     resolve_inside,
     resolved_roots,
 )
@@ -97,7 +99,11 @@ class _Checked:
         self.settings = settings
         self.protect = protect
         self._leads: dict[str, str] = {}
-        self._sensitive: dict[str, bool] = {}
+        # Per call, not per path: (where it leads, whether it looks sensitive) from `prepare`
+        # for `scope`, and from `scope` - what the user is asked about - for the handler.
+        self._scanned: ContextVar[tuple[str, bool] | None] = ContextVar("scanned", default=None)
+        # A list so that using it up is seen even by a handler that runs in a task of its own.
+        self._asked: ContextVar[list[tuple[str, bool]] | None] = ContextVar("asked", default=None)
 
     def resolve(self, raw: str) -> str | None:
         """Where `raw` leads, or None when the boundary refuses it (the handler then says why)."""
@@ -134,17 +140,29 @@ class _Checked:
             head = b""
         return looks_sensitive(path, head)
 
-    def note_sensitive(self, resolved: str, sensitive: bool) -> None:
-        self._remember(self._sensitive, resolved, sensitive)
+    def note_scanned(self, resolved: str, sensitive: bool) -> None:
+        self._scanned.set((resolved, sensitive))
 
-    def noted(self, resolved: str) -> bool | None:
-        return self._sensitive.get(resolved)
+    def ask(self, resolved: str) -> bool:
+        """Whether this call reads a sensitive file, remembered for this call's handler."""
+        noted = self._scanned.get()
+        self._scanned.set(None)
+        sensitive = noted[1] if noted and noted[0] == resolved else self.scan(resolved)
+        self._asked.set([(resolved, sensitive)])
+        return sensitive
 
     def confirmed_sensitive(self, raw: str) -> bool:
-        """Whether this read was asked about as a sensitive one; True for a direct call, which
-        had no permission check to ask in."""
-        resolved = self.resolve(raw)
-        return True if resolved is None else self._sensitive.pop(resolved, True)
+        """Whether this very call was asked about as a sensitive read; False when in doubt."""
+        asked = self._asked.get()
+        return bool(asked) and asked.pop() == (self.resolve(raw), True)
+
+    def destination(self, payload: dict[str, Any]) -> str:
+        """Where a move puts its source: a folder as `to` takes it under its own name."""
+        to = self.target(payload, "to")
+        folder = Path(to)
+        if folder.is_dir():
+            return str(folder / Path(str(payload.get("path") or "")).name)
+        return to
 
     @staticmethod
     def _remember(store: dict[str, Any], key: str, value: Any) -> None:
@@ -250,20 +268,20 @@ def _build_read(checked: _Checked) -> ToolSpec:
         await canonical(payload)
         resolved = checked.resolve(str(payload.get("path") or ""))
         if resolved is not None:
-            # Read off the event loop here; `scope` cannot await.
-            checked.note_sensitive(resolved, await asyncio.to_thread(checked.scan, resolved))
+            # Read off the event loop here; `scope` cannot await. (`to_thread` works on a copy
+            # of the context, so the note is set here.)
+            sensitive = await asyncio.to_thread(checked.scan, resolved)
+            checked.note_scanned(resolved, sensitive)
 
     def scope(payload: dict[str, Any]) -> CallScope:
+        target = checked.target(payload)
         resolved = checked.resolve(str(payload.get("path") or ""))
-        sensitive = False
-        if resolved is not None:
-            noted = checked.noted(resolved)
-            # A routed call skips `prepare`; the file is then scanned here.
-            sensitive = checked.scan(resolved) if noted is None else noted
-            checked.note_sensitive(resolved, sensitive)
+        # A routed call skips `prepare`; the file is then scanned here.
+        sensitive = resolved is not None and checked.ask(resolved)
         return CallScope(
             action="read",
             risk=Risk.HIGH if sensitive else Risk.READ,
+            target=target,
             rememberable=not sensitive,
         )
 
@@ -326,16 +344,17 @@ def _build_move(checked: _Checked) -> ToolSpec:
             protect=checked.protect(),
         )
 
-    def target(payload: dict[str, Any]) -> str:
-        checked.target(payload, "to")
-        return checked.target(payload)
-
     def scope(payload: dict[str, Any]) -> CallScope:
-        replaces = bool(payload.get("overwrite"))
+        source = checked.target(payload)
+        # A folder with an environment file in it may move, but never without asking.
+        asks = bool(payload.get("overwrite")) or holds_env_file(Path(source))
         return CallScope(
             action="move",
-            risk=Risk.HIGH if replaces else Risk.MEDIUM,
-            rememberable=not replaces,
+            risk=Risk.HIGH if asks else Risk.MEDIUM,
+            target=source,
+            other_targets=(checked.destination(payload),),
+            # A remembered answer is bound to the source alone; the destination is new each time.
+            rememberable=False,
         )
 
     return ToolSpec(
@@ -349,7 +368,7 @@ def _build_move(checked: _Checked) -> ToolSpec:
         side_effects=True,
         local=True,
         handler=_guarded(handler, checked, "path", "to"),
-        targets=target,
+        targets=checked.target,
         prepare=_canonical(checked, "path", "to"),
         scope=scope,
     )

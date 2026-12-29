@@ -174,12 +174,23 @@ def _write_beside(path: Path, text: str) -> Path:
     return temporary
 
 
+def _binned(reason: str | None, replaced: Path) -> str:
+    """A failure after the old file went to the bin has to say where it is."""
+    return f"{reason}; the old {replaced.name} is in the Recycle Bin"
+
+
 def _replace_with(temporary: Path, path: Path) -> None:
     """Put the finished temporary file at `path`; an existing version goes to the bin first."""
     try:
-        if path.exists():
+        replaces = path.exists()
+        if replaces:
             to_recycle_bin(path)
-        os.rename(temporary, path)
+        try:
+            os.rename(temporary, path)
+        except OSError as exc:
+            if not replaces:
+                raise
+            raise OSError(exc.errno, _binned(exc.strerror, path)) from exc
     finally:
         temporary.unlink(missing_ok=True)
 
@@ -227,33 +238,69 @@ async def write_text(
     return await asyncio.to_thread(work)
 
 
-def _move_across(source: Path, target: Path) -> None:
-    """Move to another volume: copy, compare, then recycle the source. All or nothing."""
+def _copy_across(source: Path, copy: Path) -> None:
+    """A complete, compared copy of one file on another volume, or nothing."""
     if source.is_dir():
         # A folder may hold links that a copy would follow out of the configured roots.
         raise RecycleError("a folder cannot be moved to another drive; move it in Explorer")
-    temporary = target.with_name(f".{uuid.uuid4().hex}.nox-new")
     try:
-        shutil.copy2(source, temporary)
-        if not filecmp.cmp(source, temporary, shallow=False):
+        shutil.copy2(source, copy)
+        if not filecmp.cmp(source, copy, shallow=False):
             raise OSError("the copy differs from the original")
-        os.rename(temporary, target)
-    finally:
-        temporary.unlink(missing_ok=True)
-    try:
-        to_recycle_bin(source)
-    except RecycleError:
-        target.unlink()  # the copy made a moment ago; the source is untouched
+    except OSError:
+        copy.unlink(missing_ok=True)
         raise
 
 
-def _move_one(source: Path, target: Path) -> None:
+def _stage(source: Path, staged: Path) -> bool:
+    """Bring `source` next to its destination; True when that took a copy to another volume."""
     try:
-        os.rename(source, target)
+        os.rename(source, staged)
     except OSError as exc:
         if exc.errno != errno.EXDEV:
             raise
-        _move_across(source, target)
+        _copy_across(source, staged)
+        return True
+    return False
+
+
+def _unstage(source: Path, staged: Path, copied: bool) -> None:
+    if copied:
+        staged.unlink(missing_ok=True)
+    else:
+        os.rename(staged, source)
+
+
+def _move_one(source: Path, target: Path, *, replaces: bool = False) -> None:
+    """Move `source` to `target`. All or nothing, except that a replaced `target` goes to the
+    bin - and only once the new content is already beside it."""
+    staged = target.with_name(f".{uuid.uuid4().hex}.nox-new")
+    copied = _stage(source, staged)
+    try:
+        if replaces:
+            to_recycle_bin(target)
+        os.rename(staged, target)
+    except RecycleError:
+        _unstage(source, staged, copied)
+        raise
+    except OSError as exc:
+        gone = replaces and not target.exists()
+        _unstage(source, staged, copied)
+        if not gone:
+            raise
+        raise OSError(exc.errno, _binned(exc.strerror, target)) from exc
+    if not copied:
+        return
+    try:
+        to_recycle_bin(source)
+    except RecycleError as exc:
+        if not replaces:
+            target.unlink()  # the copy made a moment ago; the source is untouched
+            raise
+        # Removing the copy would leave the destination empty: both stay.
+        raise RecycleError(
+            f"{exc} The new {target.name} is in place; the old one is in the Recycle Bin."
+        ) from exc
 
 
 async def move(
@@ -306,13 +353,11 @@ async def move(
                     refusal = "it holds what is being moved"
                 if refusal is not None:
                     return {"ok": False, "error": f"cannot replace {target}: {refusal}"}
-                to_recycle_bin(target)
-            _move_one(from_path, target)
+            _move_one(from_path, target, replaces=replaces)
         except RecycleError as exc:
             return {"ok": False, "error": str(exc)}
         except OSError as exc:
-            kept = f"; the old {target.name} is in the Recycle Bin" if replaces else ""
-            return {"ok": False, "error": f"cannot move {from_path}: {exc.strerror or exc}{kept}"}
+            return {"ok": False, "error": f"cannot move {from_path}: {exc.strerror or exc}"}
         log.info("files.moved", source=str(from_path), target=str(target))
         return {"ok": True, "from": str(from_path), "to": str(target)}
 

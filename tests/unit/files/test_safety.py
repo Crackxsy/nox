@@ -10,9 +10,13 @@ from typing import Any
 
 import pytest
 
+from nox.core.config.files import FilesConfig
 from nox.files import ops
 from nox.files.recycle import RecycleError
 from nox.files.roots import OutsideRootsError, resolve_inside
+from nox.files.tools import register_file_tools
+from nox.security.model import Risk
+from nox.tools.registry import ToolRegistry
 from tests.unit.files.support import fake_bin
 
 
@@ -256,3 +260,130 @@ async def test_a_move_to_another_volume_that_cannot_recycle_changes_nothing(
 
     assert answer["ok"] is False
     assert names(root) == ["alt.txt", "neu.txt"]
+
+
+@pytest.mark.parametrize(
+    "inner",
+    ["tief/unten/id_ed25519", "tief/.ssh/config", "gesundheit/blut.txt", "tief/server.pem"],
+)
+async def test_a_folder_holding_something_off_limits_stays(
+    root: Path, bin_folder: Path, inner: str
+) -> None:
+    hidden = root / "projekt" / inner
+    hidden.parent.mkdir(parents=True)
+    hidden.write_text("x", encoding="utf-8")
+    other = root / "quelle" / "projekt"
+    other.mkdir(parents=True)
+
+    deleted = await ops.delete(str(root / "projekt"), [str(root)])
+    moved = await ops.move(str(root / "projekt"), str(root / "weg"), [str(root)])
+    replaced = await ops.move(str(other), str(root), [str(root)], overwrite=True)
+
+    assert [deleted["ok"], moved["ok"], replaced["ok"]] == [False, False, False]
+    assert hidden.exists() and contents(bin_folder) == []
+
+
+async def test_a_folder_too_large_to_check_stays(
+    root: Path, bin_folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (root / "viel").mkdir()
+    for number in range(5):
+        (root / "viel" / f"{number}.txt").write_text("x", encoding="utf-8")
+    monkeypatch.setattr("nox.files.roots.MAX_CONTENT_ENTRIES", 3)
+
+    answer = await ops.delete(str(root / "viel"), [str(root)])
+
+    assert answer["ok"] is False and (root / "viel").is_dir()
+
+
+async def test_a_project_with_an_env_file_can_be_moved_but_asks(
+    root: Path, bin_folder: Path
+) -> None:
+    (root / "projekt").mkdir()
+    (root / "projekt" / ".env").write_text("A=1", encoding="utf-8")
+    registry = ToolRegistry()
+    register_file_tools(registry, lambda: FilesConfig(roots=[str(root)]))
+    spec = registry.get("file.move")
+    assert spec is not None and spec.scope is not None
+
+    scope = spec.scope({"path": str(root / "projekt"), "to": str(root / "weg")})
+    answer = await ops.move(str(root / "projekt"), str(root / "weg"), [str(root)])
+
+    assert (scope.risk, scope.rememberable) == (Risk.HIGH, False)
+    assert answer["ok"] and (root / "weg" / ".env").is_file()
+
+
+def other_drive(monkeypatch: pytest.MonkeyPatch, source: Path) -> None:
+    real = os.rename
+
+    def rename(src: Any, dst: Any) -> None:
+        if Path(src) == source:
+            raise OSError(errno.EXDEV, "another volume")
+        real(src, dst)
+
+    monkeypatch.setattr(os, "rename", rename)
+
+
+async def test_across_drives_the_destination_is_never_left_empty(
+    root: Path, bin_folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source, target = root / "neu.txt", root / "alt.txt"
+    real = ops.to_recycle_bin
+
+    def no_bin_on_that_drive(path: Path) -> None:
+        if path == source:
+            raise RecycleError("no bin here")
+        real(path)
+
+    monkeypatch.setattr("nox.files.ops.to_recycle_bin", no_bin_on_that_drive)
+    other_drive(monkeypatch, source)
+
+    answer = await ops.move(str(source), str(target), [str(root)], overwrite=True)
+
+    assert answer["ok"] is False and "Recycle Bin" in answer["error"]
+    assert target.read_bytes() == b"neu" and source.read_bytes() == b"neu"
+    assert contents(bin_folder) == [b"alt"]
+
+
+async def test_a_source_that_cannot_be_moved_leaves_the_destination(
+    root: Path, bin_folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = root / "neu.txt"
+    real = os.rename
+
+    def locked(src: Any, dst: Any) -> None:
+        if Path(src) == source:
+            raise PermissionError(errno.EACCES, "in use")
+        real(src, dst)
+
+    monkeypatch.setattr(os, "rename", locked)
+
+    answer = await ops.move(str(source), str(root / "alt.txt"), [str(root)], overwrite=True)
+
+    assert answer["ok"] is False and contents(bin_folder) == []
+    assert (root / "alt.txt").read_bytes() == b"alt"
+
+
+@pytest.mark.parametrize("call", ["move", "write"])
+async def test_a_failure_after_recycling_says_where_the_old_file_is(
+    root: Path, bin_folder: Path, monkeypatch: pytest.MonkeyPatch, call: str
+) -> None:
+    target = root / "alt.txt"
+    real = os.rename
+
+    def stuck(src: Any, dst: Any) -> None:
+        if Path(dst) == target:
+            raise PermissionError(errno.EACCES, "in use")
+        real(src, dst)
+
+    monkeypatch.setattr(os, "rename", stuck)
+
+    if call == "move":
+        answer = await ops.move(str(root / "neu.txt"), str(target), [str(root)], overwrite=True)
+        assert (root / "neu.txt").read_bytes() == b"neu"
+    else:
+        answer = await ops.write_text(
+            str(target), "frisch", [str(root)], max_bytes=100, overwrite=True
+        )
+
+    assert answer["ok"] is False and "Recycle Bin" in answer["error"]

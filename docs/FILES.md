@@ -42,7 +42,10 @@ Even inside a configured folder, Nox does not list into, read, write, move or de
   such as `.ssh`,
 - paths in one of your privacy zones.
 
-A configured folder itself, and any folder that holds one, is never moved or deleted.
+A configured folder itself, and any folder that holds one, is never moved or deleted. The same
+goes for a folder with anything from this list inside it, and for one that cannot be looked through
+completely (more than 20000 entries, or not readable); links in it are not followed. An environment
+file (`.env`) inside a project folder does not block the folder, but moving it always asks.
 
 ## What each tool may do
 
@@ -52,7 +55,7 @@ A configured folder itself, and any folder that holds one, is never moved or del
 | `file.list` | read | Names, sizes, dates. Capped, and says when a listing was cut. |
 | `file.read` | read | Text only, capped. Refuses pictures and binaries. Asks first when the file looks sensitive (name or content). |
 | `file.write` | medium | Asks first. Never replaces a file unless told to, never creates folders. |
-| `file.move` | medium | Asks first. Both ends inside a root. High when it may replace a file. |
+| `file.move` | medium | Asks first. Both ends inside a root, and profile rules apply to both. High when it may replace a file. Never remembered. |
 | `file.delete` | high | Asks first, and only into the Recycle Bin. |
 
 "Asks first" is the permission engine's default for that risk level in every profile that has not
@@ -65,7 +68,9 @@ code change.
 A file that `file.write` or `file.move` replaces goes to the Recycle Bin first. Where the bin cannot
 take it (see below), nothing is replaced. A new version is written next to the old one and swapped
 in, so a failure halfway leaves the old file as it was. Between two drives only single files are
-moved: copied, compared, then the original goes to the Recycle Bin.
+moved: copied, compared, then the original goes to the Recycle Bin. The new content is beside its
+destination before the old file leaves it; if the original then cannot be recycled after a
+replacement, both copies stay and the answer says so.
 
 ## Deleting
 

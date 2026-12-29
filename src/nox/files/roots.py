@@ -20,8 +20,9 @@ to the filesystem.
 
 from __future__ import annotations
 
+import os
 import sys
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -35,6 +36,7 @@ __all__ = [
     "OutsideRootsError",
     "Protection",
     "default_protection",
+    "holds_env_file",
     "holds_protected",
     "resolve_inside",
     "resolved_roots",
@@ -43,10 +45,8 @@ __all__ = [
 #: Folders that hold keys or credentials, wherever they are.
 PRIVATE_FOLDERS = frozenset({".ssh", ".gnupg", ".aws", ".azure", ".kube"})
 #: File names that hold keys, tokens or passwords, wherever they are.
+ENV_FILES: tuple[str, ...] = (".env", ".env.*", "*.env")
 PRIVATE_FILES: tuple[str, ...] = (
-    ".env",
-    ".env.*",
-    "*.env",
     "secrets.json",
     "id_rsa*",
     "id_dsa*",
@@ -61,6 +61,9 @@ PRIVATE_FILES: tuple[str, ...] = (
     ".netrc",
     ".git-credentials",
 )
+
+#: How many entries of a folder are looked through before it counts as unchecked.
+MAX_CONTENT_ENTRIES = 20_000
 
 ZoneOf = Callable[[str], str | None]
 
@@ -135,16 +138,17 @@ def _inside(path: Path, root: Path) -> bool:
     return path == root or root in path.parents
 
 
-def _private_name(path: Path) -> bool:
+def _private_name(path: Path, *, env_ok: bool = False) -> bool:
     # Windows ignores trailing dots and spaces, so `.env.` is `.env`.
     parts = [part.rstrip(" .").casefold() for part in path.parts[1:]]
     if any(part in PRIVATE_FOLDERS for part in parts):
         return True
     name = parts[-1] if parts else ""
-    return any(value_matches(name, pattern) for pattern in PRIVATE_FILES)
+    patterns = PRIVATE_FILES if env_ok else ENV_FILES + PRIVATE_FILES
+    return any(value_matches(name, pattern) for pattern in patterns)
 
 
-def _refusal(path: Path, protection: Protection) -> str | None:
+def _refusal(path: Path, protection: Protection, *, env_ok: bool = False) -> str | None:
     """Why `path` (resolved) is off limits although it is inside a root, or None."""
     if any(":" in part for part in path.parts[1:]):
         return "names a data stream of a file"
@@ -157,7 +161,7 @@ def _refusal(path: Path, protection: Protection) -> str | None:
         )
         if not opened:
             return "belongs to Nox's own settings, data or installation"
-    if _private_name(path):
+    if _private_name(path, env_ok=env_ok):
         return "holds keys or passwords"
     text = path.as_posix()
     zone = protection.zone_of(text) or protection.zone_of(f"{text}/")
@@ -173,7 +177,50 @@ def holds_protected(path: Path, roots: list[str], protect: Protection | None = N
         return "it is, or holds, one of the folders you configured (files.roots)"
     if any(path in folder.parents for folder in protection.folders):
         return "it holds Nox's own settings, data or installation"
+    return _content_refusal(path, protection) if path.is_dir() else None
+
+
+def _contents(folder: Path) -> Iterator[Path]:
+    """Everything below `folder`; a link or junction is named but not followed. Raises `OSError`
+    where it cannot be read and past `MAX_CONTENT_ENTRIES`."""
+    seen = 0
+    pending = [str(folder)]
+    while pending:
+        with os.scandir(pending.pop()) as entries:
+            for entry in entries:
+                seen += 1
+                if seen > MAX_CONTENT_ENTRIES:
+                    raise OSError("too many entries")
+                if entry.is_dir(follow_symlinks=False) and not os.path.isjunction(entry.path):
+                    pending.append(entry.path)
+                yield Path(entry.path)
+
+
+def _content_refusal(folder: Path, protection: Protection) -> str | None:
+    """Why something below `folder` keeps the whole of it where it is, or None. Environment
+    files do not (`holds_env_file` makes the call ask)."""
+    try:
+        for path in _contents(folder):
+            reason = _refusal(path, protection, env_ok=True)
+            if reason is not None:
+                return f"it holds {path.name}, which {reason}"
+    except OSError:
+        return "its contents cannot be checked (too many entries, or not readable)"
     return None
+
+
+def holds_env_file(folder: Path) -> bool:
+    """Whether a folder has an environment file in it; True when that cannot be told."""
+    if not folder.is_dir():
+        return False
+    try:
+        return any(
+            value_matches(path.name.rstrip(" ."), pattern)
+            for path in _contents(folder)
+            for pattern in ENV_FILES
+        )
+    except OSError:
+        return True
 
 
 def resolve_inside(

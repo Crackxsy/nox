@@ -41,6 +41,9 @@ class CallScope:
     #: What the confirmation dialog and the audit entry name as the call's target; empty means
     #: the tool's own `targets`.
     target: str = ""
+    #: Further places the call changes (a move's destination). Each is checked like `target`,
+    #: and the strictest answer decides.
+    other_targets: tuple[str, ...] = ()
     #: The node the call runs on (`nox.node.hub.router`); "" for this core.
     device: str = ""
     #: High risk on a node: the person at that device confirms it there,
