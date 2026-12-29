@@ -559,3 +559,28 @@ def test_a_process_tree_that_cannot_be_read_counts_as_a_shell(
 
     monkeypatch.setattr("psutil.Process", denied)
     assert _runs_shell(700) is True
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Win32 callback types")
+@pytest.mark.parametrize(
+    ("klass", "style"),
+    [("WindowsForms10.BUTTON.app.0.141b42a_r6_ad1", 0xB), ("TBitBtn", 0xB), ("Button", 0xB)],
+)
+def test_a_self_drawn_button_that_commits_stops_enter(
+    monkeypatch: pytest.MonkeyPatch, klass: str, style: int
+) -> None:
+    fake = FakeUser32("TForm", {2: (klass, style, "&Senden")})
+    monkeypatch.setattr("ctypes.windll", SimpleNamespace(user32=fake))
+    assert _default_button() == "&Senden"
+    fake.children = {2: (klass, style, "&Speichern")}
+    assert _default_button() is None
+
+
+def test_a_default_button_without_a_label_counts_as_unreadable() -> None:
+    with pytest.raises(ComputerUseError, match="default button"):
+        enter_target([""], dialog=False)
+
+
+def test_the_text_field_refusal_names_the_typing_tool() -> None:
+    with pytest.raises(ComputerUseError, match="desktop.type_text"):
+        make(Recorder(text_focus=False)).keys("j")

@@ -257,13 +257,25 @@ target:
   pressed with Enter or Space while it has the focus (also by typed text). Before Enter - a key
   combination, `press_enter`, or a line break in typed text - the window's default button is read
   from the button styles and held to the same rule; a dialog whose default button cannot be read
-  gets no Enter. `desktop.type_text` also types nothing into a dialog outside its text fields. On
+  gets no Enter, and a default button without a label counts as unreadable. A self-drawn button
+  (owner-drawn, WinForms, Delphi `TBitBtn`) does not show whether it is the default, so Enter is
+  refused while a visible, enabled one of them says send, pay, order or delete.
+  `desktop.type_text` also types nothing into a dialog (class `#32770`) outside its text fields. On
   a checkout page or in a delete dialog only Escape and navigation keys work; the user does that
-  step. **What this does not cover:** buttons and default actions inside web pages and apps that
-  draw their own controls cannot be read, a checkout or zone is recognised by its title or program
-  name only, and **a terminal embedded in a code editor is not recognised**: text and Enter typed
-  while it has the focus reach its shell. Refusing Enter in editors would stop writing code, so
-  this gap stays; keep such a terminal out of focus during a session.
+  step.
+
+  **Covered:** native Windows, Delphi and WinForms buttons with a readable label, and text fields
+  of those toolkits (plus rich edit and Scintilla). **Not covered:**
+
+  - A terminal embedded in a code editor is not recognised: text and Enter typed while it has the
+    focus reach its shell. Refusing Enter in editors would stop writing code, so this gap stays;
+    keep such a terminal out of focus during a session.
+  - Non-native surfaces (web pages, Electron, WPF, Qt and other apps that draw their own
+    controls): their buttons, default actions and focus cannot be read. A checkout or privacy zone
+    there is recognised by its title or program name only.
+  - Menu mnemonics outside dialogs: an open native menu takes no character, but a program that
+    draws its own menu or binds single keys to actions, and `desktop.type_text` outside a dialog,
+    can still trigger them.
 
 `game.input.send` remains in the immutable hard-prohibition list, which no profile, configuration,
 plugin or model can lift.

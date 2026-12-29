@@ -251,13 +251,17 @@ class ComputerUseError(Exception):
 
 _UNREADABLE = "which window or control that is cannot be read; nothing was sent"
 _ON_BUTTON = "a button has the focus; Nox does not type into buttons"
-_NOT_TEXT = "the focus is not in a text field, where a character can act as a button's shortcut"
+_NOT_TEXT = (
+    "the focus is not in a text field, where a character can act as a button's shortcut; "
+    "write text into a text field with desktop.type_text"
+)
 _SHORTCUT = "Alt with a character is a button's shortcut and is not pressed; click it instead"
 _NO_DEFAULT = "this dialog's default button cannot be read, so Enter is not pressed"
 #: Edit controls besides those named `...Edit` or `...Memo` (Delphi).
 _TEXT_CLASSES = frozenset({"edit", "scintilla", "tsynedit"})
 #: Button styles (the low four bits) Enter activates: default push, split and command link.
 _DEFAULT_STYLES = frozenset({0x1, 0xD, 0xF})
+_OWNER_DRAWN = 0xB  # BS_OWNERDRAW: the style no longer says which button is the default
 
 
 def is_button_class(klass: str) -> bool:
@@ -282,7 +286,9 @@ def is_text_class(klass: str) -> bool:
 
 def enter_target(labels: Sequence[str], *, dialog: bool) -> str | None:
     """The default button(s) Enter would press; None in a window that has none. A dialog without
-    a readable one is refused."""
+    a readable one is refused, and so is a default button without a label."""
+    if any(not label.strip() for label in labels):
+        raise ComputerUseError(_NO_DEFAULT)
     if labels:
         return " / ".join(labels)
     if dialog:
@@ -344,9 +350,16 @@ def _focus_is_text() -> bool:
     return is_text_class(klass)
 
 
+def _self_drawn(klass: str, style: int) -> bool:
+    """Whether a button may be the default without its style saying so."""
+    name = klass.lower()
+    return style == _OWNER_DRAWN or name == "tbitbtn" or name.startswith("windowsforms10.button.")
+
+
 def _default_button() -> str | None:
-    """The default button(s) of the foreground window, read from the button styles (`enter_target`).
-    Nothing is sent to the window."""
+    """The default button(s) of the foreground window, read from the button styles (`enter_target`),
+    and every self-drawn button that commits, as any of those may be the default. Nothing is sent
+    to the window."""
     if sys.platform != "win32" or not hasattr(ctypes, "windll"):
         raise ComputerUseError(_UNREADABLE)
     user32 = ctypes.windll.user32
@@ -364,9 +377,11 @@ def _default_button() -> str | None:
         if not child_class:
             unreadable.append(child)
         elif is_button_class(child_class):
-            if user32.GetWindowLongW(child, -16) & 0xF in _DEFAULT_STYLES:  # GWL_STYLE
-                buffer = ctypes.create_unicode_buffer(256)
-                user32.GetWindowTextW(child, buffer, 256)
+            style = user32.GetWindowLongW(child, -16) & 0xF  # GWL_STYLE
+            buffer = ctypes.create_unicode_buffer(256)
+            user32.GetWindowTextW(child, buffer, 256)
+            commits = _COMMIT_LABEL.search(buffer.value.replace("&", ""))
+            if style in _DEFAULT_STYLES or (commits and _self_drawn(child_class, style)):
                 labels.append(buffer.value)
         return True
 
