@@ -19,6 +19,7 @@ from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtWidgets import QApplication
 
 from nox.core.state import PrivacyMode
+from nox.shell.control_banner import ControlBanner
 from nox.shell.dialogs import PermissionDialog
 from nox.shell.hotkeys import GlobalHotkeys, HotkeyTracker
 from nox.shell.ipc_bridge import BridgeFactory, BridgeUnavailableError, IpcBridge, create_bridge
@@ -171,6 +172,10 @@ class ShellApp:
             on_obs_overlay=self.setup_obs_overlay,
             language=self.language,
         )
+        # On screen while Nox uses mouse and keyboard, whatever the pet does.
+        self.control_banner: ControlBanner | None = None
+        #: The session token of the core that reported those sessions.
+        self._control_token: str | None = None
         self.pet: PetWindow | None = None
         if create_pet_window:
             self.pet = pet_window_factory(
@@ -240,6 +245,8 @@ class ShellApp:
             except Exception:
                 log.exception("shell.bridge_stop_failed")
         self._persist_state()
+        if self.control_banner is not None:
+            self.control_banner.hide()
         self.tray.hide()
         app = QApplication.instance()
         if app is not None:
@@ -267,6 +274,13 @@ class ShellApp:
             self._schedule_reconnect()
             return
         self.bridge = bridge
+        if self._control_token not in (None, self.token):
+            # A restarted core holds no session: whatever still runs is reported anew.
+            self.model.own_control = False
+            self.model.node_control = []
+            self._sync_control_banner()
+            self.tray.refresh(self.model)
+        self._control_token = self.token
         self._ping_failures = 0
         self._reconnect_timer.stop()
         self._subscribe()
@@ -384,6 +398,8 @@ class ShellApp:
         changed = self.model.apply_event(name, payload)
         if changed:
             self.tray.refresh(self.model)
+        if changed & {"own_control", "node_control"}:
+            self._sync_control_banner()
         if name == "security.kill_switch":
             stopped = (
                 "Gestoppt – Nox tut nichts mehr, bis du ihn wieder startest."
@@ -391,6 +407,17 @@ class ShellApp:
                 else "Stopped – Nox does nothing until you start it again."
             )
             self.tray.notify("Nox", stopped, critical=True)
+
+    def _sync_control_banner(self) -> None:
+        if self.control_banner is None:
+            if not self.model.controlling:
+                return
+            self.control_banner = ControlBanner(
+                on_stop=self._kill_from_banner, language=self.language
+            )
+        self.control_banner.set_control(
+            here=self.model.own_control, node=bool(self.model.node_control)
+        )
 
     def _apply_settings_changed(self, payload: dict[str, Any]) -> None:
         """: apply a changed `pet.variant` by reloading the pet page with the new variant.
@@ -598,10 +625,17 @@ class ShellApp:
             log.error("shell.kill_supervisor_unreachable", reason=str(exc))
             self.tray.notify("Nox", "Kill switch failed: supervisor unreachable", critical=True)
             return "failed"
+        # The core that held this PC's session is stopped and sends no notice about it.
+        self.model.own_control = False
+        self._sync_control_banner()
+        self.tray.refresh(self.model)
         return path
 
     def _kill_from_tray(self) -> None:
         self.kill_switch("tray")
+
+    def _kill_from_banner(self) -> None:
+        self.kill_switch("banner")
 
     def _default_supervisor_kill(self, host: str, port: int, token: str) -> dict[str, Any]:
         return send_supervisor_kill(host, port, token, reason="user", origin="shell")

@@ -4,8 +4,18 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from PySide6.QtCore import QRect, Qt
-from PySide6.QtGui import QAction, QActionGroup, QBrush, QColor, QIcon, QPainter, QPen, QPixmap
+from PySide6.QtCore import QPoint, QRect, Qt
+from PySide6.QtGui import (
+    QAction,
+    QActionGroup,
+    QBrush,
+    QColor,
+    QIcon,
+    QPainter,
+    QPen,
+    QPixmap,
+    QPolygon,
+)
 from PySide6.QtWidgets import QMenu, QSystemTrayIcon
 
 from nox.core.state import PrivacyMode
@@ -39,6 +49,11 @@ def make_tray_icon(tint: TrayTint, size: int = 32) -> QIcon:
         painter.drawEllipse(QRect(size // 2 - 4, size // 2 - 4, 8, 8))  # dot = capture running
     elif tint == TrayTint.SAFE_MODE:
         painter.drawRect(QRect(size // 2 - 5, size // 2 - 5, 10, 10))  # square = stopped
+    elif tint == TrayTint.CONTROLLING:
+        c = size // 2
+        painter.drawPolygon(  # arrow = Nox uses the pointer
+            QPolygon([QPoint(c - 5, c - 8), QPoint(c - 5, c + 7), QPoint(c + 6, c + 2)])
+        )
     elif tint == TrayTint.OFFLINE:
         painter.drawRect(QRect(size // 2 - 7, size // 2 - 2, 14, 4))  # bar = no connection
     elif tint == TrayTint.MUTED:

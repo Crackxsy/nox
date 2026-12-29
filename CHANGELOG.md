@@ -60,6 +60,10 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   captions on only for a real `true` (`bool("false")` is `True`).
 
 ### Security
+- While Nox controls mouse and keyboard, on this PC or a paired one, the desktop now says so:
+  a notice on top of other windows with a stop button, and its own tray icon. A session on this
+  PC also ends by itself when its time or action budget is used up, instead of only at the next
+  action.
 - Events to everyone but the shell and the dashboard are an allow-list, field by field: a
   paired device, a plugin or a worker no longer receives failure texts or file paths, and
   unknown events and fields are not sent.

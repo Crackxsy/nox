@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -272,3 +273,57 @@ async def test_a_refused_session_start_grants_nothing() -> None:
     assert start is not None
     answer = await start.handler({"purpose": "Datei speichern"})
     assert answer["ok"] is False and grants == []
+
+
+class _Timer:
+    def cancel(self) -> None:
+        pass
+
+
+async def _session(
+    world: World, recorder: Recorder, revoked: list[str], *, max_actions: int = 10
+) -> ToolRegistry:
+    registry = ToolRegistry()
+    register_computer_tools(
+        registry,
+        make(world, recorder),
+        lambda: ComputerUseConfig(enabled=True, max_actions_per_session=max_actions),
+        grant=lambda _minutes: "grant-1",
+        revoke=revoked.append,
+    )
+    started = await registry.get("computer.session_start").handler(
+        {"purpose": "tidy the desktop", "minutes": 1}
+    )
+    assert started["ok"] is True
+    return registry
+
+
+async def test_a_session_that_runs_out_of_time_ends_itself_and_says_so(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    timers: list[tuple[float, Any]] = []
+
+    def call_later(delay: float, callback: Any) -> _Timer:
+        timers.append((delay, callback))
+        return _Timer()
+
+    monkeypatch.setattr(asyncio.get_running_loop(), "call_later", call_later)
+    world, revoked = World(), []
+    await _session(world, Recorder(), revoked)
+    assert [delay for delay, _ in timers] == [60.0]
+    world.now += 59.0  # a timer that fires early looks again instead of ending the session
+    timers[-1][1]()
+    assert timers[-1][0] == 1.0 and world.notices[-1][0] is True and revoked == []
+    world.now += 1.0
+    timers[-1][1]()
+    assert world.notices[-1] == (False, "session over")
+    assert revoked == ["grant-1"]
+
+
+async def test_the_last_action_of_the_budget_ends_the_session() -> None:
+    world, revoked = World(), []
+    registry = await _session(world, Recorder(), revoked, max_actions=1)
+    done = await registry.get("computer.pointer").handler({"action": "click"})
+    assert done["ok"] is True
+    assert world.notices[-1] == (False, "session over")
+    assert revoked == ["grant-1"]

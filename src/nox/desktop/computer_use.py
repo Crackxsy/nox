@@ -394,6 +394,12 @@ class ComputerUse:
         session = self._session
         return session is not None and self._clock() < session.until and session.actions_left > 0
 
+    def seconds_left(self) -> float:
+        """How long the open session still runs; 0 without one."""
+        if self._session is None:
+            return 0.0
+        return max(0.0, self._session.until - self._clock())
+
     def start_session(self, *, minutes: int, max_actions: int) -> Session:
         game_running = self._game_running()
         if game_running:

@@ -48,6 +48,7 @@ class TrayTint(StrEnum):
 
     OFFLINE = "offline"  # core not reachable
     SAFE_MODE = "safe_mode"  # kill switch engaged
+    CONTROLLING = "controlling"  # Nox uses mouse and keyboard, here or on a paired PC
     CAPTURING = "capturing"  # any of mic/camera/screen active
     CLOUD = "cloud"  # cloud request in flight, no local capture
     MUTED = "muted"
@@ -58,6 +59,7 @@ class TrayTint(StrEnum):
 TRAY_COLOURS: dict[TrayTint, str] = {
     TrayTint.OFFLINE: "#6b6b76",
     TrayTint.SAFE_MODE: "#e05a5a",
+    TrayTint.CONTROLLING: "#ffb454",
     TrayTint.CAPTURING: "#e0a23a",
     TrayTint.CLOUD: "#4ea1e0",
     TrayTint.MUTED: "#9a9aa8",
@@ -90,6 +92,8 @@ class ShellModel(BaseModel):
     click_through: bool = False
     #: The paired PCs Nox controls mouse and keyboard on right now (node ids).
     node_control: list[str] = Field(default_factory=list)
+    #: The same for this PC.
+    own_control: bool = False
     #: "speak", "hear", "both" or "" - what the voice health line says is missing.
     voice_problem: str = ""
 
@@ -125,9 +129,10 @@ class ShellModel(BaseModel):
         return {k for k in after if after[k] != before[k]}
 
     def _apply_node_control(self, payload: dict[str, Any]) -> None:
-        """A session on a paired PC started or ended (this machine's own has no device id)."""
+        """A session started or ended: on a paired PC, or (no device id) on this one."""
         device_id = payload.get("device_id")
         if not isinstance(device_id, str) or not device_id:
+            self.own_control = payload.get("active") is True
             return
         rest = [d for d in self.node_control if d != device_id]
         self.node_control = sorted([*rest, device_id]) if payload.get("active") is True else rest
@@ -149,6 +154,11 @@ class ShellModel(BaseModel):
             self.previous_normal_privacy = self.privacy_mode
         self.privacy_mode = mode
 
+    @property
+    def controlling(self) -> bool:
+        """Nox uses mouse and keyboard somewhere right now."""
+        return self.own_control or bool(self.node_control)
+
     def set_connected(self, connected: bool) -> bool:
         """Return True when the value changed."""
         changed = connected != self.connected
@@ -164,6 +174,8 @@ def tray_tint(model: ShellModel) -> TrayTint:
         return TrayTint.OFFLINE
     if model.system_level == SystemLevel.SAFE_MODE:
         return TrayTint.SAFE_MODE
+    if model.controlling:
+        return TrayTint.CONTROLLING
     if model.capture.any_local:
         return TrayTint.CAPTURING
     if model.capture.cloud:
@@ -182,6 +194,8 @@ def tray_tooltip(model: ShellModel, language: str = "de") -> str:
     parts = [f"Nox – {model.privacy_mode.value}"]
     if model.system_level == SystemLevel.SAFE_MODE:
         parts.append("SAFE MODE")
+    if model.controlling:
+        parts.append("steuert Maus und Tastatur" if de else "controlling mouse and keyboard")
     caps = [n for n in ("microphone", "camera", "screen", "cloud") if getattr(model.capture, n)]
     if caps:
         parts.append(("Aufnahme: " if de else "capture: ") + ", ".join(caps))
