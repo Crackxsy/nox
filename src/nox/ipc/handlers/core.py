@@ -476,10 +476,12 @@ class CoreHandlers:
         core.config.ipc.lan.allow_public_clients = False
         # Read before every input event, so a running session ends here.
         core.config.desktop.computer_use.enabled = False
-        listener = getattr(core, "lan_runtime", None)
-        if listener is not None:
-            listener.enabled = False
-            await listener.stop()
+        # The nodes first: their listener builds on the network listener's certificates.
+        nodes = (getattr(core, "extensions", None) or {}).get("node")
+        for listener in (nodes, getattr(core, "lan_runtime", None)):
+            if listener is not None:
+                listener.enabled = False
+                await listener.stop()
         if core.bus is not None:
             payload = {"paths": list(SWITCHED_OFF_PATHS)}
             await core.bus.publish(Event(name=E.SETTINGS_CHANGED, payload=payload))

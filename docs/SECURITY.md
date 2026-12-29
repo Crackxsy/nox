@@ -410,9 +410,10 @@ device - in the dashboard (the first start offers it; later Settings, "Privacy a
 `nox pin set` and `nox pin remove` while Nox is running (both ask with hidden input). Changing and
 removing need the old PIN, and wrong ones count towards the lockout. Removing it switches off network
 access (`ipc.lan.enabled`, `ipc.lan.allow_public_clients`) and computer control
-(`desktop.computer_use.enabled`) at once; if that cannot be saved, the PIN stays. With a PIN set,
-switching on a learned skill asks for it. A shorter one set earlier keeps working; after it is used, the health entry
-`security.pin` suggests a longer one.
+(`desktop.computer_use.enabled`) at once; if that cannot be saved, the PIN stays. The network
+listener and the node listener close, ending the sessions of paired devices, nodes and satellites.
+With a PIN set, switching on a learned skill asks for it. A shorter one set earlier keeps working;
+after it is used, the health entry `security.pin` suggests a longer one.
 
 **Forgotten PIN.** Quit Nox and open "Nox - reset the PIN" in the Windows Start menu (it runs
 `nox pin reset`; elsewhere run that command yourself). It removes the PIN without the old one,

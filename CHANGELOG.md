@@ -10,7 +10,8 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 
 ### Security
 - **Removing or resetting the PIN switches off network access and computer control**, at once and in
-  `user.yaml`. If that cannot be saved, the PIN stays.
+  `user.yaml`. If that cannot be saved, the PIN stays. Connected nodes and satellites
+  are disconnected and the node port closes.
 - **With a PIN set, switching on any learned skill asks for it**, not only one with a new host or a
   stored key.
 - **The PIN is set, changed and removed in the dashboard**, at the first start and under Settings,
