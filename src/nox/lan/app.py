@@ -33,7 +33,7 @@ Browser hardening, on every response:
   * A strict Content-Security-Policy (scripts, frames and connections from this origin only),
     `frame-ancestors 'none'`, `no-store`, `no-referrer`, `nosniff`.
   * Pairing attempts are limited per source address and in total, and a wrong code costs one.
-    A full total still leaves a new address one attempt (`PairLimiter`).
+    For pairing, a full total still leaves a new address one attempt (`PairLimiter`).
   * Only loopback and private networks are answered, unless `allow_public_clients` says otherwise:
     a port forward or a public address on the machine does not put the pairing page on the
     internet.
@@ -206,10 +206,9 @@ def _same_origin(headers: Headers) -> bool:
 class PairLimiter:
     """Sliding one-minute window, per source address and for all of them together.
 
-    The total cap matters because a network can offer many source addresses. Once it is full, an
-    address with no attempt in the window still gets one, so others cannot lock a new device out.
-    `reserve` bounds those extra attempts; with 40-bit codes valid for five minutes guessing stays
-    hopeless either way.
+    The total cap matters because a network can offer many source addresses. `reserve` (none unless
+    asked for) lets an address with no attempt in the window still try once when the total is full,
+    so others cannot lock a new device out; it bounds those extra attempts.
     """
 
     def __init__(
@@ -217,7 +216,7 @@ class PairLimiter:
         *,
         per_address: int,
         total: int = 30,
-        reserve: int = 512,
+        reserve: int = 0,
         window_s: float = 60.0,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:

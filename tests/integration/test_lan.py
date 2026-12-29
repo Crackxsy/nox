@@ -637,6 +637,19 @@ async def test_the_pc_removes_a_lost_phone_without_the_pin(core: NoxCore) -> Non
     assert removed["ok"] is True
 
 
+async def test_removing_an_already_revoked_device_still_closes_its_sessions(
+    core: NoxCore,
+) -> None:
+    paired = await _pair(core)
+    async with await _connect(core) as ws:
+        await _auth(ws, token=paired["token"], role="device", client_id=paired["client_id"])
+        assert await _lan(core).devices.revoke(paired["device_id"])
+        await _local(core, "dashboard", "lan.unpair", {"device_id": paired["device_id"]})
+        with pytest.raises(ConnectionClosed):
+            while True:
+                await asyncio.wait_for(ws.recv(), 5)
+
+
 async def test_three_wrong_pins_remove_the_device(core: NoxCore) -> None:
     _with_pin(core, "471100")
     paired = await _pair(core)

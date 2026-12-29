@@ -17,6 +17,7 @@ from nox.lan.app import (
     host_of,
 )
 from nox.lan.devices import LanDevices
+from nox.lan.install import pairing_limiter
 from nox.lan.tls import TlsMaterial
 
 BASE = "https://noxpi.local:47843"
@@ -354,8 +355,7 @@ def test_the_limiter_forgets_after_a_minute_and_not_a_moment_before() -> None:
     limiter = PairLimiter(per_address=2, total=3, clock=lambda: now[0])
     assert limiter.allow("a") and limiter.allow("a") and not limiter.allow("a")
     assert limiter.allow("b")
-    assert limiter.allow("c")  # past the total cap: a new address gets one attempt
-    assert not limiter.allow("c")
+    assert not limiter.allow("c")  # the total cap
     now[0] = 59.9
     assert not limiter.allow("a")
     now[0] = 60.0  # the window is exactly one minute
@@ -492,7 +492,7 @@ async def test_an_undeclared_body_is_not_read_past_the_limit(
 
 
 def test_a_full_total_still_gives_a_new_address_one_attempt() -> None:
-    limiter = PairLimiter(per_address=5, total=10, clock=lambda: 1000.0)
+    limiter = PairLimiter(per_address=5, total=10, reserve=512, clock=lambda: 1000.0)
     others = [f"10.0.0.{i}" for i in range(20)]
     for other in others:
         for _ in range(5):
@@ -506,3 +506,18 @@ def test_the_first_attempts_beyond_the_total_are_bounded_too() -> None:
     limiter = PairLimiter(per_address=5, total=3, reserve=4, clock=lambda: 1000.0)
     allowed = sum(limiter.allow(f"10.0.{i // 250}.{i % 250}") for i in range(100))
     assert allowed == 7
+
+
+def test_without_a_reserve_the_total_is_final() -> None:
+    limiter = PairLimiter(per_address=5, total=20)
+    assert all(limiter.allow(f"10.0.0.{i}") for i in range(20))
+    assert not limiter.allow(f"10.0.1.{1}")
+
+
+def test_only_pairing_keeps_a_reserve_for_new_addresses() -> None:
+    limiter = pairing_limiter(5)
+    others = [f"10.0.0.{i}" for i in range(6)]
+    for other in others:
+        for _ in range(5):
+            limiter.allow(other)
+    assert limiter.allow(f"10.0.1.{1}")

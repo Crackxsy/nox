@@ -7,27 +7,26 @@ keeps only `sha256(salt + "lan:" + token)` - the same rule the phone companion u
 Recognising a device is therefore a constant-time comparison against every non-revoked row, and
 revoking one takes effect on its very next connection.
 
-A device that has not been seen for `MAX_IDLE` is removed like any other (reason `expired`) and has
-to be paired again. It is checked whenever a token is verified, the list is read or a code is
-redeemed.
+A device that has not been seen for `MAX_IDLE` is removed like any other (reason `expired`: audit
+entry, `remote.revoked`, open sessions closed) and has to be paired again. Its token is refused at
+once; `expire_idle` does the removal and counts a connected device as seen. All of it runs on the
+event loop.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import asyncio
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from nox.core.events import EventBus
-from nox.core.logging import get_logger
 from nox.ipc.roles import DEVICE_ROLE
 from nox.ipc.tokens import DEVICE_CLIENT_PREFIX, generate_token
 from nox.remote.models import DeviceRow, PairingResult, PairingStart
 from nox.remote.pairing import PairingService
 from nox.remote.repo import RemoteRepository
 from nox.security.model import AuditLog
-
-log = get_logger(__name__)
 
 __all__ = ["CHANNEL", "CLIENT_PREFIX", "MAX_IDLE", "ROLE", "LanDevices", "Redeemed"]
 
@@ -70,6 +69,11 @@ class LanDevices:
             role=ROLE,
             clock=self._clock,
         )
+        #: Set by `nox.lan.install`: close an expired device's sessions; is a device connected?
+        self.on_expired: Callable[[str], Awaitable[object]] | None = None
+        self.is_connected: Callable[[str], bool] = lambda _device_id: False
+        #: Removals started by `verify`.
+        self.expiring: set[asyncio.Task[None]] = set()
 
     async def start(self, *, name: str = "") -> PairingStart:
         return await self.pairing.start(device_name=name.strip()[:64])
@@ -77,7 +81,7 @@ class LanDevices:
     async def redeem(self, code: str, *, name: str = "", fallback_name: str = "") -> Redeemed:
         """`name` is what the person typed on the new device, `fallback_name` what the device
         guesses it is ("iPhone"); a name chosen on the PC when the code was made sits between."""
-        self._expire_idle()  # an expired device must not count against `max_devices`
+        await self.expire_idle()  # an expired device must not count against `max_devices`
         token = generate_token()
         result = await self.pairing.redeem(
             code, sender_id=token, name=name, fallback_name=fallback_name or "Device"
@@ -88,9 +92,13 @@ class LanDevices:
         """The paired, non-revoked device this token belongs to; records that it was seen."""
         if not token:
             return None
-        self._expire_idle()
         device = self._repo.find_device_for_sender(CHANNEL, token)
         if device is None:
+            return None
+        if self._idle(device) and not self.is_connected(device.id):
+            task = asyncio.get_running_loop().create_task(self.expire_idle())
+            self.expiring.add(task)
+            task.add_done_callback(self.expiring.discard)
             return None
         self._repo.mark_seen(device.id, when=self._clock())
         return self._repo.get_device(device.id)
@@ -99,15 +107,20 @@ class LanDevices:
         return await self.pairing.revoke(device_id, reason=reason)
 
     def devices(self) -> list[DeviceRow]:
-        self._expire_idle()
         return self.pairing.devices()
 
-    def _expire_idle(self) -> None:
-        now = self._clock()
+    def _idle(self, device: DeviceRow) -> bool:
+        return self._clock() - (device.last_seen_at or device.paired_at) > MAX_IDLE
+
+    async def expire_idle(self) -> None:
         for device in self.pairing.devices():
-            if not device.revoked and now - (device.last_seen_at or device.paired_at) > MAX_IDLE:
-                if self._repo.revoke_device(device.id, reason="expired", when=now):
-                    log.info("lan.device_expired", device_id=device.id)
+            if device.revoked:
+                continue
+            if self.is_connected(device.id):
+                self._repo.mark_seen(device.id, when=self._clock())
+            elif self._idle(device) and await self.pairing.revoke(device.id, reason="expired"):
+                if self.on_expired is not None:
+                    await self.on_expired(device.id)
 
     def get(self, device_id: str) -> DeviceRow | None:
         device = self._repo.get_device(device_id)
