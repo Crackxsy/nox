@@ -27,7 +27,7 @@ class Gate:
     def claims(self, text: str) -> bool:
         return True
 
-    async def handle(self, text: str, language: str) -> str | None:
+    async def handle(self, text: str, language: str, conversation: str = "") -> str | None:
         self.ran.append(text)
         return "erledigt"
 
@@ -53,7 +53,7 @@ async def _follow_up(orch: Any, text: str) -> Any:
     )
 
 
-@pytest.mark.parametrize("gate", ["preset_gate", "mode_gate", "settings_gate"])
+@pytest.mark.parametrize("gate", ["preset_gate", "mode_gate", "settings_gate", "music_gate"])
 async def test_a_follow_up_runs_no_shortcut(gate: str) -> None:
     orch, _, router, _, _ = make()
     shortcut = Gate()
