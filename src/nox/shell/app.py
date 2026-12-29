@@ -591,7 +591,7 @@ class ShellApp:
         self._request(
             "privacy.set",
             {"mode": mode.value},
-            failure_text="Privatsphäre-Modus nicht geändert",
+            failure_text="Privatsphäre-Modus nicht bestätigt",
         )
 
     def toggle_mute(self) -> None:

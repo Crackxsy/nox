@@ -140,6 +140,8 @@ class PrivacyState(BaseModel):
     #: Private mode, switched on by the user (`nox.private`): local providers only, nothing said is
     #: persisted. `mode` above already reads "private" while it is on.
     private_session: bool = False
+    #: The kept choice could not be read, so the strictest state applies until the owner saves one.
+    kept_choice_unreadable: bool = False
 
 
 class VoiceState(BaseModel):

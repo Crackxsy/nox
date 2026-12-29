@@ -24,7 +24,7 @@ import secrets
 import stat
 import tempfile
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -55,6 +55,8 @@ PRIVACY_STATE_FILE = "privacy.json"
 _STRICTNESS = (PrivacyMode.FULL, PrivacyMode.BALANCED, PrivacyMode.PRIVATE, PrivacyMode.OFFLINE)
 #: A virus scanner holding the file for a moment must not cost the user's choice.
 _WRITE_ATTEMPTS = 3
+#: Actors whose changes are not the owner choosing: Nox itself and the remote chat.
+_NOT_THE_OWNER = frozenset({"system", "telegram"})
 
 
 class _Kept(BaseModel):
@@ -64,6 +66,8 @@ class _Kept(BaseModel):
     mode: PrivacyMode | None = None
     capture: dict[CaptureKind, bool] = Field(default_factory=dict)
     private_session: bool = False
+    #: This is the strictest state taken for an unreadable file, not yet replaced by the owner.
+    unreadable: bool = False
 
 
 def _strictest() -> _Kept:
@@ -71,6 +75,7 @@ def _strictest() -> _Kept:
         mode=PrivacyMode.OFFLINE,
         capture=dict.fromkeys(CAPTURE_KINDS, False),
         private_session=True,
+        unreadable=True,
     )
 
 
@@ -83,17 +88,16 @@ def _marker(path: Path) -> Path:
     return path.with_suffix(".strict")
 
 
-def _read_kept(path: Path) -> tuple[_Kept, bool]:
-    """The kept choice, and whether it was unreadable (then it is the strictest state)."""
+def _read_kept(path: Path) -> _Kept:
     try:
         if not _marker(path).exists():
-            return _Kept.model_validate_json(path.read_bytes()), False
+            return _Kept.model_validate_json(path.read_bytes())
         log.error("privacy.state_marked_unwritten")
     except FileNotFoundError:
-        return _Kept(), False
+        return _Kept()
     except (OSError, ValidationError) as exc:
         log.error("privacy.state_unreadable", error=type(exc).__name__)
-    return _strictest(), True
+    return _strictest()
 
 
 def _writable(path: Path) -> None:
@@ -321,11 +325,13 @@ class PrivacyService:
         self._writes: set[asyncio.Task[None]] = set()
         self._write_lock = asyncio.Lock()
         self._unsaved: PrivacyNotSavedError | None = None
-        #: True when this start took the strictest state because the kept choice was unreadable.
+        #: True while the strictest state taken for an unreadable choice has not been replaced by
+        #: one the owner made and that is on disk.
         self.kept_choice_unreadable = False
+        #: Told once when that ends.
+        self.on_unreadable_resolved: Callable[[], Awaitable[object]] | None = None
         if store_path is not None:
-            kept, self.kept_choice_unreadable = _read_kept(store_path)
-            self._restore(kept)
+            self._restore(_read_kept(store_path))
         # Stamps every privacy state handed out (capture and mode events, registration replies):
         # the epoch names this instance, the number rises, so a worker can tell a state that was
         # overtaken by a newer one from one that is newer itself.
@@ -346,6 +352,7 @@ class PrivacyService:
 
     def _restore(self, kept: _Kept) -> None:
         self._kept = kept
+        self.kept_choice_unreadable = kept.unreadable
         if kept.mode is not None:
             self._mode = max(self._mode, kept.mode, key=_STRICTNESS.index)
         for kind, allowed in kept.capture.items():
@@ -353,6 +360,12 @@ class PrivacyService:
         if kept.private_session:
             self._private_session = True
             set_private_logging(True)
+
+    def _chosen_by(self, actor: str) -> None:
+        """A change the owner makes at this machine replaces the state taken for an unreadable
+        file; one Nox or a remote chat makes does not."""
+        if actor not in _NOT_THE_OWNER:
+            self._kept.unreadable = False
 
     def _keep(self) -> None:
         """Write the choice down, without making the change wait for the disk: a stop forces
@@ -365,12 +378,17 @@ class PrivacyService:
 
     async def _write(self, path: Path) -> None:
         async with self._write_lock:  # one at a time, each with the newest choice
+            unreadable = self._kept.unreadable
             try:
                 await asyncio.to_thread(_write_kept, path, self._kept.model_dump_json())
             except PrivacyNotSavedError as exc:
                 self._unsaved = exc  # for whoever asks in `flush`; already logged
             else:
                 self._unsaved = None  # each write carries the whole choice
+                if self.kept_choice_unreadable and not unreadable:
+                    self.kept_choice_unreadable = False
+                    if self.on_unreadable_resolved is not None:
+                        await self.on_unreadable_resolved()
 
     async def flush(self) -> None:
         """Wait until every change made so far is on disk. Raises `PrivacyNotSavedError` when
@@ -439,6 +457,7 @@ class PrivacyService:
             screen=self.allows_capture("screen"),
             panic=self._panic,
             private_session=self._private_session,
+            kept_choice_unreadable=self.kept_choice_unreadable,
         )
 
     def snapshot(self) -> PrivacySnapshot:
@@ -579,6 +598,7 @@ class PrivacyService:
         in_force = self.mode
         self._mode = mode
         self._kept.mode = mode
+        self._chosen_by(by)
         self._keep()
         self._audit.append(
             actor=by,
@@ -612,6 +632,7 @@ class PrivacyService:
         self._kept.capture.update(
             {kind: bool(changes[kind]) for kind in CAPTURE_KINDS if changes[kind] is not None}
         )
+        self._chosen_by(by)
         self._keep()
         self._audit.append(
             actor=by,
@@ -641,6 +662,7 @@ class PrivacyService:
         in_force = self.mode
         self._private_session = active
         self._kept.private_session = active
+        self._chosen_by(by)
         self._keep()
         set_private_logging(active)
         self._audit.append(

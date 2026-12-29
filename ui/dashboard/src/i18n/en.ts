@@ -517,6 +517,8 @@ export const en: Record<CoreKey, string> = {
   ux_privacy_short_full: 'Open',
   ux_privacy_short_balanced: 'Standard',
   private_chip: 'Private mode',
+  privacy_unreadable: 'Your saved privacy choice could not be read. Nox is offline, in private mode, with microphone, camera and screen off. Choose the level Standard, then switch each device you want to use off and on again.',
+  privacy_unreadable_open: 'Open privacy settings',
   private_desc: 'Nothing is saved, local models only, no cloud. Lasts until you switch it off, also across a restart.',
   private_turn_on: 'Turn private mode on',
   private_turn_off: 'Turn private mode off',

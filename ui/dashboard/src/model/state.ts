@@ -54,6 +54,8 @@ export interface DashboardState {
   privacyMode: string | null;
   /** Private mode: nothing said is saved. */
   privateSession: boolean;
+  /** The saved privacy choice could not be read; Nox stays closed until a new one is saved. */
+  privacyUnreadable: boolean;
   capture: CaptureFlags | null;
   mode: string | null;
   muted: boolean | null;
@@ -92,6 +94,7 @@ export const INITIAL_STATE: DashboardState = {
   voice: null,
   privacyMode: null,
   privateSession: false,
+  privacyUnreadable: false,
   capture: null,
   mode: null,
   muted: null,

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,7 +14,7 @@ from nox.core.config import load_config
 from nox.core.logging import set_private_logging
 from nox.core.state import PrivacyMode
 from nox.ipc.errors import IpcError
-from nox.ipc.handlers.core import CoreHandlers, PrivacySet
+from nox.ipc.handlers.core import CoreHandlers, PrivacySet, StateGet
 from nox.private.install import PrivateSet, install
 from tests._ports import free_port_base
 
@@ -125,22 +126,80 @@ class _Proactive:
         pass
 
 
-async def test_an_unreadable_choice_is_announced_with_the_way_out(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+async def _seen_by_a_late_dashboard(core: NoxCore) -> bool:
+    """What a dashboard that connects after the start reads (`state.get`)."""
+    dashboard = SimpleNamespace(role="dashboard")
+    reply = await CoreHandlers(core).state_get(
+        dashboard,  # type: ignore[arg-type]
+        StateGet(path="privacy.kept_choice_unreadable"),
+    )
+    return reply["value"]
+
+
+async def test_a_late_dashboard_learns_of_an_unreadable_choice_until_one_is_saved(
+    tmp_path: Path,
 ) -> None:
-    proactive = _Proactive()
-
-    async def installed(_core: object, _names: object) -> dict[str, object]:
-        return {"proactive": proactive}
-
-    monkeypatch.setattr("nox.app.install_extensions", installed)
     (tmp_path / "data_dir").mkdir()
     (tmp_path / "data_dir" / "privacy.json").write_bytes(b"{")  # noqa: ASYNC240
 
-    core = NoxCore(_config(tmp_path), voice=False, profiles_dir=PROFILES_DIR)
+    core = _core(tmp_path)
     await core.start()
-    await core.stop()
+    try:
+        assert core.security is not None
+        assert await _seen_by_a_late_dashboard(core) is True
+        # A write Nox makes on its own is not the owner's new choice.
+        await core.security.privacy.set_capture(screen=True, by="system")
+        await core.security.privacy.flush()
+        assert await _seen_by_a_late_dashboard(core) is True
+    finally:
+        await core.stop()
 
+    restarted = _core(tmp_path)
+    await restarted.start()
+    try:
+        assert await _seen_by_a_late_dashboard(restarted) is True
+        await CoreHandlers(restarted).privacy_set(
+            SimpleNamespace(role="dashboard"),  # type: ignore[arg-type]
+            PrivacySet(mode=PrivacyMode.BALANCED, confirmed=True),
+        )
+        assert await _seen_by_a_late_dashboard(restarted) is False
+    finally:
+        await restarted.stop()
+
+    third = _core(tmp_path)
+    await third.start()
+    try:
+        assert await _seen_by_a_late_dashboard(third) is False
+    finally:
+        await third.stop()
+
+
+@pytest.mark.parametrize("ready", [True, False])
+async def test_an_unreadable_choice_is_spoken_only_to_a_ready_voice_worker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ready: bool
+) -> None:
+    proactive = _Proactive()
+    monkeypatch.setattr("nox.app.VOICE_READY_TIMEOUT_S", 0.05)
+    (tmp_path / "data_dir").mkdir()
+    (tmp_path / "data_dir" / "privacy.json").write_bytes(b"{")  # noqa: ASYNC240
+
+    core = _core(tmp_path)
+    await core.start()
+    try:
+        worker = SimpleNamespace(registered=asyncio.Event())
+        if ready:
+            worker.registered.set()
+        core.extensions = {"proactive": proactive}
+        with monkeypatch.context() as patched:
+            patched.setattr(core.workers, "get", lambda _service: worker)
+            await core._announce_unreadable_choice()
+    finally:
+        core.extensions = {}
+        await core.stop()
+
+    if not ready:
+        assert proactive.notices == []
+        return
     [(kind, priority, text)] = proactive.notices
     assert (kind, priority) == ("urgent", "data_loss")
     assert "Privatsphäre" in text and "Einstellungen" in text

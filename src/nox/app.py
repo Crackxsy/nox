@@ -366,6 +366,8 @@ class NoxCore:
         await self.state.update(
             "privacy.private_session", self.security.privacy.private_session, reason="boot"
         )
+        await self._publish_kept_choice_unreadable()
+        self.security.privacy.on_unreadable_resolved = self._publish_kept_choice_unreadable
         if verification.ok:
             # A stop or panic from before this start stays until the owner resumes.
             stopped = self.security.killswitch.is_engaged()
@@ -724,10 +726,6 @@ class NoxCore:
             name for name in DEFAULT_EXTENSIONS if name != "remote" or self.config.remote.enabled
         ]
         self.extensions = await install_extensions(self, names)
-        assert self.security is not None
-        await announce_unreadable_choice(
-            self.security.privacy, self.extensions, self.config.identity.ui_language
-        )
         if self.backups is not None:
             await announce_recovery(self.backups, self.extensions, self.config.identity.ui_language)
         assert self.db is not None
@@ -752,6 +750,7 @@ class NoxCore:
             Event(name=E.SYSTEM_STARTED, payload={"session_id": self.session_id})
         )
         self.spawn_task(self._greet_when_voice_ready())
+        self.spawn_task(self._announce_unreadable_choice())
 
     async def _start_plugins_after_stop(self) -> None:
         """The plugins a stopped boot held back (a task of its own: a spawn outlasts the hook)."""
@@ -1018,6 +1017,28 @@ class NoxCore:
     async def _stop_voice_output(self) -> None:
         if self.speaker is not None:
             await self.speaker.interrupt(reason="kill_switch")
+
+    async def _publish_kept_choice_unreadable(self) -> None:
+        assert self.state is not None and self.security is not None
+        await self.state.update(
+            "privacy.kept_choice_unreadable",
+            self.security.privacy.kept_choice_unreadable,
+            reason="privacy",
+        )
+
+    async def _announce_unreadable_choice(self) -> None:
+        """Speak it too, once the voice worker can. The dashboard shows it from the state."""
+        assert self.security is not None
+        worker = self.workers.get("voice")
+        if worker is None or not self.security.privacy.kept_choice_unreadable:
+            return
+        try:
+            await asyncio.wait_for(worker.registered.wait(), timeout=VOICE_READY_TIMEOUT_S)
+        except TimeoutError:
+            return
+        await announce_unreadable_choice(
+            self.security.privacy, self.extensions, self.config.identity.ui_language
+        )
 
     async def _greet_when_voice_ready(self) -> None:
         worker = self.workers.get("voice")

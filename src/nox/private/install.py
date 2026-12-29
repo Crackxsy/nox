@@ -47,7 +47,7 @@ def _in(texts: Mapping[str, str], language: str) -> str:
 async def announce_unreadable_choice(
     privacy: PrivacyService, extensions: Mapping[str, Any], language: str
 ) -> None:
-    """Say at every start, until a new choice is saved, why Nox is closed and how to open it."""
+    """Say why Nox is closed and how to open it, while no new choice is saved."""
     proactive = extensions.get("proactive")
     if not privacy.kept_choice_unreadable or proactive is None:
         return
