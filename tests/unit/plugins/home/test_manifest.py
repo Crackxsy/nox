@@ -64,7 +64,7 @@ def test_home_manifest_subscribes_to_state_changes_only() -> None:
     manifest = load_manifest(HOME_PLUGIN_DIR)
     assert manifest.config["subscribe_event_types"] == ["state_changed"]
     assert manifest.events.emits == ["home.connected", "home.disconnected", "home.state_changed"]
-    assert manifest.events.listens == ["security.panic"]
+    assert manifest.events.listens == ["security.panic", "privacy.mode_changed"]
 
 
 def test_home_manifest_egress_is_authorized_by_the_real_companion_profile() -> None:

@@ -83,6 +83,10 @@ class Inventory:
     #: real reason ("that is a garage door") instead of "unknown entity".
     hidden: Mapping[str, str] = field(default_factory=dict)
 
+    #: `entity_id -> the entities it holds` (scenes and groups), for every entity that says so,
+    #: exposed or not: acting on the holder acts on them.
+    members: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+
     def by_id(self, entity_id: str) -> EntityRow | None:
         for row in self.entities:
             if row.entity_id == entity_id:
@@ -150,6 +154,8 @@ class _RegistryEntry:
     device_id: str
     name: str
     original_name: str
+    #: Hidden, disabled or only there for configuration and diagnostics in Home Assistant.
+    out_of_sight: bool
 
 
 def _entity_index(entities: Iterable[Mapping[str, Any]]) -> dict[str, _RegistryEntry]:
@@ -163,6 +169,9 @@ def _entity_index(entities: Iterable[Mapping[str, Any]]) -> dict[str, _RegistryE
             device_id=str(row.get("device_id") or ""),
             name=str(row.get("name") or ""),
             original_name=str(row.get("original_name") or ""),
+            out_of_sight=bool(
+                row.get("hidden_by") or row.get("disabled_by") or row.get("entity_category")
+            ),
         )
     return index
 
@@ -171,6 +180,13 @@ def _judged_by_name(entity_id: str, attributes: Mapping[str, Any]) -> bool:
     """A switch, or a cover that does not say what it is: only its names tell what it moves."""
     domain = domain_of(entity_id)
     return domain == "switch" or (domain == "cover" and not attributes.get("device_class"))
+
+
+def _members(attributes: Mapping[str, Any]) -> tuple[str, ...]:
+    held = attributes.get("entity_id")
+    if isinstance(held, str):
+        return (held,)
+    return tuple(str(item) for item in held) if isinstance(held, list | tuple) else ()
 
 
 def build_inventory(
@@ -189,11 +205,14 @@ def build_inventory(
     rows: list[EntityRow] = []
     used_areas: dict[str, None] = {}
     hidden: dict[str, str] = {}
+    members: dict[str, tuple[str, ...]] = {}
     for state in states:
         entity_id = str(state.get("entity_id", ""))
         attributes = state.get("attributes") or {}
         if not entity_id:
             continue
+        if held := _members(attributes):
+            members[entity_id] = held
         reason = forbidden_reason(entity_id, attributes)
         if reason is not None:
             hidden[entity_id] = reason
@@ -232,6 +251,8 @@ def build_inventory(
         if reason is not None:
             hidden[entity_id] = reason
             continue
+        if entry is not None and entry.out_of_sight:
+            continue
         if area:
             used_areas.setdefault(area, None)
         rows.append(
@@ -249,4 +270,5 @@ def build_inventory(
         areas=tuple(sorted(used_areas)),
         areas_available=available,
         hidden=hidden,
+        members=members,
     )

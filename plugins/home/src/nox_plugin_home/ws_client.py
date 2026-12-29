@@ -41,6 +41,10 @@ TYPE_EVENT = "event"
 #: Home Assistant closes the socket after `auth_invalid`, so the loop must not retry instantly.
 AUTH_FAILURE_BACKOFF_S = 30.0
 
+#: `get_states` of a large house is several MiB; the library's default of 1 MiB would drop the
+#: connection on every reply, forever.
+MAX_FRAME_BYTES = 32 * 1024 * 1024
+
 
 class HomeProtocolError(RuntimeError):
     """The peer did not follow the `auth_required` -> `auth` -> `auth_ok` handshake."""
@@ -100,7 +104,9 @@ class HomeAssistantClient:
         self._min_backoff = min_backoff_s
         self._max_backoff = max_backoff_s
         self._request_timeout = request_timeout_s
-        self._connector = connector or websockets.connect
+        self._connector = connector or (
+            lambda url: websockets.connect(url, max_size=MAX_FRAME_BYTES)
+        )
         #: Called synchronously before every connection attempt: raw `websockets` connections
         #: bypass `PluginApi.http()`'s automatic guard, so this client enforces the plugin's scoped
         #: `EgressGuard` - and the privacy mode with it - itself.
@@ -123,6 +129,15 @@ class HomeAssistantClient:
         if self._task is None or self._task.done():
             self._stop = asyncio.Event()
             self._task = asyncio.create_task(self._run(), name="home-ws-client")
+
+    async def drop(self) -> None:
+        """Close the current session; the loop goes on and `authorize` decides about the next."""
+        self.authenticated = False
+        if self._ws is not None:
+            try:
+                await self._ws.close()
+            except Exception as exc:  # noqa: BLE001 - the session is over either way
+                log.debug("home.ws_close_failed", error=str(exc))
 
     async def stop(self) -> None:
         self._stop.set()
