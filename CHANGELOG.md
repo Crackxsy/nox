@@ -102,6 +102,10 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   so a recording backend wired later cannot record past the privacy settings.
 
 ### Fixed
+- **Follow-up questions work.** With hands-free listening, the sentence after Nox's answer no
+  longer needs the name: one per answer, at most five in a row, within
+  `voice.stt.conversation_window_s` of the answer (now 8 s by default, was 20; 0 = off). Before,
+  such sentences were transcribed and then ignored.
 - **No folders, user names or device names from the voice package.** Voice logs and tile
   details drop paths and the user name, the capture notice carries a health code instead of a
   system message, a refused download keeps its HTTP status, an invalid voice config its field and

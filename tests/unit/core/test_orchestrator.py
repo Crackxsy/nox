@@ -8,7 +8,7 @@ from nox.ai.base import AiRole
 from nox.ai.fastpath import FastPath
 from nox.core.events import E, Event
 from nox.core.orchestrator import Orchestrator, TurnContext
-from tests.unit.fakes import AllowPolicy
+from tests.unit.fakes import AllowPolicy, wait_until
 from tests.unit.fakes import make_orchestrator as make
 
 #: 30 words, no marker: the length half of the escalation rule without the memory half.
@@ -295,3 +295,61 @@ def test_a_short_opening_clause_waits_for_its_sentence() -> None:
     early, rest = Orchestrator._split("Ja, gern", final=False, first=True)
 
     assert early == [] and rest == "Ja, gern"
+
+
+def _heard(text: str, *, follow_up: bool) -> Event:
+    return Event(
+        name=E.VOICE_TRANSCRIPT_READY,
+        payload={
+            "text": text,
+            "language": "de",
+            "confidence": 0.9,
+            "addressed_to_nox": True,
+            "duration_ms": 1,
+            "latency_ms": 1,
+            "follow_up": follow_up,
+        },
+    )
+
+
+async def test_only_the_answer_to_a_spoken_request_invites_a_reply():
+    orch, bus, _, speaker, _ = make()
+    await orch.start()
+    await bus.publish(_heard("erzähl mir was", follow_up=False))
+    assert orch.voice_turn is not None
+    await orch.voice_turn
+    spoken = [request.reply_window for request in speaker.said]
+    speaker.said.clear()
+    await orch.handle_text("erzähl mir was", channel="chat:client-1", speak=True)
+    await orch.say_notice("Eine Erinnerung.", "de")
+
+    assert spoken and all(spoken)
+    assert speaker.said
+    assert not any(request.reply_window for request in speaker.said)
+    await orch.stop()
+
+
+async def test_a_follow_up_without_the_name_never_cuts_off_a_running_turn():
+    orch, bus, router, speaker, _ = make()
+    router.delay = 0.05
+    await orch.start()
+    running = asyncio.create_task(orch.handle_text("lange Antwort bitte"))
+    await wait_until(lambda: router.requests, what="the first turn asking the model")
+
+    await bus.publish(_heard("und das hier", follow_up=True))
+    await running
+
+    assert orch.voice_turn is None
+    assert len(router.requests) == 1
+    assert speaker.interrupts == ["new_input"]
+    await orch.stop()
+
+
+async def test_a_follow_up_between_turns_is_answered():
+    orch, bus, router, _, _ = make()
+    await orch.start()
+    await bus.publish(_heard("und morgen", follow_up=True))
+    assert orch.voice_turn is not None
+    await orch.voice_turn
+    assert len(router.requests) == 1
+    await orch.stop()

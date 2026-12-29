@@ -40,6 +40,8 @@ class TranscriptReady(BaseModel):
     addressed_to_nox: bool
     duration_ms: int
     latency_ms: int
+    #: Taken as meant for Nox only because it followed Nox's answer - no wake word, no key.
+    follow_up: bool = False
 
 
 class VoiceKillPhrase(BaseModel):

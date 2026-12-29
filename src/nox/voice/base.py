@@ -77,6 +77,9 @@ class TtsRequest(BaseModel):
     #: Numbers, dates, units and abbreviations are written out before the engine reads the text
     #: (`nox.voice.tts.normalize`). False: the engine gets the text exactly as it is.
     normalize: bool = True
+    #: Part of the answer to what the user just said to Nox at this microphone: once it has been
+    #: heard, the next sentence needs no wake word (`nox.voice.pipeline`).
+    reply_window: bool = False
 
 
 class TtsEngine(Protocol):

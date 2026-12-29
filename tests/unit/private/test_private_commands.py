@@ -124,7 +124,7 @@ def test_conversation_never_switches(text: str) -> None:
 async def test_only_the_local_microphone_reaches_the_switch(channel: str) -> None:
     asked: list[str] = []
 
-    async def command(text: str, _language: str) -> str | None:
+    async def command(text: str, _language: str, _named: bool) -> str | None:
         asked.append(text)
         return "ok"
 
@@ -209,5 +209,34 @@ async def test_choosing_a_cloud_level_in_the_dashboard_ends_private_mode(
         assert world.session.active is False
         assert world.security.privacy.mode.value == level
         assert world.state.get("privacy.mode") == level
+    finally:
+        world.close()
+
+
+@pytest.mark.parametrize(("follow_up", "still_private"), [(True, True), (False, False)])
+async def test_a_follow_up_without_the_name_cannot_leave_private_mode(
+    tmp_path: Path, follow_up: bool, still_private: bool
+) -> None:
+    world = World(tmp_path)
+    try:
+        runtime = install(
+            SimpleNamespace(
+                security=world.security,
+                orchestrator=world.orchestrator,
+                state=world.state,
+                registry=RequestRegistry(),
+                config=SimpleNamespace(identity=SimpleNamespace(ui_language="en")),
+            )
+        )
+        assert runtime.reset is not None
+        await runtime.reset
+        await world.on()
+
+        await world.orchestrator.handle_text(
+            "private mode off", speak=False, channel=VOICE_CHANNEL, follow_up=follow_up
+        )
+
+        assert world.security.privacy.private_session is still_private
+        assert world.router.requests == []
     finally:
         world.close()

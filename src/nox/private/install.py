@@ -51,8 +51,11 @@ def install(core: Any) -> PrivateRuntime:
         spoken.add_done_callback(runtime.speaking.discard)
         return {"ok": True, "active": session.active, "message": message}
 
-    async def _spoken(text: str, spoken_language: str) -> str | None:
+    async def _spoken(text: str, spoken_language: str, named: bool) -> str | None:
         wanted = match_private_command(text)
+        if wanted is False and not named:
+            # Leaving the mode relaxes privacy: it takes the name or the key, not a follow-up.
+            return how_to_switch(spoken_language)
         if wanted is None:
             # Names the mode without being a command: say how, switch nothing, ask no model.
             return how_to_switch(spoken_language) if mentions_private_mode(text) else None

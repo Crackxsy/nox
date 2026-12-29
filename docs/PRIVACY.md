@@ -151,6 +151,12 @@ first; audio that does not pass the gate is never transcribed. Short segments st
 recogniser for the voice kill-phrase watchdog, and those transcripts are discarded without
 becoming an event.
 
+Speech without the wake word or the key reaches a language model - a cloud one in the privacy
+modes that allow it - only as a follow-up: the one sentence that starts within
+`voice.stt.conversation_window_s` (default 8 s) after Nox has answered what you said, five in a
+row at most. Nox does not recognise who is speaking, so this can be somebody else in the room.
+`conversation_window_s: 0` switches it off.
+
 ## Captions under the desktop pet
 
 The pet page never receives the words Nox says: its mouth follows a loudness number. The one

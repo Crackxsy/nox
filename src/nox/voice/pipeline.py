@@ -85,6 +85,12 @@ log = get_logger(__name__)
 DEVICE_LOCK_TIMEOUT_S = 2.0
 #: After the name alone, a sentence starting within this many seconds is addressed to Nox.
 BARE_NAME_FOLLOW_UP_S = 8.0
+#: How many sentences in a row are taken without the wake word, so that a television that keeps
+#: talking cannot keep a conversation going.
+MAX_FOLLOW_UPS_IN_A_ROW = 5
+#: Below this the recogniser itself hardly trusts what it wrote (Whisper's own limit for a failed
+#: decoding is an average log probability of -1, about 0.37): not enough to assume it was for Nox.
+FOLLOW_UP_MIN_CONFIDENCE = 0.35
 
 Emit = Callable[[str, dict[str, Any]], Awaitable[None]]
 CaptureAllowed = Callable[[], bool]
@@ -164,6 +170,8 @@ class _Utterance:
     #: tone or silence before any speech, and whether no speech followed the tone at all.
     tone_lead_ms: int = 0
     tone_only: bool = False
+    #: When (pipeline clock) the segment opened.
+    opened_at: float = 0.0
 
 
 class DefaultVoicePipeline:
@@ -234,6 +242,11 @@ class DefaultVoicePipeline:
         #: Until when (clock) a sentence that starts counts as addressed: the name was said alone.
         self._follow_up_until = float("-inf")
         self._follow_up_void_before = float("-inf")
+        #: From when to when (clock) a sentence that starts needs no wake word because Nox has
+        #: just answered, and how many sentences in a row were taken that way.
+        self._reply_from = float("inf")
+        self._reply_until = float("-inf")
+        self._follow_ups = 0
         self._stopped = False
         self._started = False
         self._speaking = False
@@ -443,9 +456,36 @@ class DefaultVoicePipeline:
 
     def _drop_follow_up(self) -> None:
         """Mute, a closed capture gate and a kill end the wait for the request after a lone
-        name - also for a name that is still being transcribed."""
+        name - also for a name that is still being transcribed - and the one after an answer."""
         self._follow_up_until = float("-inf")
         self._follow_up_void_before = self._clock()
+        self._close_reply_window()
+
+    def _close_reply_window(self) -> None:
+        self._reply_from, self._reply_until = float("inf"), float("-inf")
+
+    def _open_reply_window(self, request: TtsRequest) -> None:
+        """A sentence of an answer to the user has been heard: what starts now, within the
+        conversation window, is meant for Nox without its name."""
+        window = self._gate.config.conversation_window_s
+        if not request.reply_window or str(request.channel) == "mute" or window <= 0:
+            return
+        if not self.gate_open() or self._follow_ups >= MAX_FOLLOW_UPS_IN_A_ROW:
+            return
+        self._reply_from = self._clock()
+        self._reply_until = self._reply_from + window
+        self._gate.note_addressed()
+
+    def _may_be_reply(
+        self, opened_at: float, duration_ms: int, over_generation: int | None
+    ) -> bool:
+        """Whether a segment can be a follow-up at all: begun inside the window after an answer,
+        not over Nox's own speech, and not talk that only ended at the maximum length."""
+        return (
+            over_generation is None
+            and duration_ms < self.config.max_utterance_ms
+            and self._reply_from <= opened_at <= self._reply_until
+        )
 
     async def reset_kill(self) -> None:
         self._drop_follow_up()
@@ -657,6 +697,7 @@ class DefaultVoicePipeline:
                     resumed_after_ms=self._resumed_after_ms,
                     tone_lead_ms=self._tone_lead_ms,
                     tone_only=tone_only,
+                    opened_at=self._segment_opened_at,
                 )
             )
         elif event.kind == SegmentKind.ABORT:
@@ -699,6 +740,7 @@ class DefaultVoicePipeline:
                     resumed_after_ms=utterance.resumed_after_ms,
                     tone_lead_ms=utterance.tone_lead_ms,
                     tone_only=utterance.tone_only,
+                    opened_at=utterance.opened_at,
                 )
             except asyncio.CancelledError:
                 raise
@@ -718,6 +760,7 @@ class DefaultVoicePipeline:
         resumed_after_ms: int | None = None,
         tone_lead_ms: int = 0,
         tone_only: bool = False,
+        opened_at: float = 0.0,
     ) -> None:
         previous_addressed = self._previous_addressed
         if not tone_only:
@@ -725,8 +768,11 @@ class DefaultVoicePipeline:
         if not self.gate_open() and not forced:
             return
         # Nox's tone in front of the words must not push a kill phrase over the watchdog's limit.
+        may_reply = self._may_be_reply(opened_at, duration_ms, over_generation)
         decision = self._gate.decide(
-            duration_ms=max(0, duration_ms - tone_lead_ms), ptt=forced or self._ptt_active
+            duration_ms=max(0, duration_ms - tone_lead_ms),
+            ptt=forced or self._ptt_active,
+            follow_up=may_reply,
         )
         if decision is GateDecision.DROP:
             # Whisper never sees this audio: no transcript, no event, and no log line carrying any
@@ -797,6 +843,20 @@ class DefaultVoicePipeline:
         # right after it is meant for Nox - once, also without an acoustic wake-word model.
         follow_up = ended_at - duration_ms / 1000.0 <= self._follow_up_until
         addressed = forced or match.addressed or follow_up or decision is GateDecision.WAKE
+        replying = (
+            not addressed
+            and may_reply
+            and transcript.confidence >= FOLLOW_UP_MIN_CONFIDENCE
+            and self._may_be_reply(opened_at, duration_ms, over_generation)  # still open
+        )
+        if replying and is_stop_phrase(text, wake_word=self.config.wake_word):
+            self._close_reply_window()
+            return
+        addressed = addressed or replying
+        if addressed:
+            # One sentence per answer; the next answer opens the window again.
+            self._close_reply_window()
+            self._follow_ups = self._follow_ups + 1 if replying else 0
         bare_name = (
             match.exact
             and not match.remainder
@@ -817,6 +877,7 @@ class DefaultVoicePipeline:
             addressed_to_nox=addressed,
             duration_ms=transcript.duration_ms,
             latency_ms=transcript.latency_ms,
+            follow_up=replying,
         )
         await self._emit(E.VOICE_TRANSCRIPT_READY, ready.model_dump(mode="json"))
         if addressed:
@@ -1011,6 +1072,7 @@ class DefaultVoicePipeline:
         # interrupt this utterance, not be dropped as "not speaking yet".
         self._speaking = True
         self._playing = speech
+        self._close_reply_window()  # opened again below, once an answer has been heard
         reported = False
         pacer: asyncio.Task[None] | None = None
         said = None
@@ -1044,6 +1106,8 @@ class DefaultVoicePipeline:
             )
             # The gap to the next sentence starts here, before any of the bookkeeping below.
             self._last_audio_end = self._clock() if generation == self._generation else None
+            if generation == self._generation:
+                self._open_reply_window(request)
         except (AudioUnavailableError, FileNotFoundError, ValueError) as exc:
             log.error(
                 "voice.tts_failed", utterance_id=request.utterance_id, error=loggable_error(exc)
@@ -1154,6 +1218,7 @@ class DefaultVoicePipeline:
         Sentences requested after this call belong to the next generation and are unaffected, so
         the next turn speaks normally.
         """
+        self._close_reply_window()
         if not self._busy_speaking:
             if reason in CLOSING_STOP_REASONS:
                 await self._close_output()

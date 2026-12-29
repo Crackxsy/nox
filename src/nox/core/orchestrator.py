@@ -323,7 +323,8 @@ class Orchestrator:
     private_session: Callable[[], bool] = lambda: False
     #: Set by `nox.private`: the spoken command for private mode. Asked only about words from
     #: this machine's microphone; returns the confirmation, or None when it was no command.
-    private_command: Callable[[str, str], Awaitable[str | None]] | None = None
+    #: The third argument: the words were addressed by name or key, not merely a follow-up.
+    private_command: Callable[[str, str, bool], Awaitable[str | None]] | None = None
     _private_history: deque[tuple[str, RecordedTurn]] = field(
         default_factory=lambda: deque(maxlen=PRIVATE_HISTORY_MAX)
     )
@@ -332,6 +333,9 @@ class Orchestrator:
     #: The request id of the turn in `_active`: the first part of every utterance id it speaks
     #: (`_speak`), which is how a `tts.interrupted` is matched to the turn it belongs to.
     _active_request_id: str | None = None
+    #: The request id of the newest turn from this machine's microphone: what is said for it is an
+    #: answer the user may reply to without the wake word.
+    _voice_request_id: str | None = None
     voice_turn: asyncio.Task[None] | None = None
     _unsubs: list[Callable[[], None]] = field(default_factory=list)
     #: Cancellations started by a barge-in event, held so they are not collected mid-run.
@@ -391,6 +395,7 @@ class Orchestrator:
         channel: str = DEFAULT_CHANNEL,
         barge_in: bool = True,
         context_note: str = "",
+        follow_up: bool = False,
     ) -> Turn:
         """Process a user utterance. Cancels an in-flight turn (barge-in semantics).
 
@@ -401,6 +406,7 @@ class Orchestrator:
         `barge_in=False` (a node's voice satellite) cancels nothing and interrupts no speech:
         the turn waits until the one in flight - and the question it may be waiting on - is over.
         `context_note` is said to the model in this turn's context (where the words came from).
+        `follow_up`: spoken right after an answer, without the wake word or a key.
         """
         if self._safe_mode:
             raise RuntimeError("safe mode: AI requests are disabled until resume")
@@ -438,6 +444,7 @@ class Orchestrator:
                     channel,
                     note=context_note,
                     request_id=request_id,
+                    follow_up=follow_up,
                 )
             )
             self._active = task
@@ -537,18 +544,26 @@ class Orchestrator:
         text = str(ev.payload.get("text", "")).strip()
         if not text:
             return
+        follow_up = bool(ev.payload.get("follow_up", False))
+        if follow_up and self._active is not None and not self._active.done():
+            # Without its name nobody cuts Nox off in the middle of a turn: this was heard in a
+            # pause of an answer that is still being written.
+            log.debug("orchestrator.follow_up_during_turn")
+            return
         # Never await the turn here. This handler runs inside the hub's delivery of the worker's
         # inbound event; awaiting LLM + TTS there stalled that connection's dispatch, and the
         # `tts.finished` the turn waits for (from the same worker) could never arrive - a deadlock
         # that killed the worker after 45 s of missed heartbeats (2026-09-15).
         language = str(ev.payload.get("language") or self.config.default_language)
         self.voice_turn = asyncio.create_task(
-            self._voice_turn(text, language), name="nox-voice-turn"
+            self._voice_turn(text, language, follow_up), name="nox-voice-turn"
         )
 
-    async def _voice_turn(self, text: str, language: str) -> None:
+    async def _voice_turn(self, text: str, language: str, follow_up: bool = False) -> None:
         try:
-            await self.handle_text(text, language=language, channel=VOICE_CHANNEL)
+            await self.handle_text(
+                text, language=language, channel=VOICE_CHANNEL, follow_up=follow_up
+            )
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 - a failed turn is logged, never fatal
@@ -632,9 +647,12 @@ class Orchestrator:
         *,
         note: str = "",
         request_id: str | None = None,
+        follow_up: bool = False,
     ) -> Turn:
         started = time.perf_counter()
         request_id = request_id or uuid.uuid4().hex
+        if channel == VOICE_CHANNEL:
+            self._voice_request_id = request_id
         speak_enabled = self.config.speak if speak is None else speak
         # A node's voice satellite: words from a room, not necessarily the owner's. Neither
         # the preset nor the mode shortcut runs on them (only presets the owner marked
@@ -644,7 +662,7 @@ class Orchestrator:
         # Exactly the local voice channel: typed chat, phone bridge, stream and node satellites
         # never reach the switch, whatever they say.
         if channel == VOICE_CHANNEL and self.private_command is not None:
-            spoken = await self.private_command(text, language)
+            spoken = await self.private_command(text, language, not follow_up)
             if spoken is not None:
                 turn = Turn(request_id=request_id, text=text, fast_path="private_mode")
                 turn.conversation = self.conversation_for(channel)
@@ -1216,6 +1234,7 @@ class Orchestrator:
                 text=sentence,
                 language=language,
                 channel=self.config.channel,
+                reply_window=request_id == self._voice_request_id,
             )
         )
 

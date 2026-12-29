@@ -214,7 +214,7 @@ class GateDecision(StrEnum):
 class WakeGateConfig:
     threshold: float = 0.5
     wake_window_s: float = 8.0
-    conversation_window_s: float = 20.0
+    conversation_window_s: float = 8.0
     kill_watchdog: bool = True
     #: Longest segment the kill-phrase watchdog will still hand to Whisper. Longer undirected
     #: speech is dropped untranscribed, so a kill phrase buried in a long sentence is not heard;
@@ -299,14 +299,16 @@ class WakeGate:
     def conversation_open(self) -> bool:
         return self.clock() < self._conversation_until
 
-    def decide(self, *, duration_ms: int, ptt: bool) -> GateDecision:
+    def decide(self, *, duration_ms: int, ptt: bool, follow_up: bool = False) -> GateDecision:
+        """`follow_up`: the caller knows the segment began right after Nox's answer; it stays a
+        part of the conversation however long it took to finish."""
         if ptt:
             return GateDecision.PTT
         if not self.detector.acoustic:
             return GateDecision.TEXT_FALLBACK
         if self.clock() - self._last_fire <= self.config.wake_window_s:
             return GateDecision.WAKE
-        if self.conversation_open:
+        if follow_up or self.conversation_open:
             return GateDecision.CONVERSATION
         if self.config.kill_watchdog and duration_ms <= self.config.kill_watchdog_max_ms:
             return GateDecision.KILL_WATCHDOG
