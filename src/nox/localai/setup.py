@@ -209,6 +209,13 @@ def _finish(state: SetupState, outcome: Outcome, detail: str = "") -> SetupState
     return state
 
 
+def stopped_for_privacy(state: SetupState, mode: PrivacyMode) -> None:
+    """End a run whose download was cancelled because `mode` allows none."""
+    state.privacy_mode = mode.value
+    state.pull = None
+    _finish(state, Outcome.PRIVACY_BLOCKED, mode.value)
+
+
 async def _inspect(deps: SetupDeps, state: SetupState) -> None:
     """Detect, recommend and look at Ollama - the read-only half every run starts with."""
     state.phase = Phase.DETECT

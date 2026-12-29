@@ -16,5 +16,7 @@ export const enFirst: Record<FirstKey, string> = {
   first_think_none: 'So far Nox can only answer with fixed sentences. Free questions need a language model: set up a local one here, or install Claude Code, sign in and restart Nox.',
   first_think_optional: 'Optional: a local model, so it also answers without Anthropic.',
   first_privacy_no_thinking: 'In this level Nox does not use Claude and downloads no model. Without a local model it answers only with fixed sentences.',
+  first_think_claude_first: 'Claude Code is signed in, and there is a local model too. Outside "Local only" and "Offline" Claude answers first: what you ask is then sent to Anthropic. The local model steps in when Claude cannot be reached. In "Local only" and "Offline" only the local model answers.',
+  first_privacy_stops_model: 'The running download of the language model is stopped by it.',
   first_back_think: 'Back to the language model',
 };

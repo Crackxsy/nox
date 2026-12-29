@@ -858,6 +858,7 @@ export const deMore = {
   localai_has_model: 'Das Modell ist schon vorhanden; es wird nichts heruntergeladen.',
   localai_start_ollama: 'Starte die Ollama-App oder „ollama serve“ und prüfe dann erneut.',
   localai_install_how: 'So installierst du Ollama:',
+  localai_install_download: 'Oder lade das Installationsprogramm herunter:',
   localai_pull_blocked: 'Im Privatsphäre-Modus „{0}“ lädt Nox nichts herunter.',
   localai_setup: 'Einrichten',
   localai_install_setup: 'Ollama installieren und einrichten',

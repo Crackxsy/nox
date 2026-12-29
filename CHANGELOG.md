@@ -9,6 +9,8 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 ## [Unreleased]
 
 ### Fixed
+- Switching to "Local only" or "Offline" now stops a local model download that is already
+  running, as it does for the voice downloads.
 - First start: a new step says what Nox can think with. A signed-in Claude Code or a local model
   is recognised; without one the local setup is offered with its download size and starts only on
   a click, and a privacy level that leaves only fixed sentences says so.

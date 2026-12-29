@@ -14,5 +14,7 @@ export const deFirst = {
   first_think_none: 'Noch kann Nox nur mit festen Sätzen antworten. Für freie Fragen braucht er ein Sprachmodell: hier ein lokales einrichten, oder Claude Code installieren, anmelden und Nox neu starten.',
   first_think_optional: 'Freiwillig: ein lokales Modell, damit er auch ohne Anthropic antwortet.',
   first_privacy_no_thinking: 'In dieser Stufe nutzt Nox Claude nicht und lädt kein Modell herunter. Ohne lokales Modell antwortet er nur mit festen Sätzen.',
+  first_think_claude_first: 'Claude Code ist angemeldet, und ein lokales Modell gibt es auch. Außerhalb von „Nur lokal“ und „Offline“ antwortet zuerst Claude: Was du fragst, geht dann an Anthropic. Das lokale Modell springt ein, wenn Claude nicht erreichbar ist. In „Nur lokal“ und „Offline“ antwortet nur das lokale Modell.',
+  first_privacy_stops_model: 'Der laufende Download des Sprachmodells wird dabei abgebrochen.',
   first_back_think: 'Zurück zum Sprachmodell',
 } as const;
