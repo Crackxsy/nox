@@ -88,6 +88,11 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   requests in progress per client and repeated warnings in the log are capped. A worker or plugin
   that sends events too fast has the surplus dropped and is disconnected only if it keeps going,
   and answers the core asked for no longer count against the rate limit.
+- A plugin that does not come with Nox is no longer treated like a shipped one because its tool
+  carries a known name. It counts as a network tool unless the sandbox holds it to no hosts, and
+  keeps what it is given unless it only reads.
+
+### Security
 - **Privacy rules follow what a tool does, not what it is called.** Every tool of Nox and of its
   bundled plugins now states whether it uses the network, keeps words of the conversation, or takes
   a picture or sound. Pictures from OBS, the browser, the Rocket League and the creative plugin

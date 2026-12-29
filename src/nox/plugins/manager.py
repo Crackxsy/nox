@@ -46,6 +46,7 @@ from nox.ipc.errors import (
     ERR_VALIDATION,
     IpcError,
 )
+from nox.paths import PLUGINS_DIR
 from nox.plugins.manifest import (
     ManifestError,
     PluginManifest,
@@ -208,6 +209,7 @@ class PluginToolSpec:
     timeout_s: float | None = None
     scope: Callable[[dict[str, Any]], Any] | None = None
     network: bool | None = None
+    persists_content: bool | None = None
 
 
 class ToolRegistryLike(Protocol):
@@ -557,6 +559,8 @@ class PluginManager:
         privacy_state: Callable[[], Mapping[str, Any]] | None = None,
     ) -> None:
         self.plugins_dir = plugins_dir
+        #: Where the plugins Nox ships are installed. Only a plugin from here is known by name.
+        self.shipped_dir = PLUGINS_DIR
         #: The privacy mode and capture state in force (`privacy_state_for_workers`), handed to a
         #: plugin on `plugin.register`. None answers OFFLINE with nothing allowed.
         self._privacy_state = privacy_state
@@ -1279,6 +1283,27 @@ class PluginManager:
             if rec.origin == ORIGIN_SELF_BUILT:
                 # Written by a model, not reviewed by a person: data for the model, never orders.
                 description = untrusted(description, f"skill:{rec.plugin_id}")
+            # Core's knowledge by name (effects, per-call risk) is about Nox's own code. Where the
+            # plugin is installed says whose code it is; nothing in its manifest does.
+            shipped = rec.path.parent.resolve() == self.shipped_dir.resolve()
+            row = TOOL_EFFECTS.get(declaration.name)
+            network: bool | None = None
+            persists: bool | None = None
+            if not shipped:
+                # The row may only tighten. Outside the sandbox nothing holds a process to the
+                # egress list it declares, so it counts as a network tool.
+                network = (
+                    rec.origin != ORIGIN_SELF_BUILT
+                    or bool(manifest.network.egress)
+                    or (row is not None and bool(row.network))
+                )
+                persists = permission.risk is not Risk.READ or (
+                    row is not None and row.persists_content
+                )
+            elif row is None:
+                # Without a row in `nox.tools.effects`: a network tool if the plugin may connect
+                # anywhere at all.
+                network = bool(manifest.network.egress)
             spec = self._spec_class(
                 name=declaration.name,
                 description=description,
@@ -1293,13 +1318,12 @@ class PluginManager:
                 timeout_s=permission.timeout_s,
                 scope=_each_item_scope(
                     permission.target,
-                    scope_for(rec.plugin_id, declaration.name, manifest.config),
+                    scope_for(rec.plugin_id, declaration.name, manifest.config) if shipped else None,
                     declaration.name.partition(".")[2],
                     permission.risk,
                 ),
-                # Without a row in `nox.tools.effects`: a network tool if the plugin may connect
-                # anywhere at all.
-                network=None if declaration.name in TOOL_EFFECTS else bool(manifest.network.egress),
+                network=network,
+                persists_content=persists,
             )
             self.tools.register(spec)
             rec.tools.append(declaration.name)
