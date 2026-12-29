@@ -48,6 +48,28 @@ async def run_quietly(argv: list[str], env: dict[str, str]) -> tuple[int, str]:
     return process.returncode or 0, out.decode("utf-8", "replace")[:_MAX_OUTPUT]
 
 
+#: Which media session is acted on, after `$mgr` (the session manager) and `W` (await) exist: one
+#: that is playing, the system's "current" one first among several, else the current one. Exit 3:
+#: no session; 6: asked to pause while nothing plays.
+_SESSIONS = r"""$c=$mgr.GetCurrentSession()
+$playing=@(@($c)+@($mgr.GetSessions())|Where-Object{
+$_ -and [string]$_.GetPlaybackInfo().PlaybackStatus -eq 'Playing'})
+$s=if($playing.Count){$playing[0]}else{$c}
+if(-not $s){exit 3}
+if($a -eq 'now'){
+function C($x){$t=[string]$x;if($t.Length -gt 200){$t.Substring(0,200)}else{$t}}
+$P=[Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties,Windows.Media.Control,ContentType=WindowsRuntime]
+$p=W ($s.TryGetMediaPropertiesAsync()) $P
+$j=ConvertTo-Json -Compress @{status=[string]$s.GetPlaybackInfo().PlaybackStatus;
+title=(C $p.Title);artist=(C $p.Artist);album=(C $p.AlbumTitle);app=(C $s.SourceAppUserModelId)}
+Write-Output ([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($j)));exit 0}
+if($a -eq 'pause' -and -not $playing.Count){exit 6}
+switch($a){'play'{$o=$s.TryPlayAsync()}'pause'{$o=$s.TryPauseAsync()}'toggle'{$o=$s.TryTogglePlayPauseAsync()}
+'next'{$o=$s.TrySkipNextAsync()}'previous'{$o=$s.TrySkipPreviousAsync()}default{exit 2}}
+if(W $o ([bool])){exit 0}else{exit 5}
+"""
+
+
 #: Windows: transport through the system media session (SMTC), volume through Core Audio. The
 #: action and level come from the environment and are compared with fixed words; the C# source is
 #: a constant.
@@ -95,19 +117,8 @@ if(-not $k.Wait(5000)){exit 4};$k.Result}
     r"$T=[Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager,"
     r"Windows.Media.Control,ContentType=WindowsRuntime]"
     r"""
-$s=(W ($T::RequestAsync()) $T).GetCurrentSession()
-if(-not $s){exit 3}
-if($a -eq 'now'){
-function C($x){$t=[string]$x;if($t.Length -gt 200){$t.Substring(0,200)}else{$t}}
-$P=[Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties,Windows.Media.Control,ContentType=WindowsRuntime]
-$p=W ($s.TryGetMediaPropertiesAsync()) $P
-$j=ConvertTo-Json -Compress @{status=[string]$s.GetPlaybackInfo().PlaybackStatus;
-title=(C $p.Title);artist=(C $p.Artist);album=(C $p.AlbumTitle);app=(C $s.SourceAppUserModelId)}
-Write-Output ([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($j)));exit 0}
-switch($a){'play'{$o=$s.TryPlayAsync()}'pause'{$o=$s.TryPauseAsync()}'toggle'{$o=$s.TryTogglePlayPauseAsync()}
-'next'{$o=$s.TrySkipNextAsync()}'previous'{$o=$s.TrySkipPreviousAsync()}default{exit 2}}
-if(W $o ([bool])){exit 0}else{exit 5}
-"""
+$mgr=W ($T::RequestAsync()) $T
+""" + _SESSIONS
 )
 
 
@@ -250,5 +261,7 @@ def _answer(action: str, code: int, out: str) -> dict[str, Any]:
         if digits.isdigit():
             answer["volume"] = int(digits)
         return answer
-    reason = {3: "no_player", 4: "no_answer", 5: "player_refused"}.get(code, "failed")
+    reason = {3: "no_player", 4: "no_answer", 5: "player_refused", 6: "nothing_playing"}.get(
+        code, "failed"
+    )
     return {"ok": False, "error": reason, "action": action}

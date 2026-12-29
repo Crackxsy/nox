@@ -4,7 +4,9 @@
 to match the whole sentence: a sentence that negates, asks whether, names a room or says anything
 else goes to the model, which has the same tools. Words that are also ordinary talk ("Pause",
 "lauter", "was läuft") are marked `bare`: when there is nothing to play or to name, the model
-answers instead. "stopp" alone is never a playback command - it belongs to stopping Nox.
+answers instead. A bare "lauter", "leiser" or "stumm" acts only while something is playing, and a
+bare "stumm" pauses it rather than muting the system, which would swallow Nox's answer. "stopp"
+alone is never a playback command - it belongs to stopping Nox.
 """
 
 from __future__ import annotations
@@ -138,6 +140,9 @@ def match_music_intent(text: str) -> MusicCommand | None:
 
 _Texts = tuple[str, str]  # German, English
 
+#: Bare words about loudness are as often meant for something else: they need music to act on.
+_LOUDNESS: Final = ("louder", "quieter", "mute")
+
 _DONE: Final[Mapping[str, _Texts]] = {
     "play": ("Läuft.", "Playing."),
     "pause": ("Pausiert.", "Paused."),
@@ -154,6 +159,10 @@ _ERRORS: Final[Mapping[str, _Texts]] = {
     "no_player": (
         "Ich finde keinen Player, den ich steuern kann.",
         "I can't find a player to control.",
+    ),
+    "nothing_playing": (
+        "Gerade läuft nichts, was ich pausieren könnte.",
+        "Nothing is playing that I could pause.",
     ),
     "player_refused": (
         "Der Player nimmt das gerade nicht an.",
@@ -209,13 +218,20 @@ class MusicGate:
             CONVERSATION.reset(token)
 
     async def _control(self, command: MusicCommand, pick: int, conversation: str) -> str | None:
-        arguments: dict[str, Any] = {"action": command.action}
-        if command.level is not None:
-            arguments["level"] = command.level
         routed = self._routed()
         # From a paired browser the router picks the PC the user is at; words at this computer
         # (and a paired phone's chat) mean this computer.
         from_device = conversation.startswith("chat:device:")
+        action = command.action
+        if command.bare and action in _LOUDNESS:
+            # What plays on another device is not known here: the model can look and ask.
+            if (routed and from_device) or not await self._playing():
+                return None
+            if action == "mute":
+                action = "pause"  # the system mute would take Nox's answer with it
+        arguments: dict[str, Any] = {"action": action}
+        if command.level is not None:
+            arguments["level"] = command.level
         if routed and not from_device:
             arguments["device"] = "core"
         result = await self._execute("media.control", arguments)
@@ -229,14 +245,20 @@ class MusicGate:
             return None  # the routing has a question (which device?): the model can ask it
         if data["ok"] is not True:
             error = str(data.get("error"))
-            if command.bare and error == "no_player":
+            if command.bare and error in ("no_player", "nothing_playing"):
                 return None
             return _ERRORS.get(error, _FAILED)[pick]
-        log.info("music_intent.done", action=command.action)
+        log.info("music_intent.done", action=action)
         volume = data.get("volume")
         if type(volume) is int and 0 <= volume <= 100:
             return _VOLUME[pick].format(volume)
-        return _DONE[command.action][pick]
+        return _DONE[action][pick]
+
+    async def _playing(self) -> bool:
+        """Whether something is playing on this computer; unknown counts as not."""
+        result = await self._execute("media.now_playing", {})
+        data = result.data or {}
+        return result.ok and data.get("ok") is True and data.get("status") == "playing"
 
     async def _now(self, command: MusicCommand, pick: int, conversation: str) -> str | None:
         result = await self._execute("media.now_playing", {})

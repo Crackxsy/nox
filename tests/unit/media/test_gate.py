@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 from nox.media.intent import MusicGate
 from nox.security.taint import current_conversation
 from nox.tools.executor import ERR_PERMISSION_DENIED, ToolResult
@@ -127,3 +129,48 @@ async def test_paused_nothing_hidden_and_untitled() -> None:
     assert (
         await Tools({"ok": True, "status": "none"}).gate().handle("Was läuft?", "de", "c") is None
     )
+
+
+@pytest.mark.parametrize("word", ["Lauter", "Leiser", "louder", "stumm", "mute"])
+@pytest.mark.parametrize("status", ["none", "paused", "stopped"])
+async def test_a_bare_volume_word_changes_nothing_while_nothing_plays(
+    word: str, status: str
+) -> None:
+    tools = Tools({"ok": True, "status": status})
+
+    assert await tools.gate().handle(word, "de", "voice#1") is None
+    assert [name for name, _, _ in tools.calls] == ["media.now_playing"]
+
+
+@pytest.mark.parametrize(("word", "action"), [("Lauter", "louder"), ("Leiser", "quieter")])
+async def test_a_bare_volume_word_turns_the_volume_while_something_plays(
+    word: str, action: str
+) -> None:
+    tools = Tools({"ok": True, "status": "playing"}, {"ok": True})
+
+    assert await tools.gate().handle(word, "de", "voice#1") is not None
+    assert tools.calls[1][:2] == ("media.control", {"action": action})
+
+
+@pytest.mark.parametrize("word", ["stumm", "mute"])
+async def test_a_bare_stumm_pauses_the_music_and_leaves_nox_audible(word: str) -> None:
+    tools = Tools({"ok": True, "status": "playing"}, {"ok": True})
+
+    assert await tools.gate().handle(word, "de", "voice#1") == "Pausiert."
+    assert tools.calls[1][:2] == ("media.control", {"action": "pause"})
+
+
+async def test_a_bare_volume_word_for_another_device_is_left_to_the_model() -> None:
+    tools = Tools(routed=True)
+
+    assert await tools.gate().handle("Lauter", "de", "chat:device:phone#1") is None
+    assert tools.calls == []
+
+
+async def test_paused_is_never_said_when_nothing_was_paused() -> None:
+    nothing = {"ok": False, "error": "nothing_playing"}
+
+    said = await Tools(nothing).gate().handle("Pausiere die Musik", "de", "chat#1")
+
+    assert said == "Gerade läuft nichts, was ich pausieren könnte."
+    assert await Tools(nothing).gate().handle("Pause", "de", "chat#1") is None

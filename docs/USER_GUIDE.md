@@ -300,7 +300,9 @@ in German or English:
 - "Was läuft gerade?" / "What's playing?" - title and artist as the player reports them
 
 Only whole sentences like these are taken as commands, without asking a language model; anything
-else goes to the model, which has the same two tools. Searching for a song or playlist is not
+else goes to the model, which has the same two tools. A single "lauter", "leiser" or "stumm" acts
+only while something is playing, and "stumm" then pauses it, so that you still hear Nox. With
+several players open, the one that is playing is meant. Searching for a song or playlist is not
 possible yet, and Linux and macOS have no media tools on the core (a paired Linux node has
 `media.control`).
 
