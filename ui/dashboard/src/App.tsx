@@ -19,7 +19,7 @@ import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } fro
 
 import type { Auth } from './auth';
 import { DeviceContext } from './device';
-import { type Lang, type T, fill, translator, withCopy } from './i18n';
+import { type Lang, type T, fill, translator, withCopy, withFirstCopy } from './i18n';
 import { ChunkBoundary, Mounted } from './shell/ChunkBoundary';
 import { StopContext } from './shell/stop';
 import { type ConnStatus, type Envelope, type IpcClient, SIGNED_OUT_DETAIL, api, createDashboardClient } from './ipc';
@@ -68,7 +68,7 @@ import { type ThemePref, applyTheme, storeTheme } from './theme';
 const NoxArea = lazy(() => withCopy(() => import('./areas/NoxArea')));
 const DevicesArea = lazy(() => withCopy(() => import('./areas/DevicesArea')));
 const SettingsArea = lazy(() => withCopy(() => import('./areas/SettingsArea')));
-const FirstRun = lazy(() => withCopy(() => import('./areas/FirstRun')));
+const FirstRun = lazy(() => withFirstCopy(() => import('./areas/FirstRun')));
 /** The question itself loads when one is asked; the note above stays in the page. */
 const PermissionInline = lazy(() => withCopy(() => import('./PermissionPrompt')).then((m) => ({ default: m.PermissionInline })));
 const PermissionPromptDialog = lazy(() =>

@@ -1,5 +1,6 @@
 /**
- * The first start: full-screen steps - the person's name, which voice engine speaks, the two
+ * The first start: full-screen steps - the person's name, what Nox thinks with (recognised, or a
+ * local model set up on request), which voice engine speaks, the two
  * downloads (voice and speech recognition) it needs to talk and listen, each with its size and its
  * own button, and how private Nox should be (Standard preselected). Privacy comes after the
  * downloads because a strict level allows none. Every step can be skipped and everything can be
@@ -17,6 +18,7 @@ import { type IpcClient, api } from '../ipc';
 import { PRIVACY_MODES, parseEditableConfig, parseVoiceModelStatus } from '../model';
 import { VoiceModelTile } from '../pages/settings/VoiceModelTile';
 import { StopButton } from '../shell/stop';
+import { ThinkStep, useThinking } from './FirstRunThinking';
 import { markFirstRunDone } from './firstRunFlag';
 
 const PRIVACY_DESC: Record<string, Key> = {
@@ -26,17 +28,32 @@ const PRIVACY_DESC: Record<string, Key> = {
   offline: 'ux_privacy_desc_offline',
 };
 
-/** The levels in which the core downloads nothing (`BLOCKING_PRIVACY_MODES`). */
+/** The levels in which the core downloads nothing and uses no cloud model. */
 const NO_DOWNLOADS: readonly string[] = ['private', 'offline'];
 
-const STEPS = ['name', 'voice', 'download', 'privacy'] as const;
+const STEPS = ['name', 'think', 'voice', 'download', 'privacy'] as const;
 
 const TITLES: Record<(typeof STEPS)[number], Key> = {
   name: 'ux_first_name_title',
+  think: 'first_think_title',
   voice: 'ux_first_voice_title',
   download: 'ux_first_download_title',
   privacy: 'ux_first_privacy_title',
 };
+
+/** A level without cloud and downloads leaves only fixed sentences when there is no local model. */
+function ThinkingWarning({ t, client, onBack }: { t: T; client: IpcClient; onBack: () => void }) {
+  const [{ local }] = useThinking(t, client);
+  if (local !== 'none') return null;
+  return (
+    <div role="alert" className="alert">
+      <p>{t('first_privacy_no_thinking')}</p>
+      <button type="button" className="link" onClick={onBack}>
+        {t('first_back_think')}
+      </button>
+    </div>
+  );
+}
 
 /** What a level without downloads would leave missing, said before it is saved. */
 function DownloadWarning({ t, client, onBack }: { t: T; client: IpcClient; onBack: () => void }) {
@@ -232,12 +249,13 @@ export default function FirstRun({ t, lang, client, currentPrivacy, onDone }: Fi
               <p className="muted">{t('ux_first_voice_unknown')}</p>
             ))}
           {step === 'privacy' && client && NO_DOWNLOADS.includes(privacy) && (
-            <DownloadWarning
-              key={privacy}
-              t={t}
-              client={client}
-              onBack={() => setStep(STEPS.indexOf('download'))}
-            />
+            <div key={privacy}>
+              <ThinkingWarning t={t} client={client} onBack={() => setStep(STEPS.indexOf('think'))} />
+              <DownloadWarning t={t} client={client} onBack={() => setStep(STEPS.indexOf('download'))} />
+            </div>
+          )}
+          {step === 'think' && (
+            <ThinkStep t={t} lang={lang} client={client} cloudBlocked={NO_DOWNLOADS.includes(startPrivacy)} />
           )}
           {step === 'download' && (
             <>

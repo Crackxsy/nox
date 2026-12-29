@@ -34,12 +34,20 @@ const MODEL = {
 
 const PRESENT = { ...MODEL, missing: [], present: true, missing_bytes: 0 };
 
+/** A local model is ready, so the privacy step has nothing to say about thinking. */
+const THINKING = {
+  components: {
+    'ai.claude_code': { status: 'unavailable' },
+    'ai.ollama': { status: 'available' },
+  },
+};
+
 function fake(replies: Record<string, unknown>) {
   const calls: string[] = [];
   const client = {
     request: async (name: string) => {
       calls.push(name);
-      return replies[name] ?? {};
+      return replies[name] ?? (name === 'health.get' ? THINKING : {});
     },
   } as unknown as IpcClient;
   return { client, calls };
@@ -50,15 +58,13 @@ const click = async (name: string) =>
 
 const heading = () => screen.getByRole('heading', { level: 1 }).textContent;
 
-/** Name, voice, downloads, privacy. */
+/** Name, thinking, voice, downloads, privacy. */
 async function toPrivacy(replies: Record<string, unknown>) {
   const { client, calls } = fake(replies);
   await act(async () => {
     render(<FirstRun t={t} lang="de" client={client} onDone={vi.fn()} />);
   });
-  await click(t('ux_first_next'));
-  await click(t('ux_first_next'));
-  await click(t('ux_first_next'));
+  for (let i = 0; i < 4; i += 1) await click(t('ux_first_next'));
   return calls;
 }
 
@@ -72,6 +78,7 @@ describe('the first run: privacy and downloads', () => {
     await act(async () => {
       render(<FirstRun t={t} lang="de" client={client} onDone={vi.fn()} />);
     });
+    await click(t('ux_first_next'));
     await click(t('ux_first_next'));
     expect(heading()).toBe(t('ux_first_voice_title'));
     await click(t('ux_first_next'));

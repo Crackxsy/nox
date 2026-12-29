@@ -143,6 +143,8 @@ describe('the first run', () => {
     fireEvent.change(screen.getByLabelText(t('ux_first_name_label')), { target: { value: 'Mila' } });
     await act(async () => screen.getByRole('button', { name: t('ux_first_next') }).click());
     expect(calls.find((c) => c.name === 'config.set')?.payload).toEqual({ values: { 'identity.user_display_name': 'Mila' } });
+    // What Nox thinks with: nothing to save.
+    await act(async () => screen.getByRole('button', { name: t('ux_first_skip') }).click());
     await waitFor(() => expect(screen.getByRole('radio', { name: /Supertonic/i })).toBeTruthy());
     fireEvent.click(screen.getByRole('radio', { name: /Supertonic/i }));
     await act(async () => screen.getByRole('button', { name: t('ux_first_next') }).click());
@@ -166,7 +168,7 @@ describe('the first run', () => {
     await act(async () => {
       render(<FirstRun t={t} lang="de" client={client} currentPrivacy="private" onDone={vi.fn()} />);
     });
-    for (let i = 0; i < 3; i += 1) {
+    for (let i = 0; i < 4; i += 1) {
       await act(async () => screen.getByRole('button', { name: t('ux_first_next') }).click());
     }
     expect((screen.getByRole('radio', { name: /^Nur lokal/ }) as HTMLInputElement).checked).toBe(true);
