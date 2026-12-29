@@ -291,6 +291,8 @@ class PermissionDialog:
         # While Nox controls mouse and keyboard on a paired PC, "allow" needs the security PIN
         # (`nox.node.hub.session_access.NodeSessionCondition`); otherwise there is no field at all.
         self.node_control = node_control
+        #: Somebody else answered the question while this dialog was open.
+        self.dismissed = False
         self.detail: QPlainTextEdit | None = None
         shown = request.get("detail")
         if isinstance(shown, str) and shown:
@@ -359,6 +361,12 @@ class PermissionDialog:
             self.timer.stop()
             self.box.reject()
 
+    def dismiss(self) -> None:
+        """Take the dialog away: the question is decided, so this one sends no answer."""
+        self.dismissed = True
+        self.timer.stop()
+        self.box.done(0)
+
     def decision(self, allowed: bool, *, remember: bool = False) -> dict[str, Any]:
         """Reply payload for the chosen answer."""
         return permission_reply(
@@ -368,12 +376,15 @@ class PermissionDialog:
             pin=self.pin.text() if self.node_control else "",
         )
 
-    def run(self) -> dict[str, Any]:
-        """Modal; returns the `security.permission.reply` payload. Closing the box means deny."""
+    def run(self) -> dict[str, Any] | None:
+        """Modal; returns the `security.permission.reply` payload. Closing the box means deny;
+        None when the question was decided elsewhere (`dismiss`)."""
         if seconds_left(self.request) is not None:
             self.timer.start()
         self.box.exec()
         self.timer.stop()
+        if self.dismissed:
+            return None
         clicked = self.box.clickedButton()
         if self.remember_button is not None and clicked is self.remember_button:
             return self.decision(True, remember=True)
