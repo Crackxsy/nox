@@ -743,3 +743,29 @@ async def _worker(raw: RawFactory, tokens: TokenStore, hub: IpcHub) -> RawClient
     client = await raw("worker", "worker:stt", url=hub.url)
     assert (await client.auth(token)).kind is Kind.RESPONSE
     return client
+
+
+@pytest.mark.parametrize("name", [E.VOICE_KILL_PHRASE, E.VOICE_STOP_PHRASE])
+async def test_stop_phrases_are_never_dropped_or_queued_behind_a_flood(
+    hub_factory: HubFactory, raw: RawFactory, tokens: TokenStore, bus: SimpleBus, name: str
+) -> None:
+    release = asyncio.Event()
+
+    async def stuck(_: Event) -> None:
+        await release.wait()
+
+    bus.subscribe("voice.level", stuck)
+    hub = await hub_factory(event_rate_per_s=0.001, event_rate_burst=3)
+    w = await _worker(raw, tokens, hub)
+    await w.request("worker.register", {"service": "stt", "services": ["voice"]})
+    for _ in range(10):
+        await w.send(Kind.EVENT, "voice.level", {})
+    await w.send(Kind.EVENT, name, {})
+    try:
+        for _ in range(100):
+            if name in bus.names():
+                break
+            await asyncio.sleep(0.01)
+        assert name in bus.names()
+    finally:
+        release.set()

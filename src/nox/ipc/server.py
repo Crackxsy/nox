@@ -103,6 +103,8 @@ _NEVER_BUSY: frozenset[str] = frozenset(
         "voice.mute",
     }
 )
+#: A worker's "stop" events: never dropped and never queued behind its other events.
+_URGENT_EVENTS: frozenset[str] = frozenset({E.VOICE_KILL_PHRASE, E.VOICE_STOP_PHRASE})
 #: The roles that publish events, and so get an event budget of their own.
 _PUBLISHER_ROLES: frozenset[str] = frozenset({"worker", "plugin"})
 
@@ -507,6 +509,8 @@ class IpcHub:
         self._lan_secret = generate_token()
         #: Connections still to authenticate, oldest first.
         self._pending_auth: dict[ServerConnection, None] = {}
+        #: Urgent events being published, as (session, name): a repeat adds nothing meanwhile.
+        self._urgent: set[tuple[str, str]] = set()
         #: Per log event: (budget, lines left out since the last one written).
         self._log_budgets: dict[str, tuple[TokenBucket, int]] = {}
         #: Connections the network listener bridged in -> the device's address. Weak references:
@@ -926,6 +930,12 @@ class IpcHub:
                 ),
             )
             return True
+        if env.kind is Kind.EVENT and client.role == "worker" and env.name in _URGENT_EVENTS:
+            key = (client.session_id, env.name)
+            if key not in self._urgent:
+                self._urgent.add(key)
+                self._spawn(self._publish_urgent(client, env, key))
+            return True
         if _awaited(client, env):
             pass  # what the core asked for costs the client nothing
         elif env.kind is Kind.EVENT and client.role in _PUBLISHER_ROLES:
@@ -974,6 +984,16 @@ class IpcHub:
                 await self._close_client(client, CLOSE_POLICY_VIOLATION, "event backlog")
                 return False
         return True
+
+    async def _publish_urgent(
+        self, client: ClientSession, env: Envelope, key: tuple[str, str]
+    ) -> None:
+        try:
+            await self._handle_inbound_event(client, env)
+        except Exception as exc:  # noqa: BLE001 - reported like any other failed event
+            log.error("ipc_event_failed", client=client.client_id, name=env.name, error=str(exc))
+        finally:
+            self._urgent.discard(key)
 
     async def _event_pump(self, client: ClientSession) -> None:
         while True:
