@@ -131,3 +131,27 @@ def test_the_lists_are_exactly_what_the_privacy_document_promises() -> None:
     assert frozenset({"lock", "alarm_control_panel", "valve"}) == FORBIDDEN_DOMAINS
     assert frozenset({"garage", "gate", "door"}) == FORBIDDEN_COVER_DEVICE_CLASSES
     assert frozenset({"person", "device_tracker"}) == PRIVATE_DOMAINS
+
+
+@pytest.mark.parametrize(
+    "name", ["Rolltor", "Einfahrtstor", "Tiefgaragenrollladen", "Haustuer", "Haustür", "Side Gate"]
+)
+def test_a_cover_without_a_device_class_and_an_entrance_name_is_forbidden(name: str) -> None:
+    assert forbidden_reason("cover.x", {"friendly_name": name}) is not None
+    assert is_exposed("cover.x", {"friendly_name": name}) is False
+
+
+def test_the_entity_id_alone_can_name_the_entrance() -> None:
+    assert forbidden_reason("cover.garagentor") is not None
+
+
+@pytest.mark.parametrize(
+    "attributes",
+    [
+        {"friendly_name": "Rollladen Büro"},
+        {"friendly_name": "Ventilator Klappe"},
+        {"friendly_name": "Rollo Terrassentür", "device_class": "blind"},
+    ],
+)
+def test_a_blind_stays_a_blind(attributes: dict[str, str]) -> None:
+    assert forbidden_reason("cover.x", attributes) is None

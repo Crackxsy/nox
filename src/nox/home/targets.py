@@ -26,7 +26,12 @@ from functools import lru_cache
 from typing import Any, Final
 
 from nox.home import lexicon
-from nox.home.boundary import CONTROLLABLE_DOMAINS, domain_of, forbidden_reason
+from nox.home.boundary import (
+    CONTROLLABLE_DOMAINS,
+    domain_of,
+    forbidden_reason,
+    names_an_entrance,
+)
 
 __all__ = [
     "MATCH_THRESHOLD",
@@ -36,7 +41,6 @@ __all__ = [
     "domain_hint",
     "first_of",
     "fold",
-    "guarded_words",
     "normalize",
     "resolve_targets",
     "scene_or_script",
@@ -320,21 +324,6 @@ def split_compounds(tokens: Sequence[str], snapshot: IntentSnapshot) -> tuple[st
     return tuple(split)
 
 
-def guarded_words(tokens: Sequence[str]) -> tuple[str, ...]:
-    """The tokens plus what stands in front of a cover or socket word inside a compound.
-
-    For the refusal list, and independent of rooms and names: "Garagenrollladen" is about the
-    garage even in a home that has no room of that name. Lights are left alone.
-    """
-    words = list(tokens)
-    for token in tokens:
-        for device, domain in lexicon.DOMAIN_HINTS.items():
-            prefix = token.removesuffix(device)
-            if domain in ("cover", "switch") and prefix and prefix != token:
-                words += (prefix, prefix.removesuffix("n"), prefix.removesuffix("s"))
-    return tuple(words)
-
-
 def _joins_two_things(
     tokens: Sequence[str], groups: Sequence[Sequence[_Hit]], named: Iterable[KnownEntity]
 ) -> bool:
@@ -576,10 +565,19 @@ def first_of(tokens: Sequence[str], words: frozenset[str]) -> str | None:
     return None
 
 
+def _opens_a_way_in(entity: KnownEntity) -> bool:
+    """A cover or socket that by its name, room or id is at a door, a gate or in a garage."""
+    if entity.domain not in ("cover", "switch"):
+        return False
+    return names_an_entrance(entity.name, entity.area, entity.entity_id.partition(".")[2])
+
+
 def resolve_targets(
     tokens: Sequence[str], snapshot: IntentSnapshot, domain: str
 ) -> tuple[tuple[str, ...], str, float] | None:
     """Entity ids, a label for the summary and the confidence - or `None` when in doubt.
+
+    No ids at all (an empty tuple) means "alle" matched nothing but entrances.
 
     A named device wins over a named room, a named room over "alle": "alle" only ever means the
     whole home when the sentence names no place. "Das Licht" alone means something only where all
@@ -607,11 +605,16 @@ def resolve_targets(
         label = chosen[0].area or chosen[0].name
     else:
         return None
-    if domain in ("cover", "switch") and not mentions.everything:
-        # "Rollladen hoch" does not say "Garage", so it was not refused for it.
-        meant = tuple(word for e in chosen for word in normalize(f"{e.name} {e.area}"))
-        if lexicon.REFUSAL_WORDS.intersection(guarded_words(meant)):
+    # The sentence need not say "Garage" for the thing it means to be in one, so every chosen
+    # cover and socket is judged by its own words.
+    entrances = [entity for entity in chosen if _opens_a_way_in(entity)]
+    if entrances:
+        if not mentions.everything:
             return None
+        chosen = [entity for entity in chosen if entity not in entrances]
+        if not chosen:
+            return (), label, mentions.score
+        label = f"{label} (ohne Tore und Garage)"
     left_out = {entity.entity_id for entity in mentions.excluded}
     ids = _usable(
         entity
@@ -645,7 +648,9 @@ def best_entity(
     if mentions is None or mentions.joined or len(mentions.named) != 1 or mentions.excluded:
         return None
     entity = mentions.named[0]
-    if mentions.excluded_rooms or forbidden_reason(entity.entity_id, entity.attributes) is not None:
+    if mentions.excluded_rooms or _opens_a_way_in(entity):
+        return None
+    if forbidden_reason(entity.entity_id, entity.attributes) is not None:
         return None
     return entity, mentions.score
 

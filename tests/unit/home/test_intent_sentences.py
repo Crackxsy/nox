@@ -319,3 +319,94 @@ def test_a_compound_does_not_get_past_the_refusal_list(text: str, home: IntentSn
 )
 def test_no_room_never_means_the_one_thing_in_the_garage(text: str, home: IntentSnapshot) -> None:
     assert resolve_intent(text, home) is None
+
+
+# ---- entrances: by every entity, also for "alle", and by the stem of the word --------------------
+
+
+def _covers_and_switches(*names: str) -> IntentSnapshot:
+    """Entities without a `device_class`, so only their words say what they are."""
+    return IntentSnapshot(
+        entities=tuple(
+            KnownEntity(f"{domain}.x{index}", name, area)
+            for index, (domain, name, area) in enumerate(
+                (entry.split("|")[0], entry.split("|")[1], entry.split("|")[2]) for entry in names
+            )
+        ),
+        areas=("Küche", "Hof", "Garage"),
+    )
+
+
+HARMLESS = (
+    "cover|Rollo Küche|Küche",
+    "switch|Kaffeemaschine|Küche",
+    "switch|Ventilator|Küche",
+    "switch|Monitor|Küche",
+    "switch|Motor|Küche",
+    "switch|Outdoor Steckdose|Hof",
+)
+ENTRANCES = (
+    "cover|Rolltor|Hof",
+    "cover|Einfahrtstor|Hof",
+    "cover|Tiefgaragenrollladen|Hof",
+    "cover|Haustuer|Hof",
+    "cover|Rollo|Garage",
+    "switch|Garagentorschalter|Hof",
+    "switch|Toröffner|Hof",
+    "switch|Haustür Summer|Hof",
+    "switch|Relais|Garage",
+)
+
+
+@pytest.mark.parametrize(
+    ("text", "ids"),
+    [
+        ("alle Rollos hoch", "cover.x0"),
+        ("alle Rollläden runter", "cover.x0"),
+        ("alle Schalter an", "switch.x1 switch.x2 switch.x3 switch.x4 switch.x5"),
+        ("turn on all switches", "switch.x1 switch.x2 switch.x3 switch.x4 switch.x5"),
+    ],
+)
+def test_all_never_includes_an_entrance(text: str, ids: str) -> None:
+    result = resolve_intent(text, _covers_and_switches(*HARMLESS, *ENTRANCES))
+    assert isinstance(result, IntentMatch), f"{text!r} did not match: {result!r}"
+    assert sorted(result.entity_ids) == ids.split()
+
+
+@pytest.mark.parametrize("text", ["alle Rollos hoch", "alle Schalter an"])
+def test_all_of_nothing_but_entrances_says_why(text: str) -> None:
+    result = resolve_intent(text, _covers_and_switches(*ENTRANCES))
+    assert isinstance(result, IntentRefusal), repr(result)
+    assert "hard boundary" in result.reason
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Rolltor hoch",
+        "mach das Einfahrtstor auf",
+        "Tiefgaragenrollladen hoch",
+        "mach die Haustuer auf",
+        "mach die Tür auf",
+        "Hoftorschalter an",
+        "mach den Toröffner an",
+        "open the gates",
+    ],
+)
+def test_an_entrance_word_is_refused_by_its_stem(text: str) -> None:
+    assert isinstance(resolve_intent(text, HOUSE), IntentRefusal)
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["mach den Ventilator an", "Monitor an", "schalte den Motor an", "Outdoor Steckdose an"],
+)
+def test_a_harmless_word_that_only_looks_like_one_still_works(text: str) -> None:
+    result = resolve_intent(text, _covers_and_switches(*HARMLESS))
+    assert isinstance(result, IntentMatch), f"{text!r} did not match: {result!r}"
+
+
+@pytest.mark.parametrize("name", ["Rolltor", "Relais"])
+def test_a_named_switch_in_the_garage_is_not_reached_without_saying_so(name: str) -> None:
+    home = _covers_and_switches(f"switch|{name}|Garage")
+    assert not isinstance(resolve_intent(f"{name} an", home), IntentMatch)

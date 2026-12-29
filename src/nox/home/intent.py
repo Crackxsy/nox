@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from typing import Any, Final
 
 from nox.home import lexicon
-from nox.home.boundary import forbidden_reason
+from nox.home.boundary import forbidden_reason, is_entrance_word
 from nox.home.targets import (
     IntentSnapshot,
     KnownEntity,
@@ -31,7 +31,6 @@ from nox.home.targets import (
     domain_hint,
     first_of,
     fold,
-    guarded_words,
     normalize,
     resolve_targets,
     scene_or_script,
@@ -109,7 +108,7 @@ def _degrees(text: str) -> float | None:
 def _refusal(tokens: Sequence[str]) -> IntentRefusal | None:
     """A sentence about a lock, an alarm, a garage door or a valve, before anything else runs."""
     for token in tokens:
-        if token in lexicon.REFUSAL_WORDS:
+        if is_entrance_word(token):
             return IntentRefusal(
                 reason=(
                     "locks, alarm panels, garage doors and valves are never controlled by Nox "
@@ -134,6 +133,16 @@ def _asks(text: str, tokens: Sequence[str]) -> bool:
         return False
     return first_of(tokens, _REQUEST_VERBS) is None and not any(
         pair in lexicon.REQUEST_PAIRS for pair in pairs
+    )
+
+
+def _only_entrances(domain: str) -> IntentRefusal:
+    return IntentRefusal(
+        reason=(
+            "everything that matched is at a door or gate or in a garage, and Nox does not switch "
+            "those (hard boundary, docs/PRIVACY.md)"
+        ),
+        matched_word=domain,
     )
 
 
@@ -216,6 +225,8 @@ def _cover_intent(tokens: Sequence[str], _text: str, snapshot: IntentSnapshot) -
     if targets is None:
         return None
     ids, label, score = targets
+    if not ids:
+        return _only_entrances("cover")
     verb = "auf" if action == "open" else "zu"
     return IntentMatch(
         tool="home.cover",
@@ -294,6 +305,8 @@ def _light_or_switch_intent(tokens: Sequence[str], text: str, snapshot: IntentSn
     if targets is None:
         return None
     ids, label, score = targets
+    if not ids:
+        return _only_entrances(domain)
     if domain == "light":
         adjusted = _light_arguments(tokens, text, ids)
         if adjusted is not None:
@@ -395,7 +408,7 @@ def resolve_intent(text: str, snapshot: IntentSnapshot) -> Intent:
         return None
     # Again on the taken-apart compounds: "Garagenrollladen" is one token above.
     tokens = split_compounds(tokens, snapshot)
-    refusal = _refusal(guarded_words(tokens))
+    refusal = _refusal(tokens)
     if refusal is not None:
         return refusal
     for matcher in _MATCHERS:

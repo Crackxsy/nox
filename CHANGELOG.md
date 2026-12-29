@@ -16,8 +16,9 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   condition, a delay or an unknown room switches nothing (the reply is "not understood"). Polite
   requests ("kannst du das Licht anmachen?") stay commands. "Flurlicht" is read as the light in the
   Flur, and "Licht aus" without a room works where all lights are in one place. The refusal list also sees
-  inside compounds ("Garagenrollladen"), and a cover or socket in the garage is not reached by a
-  sentence that leaves the garage out.
+  inside compounds ("Rolltor", "Haustuer", "Tiefgaragenrollladen"), "alle Rollos" and "alle
+  Schalter" leave out everything at a door, gate or garage, and a cover without a device class but
+  with such a name is no longer exposed at all.
 
 ### Added
 - **Private mode.** A switch for one conversation ("Nox, privat" at this computer's microphone,

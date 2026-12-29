@@ -11,7 +11,8 @@ Three lists make up the boundary:
   listing, and naming one explicitly is an error, not a denied permission.
 * :data:`FORBIDDEN_COVER_DEVICE_CLASSES` - `cover` is exposed for blinds, and a garage door is a
   `cover` too. A cover that reports itself as a garage, a gate or a door is therefore treated like
-  a lock.
+  a lock. Many report nothing, so a cover without a class is judged by its name
+  (:func:`is_entrance_word`), and the intent layer judges sockets and relays the same way.
 * :data:`CONTROLLABLE_DOMAINS` / :data:`READABLE_DOMAINS` - the allow-list. Anything that is on
   neither list is invisible to Nox, so a domain Home Assistant adds in a future release is not
   silently reachable.
@@ -22,8 +23,12 @@ Assistant and the core-side intent layer - so the two can never drift apart.
 
 from __future__ import annotations
 
+import re
+import unicodedata
 from collections.abc import Mapping
 from typing import Any, Final
+
+from nox.home import lexicon
 
 __all__ = [
     "CONTROLLABLE_DOMAINS",
@@ -35,7 +40,9 @@ __all__ = [
     "ForbiddenEntityError",
     "domain_of",
     "forbidden_reason",
+    "is_entrance_word",
     "is_exposed",
+    "names_an_entrance",
     "require_allowed",
 ]
 
@@ -73,6 +80,124 @@ CONTROLLABLE_DOMAINS: Final[frozenset[str]] = frozenset(DOMAIN_TOOLS)
 
 #: Domains Nox may read but never act on: measurements and the weather.
 READABLE_DOMAINS: Final[frozenset[str]] = frozenset({"sensor", "binary_sensor", "weather"})
+
+
+#: A word ending like this names a way in: "Rolltor", "Haustür", "side gate".
+_ENTRANCE_ENDINGS: Final[tuple[str, ...]] = (
+    "tor",
+    "tore",
+    "tur",
+    "turen",
+    "gate",
+    "gates",
+    "door",
+    "doors",
+)
+#: What may follow the way in within one word: "Torantrieb", "Türöffner", "Hoftorschalter".
+_COMPOUND_TAILS: Final[tuple[str, ...]] = (
+    "offner",
+    "opener",
+    "antrieb",
+    "motor",
+    "relais",
+    "taster",
+    "summer",
+    "steuerung",
+    "schloss",
+    "schalter",
+    "steckdose",
+    "stecker",
+    "switch",
+    "rollladen",
+    "rolladen",
+    "rollo",
+    "rollos",
+    "jalousie",
+    "jalousien",
+)
+#: A lamp opens nothing, so "Garagenlicht" stays a light.
+_LIGHT_TAILS: Final[tuple[str, ...]] = (
+    "licht",
+    "lichter",
+    "lampe",
+    "lampen",
+    "leuchte",
+    "leuchten",
+    "beleuchtung",
+    "light",
+    "lights",
+)
+#: Words that only look like one of the endings.
+_HARMLESS_ENDINGS: Final[tuple[str, ...]] = (
+    "monitor",
+    "ventilator",
+    "radiator",
+    "generator",
+    "frigerator",
+    "kondensator",
+    "transformator",
+    "akkumulator",
+    "percolator",
+    "indicator",
+    "incubator",
+    "elevator",
+    "kalkulator",
+    "calculator",
+    "projektor",
+    "detektor",
+    "sektor",
+    "reflektor",
+    "kollektor",
+    "direktor",
+    "aktor",
+    "doktor",
+    "editor",
+    "adaptor",
+    "indoor",
+    "outdoor",
+    "kultur",
+    "tastatur",
+    "temperatur",
+    "armatur",
+    "garnitur",
+    "signatur",
+    "reparatur",
+    "agentur",
+    "abenteur",
+)
+_HARMLESS_WORDS: Final[frozenset[str]] = frozenset({"natur", "rotor"})
+
+
+def _words(text: str) -> list[str]:
+    """Lowercase words with "Tür", "Tuer" and "Tur" spelled the same."""
+    plain = unicodedata.normalize("NFC", text).lower().replace("ß", "ss")
+    for umlaut, letter in (("ä", "a"), ("ö", "o"), ("ü", "u"), ("ae", "a"), ("oe", "o")):
+        plain = plain.replace(umlaut, letter)
+    return re.findall(r"[a-z0-9]+", plain.replace("ue", "u"))
+
+
+def is_entrance_word(word: str) -> bool:
+    """Whether a word of a sentence or a name is about a door, a gate, a garage or a lock."""
+    return any(_is_entrance(part) for part in _words(word))
+
+
+def _is_entrance(word: str) -> bool:
+    if word in lexicon.REFUSAL_WORDS:
+        return True
+    if word.endswith(_LIGHT_TAILS):
+        return False
+    if "garage" in word:
+        return True
+    while tail := next((t for t in _COMPOUND_TAILS if word.endswith(t)), ""):
+        word = word.removesuffix(tail)
+    if word in _HARMLESS_WORDS or word.endswith(_HARMLESS_ENDINGS):
+        return False
+    return word.endswith(_ENTRANCE_ENDINGS)
+
+
+def names_an_entrance(*texts: str) -> bool:
+    """Whether any word of a name, room or id says that this is a way into the building."""
+    return any(is_entrance_word(text) for text in texts)
 
 
 class ForbiddenEntityError(PermissionError):
@@ -119,6 +244,12 @@ def forbidden_reason(entity_id: str, attributes: Mapping[str, Any] | None = None
             return (
                 f"a cover with device_class {device_class!r} is an entrance, not a blind, "
                 "and is never exposed to Nox (hard boundary)"
+            )
+        name = str((attributes or {}).get("friendly_name") or "")
+        if not device_class and names_an_entrance(entity_id.partition(".")[2], name):
+            return (
+                "a cover without a device_class whose name is about a door, gate or garage is "
+                "treated as an entrance and is never exposed to Nox (hard boundary)"
             )
     if domain in PRIVATE_DOMAINS:
         return f"the {domain!r} domain describes people rather than devices and stays private"
