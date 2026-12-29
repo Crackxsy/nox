@@ -1304,6 +1304,7 @@ class PluginManager:
                 # Without a row in `nox.tools.effects`: a network tool if the plugin may connect
                 # anywhere at all.
                 network = bool(manifest.network.egress)
+            own = scope_for(rec.plugin_id, declaration.name, manifest.config) if shipped else None
             spec = self._spec_class(
                 name=declaration.name,
                 description=description,
@@ -1318,7 +1319,7 @@ class PluginManager:
                 timeout_s=permission.timeout_s,
                 scope=_each_item_scope(
                     permission.target,
-                    scope_for(rec.plugin_id, declaration.name, manifest.config) if shipped else None,
+                    own,
                     declaration.name.partition(".")[2],
                     permission.risk,
                 ),

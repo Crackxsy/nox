@@ -146,7 +146,7 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 ### Fixed
 - With node network on, a tool run on this computer gets its own preparation again (the page of a
   browser action, whether a field takes a secret, the resolved file path).
-- A status change finds a story by its exact id (`ST-1-1` no longer matches `ST-1-10`).
+- A status change finds a story by its exact id (a story no longer matches one whose id only starts the same).
 - One unreadable or duplicate note no longer empties the project index; skipped notes and a failed
   reindex show in the `pm` health check.
 - Story notes are written in one step, and not over an edit made in the meantime.
