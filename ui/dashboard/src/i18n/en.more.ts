@@ -626,6 +626,8 @@ export const enMore: Record<MoreKey, string> = {
   caps_mcp_network: 'Internet',
   caps_mcp_network_yes: 'needs the internet',
   caps_mcp_network_no: 'no internet',
+  caps_mcp_hosts: 'Allowed hosts',
+  caps_mcp_hosts_none: 'none, so no connection',
   caps_mcp_secrets: 'Secrets',
   caps_mcp_approve_lede:
     'Before the first start: check exactly what will be started. Only then may Nox use its tools.',
@@ -662,6 +664,9 @@ export const enMore: Record<MoreKey, string> = {
   caps_add_network: 'Needs the internet',
   caps_add_network_hint:
     'A server that needs the internet stays off in the privacy modes “Private” and “Offline”.',
+  caps_add_hosts: 'Allowed hosts',
+  caps_add_hosts_hint:
+    'One per line, e.g. api.example.org (port 443) or host:port. Without a list there is no connection. A start through npx needs registry.npmjs.org too.',
   caps_add_env: 'Environment variables',
   caps_add_headers: 'HTTP headers',
   caps_add_secret_hint:

@@ -640,6 +640,8 @@ export const deMore = {
   caps_mcp_network: 'Internet',
   caps_mcp_network_yes: 'braucht Internet',
   caps_mcp_network_no: 'ohne Internet',
+  caps_mcp_hosts: 'Erlaubte Adressen',
+  caps_mcp_hosts_none: 'keine, also keine Verbindung',
   caps_mcp_secrets: 'Geheimnisse',
   caps_mcp_approve_lede:
     'Vor dem ersten Start: Prüfe genau, was gestartet wird. Erst danach darf Nox die Werkzeuge benutzen.',
@@ -677,6 +679,9 @@ export const deMore = {
   caps_add_network: 'Braucht Internet',
   caps_add_network_hint:
     'Ein Server, der Internet braucht, bleibt in den Privatsphäre-Modi „Privat“ und „Offline“ aus.',
+  caps_add_hosts: 'Erlaubte Adressen',
+  caps_add_hosts_hint:
+    'Eine pro Zeile, z. B. api.example.org (Port 443) oder host:port. Ohne Liste gibt es keine Verbindung. Ein Start über npx braucht auch registry.npmjs.org.',
   caps_add_env: 'Umgebungsvariablen',
   caps_add_headers: 'HTTP-Header',
   caps_add_secret_hint:

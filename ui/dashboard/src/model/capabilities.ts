@@ -60,6 +60,8 @@ export interface McpServer {
   version: string;
   enabled: boolean;
   network: boolean;
+  /** What a sandboxed server with `network` may connect to; empty means nothing. */
+  hosts: string[];
   /** An unknown state word from a newer core stays visible instead of being mapped to a guess. */
   state: McpServerState | string;
   reason: string;
@@ -101,6 +103,7 @@ function parseMcpServer(raw: unknown): McpServer | null {
     version: str(raw.version),
     enabled: bool(raw.enabled),
     network: bool(raw.network),
+    hosts: stringList(raw.hosts),
     state: str(raw.state, 'stopped'),
     reason: str(raw.reason),
     sandboxed: bool(raw.sandboxed),
@@ -167,6 +170,8 @@ export interface McpServerDraft {
   url: string;
   version: string;
   network: boolean;
+  /** One `host` or `host:port` per line. */
+  hosts: string;
   /** One tool name per line. */
   readOnlyTools: string;
   /** Environment variables (program) or headers (address). */
@@ -181,6 +186,7 @@ export const BLANK_SERVER_DRAFT: McpServerDraft = {
   url: '',
   version: '',
   network: true,
+  hosts: '',
   readOnlyTools: '',
   rows: [],
 };
@@ -291,6 +297,7 @@ export interface McpServerAddPayload {
   env: Record<string, string>;
   headers: Record<string, string>;
   network: boolean;
+  hosts: string[];
   read_only_tools: string[];
 }
 
@@ -314,11 +321,16 @@ export function addPayload(draft: McpServerDraft): McpServerAddPayload {
     env: program ? values : {},
     headers: program ? {} : values,
     network: program ? draft.network : true,
-    read_only_tools: draft.readOnlyTools
-      .split('\n')
-      .map((line) => line.trim())
-      .filter((line) => line !== ''),
+    hosts: program && draft.network ? filledLines(draft.hosts) : [],
+    read_only_tools: filledLines(draft.readOnlyTools),
   };
+}
+
+function filledLines(text: string): string[] {
+  return text
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line !== '');
 }
 
 /** The secrets to store first: `{name, value}` per row marked secret. */
