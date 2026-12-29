@@ -237,7 +237,7 @@ class RemoteService:
         device = self._repo.find_device_for_sender(self._channel, message.sender_id)
         return device is not None and device.id == device_id and not device.revoked
 
-    def _pairing(self, message: RemoteMessage, device_id: str) -> bool | None:
+    def _paired_now(self, message: RemoteMessage, device_id: str) -> bool | None:
         """`_still_paired`, or None when it cannot be checked right now."""
         try:
             return self._still_paired(message, device_id)
@@ -251,7 +251,7 @@ class RemoteService:
         async with self._chat_turn:
             # The device may have been revoked while this chat waited or was being answered.
             # Unchecked, the model's answer is never sent - but the phone still hears back.
-            paired = self._pairing(message, device_id)
+            paired = self._paired_now(message, device_id)
             if paired:
                 try:
                     answer = await chat(text, device_id) or "(keine Antwort)"
@@ -263,7 +263,7 @@ class RemoteService:
                 except Exception as exc:  # noqa: BLE001 - an AI failure is answered, not raised
                     log.warning("remote.chat_failed", error=type(exc).__name__)
                     answer = "Antwort nicht möglich (KI nicht verfügbar)."
-                paired = self._pairing(message, device_id)
+                paired = self._paired_now(message, device_id)
             if paired is None:
                 await self._reply(message, "Antwort nicht möglich (Kopplung nicht prüfbar).")
             elif paired:
