@@ -108,7 +108,8 @@ def register_home_ipc(
 
     async def call(ctx: RequestContext, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         result = await executor.call(agent=ctx.role, name=name, arguments=arguments, mode=mode())
-        if not result.ok:
+        # A failure the tool explains itself goes to the page as it is.
+        if not result.ok and result.data is None:
             _raise_for(result)
         return result.data or {}
 

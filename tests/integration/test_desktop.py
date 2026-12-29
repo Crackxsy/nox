@@ -127,7 +127,7 @@ async def test_asking_for_a_window_that_is_not_open_is_an_answer(core: NoxCore) 
         core, "desktop.window_focus", title="ein-fenster-das-es-sicher-nicht-gibt"
     )
 
-    assert result.ok, result.error
+    assert not result.ok and result.error == "tool.error"
     assert result.data["ok"] is False and "no open window matches" in result.data["error"]
 
 

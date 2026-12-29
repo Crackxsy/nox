@@ -119,7 +119,10 @@ def install(core: CoreLike) -> PresetsRuntime:
     register_preset_ipc(core.registry, runner, settings)
 
     if core.orchestrator is not None:
-        core.orchestrator.preset_gate = VoicePresetGate(runner)
+        core.orchestrator.preset_gate = VoicePresetGate(
+            runner,
+            mark=lambda conversation, text: core.security.engine.mark_tainted(conversation, text),
+        )
     else:
         log.warning("presets.no_orchestrator", detail="spoken phrases will not reach presets")
 

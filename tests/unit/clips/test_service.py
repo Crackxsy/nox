@@ -103,7 +103,9 @@ async def test_replay_buffer_disabled_emits_clip_failed_and_no_row(
     bus = AsyncEventBus()
     executor = FakeExecutor(
         ToolResult(
-            ok=True, data={"ok": False, "file_path": None, "reason": "replay buffer is not active"}
+            ok=False,
+            data={"ok": False, "file_path": None, "reason": "replay buffer is not active"},
+            error="tool.error",
         )
     )
     service = ClipCaptureService(bus, executor, repo, _config(tmp_path))

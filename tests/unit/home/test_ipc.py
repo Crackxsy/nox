@@ -141,6 +141,17 @@ async def test_a_plugin_that_is_not_enabled_says_so_instead_of_failing_internall
     assert "plugins.enabled" in str(excinfo.value)
 
 
+async def test_a_failure_the_tool_reports_reaches_the_page_with_its_reason() -> None:
+    answer = {"ok": False, "connected": False, "reason": "not connected to Home Assistant"}
+    executor = FakeExecutor(
+        {"home.light": ToolResult(ok=False, data=answer, error="tool.error", decision="allow")}
+    )
+    reply = await _call(
+        _registry(executor), "home.light", {"entity_ids": ["light.wz_decke"], "on": True}
+    )
+    assert reply == answer
+
+
 async def test_list_is_forwarded_to_the_tool_unchanged() -> None:
     executor = FakeExecutor()
     result = await _call(_registry(executor), "home.list", {"area": "Wohnzimmer"})

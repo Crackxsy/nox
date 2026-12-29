@@ -6,7 +6,8 @@ name/target, or from the per-call `CallScope` of a tool that has one -> `Permiss
 (deny -> tool error; confirm -> `request_confirmation()` and wait, 60 s timeout = deny; allow ->
 run) -> execution with a timeout and cancellation on `security.kill_switch` -> every outcome is
 audited (actor/tool/action/target/decision/duration, never the tool's input or output - those may
-carry private content).
+carry private content). A handler that answers with a failure (`reported_failure`) is a failed
+call: audited as `failed`, `ok=False`, with its answer kept in `data` for the caller to explain.
 """
 
 from __future__ import annotations
@@ -34,12 +35,15 @@ from nox.security.model import (
     Risk,
     argument_binding,
 )
+from nox.security.reserved import untrusted_text
 from nox.security.taint import current_conversation
 from nox.tools.registry import ToolRegistry, ToolSpec
 
 log = get_logger(__name__)
 
 DEFAULT_TIMEOUT_S = 30.0
+#: How long the reason of a failed call may be where it is shown or spoken (`failure_reason`).
+MAX_REASON_CHARS = 200
 
 # Tool-error codes returned to the model/orchestrator (never a raised exception).
 ERR_UNKNOWN_TOOL = "tool.unknown"
@@ -98,6 +102,25 @@ class ToolTimeoutError(Exception):
 
 class ToolCancelledError(Exception):
     """The kill switch engaged while the handler was running."""
+
+
+def reported_failure(data: object) -> bool:
+    """Whether a handler's answer says the call did not work: `ok: False`, or - where the answer
+    has no `ok` at all, as a call routed to a device that never ran it - a non-empty `error`."""
+    if not isinstance(data, dict):
+        return False
+    if data.get("ok") is False:
+        return True
+    return "ok" not in data and bool(data.get("error"))
+
+
+def failure_reason(result: Any) -> str:
+    """Why a call failed, in the tool's own words where it gave any, else the error code: one
+    printable line of bounded length. The text may come from outside (a server, a file name): a
+    caller that puts it into a conversation marks that conversation (`nox.security.taint`)."""
+    data = getattr(result, "data", None) or {}
+    said = data.get("error") or data.get("reason") or result.error
+    return untrusted_text(said, MAX_REASON_CHARS)
 
 
 def split_tool_action(name: str) -> tuple[str, str]:
@@ -393,16 +416,21 @@ class ToolExecutor:
                 return failure.model_copy(update=update)
             return failure
 
+        failed = reported_failure(data)
+        if failed:
+            log.info("tools.call_reported_failure", tool=name)
         return self._finish(
             agent=actor,
             tool=tool,
             action=action,
             target=target,
+            device=device,
             task_id=task_id,
             decision=Decision.ALLOW,
             started=started,
-            result="ok",
-            ok=True,
+            result="failed" if failed else "ok",
+            ok=not failed,
+            error=ERR_FAILED if failed else None,
             data=data,
         )
 

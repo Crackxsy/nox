@@ -21,7 +21,10 @@ class Tools:
     async def execute(self, name: str, arguments: dict[str, Any]) -> ToolResult:
         self.calls.append((name, arguments, current_conversation()))
         data = self.answers.pop(0) if self.answers else {"ok": True}
-        return ToolResult(ok=True, data=data, decision="allow")
+        # As the executor answers: a failure the tool reports as data is a failed call.
+        failed = data.get("ok") is False or ("ok" not in data and bool(data.get("error")))
+        error = "tool.error" if failed else None
+        return ToolResult(ok=not failed, data=data, error=error, decision="allow")
 
     def gate(self) -> MusicGate:
         return MusicGate(

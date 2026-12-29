@@ -148,7 +148,8 @@ def _build_status(book: PlanBook) -> ToolSpec:
         progress = book.progress(plan_id)
         if progress is None:
             return {"ok": False, "error": f"no plan with the id {plan_id!r} has been started"}
-        return progress
+        # The plan's own `error` is part of the answer: asking for it worked.
+        return {"ok": True, **progress}
 
     return ToolSpec(
         name="plans.status",

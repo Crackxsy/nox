@@ -128,7 +128,7 @@ async def test_a_view_the_model_got_wrong_comes_back_as_a_sentence(core: NoxCore
 
     result = await _as_model(core, "view.show", **broken)
 
-    assert result.ok, "the tool answers; it does not raise"
+    assert not result.ok, "the tool answers that it did not work; it does not raise"
     assert result.data["ok"] is False and "row 0" in result.data["error"]
     payload = await _request(core, "views.list")
     assert payload["views"] == [], "nothing broken reaches the board"
