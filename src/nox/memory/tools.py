@@ -6,8 +6,11 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Protocol
 
+import yaml
 from pydantic import BaseModel, Field
 
+from nox.memory.capture import PROFILE_TYPES, sanitise_fact
+from nox.memory.frontmatter import FrontmatterError, is_ignored, parse_note
 from nox.memory.importance import MemoryType
 from nox.memory.items import MemoryService, MemoryWriteRefusedError
 from nox.memory.retrieval import RetrievalService
@@ -67,8 +70,8 @@ def make_memory_search_tool(retrieval: RetrievalService) -> ToolSpec:
 
 class MemoryWriteInput(BaseModel):
     text: str = Field(min_length=1)
-    type: str = MemoryType.CONVERSATION.value
-    source: str = "tool"
+    #: One of `PROFILE_TYPES`; anything else is stored as `user`, so it is listed and deletable.
+    type: str = MemoryType.USER.value
     confidence: float = Field(default=0.5, ge=0.0, le=1.0)
     explicit: bool | None = None
 
@@ -76,13 +79,12 @@ class MemoryWriteInput(BaseModel):
 def make_memory_write_tool(memory: MemoryService) -> ToolSpec:
     async def handler(arguments: dict[str, Any]) -> dict[str, Any]:
         parsed = MemoryWriteInput.model_validate(arguments)
+        text = sanitise_fact(parsed.text)
+        if not text:
+            return {"ok": False, "reason": "not one short plain sentence"}
+        kind = next((t for t in PROFILE_TYPES if t.value == parsed.type), MemoryType.USER)
         try:
-            row = await memory.create(
-                parsed.text,
-                type=parsed.type,
-                source=parsed.source,
-                explicit=parsed.explicit,
-            )
+            row = await memory.create(text, type=kind, source="tool", explicit=parsed.explicit)
         except MemoryWriteRefusedError as exc:
             return {"ok": False, "reason": str(exc)}
         return {"ok": True, "id": row.id, "importance": row.importance, "type": row.type}
@@ -118,7 +120,15 @@ def make_vault_read_tool(vault_dir: Path, zones: ZoneMatcher) -> ToolSpec:
             return {"ok": False, "reason": "privacy zone"}
         if not resolved.is_file():
             return {"ok": False, "reason": "not found"}
-        return {"ok": True, "path": parsed.path, "text": resolved.read_text(encoding="utf-8")}
+        try:
+            text = resolved.read_text(encoding="utf-8")
+            note = parse_note(resolved, text)
+        except (OSError, UnicodeDecodeError, yaml.YAMLError, FrontmatterError):
+            # Whether the note opts out cannot be told, so it is not handed out.
+            return {"ok": False, "reason": "note cannot be read"}
+        if is_ignored(note):
+            return {"ok": False, "reason": "note is marked as ignored"}
+        return {"ok": True, "path": parsed.path, "text": text}
 
     return ToolSpec(
         name="vault.read",

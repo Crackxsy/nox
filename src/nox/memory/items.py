@@ -7,6 +7,8 @@ Wraps `MemoryItemRepository` with importance scoring, embedding writes, and `mem
 
 from __future__ import annotations
 
+import hashlib
+import re
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -17,6 +19,26 @@ from nox.memory.embeddings import EmbeddingService
 from nox.memory.importance import MemoryType, score_importance
 
 log = get_logger(__name__)
+
+#: Suffix of `source` for a fact the user has not confirmed yet.
+UNCONFIRMED = ":unconfirmed"
+
+_WHITESPACE = re.compile(r"\s+")
+_PUNCTUATION = re.compile(r"[^\w\s]")
+
+
+def normalise_fact(text: str) -> str:
+    """Lower-case, no punctuation, single spaces: two spellings of one fact compare equal."""
+    return _WHITESPACE.sub(" ", _PUNCTUATION.sub(" ", text.lower())).strip()
+
+
+def is_unconfirmed(source: str) -> bool:
+    """A fact that waits for the user's confirmation before it reaches a model."""
+    return source.endswith(UNCONFIRMED)
+
+
+def _digest(text: str) -> str:
+    return hashlib.sha256(normalise_fact(text).encode("utf-8")).hexdigest()
 
 
 class PrivacyGate(Protocol):
@@ -48,6 +70,9 @@ class MemoryService:
             raise MemoryWriteRefusedError(
                 "memory write refused: privacy mode/zone/safe-mode forbids it"
             )
+        # Saying a forgotten fact again on purpose brings it back; learning it in passing does not.
+        if not source.startswith("capture"):
+            self.repo.remove_forgotten(_digest(text))
         type_value = type.value if isinstance(type, MemoryType) else str(type)
         importance = score_importance(text, explicit=explicit)
         row = self.repo.add(
@@ -76,6 +101,7 @@ class MemoryService:
         row = self.repo.get(item_id)
         if row is None:
             return False
+        self.repo.add_forgotten(_digest(row.text))
         ok = self.repo.delete(item_id)
         if not ok:
             return False
@@ -84,14 +110,18 @@ class MemoryService:
         await self._publish(E.MEMORY_DELETED, {"id": item_id, "reason": reason})
         return True
 
+    def is_forgotten(self, text: str) -> bool:
+        """Whether the user deleted this fact and has not stated it on purpose since."""
+        return self.repo.is_forgotten(_digest(text))
+
     async def search(self, query: str, *, k: int = 10) -> list[MemoryItemRow]:
         if self.embeddings is None:
-            return self.repo.search_fts(query, k)
+            return [r for r in self.repo.search_fts(query, k) if not is_unconfirmed(r.source)]
         hits = await self.embeddings.search(query, k=k, kind="memory_item")
         rows = self.repo.list_by_ids([h.ref_id for h in hits])
         order = {h.ref_id: i for i, h in enumerate(hits)}
         rows.sort(key=lambda r: order.get(r.id, len(order)))
-        return rows
+        return [r for r in rows if not is_unconfirmed(r.source)]
 
     async def _publish(self, name: str, payload: dict[str, object]) -> None:
         if self.bus is None:

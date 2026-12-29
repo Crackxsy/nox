@@ -363,3 +363,22 @@ def test_request_model_is_frozen() -> None:
     r = PermissionRequest(agent="a", tool="t", action="x", mode="m", risk=Risk.LOW)
     with pytest.raises(Exception):  # noqa: B017 - pydantic frozen raises ValidationError
         r.tool = "other"  # type: ignore[misc]
+
+
+@pytest.mark.parametrize(
+    "tool,action", [("memory.write", "write"), ("vault.append_inbox", "append_inbox")]
+)
+def test_a_tainted_conversation_confirms_what_would_be_kept(
+    engine: DefaultPermissionEngine, tool: str, action: str
+) -> None:
+    request = req(tool, action, Risk.MEDIUM, conversation="c1")
+    before = engine.check(request)
+    engine.mark_tainted("c1", "text from a web page")
+
+    after = engine.check(request)
+
+    assert before.decision is Decision.ALLOW
+    assert (after.decision, after.rule_id) == (Decision.CONFIRM, "taint.memory_write")
+    assert engine.check(req("memory.search", "", Risk.READ, conversation="c1")).decision is (
+        Decision.ALLOW
+    )

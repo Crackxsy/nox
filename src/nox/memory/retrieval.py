@@ -15,10 +15,12 @@ from __future__ import annotations
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import Literal
+from pathlib import Path
+from typing import Literal, Protocol
 
 from nox.data.db import Database
 from nox.memory.embeddings import EmbeddingService, SearchHit
+from nox.memory.items import is_unconfirmed
 
 #: Context budget for one turn. Measured on `llama3.2:3b`: ~2.2 ms of time-to-first-token per
 #: prompt token that is not already in the server's prefix cache, so 600 tokens is about 1.3 s in
@@ -74,6 +76,10 @@ class RetrievalResult:
         return max(scores) if scores else 0.0
 
 
+class ZoneMatcher(Protocol):
+    def path_zone(self, path: str) -> str | None: ...
+
+
 class RetrievalService:
     def __init__(
         self,
@@ -84,6 +90,8 @@ class RetrievalService:
         chars_per_token: int = CHARS_PER_TOKEN,
         min_score: float = DEFAULT_MIN_SCORE,
         score_margin: float = DEFAULT_SCORE_MARGIN,
+        zones: ZoneMatcher | None = None,
+        vault_dir: Path | None = None,
     ) -> None:
         self._db = db
         self._embeddings = embeddings
@@ -91,6 +99,8 @@ class RetrievalService:
         self._budget_chars = max_tokens * chars_per_token
         self._min_score = min_score
         self._score_margin = score_margin
+        self._zones = zones
+        self._vault_dir = vault_dir
 
     @property
     def max_tokens(self) -> int:
@@ -111,7 +121,10 @@ class RetrievalService:
         query = query.strip()
         if not query:
             return RetrievalResult(query=query, latency_ms=0.0)
-        hits = await self._embeddings.search(query, k=k)
+        found = await self._embeddings.search(query, k=k)
+        # Withheld rows are removed first: one of them must not raise the bar for the others.
+        readable = {hit: self._hydrate(hit.kind, hit.ref_id) for hit in found}
+        hits = [hit for hit in found if readable[hit][0] is not None]
         floor = self._vector_floor(hits)
         items: list[RetrievedItem] = []
         used = 0
@@ -123,7 +136,7 @@ class RetrievalService:
                 continue
             if hit.via == "fts":
                 limited = True
-            text, source = self._hydrate(hit.kind, hit.ref_id)
+            text, source = readable[hit]
             if text is None:
                 continue
             if items and used + len(text) > self._budget_chars:
@@ -162,13 +175,20 @@ class RetrievalService:
             row = self._db.fetch_one(
                 "SELECT text, source FROM memory_items WHERE id = ?", (ref_id,)
             )
-            if row is None:
+            if row is None or is_unconfirmed(str(row["source"] or "")):
                 return None, None
             return str(row["text"]), str(row["source"] or "memory")
         row = self._db.fetch_one("SELECT text, path FROM vault_chunks WHERE id = ?", (ref_id,))
-        if row is None:
+        if row is None or self._is_zoned(str(row["path"])):
             return None, None
         return str(row["text"]), str(row["path"])
+
+    def _is_zoned(self, path: str) -> bool:
+        """Checked at read time: a zone added after a note was indexed applies at once."""
+        if self._zones is None:
+            return False
+        names = [path] if self._vault_dir is None else [path, str(self._vault_dir / path)]
+        return any(self._zones.path_zone(name) is not None for name in names)
 
 
 def format_context(result: RetrievalResult) -> str:

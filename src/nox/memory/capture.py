@@ -42,7 +42,13 @@ from nox.core.logging import get_logger
 from nox.data.repos import MemoryItemRepository, MemoryItemRow
 from nox.memory.embeddings import EmbeddingService
 from nox.memory.importance import MemoryType
-from nox.memory.items import MemoryService, MemoryWriteRefusedError
+from nox.memory.items import (
+    UNCONFIRMED,
+    MemoryService,
+    MemoryWriteRefusedError,
+    is_unconfirmed,
+    normalise_fact,
+)
 
 log = get_logger(__name__)
 
@@ -77,7 +83,6 @@ DUPLICATE_SCORE = 0.92
 MAX_FACT_CHARS = 200
 
 _SOURCE = "capture"
-_UNCONFIRMED = ":unconfirmed"
 
 #: Where a turn came from: `voice` (the microphone - the default, since the voice path is the one
 #: that does not say), `chat` (the dashboard), `remote` (the phone bridge), `paste` (a chat message
@@ -90,8 +95,6 @@ TRUSTED_ORIGINS = frozenset({"voice", "chat"})
 #: A chat message longer than this, or with this many line breaks, reads like pasted text.
 _PASTE_CHARS = 400
 _PASTE_LINES = 3
-_WHITESPACE = re.compile(r"\s+")
-_PUNCTUATION = re.compile(r"[^\w\s]")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 #: A fact that starts like markup or an instruction is not a fact. Facts are plain sentences.
 _MARKUP_STARTS = ("#", "-", "*", ">", "[", "{", "<")
@@ -118,14 +121,9 @@ def _looks_pasted(text: str) -> bool:
     return len(text) > _PASTE_CHARS or text.count("\n") >= _PASTE_LINES
 
 
-def is_unconfirmed(source: str) -> bool:
-    """A captured fact that waits for the user's confirmation before it reaches the prompt."""
-    return source.startswith(f"{_SOURCE}:") and source.endswith(_UNCONFIRMED)
-
-
 def confirmed_source(source: str) -> str:
     """`source` with the unconfirmed mark removed (unchanged when there is none)."""
-    return source.removesuffix(_UNCONFIRMED) if is_unconfirmed(source) else source
+    return source.removesuffix(UNCONFIRMED) if is_unconfirmed(source) else source
 
 
 @dataclass(frozen=True, slots=True)
@@ -133,11 +131,6 @@ class CapturedFact:
     text: str
     type: MemoryType
     confidence: float
-
-
-def normalise_fact(text: str) -> str:
-    """Lower-case, no punctuation, single spaces: two spellings of one fact compare equal."""
-    return _WHITESPACE.sub(" ", _PUNCTUATION.sub(" ", text.lower())).strip()
 
 
 def sanitise_fact(text: str) -> str:
@@ -205,7 +198,7 @@ class UserProfile:
         self._user_name = user_name
         self._max_chars = max_chars
 
-    def items(self, limit: int = 200) -> list[MemoryItemRow]:
+    def items(self, limit: int | None = None) -> list[MemoryItemRow]:
         """Most important first, then newest first."""
         return self._repo.list_by_types([t.value for t in PROFILE_TYPES], limit=limit)
 
@@ -374,7 +367,7 @@ class FactCapture:
         facts = await self._extract(exchanges)
         source = f"{_SOURCE}:{origin}"
         if origin not in TRUSTED_ORIGINS:
-            source += _UNCONFIRMED
+            source += UNCONFIRMED
         stored = 0
         try:
             for fact in facts:
@@ -418,6 +411,8 @@ class FactCapture:
         return [f for f in facts if f.confidence >= 0.5][: self.max_facts]
 
     async def _is_known(self, text: str) -> bool:
+        if self.memory.is_forgotten(text):
+            return True
         wanted = normalise_fact(text)
         if any(normalise_fact(row.text) == wanted for row in self.profile.items()):
             return True
