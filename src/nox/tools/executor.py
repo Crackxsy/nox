@@ -23,6 +23,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 from nox.core.events import E, EventBus
 from nox.core.logging import get_logger
+from nox.ipc.errors import IpcError
 from nox.security.display import confirmation_detail
 from nox.security.model import (
     AuditLog,
@@ -86,6 +87,9 @@ class ToolResult(BaseModel):
     error: str | None = None
     decision: str = Decision.DENY.value
     duration_ms: float = 0.0
+    #: The typed error a failing handler raised (`IpcError`), for a caller that passes it on.
+    cause: str = ""
+    retryable: bool = False
 
 
 class ToolTimeoutError(Exception):
@@ -139,7 +143,8 @@ class ToolExecutor:
         target_argument: str = "",
     ) -> ToolResult:
         """Run one call for `agent`. A caller nobody can be asked for passes `interactive=False`:
-        a call that would need a confirmation is refused. `actor` names the caller in the audit
+        a call that would need a confirmation is refused, and so is one that only an answer
+        remembered for someone else's call would allow. `actor` names the caller in the audit
         log where that is more precise than `agent` (which the rules see); `target_argument`
         names the argument that is the permission target of a tool that declares none."""
         started = self._clock()
@@ -234,7 +239,7 @@ class ToolExecutor:
         result = self._permission_engine.check(request)
         decision = result.decision
         decided_by = "grant" if result.grant_id else "profile"
-        if decision is Decision.CONFIRM and not interactive:
+        if not interactive and (decision is Decision.CONFIRM or result.grant_id):
             return self._finish(
                 agent=actor,
                 tool=tool,
@@ -370,7 +375,7 @@ class ToolExecutor:
             )
         except Exception as exc:  # noqa: BLE001 - a failing handler is a tool error, not a crash
             log.error("tools.call_failed", tool=name, error=f"{type(exc).__name__}: {exc}")
-            return self._finish(
+            failure = self._finish(
                 agent=actor,
                 tool=tool,
                 action=action,
@@ -383,6 +388,10 @@ class ToolExecutor:
                 ok=False,
                 error=ERR_FAILED,
             )
+            if isinstance(exc, IpcError):
+                update = {"cause": exc.code, "retryable": exc.retryable}
+                return failure.model_copy(update=update)
+            return failure
 
         return self._finish(
             agent=actor,

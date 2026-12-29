@@ -1223,5 +1223,7 @@ class PluginManager:
         )
         if result.ok or result.data is not None:
             return {"ok": result.ok, "result": dict(result.data or {})}
-        code, text = _CALL_ERRORS.get(result.error or "", (ERR_INTERNAL, "the tool failed"))
-        raise IpcError(code, f"{p.name}: {text}")
+        code, text = _CALL_ERRORS.get(
+            result.error or "", (result.cause or ERR_INTERNAL, "the tool failed")
+        )
+        raise IpcError(code, f"{p.name}: {text}", retryable=result.retryable)

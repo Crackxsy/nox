@@ -145,3 +145,19 @@ async def test_a_call_that_needs_a_confirmation_asks_nobody_and_is_audited(
         assert built.tool_audit.entries[-1]["decision"] == "deny"
     finally:
         await built.manager.stop("test")
+
+
+@pytest.mark.parametrize(
+    ("code", "retryable"), [("unavailable", True), ("timeout", True), ("validation.failed", False)]
+)
+async def test_the_targets_error_code_and_retryability_reach_the_caller(
+    running: Harness, code: str, retryable: bool
+) -> None:
+    running.hub.responses["tool.call"] = IpcError(code, "no", retryable=retryable)
+
+    with pytest.raises(IpcError) as exc:
+        await call(running)
+
+    assert (exc.value.code, exc.value.retryable) == (code, retryable)
+    assert running.tool_audit.entries[-1]["result"] == "failed"
+    del running.hub.responses["tool.call"]

@@ -10,7 +10,7 @@ from pydantic import BaseModel
 
 from nox.security.model import Decision, Risk
 from nox.security.permissions import DefaultPermissionEngine
-from nox.tools.executor import ToolExecutor
+from nox.tools.executor import ERR_CONFIRM_REQUIRED, ToolExecutor
 from nox.tools.registry import ToolRegistry, ToolSpec
 
 
@@ -136,3 +136,47 @@ async def test_a_remembered_allow_covers_only_that_target(
     assert await _asked(executor, engine, name, first, remember=True)
     assert not await _asked(executor, engine, name, same)
     assert await _asked(executor, engine, name, other)
+
+
+@pytest.mark.parametrize(
+    ("name", "arguments"),
+    [
+        ("telegram.send", {"chat_id": "club", "text": "hello"}),
+        ("shell.run", {"path": f"cmd:tool#{'a' * 16} argv={'b' * 32} tool build"}),
+    ],
+)
+async def test_a_remembered_allow_is_not_used_where_nobody_can_be_asked(
+    executor: ToolExecutor,
+    engine: DefaultPermissionEngine,
+    registry: ToolRegistry,
+    name: str,
+    arguments: dict[str, Any],
+) -> None:
+    ran: list[dict[str, Any]] = []
+
+    async def handler(payload: dict[str, Any]) -> dict[str, Any]:
+        ran.append(payload)
+        return {}
+
+    if name == "shell.run":
+        registry.register(
+            ToolSpec(
+                name=name,
+                description=name,
+                input_model=FileArgs,
+                risk=Risk.HIGH,
+                handler=handler,
+                targets=lambda payload: str(payload.get("path") or ""),
+            )
+        )
+    assert await _asked(executor, engine, name, arguments, remember=True)
+    assert not await _asked(executor, engine, name, arguments), "remembered for the chat"
+    ran.clear()
+
+    result = await executor.call(
+        "plugin", name, arguments, mode="companion", origin="plugin", interactive=False
+    )
+
+    assert result.ok is False
+    assert result.error == ERR_CONFIRM_REQUIRED
+    assert ran == [] and engine.pending() == []
