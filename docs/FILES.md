@@ -52,6 +52,12 @@ There is no delete that cannot be undone. `file.delete` goes through the Windows
 `FOF_ALLOWUNDO`, which is what puts a file in the Recycle Bin; `os.unlink` does not, whatever flags
 it is given. If the shell call is unavailable or fails, the file stays and the tool says so.
 
+Where Windows would delete for good instead, Nox does not delete at all and says why: network and
+removable drives, a Recycle Bin that is switched off (policy, or "delete immediately" for that
+drive), a file or folder larger than the bin (where no size is stored, 5 % of the drive), a path of
+260 characters or more, and whenever one of these cannot be read. Delete such a file yourself in
+Explorer, which asks before it destroys something.
+
 Turning `files.delete_to_recycle_bin` off does not switch to a plain delete - it removes the delete
 tool entirely.
 

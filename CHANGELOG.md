@@ -65,6 +65,9 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 - **A restart no longer lifts a stop or a panic.** Both are written down and stay until you resume
   them, also when the stored file is damaged or gone. Resume in the dashboard or the tray menu, or
   run `nox resume` on a machine without a screen.
+- A voice or plugin worker no longer applies a registration reply of a connection that was lost
+  before the reply was processed. Such a reply could open microphone, camera, screen or cloud
+  again, or leave the private mode, although the worker had just closed everything.
 - Events to everyone but the shell and the dashboard are an allow-list, field by field: a
   paired device, a plugin or a worker no longer receives failure texts or file paths, and
   unknown events and fields are not sent.
@@ -107,6 +110,9 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   so a recording backend wired later cannot record past the privacy settings.
 
 ### Fixed
+- **Deleting never destroys.** On a network or removable drive, with the Recycle Bin switched off,
+  or for something larger than the bin, `file.delete` could remove files for good while reporting
+  them as recoverable. It now refuses there, and wherever that cannot be established, and says why.
 - **No folders, user names or device names from the voice package.** Voice logs and tile
   details drop paths and the user name, the capture notice carries a health code instead of a
   system message, a refused download keeps its HTTP status, an invalid voice config its field and
