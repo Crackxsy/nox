@@ -315,8 +315,20 @@ guard alone would let through.
 
 **The hard boundary.** Nox has no tool for a door lock, an alarm panel, a water or gas valve, or a
 garage door. Those entities never appear in a listing and naming one explicitly is refused with a
-logged reason. It is enforced in `src/nox/home/boundary.py` and in the plugin that uses it, not by
+logged reason. A cover that reports no device class, and every switch, is judged by its id, all its
+names and its room: one containing a word part for a door, gate, garage, lock, valve or alarm is
+not listed either. This is deliberately too strict ("Store" contains "tor"). Without a readable
+registry or without any name, such a device is not listed at all. It is enforced in `src/nox/home/boundary.py` and in the plugin that uses it, not by
 an instruction in a prompt: a control a text field can talk its way past is not a control.
+
+**Short commands.** A sentence that is matched without a model (`home.command`) moves lights, media
+players and thermostats, a switch only if it reports the device class `outlet`, and a cover only if
+it reports `awning`, `blind`, `curtain`, `shade` or `shutter` and its name says so too ("Rollo",
+"Markise"). Every other switch, cover or scene is left to the normal way through the chat, where the
+permission rules apply; "alle" leaves it out and says how many. To release one for short commands,
+add its entity id to `home.quick_targets`. A release never covers a door, gate, garage or lock. A
+light whose name or id reads like a gate relay is left out too ("Garagenlicht" is a lamp). For a
+cover that is clearly a blind, "Terrassentür" and "Balkontür" only say where it hangs.
 
 **Which rooms.** `home.areas_allowed` limits Nox to the rooms you name (empty = every room). It is
 checked in the plugin worker before a service call is built, so it is a real restriction rather

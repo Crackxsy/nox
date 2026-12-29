@@ -237,7 +237,12 @@ class HomePlugin:
             if reason is not None:
                 raise ForbiddenEntityError(entity_id, reason)
             raise ValueError(f"{entity_id!r} is not an entity Nox can see in Home Assistant")
-        require_allowed(entity_id, expected_domain=domain, attributes=row.attributes)
+        require_allowed(
+            entity_id,
+            expected_domain=domain,
+            attributes=row.attributes,
+            names=(row.name, row.area),
+        )
         allowed = [area.strip().lower() for area in self.settings.areas_allowed if area.strip()]
         if allowed and row.area.strip().lower() not in allowed:
             raise ValueError(
@@ -351,7 +356,10 @@ class HomePlugin:
             inventory = await self._refresh_inventory()
         except (HomeCommandError, ConnectionError, TimeoutError) as exc:
             return {"ok": False, "connected": True, "reason": str(exc), "entity": None}
-        reason = inventory.hidden_reason(data.entity_id) or forbidden_reason(data.entity_id)
+        reason = inventory.hidden_reason(data.entity_id)
+        if reason is None and inventory.by_id(data.entity_id) is None:
+            # Unlisted: the id alone still says why. A listed one passed with its attributes.
+            reason = forbidden_reason(data.entity_id)
         if reason is not None:
             self.api.log.warning("home.entity_refused", entity=data.entity_id, reason=reason)
             return {

@@ -29,7 +29,7 @@ HOUSE = IntentSnapshot(
         KnownEntity("light.wz_decke", "Deckenlampe", "Wohnzimmer", "on"),
         KnownEntity("light.wz_steh", "Stehlampe", "Wohnzimmer", "off"),
         KnownEntity("light.kueche", "Küchenlicht", "Küche", "on"),
-        KnownEntity("switch.kaffee", "Kaffeemaschine", "Küche", "off"),
+        KnownEntity("switch.kaffee", "Kaffeemaschine", "Küche", "off", {"device_class": "outlet"}),
         KnownEntity("media_player.wz", "Fernseher", "Wohnzimmer", "playing"),
         KnownEntity("climate.bad", "Heizung Bad", "Bad", "heat"),
         KnownEntity("cover.wz_rollo", "Rollladen", "Wohnzimmer", "open", {"device_class": "blind"}),
@@ -38,6 +38,7 @@ HOUSE = IntentSnapshot(
         KnownEntity("sensor.wz_temp", "Temperatur", "Wohnzimmer", "21.5"),
     ),
     areas=("Wohnzimmer", "Küche", "Bad"),
+    released=frozenset({"scene.kino"}),
 )
 
 

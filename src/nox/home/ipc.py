@@ -16,7 +16,7 @@ asserted.
 from __future__ import annotations
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 
 import httpx
@@ -132,7 +132,7 @@ def register_home_ipc(
         return result.as_dict()
 
     async def h_command(ctx: RequestContext, p: HomeCommandInput) -> dict[str, Any]:
-        return await run_command(ctx, p.text, call)
+        return await run_command(ctx, p.text, call, released=settings().quick_targets)
 
     registry.register("home.status", EmptyPayload, h_status, roles=UI_ROLES)
     registry.register("home.list", HomeListInput, h_list, roles=UI_ROLES)
@@ -146,7 +146,9 @@ def register_home_ipc(
 ToolCaller = Callable[[RequestContext, str, dict[str, Any]], Any]
 
 
-async def run_command(ctx: RequestContext, text: str, call: ToolCaller) -> dict[str, Any]:
+async def run_command(
+    ctx: RequestContext, text: str, call: ToolCaller, *, released: Sequence[str] = ()
+) -> dict[str, Any]:
     """Resolve one sentence deterministically and, if it resolved, execute it.
 
     The returned `match_ms` is the matching cost alone - the `home.list` call before it and the
@@ -154,7 +156,7 @@ async def run_command(ctx: RequestContext, text: str, call: ToolCaller) -> dict[
     to be free of an AI round trip.
     """
     listing = await call(ctx, "home.list", {"area": "", "domain": ""})
-    snapshot = IntentSnapshot.from_payload(listing)
+    snapshot = IntentSnapshot.from_payload(listing, released=released)
     started = time.perf_counter()
     intent = resolve_intent(text, snapshot)
     match_ms = (time.perf_counter() - started) * 1000.0

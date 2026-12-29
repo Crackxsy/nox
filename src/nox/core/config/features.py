@@ -420,6 +420,9 @@ class HomeConfig(StrictSection):
     #: enforced in the plugin worker before a service call is built, so it is a real restriction
     #: and not a hint to the model.
     areas_allowed: list[str] = Field(default_factory=list)
+    #: Entity ids a short command (`home.command`) may move although they do not say that they are
+    #: harmless. It releases no door, gate, garage or lock. Empty = none.
+    quick_targets: list[str] = Field(default_factory=list)
     #: Reconnect backoff, doubled from `min` up to `max` between two connection attempts.
     min_backoff_s: float = Field(default=1.0, gt=0.0)
     max_backoff_s: float = Field(default=30.0, gt=0.0)
