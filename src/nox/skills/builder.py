@@ -36,6 +36,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
+from nox.ai.providers.claude_session import kill_tree
 from nox.core.logging import get_logger
 
 log = get_logger(__name__)
@@ -53,6 +54,8 @@ __all__ = [
 ]
 
 BUILD_TOOLS = ("Read", "Edit", "Write", "Glob", "Grep")
+#: How long a cancelled session has to be gone; a kill's stop hook has 2 s for everything.
+CANCEL_WAIT_S = 0.5
 
 #: The builder's whole permission set: its own folder (the working directory), nothing else.
 BUILDER_SETTINGS: dict[str, Any] = {
@@ -228,10 +231,14 @@ class ClaudeCodeSkillBuilder:
                 self._process.communicate(build_prompt(request).encode("utf-8")), self._timeout_s
             )
         except TimeoutError:
-            await self.cancel()
+            with contextlib.suppress(TimeoutError):
+                await self.cancel()
             return BuildOutcome(False, f"the build took longer than {self._timeout_s:g} s")
         finally:
-            code = self._process.returncode if self._process else None
+            process = self._process
+            code = process.returncode if process else None
+            if process is not None and code is None:  # cancelled or failed: nothing keeps running
+                kill_tree(process.pid)
             self._process = None
         if code != 0:
             tail = (err or b"").decode("utf-8", errors="replace")[-300:]
@@ -239,13 +246,12 @@ class ClaudeCodeSkillBuilder:
         return BuildOutcome(True, _summary(out))
 
     async def cancel(self) -> None:
-        """Kill switch: end a running session at once."""
+        """Kill switch: end a running session and everything it started at once. Raises
+        `TimeoutError` when it is not gone in time."""
         process = self._process
         if process is not None and process.returncode is None:
-            with contextlib.suppress(ProcessLookupError):
-                process.kill()
-            with contextlib.suppress(Exception):
-                await asyncio.wait_for(process.wait(), 5.0)
+            kill_tree(process.pid)
+            await asyncio.wait_for(process.wait(), CANCEL_WAIT_S)
 
 
 def _summary(out: bytes) -> str:

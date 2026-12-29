@@ -7,9 +7,9 @@ Claude Code is there - any model that calls tools can use them.
 **Bridge** - connects the Claude Code conversation session to Nox's tools.
 
 Creates the `McpGate`, registers its two IPC requests for the `mcp` role, hands it to the Claude
-Code provider's conversation session, and ties that session to the kill switch: on
-`security.kill_switch` the Claude Code process tree and its bridge die immediately, and nothing is
-restarted until the system is resumed. When the provider is configured for it, the session is
+Code provider's conversation session, and ties that session to the kill switch: in a stop hook the
+Claude Code process tree and its bridge die immediately, and nothing is restarted until the system
+is resumed. When the provider is configured for it, the session is
 started ahead of the first turn, so the first sentence does not wait for a cold start.
 
 Installed after `capabilities`, whose tool loop it serves.
@@ -77,7 +77,7 @@ class McpRuntime:
 
     def watch(self, core: Any) -> None:
         self._unsubs = [
-            core.bus.subscribe(E.SECURITY_KILL_SWITCH, self._on_kill),
+            core.security.killswitch.register_stop_hook("mcp.session", self._on_kill),
             core.bus.subscribe(E.SYSTEM_STARTED, self._on_started),
             core.bus.subscribe(E.PRIVACY_MODE_CHANGED, self._on_privacy),
         ]
@@ -89,12 +89,14 @@ class McpRuntime:
         if self._cloud_allowed():
             return
         loop = self._tool_loop()
-        if loop is not None:
-            await loop.end_all()
-        self.provider.conversation.halt()
+        try:
+            if loop is not None:
+                await loop.end_all()
+        finally:
+            self.provider.conversation.halt()
         log.info("mcp.halted_for_privacy")
 
-    async def _on_kill(self, _event: Event) -> None:
+    async def _on_kill(self) -> None:
         await self.provider.conversation.kill()
         log.warning("mcp.session_killed")
 
@@ -122,11 +124,11 @@ class McpClientRuntime:
 
     def watch(self, core: Any) -> None:
         self._unsubs = [
-            core.bus.subscribe(E.SECURITY_KILL_SWITCH, self._on_kill),
+            core.security.killswitch.register_stop_hook("mcp.servers", self._on_kill),
             core.bus.subscribe(E.SYSTEM_STARTED, self._on_started),
         ]
 
-    async def _on_kill(self, _event: Event) -> None:
+    async def _on_kill(self) -> None:
         await self.manager.halt()
         log.warning("mcp.servers_halted")
 

@@ -24,6 +24,7 @@ from nox.plugins.manager import (
     PluginRegister,
     PluginSecretGet,
     PluginState,
+    PluginStopError,
     PluginToolCall,
     PluginToolDeclaration,
 )
@@ -295,6 +296,28 @@ async def test_a_worker_that_does_not_ack_is_terminated(harness: Harness) -> Non
     await manager.stop_all("kill_switch", ack_timeout_s=0.05)
     assert harness.processes[0].terminated is True
     assert manager.records()["demo"].state is PluginState.STOPPED
+
+
+@pytest.mark.parametrize("behaviour", ["raises", "survives"])
+async def test_stop_all_fails_when_a_worker_was_not_stopped(
+    harness: Harness, behaviour: str
+) -> None:
+    manager = harness.manager
+    await manager.start()
+    await harness.register()
+    process = harness.processes[0]
+
+    def terminate() -> None:
+        if behaviour == "raises":
+            raise OSError("access denied")
+
+    process.terminate = terminate  # type: ignore[method-assign]
+    process.kill = lambda: None  # type: ignore[method-assign]
+
+    with pytest.raises(PluginStopError, match="demo"):
+        await manager.stop_all("kill_switch", ack_timeout_s=0.05)
+    await manager.stop("test")  # a shutdown goes on all the same
+    process.exit(0)
 
 
 # ---- IPC handlers --------------------------------------------------------------------------------

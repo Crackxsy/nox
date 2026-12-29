@@ -23,7 +23,6 @@ from typing import Any, Protocol
 import psutil
 
 from nox.core.config import NoxConfig
-from nox.core.events import E, Event
 from nox.core.extension import ExtensionRuntime
 from nox.core.logging import get_logger
 from nox.desktop.anticheat import ANTI_CHEAT_PROCESSES
@@ -157,11 +156,10 @@ def _install_computer_use(core: CoreLike) -> ComputerUse:
         unremember=lambda: engine.revoke_scope("session:computer/session_start"),
     )
 
-    async def on_kill(_event: Event) -> None:
+    async def on_kill() -> None:
         end("kill switch")
 
-    if core.bus is not None:
-        core.bus.subscribe(E.SECURITY_KILL_SWITCH, on_kill)
+    core.security.killswitch.register_stop_hook("desktop.computer_use", on_kill)
     return computer
 
 
