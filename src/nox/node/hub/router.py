@@ -510,6 +510,23 @@ def routed_spec(
                 payload[ROUTE_PRECHECK_KEY] = await off_loop(precheck, inner(payload)) or ""
             except TimeoutError:
                 payload[ROUTE_PRECHECK_KEY] = "check_timeout"
+        if core is not None and core.prepare is not None and runs_here(payload):
+            # What the core tool finds out before the question (the page a click is for, a
+            # path as it resolves) is found out for its routed form too. It adds to the
+            # payload itself.
+            await core.prepare(payload)
+
+    def runs_here(payload: dict[str, Any]) -> bool:
+        resolution = resolve(
+            name,
+            payload.get(DEVICE_KEY),
+            entries=registry.entries(),
+            core_has=True,
+            side_effects=side_effects,
+            default=defaults().get(name),
+            origin=origin_device(),
+        )
+        return resolution.error is None and resolution.device == CORE
 
     return dataclasses.replace(
         template,

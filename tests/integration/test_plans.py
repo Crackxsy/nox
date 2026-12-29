@@ -168,21 +168,24 @@ async def test_the_status_tool_reports_what_happened(core: NoxCore) -> None:
 async def test_a_step_that_does_not_work_fails_the_plan_and_names_the_step(core: NoxCore) -> None:
     """A plan that stopped has to say where. "The plan failed" on its own helps nobody.
 
-    The second step asks `capabilities.check` for an empty name, which its input model rejects - a
-    step that fails for a reason no profile can change, so the assertion holds in every build.
+    The second step reads a note that does not exist: its arguments are fine when the plan is
+    proposed, and it fails in every build whatever the profile says.
     """
     proposed = await _as_model(
         core,
         "plans.propose",
         title="Eins gut, eins kaputt",
-        steps=[{"tool": "time.now"}, {"tool": "capabilities.check", "arguments": {"name": ""}}],
+        steps=[
+            {"tool": "time.now"},
+            {"tool": "vault.read", "arguments": {"path": "gibt-es-nicht.md"}},
+        ],
     )
     approved = await _request(core, "plans.approve", plan=proposed.data["plan"]["id"])
 
     row = await _finished(core, approved["task"])
 
     assert row.status is TaskStatus.FAILED
-    assert "step 1" in row.error and "capabilities.check" in row.error
+    assert "step 1" in row.error and "vault.read" in row.error
     results = (row.checkpoint or {}).get("done", [])
     assert results[0]["ok"] is True, "the step before the broken one still ran"
     assert results[1]["ok"] is False

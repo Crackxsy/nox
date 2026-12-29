@@ -15,6 +15,7 @@ from typing import Any
 
 from nox.core.events import HealthStatus
 from nox.core.health import Check
+from nox.core.health_reasons import note_detail
 from nox.core.logging import get_logger
 from nox.pm.focus import FocusService
 from nox.pm.index import PmIndex
@@ -38,6 +39,8 @@ class PmRuntime:
     indexed: asyncio.Event = field(default_factory=asyncio.Event)
     item_count: int = 0
     task: asyncio.Task[None] | None = None
+    #: Why the first scan failed; empty otherwise.
+    error: str = ""
 
     async def ready(self, timeout: float | None = None) -> bool:
         """Await the initial scan. Returns False when it did not finish inside `timeout`."""
@@ -86,7 +89,8 @@ async def _initial_index(runtime: PmRuntime) -> None:
         items: list[WorkItem] = await asyncio.to_thread(runtime.repo.all_items)
         await asyncio.to_thread(runtime.index.rebuild, items)
     except Exception as exc:  # noqa: BLE001 - a broken vault degrades pm, it never kills the boot
-        log.error("pm.index_failed", error=f"{type(exc).__name__}: {exc}")
+        runtime.error = f"{type(exc).__name__}: {exc}"
+        log.error("pm.index_failed", error=runtime.error)
         return
     runtime.watcher.seed_known_hashes(items)
     runtime.watcher.start()
@@ -96,14 +100,20 @@ async def _initial_index(runtime: PmRuntime) -> None:
 
 
 def _add_health_check(core: Any, runtime: PmRuntime) -> None:
-    """`limited` while the first scan runs - honest, never a faked `available`."""
+    """`limited` while the first scan runs, and when a scan failed or had to leave notes out."""
     health = getattr(core, "health", None)
     if health is None:
         return
 
     async def probe() -> tuple[HealthStatus, str]:
-        if not runtime.indexed.is_set():
+        error = getattr(runtime, "error", "")
+        if not error and not runtime.indexed.is_set():
             return HealthStatus.LIMITED, "pm_indexing"
+        if not error and runtime.indexed.is_set() and hasattr(runtime, "watcher"):
+            skipped = len(runtime.repo.skipped)
+            error = runtime.watcher.last_error or (f"{skipped} notes skipped" if skipped else "")
+        if error:
+            return HealthStatus.LIMITED, note_detail("pm", "vault_scan_failed", error)
         return HealthStatus.AVAILABLE, "ok"
 
     try:

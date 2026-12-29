@@ -29,6 +29,13 @@ At most twelve steps, because a plan you have to read before approving has to st
 | Nox starts one (`plans.start`) | High risk, so you are asked first - in every profile. |
 | You approve in the dashboard | Runs. The click *is* the confirmation. |
 
+The question before `plans.start` lists every step with its tool, risk and arguments (secrets
+hidden); the title alone is the model's own wording. `plans.list` carries the same arguments for the
+shell and dashboard on this computer only; a paired device and the answers to the model
+(`plans.propose`, `plans.waiting`) leave them out. Text to be typed into a page stays hidden, since
+the field is not known yet. Arguments a step's tool would refuse or does not take are already
+refused when the plan is proposed.
+
 Either way, every step still goes through the permission engine when it gets there. A step whose
 tool needs confirming will ask, which means a plan full of confirmable steps is a plan to run while
 you are watching: unattended, those steps time out and are recorded as refused.

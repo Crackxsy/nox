@@ -28,8 +28,6 @@ __all__ = ["PlanBook"]
 #: a loop cannot grow the process.
 MAX_PROPOSALS = 20
 
-LIVE_STATUSES = (TaskStatus.PENDING, TaskStatus.RUNNING, TaskStatus.DONE, TaskStatus.FAILED)
-
 
 class QueueLike(Protocol):
     async def submit(
@@ -39,7 +37,9 @@ class QueueLike(Protocol):
 
 class TasksLike(Protocol):
     def get(self, task_id: str) -> TaskRow | None: ...
-    def list_by_status(self, *statuses: TaskStatus, limit: int = 100) -> list[TaskRow]: ...
+    def list_by_status(
+        self, *statuses: TaskStatus, limit: int = 100, kind: str | None = None
+    ) -> list[TaskRow]: ...
 
 
 @dataclass(slots=True)
@@ -88,7 +88,8 @@ class PlanBook:
 
     def rows(self) -> list[TaskRow]:
         """Every plan row the task table still holds, newest first."""
-        rows = [row for row in self.tasks.list_by_status(*LIVE_STATUSES) if row.kind == KIND]
+        # No limit: the table returns the oldest first, so a cut would drop the newest plans.
+        rows = self.tasks.list_by_status(*TaskStatus, limit=-1, kind=KIND)
         return sorted(rows, key=lambda row: row.created_at, reverse=True)
 
     def progress(self, plan_id: str) -> dict[str, Any] | None:

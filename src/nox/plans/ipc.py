@@ -18,8 +18,10 @@ from pydantic import BaseModel, Field
 from nox.core.logging import get_logger
 from nox.ipc.dispatch import EmptyPayload, RequestContext, RequestRegistry
 from nox.ipc.errors import ERR_NOT_FOUND, ERR_PERMISSION, IpcError
-from nox.ipc.roles import DEVICE_ROLE, UI_ROLES
+from nox.ipc.roles import DEVICE_ROLE, UI_ROLES, is_owner_role
 from nox.plans.book import PlanBook
+from nox.plans.tools import step_view
+from nox.tools.registry import ToolRegistry
 
 log = get_logger(__name__)
 
@@ -38,15 +40,18 @@ def register_plan_ipc(
     registry: RequestRegistry,
     book: PlanBook,
     *,
+    tools: ToolRegistry,
     device_guard: Callable[[], Any] | None = None,
 ) -> None:
     """Register the three `plans.*` requests for the UI roles. `device_guard` returns the core's
     `DevicePinGuard` once network access installed one: approving a plan starts work in the
     background, so from a paired device it needs the PIN."""
 
-    async def p_list(_ctx: RequestContext, _payload: EmptyPayload) -> dict[str, Any]:
+    async def p_list(ctx: RequestContext, _payload: EmptyPayload) -> dict[str, Any]:
+        # Arguments can carry note text and file contents: for this computer's own windows only.
+        show = (lambda step: step_view(step, tools)[0]) if is_owner_role(ctx.role) else None
         return {
-            "waiting": [plan.review() for plan in book.waiting()],
+            "waiting": [plan.review(show=show) for plan in book.waiting()],
             "started": book.history(),
         }
 

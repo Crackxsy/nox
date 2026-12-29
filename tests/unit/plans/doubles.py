@@ -42,5 +42,8 @@ class FakeTasks:
     def get(self, task_id: str) -> TaskRow | None:
         return next((row for row in self.rows if row.id == task_id), None)
 
-    def list_by_status(self, *statuses: TaskStatus, limit: int = 100) -> list[TaskRow]:
-        return [row for row in self.rows if row.status in statuses][:limit]
+    def list_by_status(
+        self, *statuses: TaskStatus, limit: int = 100, kind: str | None = None
+    ) -> list[TaskRow]:
+        rows = [r for r in self.rows if r.status in statuses and kind in (None, r.kind)]
+        return rows if limit < 0 else rows[:limit]
