@@ -122,8 +122,11 @@ def test_a_tainted_conversation_creates_no_remembered_grant(
         engine.reply(grant_id, Decision.ALLOW, remember=True)
         result = await engine.await_confirmation(grant_id)
         assert result.decision is Decision.ALLOW and result.grant_id is None
-        # The same question in a clean conversation may still be remembered.
-        grant_id = engine.request_confirmation(request("c2"))
+        # Nor in a clean one: the command's own output would undo it at once.
+        engine.request_confirmation(request("c2"))
+        assert engine.pending_requests()[0].remember_ttl_s == 0
+        # Asked outside a conversation, it may still be remembered.
+        grant_id = engine.request_confirmation(request(""))
         engine.reply(grant_id, Decision.ALLOW, remember=True)
         assert (await engine.await_confirmation(grant_id)).grant_id is not None
 

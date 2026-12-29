@@ -9,6 +9,16 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 ## [Unreleased]
 
 ### Security
+- **Privacy rules follow what a tool does, not what it is called.** Every tool of Nox and of its
+  bundled plugins now states whether it uses the network, keeps words of the conversation, or takes
+  a picture or sound. Pictures from OBS, the browser, the Rocket League and the creative plugin
+  follow the screen switch and privacy zones; coding sessions, change proposals and learning a skill
+  count as online. A tool that states nothing counts as online and as keeping what it is given, so
+  **self-built skills and other plugins that do more than read are refused in private mode**.
+- **The capability report agrees with the call.** It no longer lists network tools as usable in
+  private or offline mode.
+- **"Remember for this session" is offered only where it works.** For medium and high risk in a
+  conversation it had no effect, because the call's own result cancelled it.
 - **The dashboard asks for the security PIN.** A security or privacy setting, a preset change and
   adding, approving or switching on an MCP server were refused with a PIN set, because no PIN could
   be entered. A dialog now asks after the refusal and says when the PIN is wrong or locked, or that

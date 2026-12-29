@@ -730,6 +730,7 @@ class McpServerManager:
                 side_effects=tool.name not in read_only,
                 local=not network,
                 network=network,
+                persists_content=tool.name not in read_only,
                 targets=target,
                 timeout_s=self._config().call_timeout_s + 5.0,
             )

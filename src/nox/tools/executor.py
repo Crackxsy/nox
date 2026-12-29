@@ -38,6 +38,8 @@ from nox.security.model import (
 from nox.security.reserved import untrusted_text
 from nox.security.taint import current_conversation
 from nox.tools.registry import ToolRegistry, ToolSpec
+from nox.tools.requests import build_request
+from nox.tools.requests import split_tool_action as split_tool_action
 
 log = get_logger(__name__)
 
@@ -127,13 +129,6 @@ def failure_reason(result: Any) -> str:
     return untrusted_text(said, MAX_REASON_CHARS)
 
 
-def split_tool_action(name: str) -> tuple[str, str]:
-    """Dotted tool name -> (tool, action) the way `PermissionRequest` expects it: `obs.scene.switch`
-    -> ("obs", "scene.switch"); `time.now` -> ("time", "now"); a bare name has no action."""
-    tool, _, action = name.partition(".")
-    return tool, action
-
-
 class ToolExecutor:
     """Implements `nox.tools.executor`'s pipeline; see module docstring."""
 
@@ -218,7 +213,7 @@ class ToolExecutor:
         device = ""
         device_name = ""
         delegated = False
-        rememberable = spec.rememberable
+        rememberable = True
         if spec.scope is not None:
             try:
                 scope = spec.scope(payload)
@@ -239,15 +234,16 @@ class ToolExecutor:
             action, risk, device = scope.action, scope.risk, scope.device
             device_name = scope.device_name
             delegated = scope.confirm_on_device and bool(scope.device)
-            rememberable = rememberable and scope.rememberable
+            rememberable = scope.rememberable
         target = spec.targets(payload) if spec.targets is not None else ""
         if spec.scope is not None and scope.target:
             target = scope.target
         if not target and target_argument:
             target = str(payload.get(target_argument, ""))
-        request = PermissionRequest(
+        request = build_request(
+            spec,
+            payload,
             agent=agent,
-            tool=tool,
             action=action,
             mode=mode,
             risk=risk,
@@ -255,7 +251,6 @@ class ToolExecutor:
             task_id=task_id,
             origin=origin,
             rememberable=rememberable,
-            network=spec.network(payload) if callable(spec.network) else spec.network,
             conversation=current_conversation(),
             lookup=spec.lookup(payload) if spec.lookup is not None else "",
             device=device,

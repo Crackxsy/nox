@@ -23,8 +23,8 @@ from nox.capabilities.gaps import CURATED_GAPS, derived_gaps
 from nox.capabilities.model import Capability, CapabilityReport, CapabilityState, Gap
 from nox.core.logging import get_logger
 from nox.security.model import PermissionRequest, PermissionResult, Profile
-from nox.tools.executor import split_tool_action
 from nox.tools.registry import ToolRegistry
+from nox.tools.requests import build_request
 
 log = get_logger(__name__)
 
@@ -97,17 +97,10 @@ def build_report(
     capabilities: list[Capability] = []
 
     for described in tools.describe():
-        tool, action = split_tool_action(described.name)
-        decided = engine.preview(
-            PermissionRequest(
-                agent=agent,
-                tool=tool,
-                action=action,
-                mode=mode,
-                risk=described.risk,
-                origin="local",
-            )
-        )
+        spec = tools.get(described.name)
+        assert spec is not None  # `describe` lists what `get` returns
+        request = build_request(spec, {}, agent=agent, mode=mode, origin="local")
+        decided = engine.preview(request)
         state, reason = CapabilityState.AVAILABLE, ""
         probed = probe(described.name) if probe is not None else None
         if probed is not None:
@@ -124,7 +117,7 @@ def build_report(
                 source=by_plugin.get(described.name, "core"),
                 side_effects=described.side_effects,
                 local=described.local,
-                target_dependent=_target_dependent(profile, tool),
+                target_dependent=_target_dependent(profile, request.tool),
             )
         )
 
