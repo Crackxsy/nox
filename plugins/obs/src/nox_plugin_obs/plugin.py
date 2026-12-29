@@ -448,6 +448,8 @@ class ObsPlugin:
             overall = "red"
         elif any(i["status"] == "amber" for i in known):
             overall = "amber"
+        elif len(known) < len(items):
+            overall = "unknown"  # never green while something was not checked
         else:
             overall = "green"
         return {"items": items, "overall": overall}

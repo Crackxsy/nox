@@ -345,6 +345,7 @@ def install(core: _Core) -> SettingsRuntime:
         audit=security.audit,
         bus=core.bus,
         gate=security.gate,
+        capture_in_force=lambda: security.privacy.capture_flags,
     )
     if core.orchestrator is not None:
 

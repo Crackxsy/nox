@@ -386,7 +386,7 @@ export function DevicesSection({
                     {idle !== null && <p className="device-idle">{fill(t('lan_device_idle'), idle)}</p>}
                   </div>
                   <StateWord
-                    tone={removed ? 'off' : 'ok'}
+                    tone="off"
                     label={removed ? t('lan_state_removed') : t('lan_state_active')}
                   />
                   {canRemove && (

@@ -96,6 +96,7 @@ class ConfigEditor:
         audit: AuditLog | None = None,
         bus: EventBus | None = None,
         gate: SecurityChangeGate | None = None,
+        capture_in_force: Callable[[], Mapping[str, bool]] | None = None,
     ) -> None:
         self._config = config
         self._defaults_path = defaults_path
@@ -104,6 +105,7 @@ class ConfigEditor:
         self._audit = audit
         self._bus = bus
         self._gate = gate
+        self._capture_in_force = capture_in_force
 
     # -- read ------------------------------------------------------------------------------------
 
@@ -112,7 +114,12 @@ class ConfigEditor:
 
     def values(self) -> dict[str, Any]:
         """Current effective value per editable path, read off the live `NoxConfig`."""
-        return {spec.path: read_value(self._config, spec.path) for spec in describe_all()}
+        values = {spec.path: read_value(self._config, spec.path) for spec in describe_all()}
+        if self._capture_in_force is not None:
+            # The kept privacy choice overrides the file, and an unreadable one switches all off.
+            for kind, allowed in self._capture_in_force().items():
+                values[f"privacy.capture.{kind}"] = allowed
+        return values
 
     def snapshot(self) -> dict[str, Any]:
         """The `config.get` response."""

@@ -8,6 +8,18 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 
 ## [Unreleased]
 
+### Fixed (status display)
+
+- A dashboard or pet that loads or reloads shows the microphone, camera and screen permissions in
+  force, not "nothing" until the next change.
+- The settings switches for these devices show the value in force; after an unreadable privacy file
+  they no longer read "on".
+- No green dot or "everything is running" while the state is unknown, disconnected or only partly
+  working; computers and home devices show "unknown" without a connection; paired phones read
+  "paired" instead of "active".
+- The OBS pre-flight check reports `unknown` instead of `green` while items are unchecked.
+- Plainer German and English texts for microphone and voice problems.
+
 ### Security
 - **The dashboard asks for the security PIN.** A security or privacy setting, a preset change and
   adding, approving or switching on an MCP server were refused with a PIN set, because no PIN could
