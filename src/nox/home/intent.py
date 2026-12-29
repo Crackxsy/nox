@@ -31,6 +31,7 @@ from nox.home.targets import (
     domain_hint,
     first_of,
     fold,
+    guarded_words,
     normalize,
     resolve_targets,
     scene_or_script,
@@ -392,7 +393,11 @@ def resolve_intent(text: str, snapshot: IntentSnapshot) -> Intent:
         return refusal
     if _asks(text, tokens):
         return None
+    # Again on the taken-apart compounds: "Garagenrollladen" is one token above.
     tokens = split_compounds(tokens, snapshot)
+    refusal = _refusal(guarded_words(tokens))
+    if refusal is not None:
+        return refusal
     for matcher in _MATCHERS:
         result = matcher(tokens, folded, snapshot)
         if result is not None:

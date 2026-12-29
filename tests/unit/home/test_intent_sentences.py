@@ -8,7 +8,13 @@ from __future__ import annotations
 
 import pytest
 
-from nox.home.intent import IntentMatch, IntentSnapshot, KnownEntity, resolve_intent
+from nox.home.intent import (
+    IntentMatch,
+    IntentRefusal,
+    IntentSnapshot,
+    KnownEntity,
+    resolve_intent,
+)
 
 HOUSE = IntentSnapshot(
     entities=(
@@ -276,3 +282,40 @@ def test_without_a_room_only_an_unambiguous_one_is_switched(command: str, counte
 )
 def test_no_part_of_a_command_is_dropped_silently(text: str) -> None:
     assert resolve_intent(text, HOUSE) is None
+
+
+# ---- the hard boundary holds for compounds and for sentences that name no place -----------------
+
+#: A blind-like cover in the garage that carries no `device_class`, so only the words protect it.
+GARAGE = IntentSnapshot(
+    entities=(KnownEntity("cover.g", "Rollladen", "Garage"),),
+    areas=("Garage",),
+)
+GARAGE_NAMED = IntentSnapshot(
+    entities=(KnownEntity("cover.g", "Garagenrollladen", "Garage"),),
+    areas=("Garage",),
+)
+
+
+@pytest.mark.parametrize("home", [GARAGE, GARAGE_NAMED, HOUSE], ids=["room", "name", "none"])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Garagenrollladen hoch",
+        "mach den Garagenrollladen hoch",
+        "ähm mach mir noch die Garagenrollos hoch, okay?",
+        "ich möchte den Garagenrollladen auf",
+        "knips den Garagentorschalter an",
+    ],
+)
+def test_a_compound_does_not_get_past_the_refusal_list(text: str, home: IntentSnapshot) -> None:
+    assert isinstance(resolve_intent(text, home), IntentRefusal)
+
+
+@pytest.mark.parametrize("home", [GARAGE, GARAGE_NAMED], ids=["room", "name"])
+@pytest.mark.parametrize(
+    "text",
+    ["Rollladen hoch", "mach den Rollladen auf", "kannst du mal das Rollo hoch machen?"],
+)
+def test_no_room_never_means_the_one_thing_in_the_garage(text: str, home: IntentSnapshot) -> None:
+    assert resolve_intent(text, home) is None

@@ -36,6 +36,7 @@ __all__ = [
     "domain_hint",
     "first_of",
     "fold",
+    "guarded_words",
     "normalize",
     "resolve_targets",
     "scene_or_script",
@@ -319,6 +320,21 @@ def split_compounds(tokens: Sequence[str], snapshot: IntentSnapshot) -> tuple[st
     return tuple(split)
 
 
+def guarded_words(tokens: Sequence[str]) -> tuple[str, ...]:
+    """The tokens plus what stands in front of a cover or socket word inside a compound.
+
+    For the refusal list, and independent of rooms and names: "Garagenrollladen" is about the
+    garage even in a home that has no room of that name. Lights are left alone.
+    """
+    words = list(tokens)
+    for token in tokens:
+        for device, domain in lexicon.DOMAIN_HINTS.items():
+            prefix = token.removesuffix(device)
+            if domain in ("cover", "switch") and prefix and prefix != token:
+                words += (prefix, prefix.removesuffix("n"), prefix.removesuffix("s"))
+    return tuple(words)
+
+
 def _joins_two_things(
     tokens: Sequence[str], groups: Sequence[Sequence[_Hit]], named: Iterable[KnownEntity]
 ) -> bool:
@@ -591,6 +607,11 @@ def resolve_targets(
         label = chosen[0].area or chosen[0].name
     else:
         return None
+    if domain in ("cover", "switch") and not mentions.everything:
+        # "Rollladen hoch" does not say "Garage", so it was not refused for it.
+        meant = tuple(word for e in chosen for word in normalize(f"{e.name} {e.area}"))
+        if lexicon.REFUSAL_WORDS.intersection(guarded_words(meant)):
+            return None
     left_out = {entity.entity_id for entity in mentions.excluded}
     ids = _usable(
         entity
