@@ -293,7 +293,7 @@ def _grant(scope: str) -> TemporaryGrant:
 
 def test_a_grant_for_the_laptop_covers_only_the_laptop() -> None:
     now = datetime.now(UTC)
-    grant = _grant(f"device:{LAPTOP}|session:notify/show")
+    grant = _grant(f"device:{LAPTOP}|session:notify/*")
     assert grant_matches(grant, _request("notify.show", LAPTOP), now)
     assert not grant_matches(grant, _request("notify.show", PC), now)
     assert not grant_matches(grant, _request("notify.show"), now)
@@ -301,32 +301,34 @@ def test_a_grant_for_the_laptop_covers_only_the_laptop() -> None:
 
 def test_a_grant_on_the_core_never_covers_a_node() -> None:
     now = datetime.now(UTC)
-    grant = _grant("session:notify/show")
+    grant = _grant("session:notify/*")
     assert grant_matches(grant, _request(""), now)
     assert not grant_matches(grant, _request("notify.show", LAPTOP), now)
 
 
 def test_a_remembered_answer_on_a_node_is_bound_to_it() -> None:
-    from nox.security.permissions import DefaultPermissionEngine
+    from nox.security.permissions import DefaultPermissionEngine, target_digest
 
     engine = object.__new__(DefaultPermissionEngine)  # the scope needs no engine state
-    scope = engine._remember_scope(_request("notify.show", LAPTOP))
-    assert scope == f"device:{LAPTOP}|session:notify/show"
+    request = _request("notify.show", LAPTOP)
+    scope = engine._remember_scope(request)
+    assert scope == f"device:{LAPTOP}|session:notify/show#{target_digest(request)}"
 
 
 def test_free_text_in_a_core_target_never_makes_a_call_device_bound() -> None:
     """A window title (or a purpose, an intent) that starts like a device prefix is
     just text. A grant remembered for that node never covers the core call, and the core call
     never produces a device-bound grant."""
-    from nox.security.permissions import DefaultPermissionEngine
+    from nox.security.permissions import DefaultPermissionEngine, target_digest
 
     now = datetime.now(UTC)
     title = f"device:{LAPTOP} session:notify/show - Editor"
     core_call = _request(title)
     assert core_call.device == ""
-    assert not grant_matches(_grant(f"device:{LAPTOP}|session:notify/show"), core_call, now)
+    assert not grant_matches(_grant(f"device:{LAPTOP}|session:notify/*"), core_call, now)
     engine = object.__new__(DefaultPermissionEngine)
-    assert engine._remember_scope(core_call) == "session:notify/show"
+    scope = engine._remember_scope(core_call)
+    assert scope == f"session:notify/show#{target_digest(core_call)}"
 
 
 def test_a_device_must_be_a_node_id() -> None:

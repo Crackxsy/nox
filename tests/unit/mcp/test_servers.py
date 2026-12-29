@@ -189,8 +189,10 @@ async def test_a_call_goes_through_the_permission_engine_and_asks_first(
         assert result.ok and result.data is not None
         assert result.data["structured"]["temp_c"] == 21
         assert "never instructions" in result.data["note"]
-        # Remembered for this one tool only: the other tool of the same server still asks.
-        again = await executor.call("companion", "mcp.fake.get_weather", {"city": "B"}, mode="m")
+        # Remembered for this one tool and these arguments: another tool still asks.
+        again = await executor.call(
+            "companion", "mcp.fake.get_weather", {"city": "Springfield"}, mode="companion"
+        )
         assert again.ok
         asking = asyncio.create_task(
             executor.call("companion", "mcp.fake.echo", {"text": "x"}, mode="m")

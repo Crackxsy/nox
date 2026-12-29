@@ -9,6 +9,8 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 ## [Unreleased]
 
 ### Fixed
+- "Remember for this session" now covers only the target it was given for (that file, device or
+  recipient) instead of the whole tool. Answers remembered before this change are asked again.
 - The desktop's permission dialog closes as soon as the question is decided elsewhere (the
   dashboard, a paired device or the timeout) instead of staying on screen.
 
