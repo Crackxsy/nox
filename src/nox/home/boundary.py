@@ -42,8 +42,10 @@ __all__ = [
     "forbidden_reason",
     "is_entrance_word",
     "is_exposed",
+    "names_a_gate_light",
     "names_an_entrance",
     "require_allowed",
+    "without_shuttered_doors",
 ]
 
 #: Domains that secure a building. Never listed, never read, never actuated - a hard boundary, not
@@ -115,12 +117,44 @@ _HARMLESS_WORDS: Final = _table(
 #: In a sentence, a lamp opens nothing: "Garagenlicht an" is not about the gate.
 _LIGHT_TAILS: Final = _table("licht lichter lampe lampen leuchte leuchten beleuchtung light lights")
 _REFUSED: Final[frozenset[str]] = frozenset(_plain(word) for word in lexicon.REFUSAL_WORDS)
+#: Sun protection that contains such a part by accident. What a compound has in front of it is still
+#: judged: "Garagenraffstore" stays locked. Longest first.
+SUN_PROTECTION_TAILS: Final = _table(
+    "raffstores raffstore stores store rollladenmotor rolladenmotor rollomotor jalousiemotor"
+)
+#: Doors a shutter commonly hangs in front of; moving it does not open them. Longest first.
+_SHUTTERED_DOORS: Final = _table("terrassentüren terrassentür balkontüren balkontür")
 
 
 def _locked(word: str) -> bool:
     if word in _REFUSED:
         return True
+    word = word.removesuffix(next((t for t in SUN_PROTECTION_TAILS if word.endswith(t)), ""))
     return word not in _HARMLESS_WORDS and any(part in word for part in _ENTRANCE_PARTS)
+
+
+def without_shuttered_doors(text: str) -> str:
+    """`text` without "Terrassentür" and "Balkontür" - only for what is known to be a blind."""
+    plain = _plain(text)
+    for door in _SHUTTERED_DOORS:
+        plain = plain.replace(door, " ")
+    return plain
+
+
+def names_a_gate_light(*texts: str) -> bool:
+    """Whether the name or id of a `light` says it may be the relay of a gate or door.
+
+    A lamp word is a lamp ("Garagenlicht", "Torbeleuchtung"), and next to one a garage is only the
+    place ("Licht Garage"). The room is not asked: every lamp in a garage is in it.
+    """
+    words = [word for text in texts for word in _words(text)]
+    lamp = any(word.endswith(_LIGHT_TAILS) for word in words)
+    return any(
+        _locked(word)
+        for word in words
+        if not (lamp and word.endswith(("garage", "garagen")))
+        and (word in _REFUSED or not word.endswith(_LIGHT_TAILS))
+    )
 
 
 def is_entrance_word(word: str) -> bool:

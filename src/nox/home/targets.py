@@ -32,9 +32,12 @@ from typing import Any, Final
 from nox.home import lexicon
 from nox.home.boundary import (
     CONTROLLABLE_DOMAINS,
+    SUN_PROTECTION_TAILS,
     domain_of,
     forbidden_reason,
+    names_a_gate_light,
     names_an_entrance,
+    without_shuttered_doors,
 )
 
 __all__ = [
@@ -77,6 +80,7 @@ _QUICK_COVER_CLASSES: Final[frozenset[str]] = frozenset(
 #: The last part of a word that names a blind: "Küchenrollo", "Rollläden", "Markise".
 _BLIND_TAILS: Final[tuple[str, ...]] = (
     *lexicon.COVER_WORDS,
+    *SUN_PROTECTION_TAILS,
     *("gardine gardinen markise markisen plissee plissees shade shades awning awnings".split()),
 )
 
@@ -598,23 +602,39 @@ def first_of(tokens: Sequence[str], words: frozenset[str]) -> str | None:
     return None
 
 
+def _device_class(entity: KnownEntity) -> str:
+    return str(entity.attributes.get("device_class") or "").strip().lower()
+
+
+def _is_blind(entity: KnownEntity) -> bool:
+    """A cover whose device class and own name both say it is sun or sight protection."""
+    return (
+        entity.domain == "cover"
+        and _device_class(entity) in _QUICK_COVER_CLASSES
+        and any(word.endswith(_BLIND_TAILS) for word in normalize(entity.name))
+    )
+
+
 def _opens_a_way_in(entity: KnownEntity) -> bool:
-    """A cover or socket that by its name, room or id is at a door, a gate or in a garage."""
+    """Something that by its name, room or id may be at a door, a gate or in a garage."""
+    object_id = entity.entity_id.partition(".")[2]
+    if entity.domain == "light":
+        return names_a_gate_light(entity.name, object_id)
     if entity.domain not in ("cover", "switch"):
         return False
-    return names_an_entrance(entity.name, entity.area, entity.entity_id.partition(".")[2])
+    texts: tuple[str, ...] = (entity.name, entity.area, object_id)
+    if _is_blind(entity):
+        texts = tuple(map(without_shuttered_doors, texts))
+    return names_an_entrance(*texts)
 
 
 def _quick(entity: KnownEntity, released: frozenset[str]) -> bool:
     """Whether a short command may move this without a question. In doubt: no."""
     if entity.entity_id in released or entity.domain in _QUICK_DOMAINS:
         return True
-    device_class = str(entity.attributes.get("device_class") or "").strip().lower()
     if entity.domain == "switch":
-        return device_class in _QUICK_SWITCH_CLASSES
-    if entity.domain == "cover" and device_class in _QUICK_COVER_CLASSES:
-        return any(word.endswith(_BLIND_TAILS) for word in normalize(entity.name))
-    return False
+        return _device_class(entity) in _QUICK_SWITCH_CLASSES
+    return _is_blind(entity)
 
 
 def resolve_targets(

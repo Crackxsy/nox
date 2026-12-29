@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from typing import Any, Final
 
 from nox.home import lexicon
-from nox.home.boundary import forbidden_reason, is_entrance_word
+from nox.home.boundary import forbidden_reason, is_entrance_word, without_shuttered_doors
 from nox.home.targets import (
     IntentSnapshot,
     KnownEntity,
@@ -108,8 +108,10 @@ def _degrees(text: str) -> float | None:
 
 def _refusal(tokens: Sequence[str]) -> IntentRefusal | None:
     """A sentence about a lock, an alarm, a garage door or a valve, before anything else runs."""
+    # "Rollladen Terrassentür" names a blind; which blinds may move is judged per device.
+    blind = any(token.endswith(tuple(lexicon.COVER_WORDS)) for token in tokens)
     for token in tokens:
-        if is_entrance_word(token):
+        if is_entrance_word(without_shuttered_doors(token) if blind else token):
             return IntentRefusal(
                 reason=(
                     "locks, alarm panels, garage doors and valves are never controlled by Nox "

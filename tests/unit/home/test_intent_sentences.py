@@ -10,6 +10,7 @@ from dataclasses import replace
 
 import pytest
 
+from nox.home.boundary import forbidden_reason
 from nox.home.intent import (
     IntentMatch,
     IntentRefusal,
@@ -554,3 +555,105 @@ def test_light_in_the_bathroom_on_is_a_command_and_the_question_is_not() -> None
     assert (result.entity_ids, result.arguments["on"]) == (("light.bad",), True)
     assert resolve_intent("Licht im Bad an?", BATH) is None
     assert resolve_intent("ist das Licht im Bad an", BATH) is None
+
+
+# ---- a relay shows up as a light too ------------------------------------------------------------
+
+
+def _lights(*specs: str) -> IntentSnapshot:
+    """`id|name|room`."""
+    entities = tuple(
+        KnownEntity(f"light.{object_id}", name, area)
+        for object_id, name, area in (spec.split("|") for spec in specs)
+    )
+    return IntentSnapshot(entities=entities, areas=("Hof", "Garage"))
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        "garagentor|Einfahrt|Hof",
+        "garagentor|Deckenlampe|Hof",
+        "relais_1|Torrelais|Hof",
+        "relais_1|Garagentor Licht|Hof",
+        "relais_1|Garage|Hof",
+    ],
+)
+def test_a_light_that_is_named_like_a_gate_is_never_switched(spec: str) -> None:
+    home = _lights(spec, "hof|Hoflampe|Hof")
+    name = spec.split("|")[1]
+    for text in ("alle Lichter an", "Licht im Hof an", "Licht an", f"mach {name} an"):
+        result = resolve_intent(text, home)
+        if isinstance(result, IntentMatch):
+            assert result.entity_ids == ("light.hof",), text
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        "garage|Garagenlicht|Hof",
+        "a|Licht Garage|Hof",
+        "a|Deckenlampe Tiefgarage|Hof",
+        "a|Torbeleuchtung|Hof",
+        "a|Deckenlampe|Garage",
+    ],
+)
+def test_a_real_lamp_at_a_gate_or_in_the_garage_still_switches(spec: str) -> None:
+    result = resolve_intent("alle Lichter an", _lights(spec))
+    assert isinstance(result, IntentMatch), repr(result)
+    assert result.entity_ids == (f"light.{spec.split('|')[0]}",)
+
+
+# ---- names that only look like a gate -----------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        "cover|Raffstore|Küche|blind",
+        "cover|Küchenraffstore|Küche|blind",
+        "cover|Store Süd|Küche|curtain",
+        "cover|Rollladenmotor|Küche|shutter",
+        "cover|Rollladen Terrassentür|Küche|shutter",
+        "cover|Balkontür Rollo|Küche|blind",
+        "cover|Terrassentürrollladen|Küche|shutter",
+    ],
+)
+def test_sun_protection_is_not_mistaken_for_a_way_in(spec: str) -> None:
+    result = resolve_intent("alle Rollos hoch", _covers_and_switches(spec))
+    assert isinstance(result, IntentMatch), repr(result)
+    assert result.entity_ids == ("cover.x0",)
+
+
+def test_a_shutter_at_the_terrace_door_can_be_named() -> None:
+    home = _covers_and_switches("cover|Rollladen Terrassentür|Küche|shutter")
+    result = resolve_intent("Rollladen Terrassentür hoch", home)
+    assert isinstance(result, IntentMatch), repr(result)
+    assert result.entity_ids == ("cover.x0",)
+    assert isinstance(resolve_intent("mach die Terrassentür auf", home), IntentRefusal)
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        "cover|Torraffstore|Hof|blind",
+        "cover|Garagenraffstore|Hof|blind",
+        "cover|Rollladen Garagentor|Hof|shutter",
+        "cover|Rollladen Terrassentür|Garage|shutter",
+        "cover|Rollladen Terrassentür|Küche",
+        "cover|Terrassentür|Küche|shutter",
+        "switch|Rollladen Terrassentür|Küche|outlet",
+    ],
+)
+def test_the_exceptions_do_not_reach_a_door_or_gate(spec: str) -> None:
+    home = _covers_and_switches(spec)
+    for text in ("alle Rollos hoch", "alle Schalter an"):
+        assert not isinstance(resolve_intent(text, home), IntentMatch), text
+
+
+@pytest.mark.parametrize(
+    "name", ["Raffstore", "Rollladenmotor", "Küchenraffstore", "Store", "Rollomotor"]
+)
+def test_the_boundary_keeps_sun_protection_visible(name: str) -> None:
+    assert forbidden_reason("switch.x", {"friendly_name": name}) is None
+    assert forbidden_reason("switch.x", {"friendly_name": f"Tor {name}"}) is not None

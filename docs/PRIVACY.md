@@ -310,7 +310,9 @@ players and thermostats, a switch only if it reports the device class `outlet`, 
 it reports `awning`, `blind`, `curtain`, `shade` or `shutter` and its name says so too ("Rollo",
 "Markise"). Every other switch, cover or scene is left to the normal way through the chat, where the
 permission rules apply; "alle" leaves it out and says how many. To release one for short commands,
-add its entity id to `home.quick_targets`. A release never covers a door, gate, garage or lock.
+add its entity id to `home.quick_targets`. A release never covers a door, gate, garage or lock. A
+light whose name or id reads like a gate relay is left out too ("Garagenlicht" is a lamp). For a
+cover that is clearly a blind, "Terrassentür" and "Balkontür" only say where it hangs.
 
 **Which rooms.** `home.areas_allowed` limits Nox to the rooms you name (empty = every room). It is
 checked in the plugin worker before a service call is built, so it is a real restriction rather
