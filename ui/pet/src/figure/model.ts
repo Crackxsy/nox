@@ -127,13 +127,14 @@ export class FigureModel {
       this.slots.push({ influences, index, eye, fromClips: influences.slice() });
     });
     this.morphNames = MORPHS.filter((m) => found.has(m));
+
+    this.show(IDLE_CLIP, false, true);
+    this.mixer.update(0);
+    // after the first update: the mixer only writes a bone again when the clip moves it
     for (const name of BONES) {
       const node = scene.getObjectByName(name);
       if (node) this.bones.push({ name, node, fromClips: node.quaternion.clone() });
     }
-
-    this.show(IDLE_CLIP, false, true);
-    this.mixer.update(0);
     this.root.updateMatrixWorld(true);
     const box = new Box3().setFromObject(this.root, true);
     this.framing = { center: box.getCenter(new Vector3()), size: box.getSize(new Vector3()) };
