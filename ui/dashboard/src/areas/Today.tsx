@@ -23,6 +23,7 @@ import {
   parseRunResult,
   runOutcomeKey,
 } from '../model';
+import { refused } from '../model/profile';
 import type { HomeController } from '../pages/Home';
 import { EntityRow } from '../pages/Home';
 import { DayTile } from '../pages/home/DayTile';
@@ -116,12 +117,12 @@ export function Today({
 
   const confirm = (id: number) =>
     void facts.run(`confirm:${id}`, async (c) => {
-      await api.profileConfirm(c, id);
+      if (refused(await api.profileConfirm(c, id))) return facts.setError(t('profile_confirm_refused'));
       data.dropFact(id);
     });
   const forget = (id: number) =>
     void facts.run(`forget:${id}`, async (c) => {
-      await api.profileForget(c, id);
+      if (refused(await api.profileForget(c, id))) return facts.setError(t('profile_forget_refused'));
       data.dropFact(id);
     });
   const runPreset = (id: string) =>
@@ -137,6 +138,20 @@ export function Today({
     !day.configured &&
     state.home.entities.length === 0 &&
     data.presets.length === 0;
+  // "Set up" is only said for what the core's health reports as working. `voice` is available only
+  // with both speech models loaded and a working microphone; `ai.rules` is the fixed fallback.
+  const components = state.health?.components ?? [];
+  const thinks = components.some(
+    (c) =>
+      c.component.startsWith('ai.') &&
+      c.component !== 'ai.rules' &&
+      (c.status === 'available' || (c.component === 'ai.claude_code' && c.status === 'limited')),
+  );
+  const talks = components.some((c) => c.component === 'voice' && c.status === 'available');
+  const open: { key: Key; page: 'ai' | 'voice' }[] = [];
+  if (state.health !== null && !thinks) open.push({ key: 'ux_open_think', page: 'ai' });
+  if (state.health !== null && !talks) open.push({ key: 'ux_open_voice', page: 'voice' });
+  const setUp = state.health !== null && open.length === 0;
 
   const waiting = (
     <section className="sec" aria-labelledby="h-waiting" id="waiting">
@@ -233,7 +248,7 @@ export function Today({
       {nothingConnected && (
         <section className="sec" aria-labelledby="h-empty">
           <h2 id="h-empty" className="sec-title">
-            {t('ux_today_empty_title')}
+            {t(setUp ? 'ux_today_empty_title' : 'ux_today_quiet_title')}
           </h2>
           <p className="lede">{t('ux_today_empty_body')}</p>
           <div className="suggest">
@@ -245,6 +260,14 @@ export function Today({
           </div>
           {!device && (
             <ul className="list list--rows">
+              {open.map(({ key, page }) => (
+                <li key={key} className="row">
+                  <span className="grow">{t(key)}</span>
+                  <button type="button" className="btn btn--sm" onClick={() => navigate({ area: 'settings', page })}>
+                    {t('ux_open_setup')}
+                  </button>
+                </li>
+              ))}
               <li className="row">
                 <span className="grow">{t('ux_connect_calendar_hint')}</span>
                 <button type="button" className="btn btn--sm" onClick={() => navigate({ area: 'settings', page: 'you' })}>

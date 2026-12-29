@@ -472,6 +472,8 @@ export const deMore = {
   providers_failed: 'Anbieterliste konnte nicht geladen werden.',
   providers_retry: 'Erneut versuchen',
   chat_clear: 'Verlauf leeren',
+  chat_clear_confirm: 'Den angezeigten Verlauf leeren? Er lässt sich hier nicht zurückholen.',
+  settings_leave_confirm: 'Die Änderungen sind noch nicht gespeichert. Seite verlassen und verwerfen?',
   audit_reset: 'Filter zurücksetzen',
   jump_kill: 'Zum Stopp',
   jump_privacy: 'Zur Privatsphäre-Szene',
