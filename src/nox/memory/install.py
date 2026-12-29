@@ -116,6 +116,7 @@ class _PromptAdapter:
             block=f"## Memory context (retrieved)\n{_CONTEXT_NOTE}\n{block}" if block else "",
             relevance=result.relevance,
             items=len(result.items),
+            notes=any(item.kind == "vault_chunk" for item in result.items),
         )
 
 

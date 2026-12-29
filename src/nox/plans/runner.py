@@ -24,7 +24,8 @@ from typing import Any, Protocol
 
 from nox.core.logging import get_logger
 from nox.data.repos import TaskRow
-from nox.plans.model import Plan, StepResult
+from nox.plans.model import Plan, StepResult, Taint
+from nox.security.taint import CONVERSATION
 
 log = get_logger(__name__)
 
@@ -44,6 +45,8 @@ class Outcome(Protocol):
 
 Call = Callable[[str, dict[str, Any]], Awaitable[Outcome]]
 Checkpoint = Callable[[dict[str, Any]], None]
+#: Puts what a plan's conversation held onto the conversation its steps are judged in.
+Mark = Callable[[str, Taint], None]
 
 
 class PlanStepError(Exception):
@@ -58,11 +61,19 @@ def _state(row: TaskRow) -> tuple[list[StepResult], dict[str, Any] | None]:
     return done, attempting if isinstance(attempting, dict) else None
 
 
-def plan_handler(call: Call) -> Callable[[TaskRow, Checkpoint], Awaitable[None]]:
-    """A task handler for `KIND`, calling every step through the given executor."""
+def plan_handler(
+    call: Call, *, mark: Mark | None = None
+) -> Callable[[TaskRow, Checkpoint], Awaitable[None]]:
+    """A task handler for `KIND`, calling every step through the given executor.
+
+    The steps of a plan that carries a taint run in a conversation of the plan's own that holds
+    the same, so each saving step is asked about on its own."""
 
     async def handle(row: TaskRow, checkpoint: Checkpoint) -> None:
         plan = Plan.model_validate(row.payload)
+        if plan.taint and mark is None:
+            raise PlanStepError(f"{plan.title}: its origin cannot be carried over, nothing runs")
+        conversation = f"plan:{plan.id}" if plan.taint else ""
         done, attempting = _state(row)
 
         def save(current: dict[str, Any] | None) -> None:
@@ -86,7 +97,13 @@ def plan_handler(call: Call) -> Callable[[TaskRow, Checkpoint], Awaitable[None]]
         for index in range(len(done), len(plan.steps)):
             step = plan.steps[index]
             save({"step": index, "tool": step.tool})
-            outcome = await call(step.tool, step.arguments)
+            if mark is not None and plan.taint:
+                mark(conversation, plan.taint)
+            reset = CONVERSATION.set(conversation)
+            try:
+                outcome = await call(step.tool, step.arguments)
+            finally:
+                CONVERSATION.reset(reset)
             result = StepResult(
                 step=index,
                 tool=step.tool,

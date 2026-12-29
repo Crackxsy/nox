@@ -13,6 +13,11 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   adding, approving or switching on an MCP server were refused with a PIN set, because no PIN could
   be entered. A dialog now asks after the refusal and says when the PIN is wrong or locked, or that
   one has to be set first (`nox pin set`). The PIN is not stored.
+- **Saving asks after note text.** Once text from your notes has gone into a conversation,
+  writing a memory or an inbox note from it asks first. A plan keeps what its conversation held,
+  so its saving steps ask one by one. Pasted text answered by a shortcut counts as pasted too.
+- **Notes and memory are closed on stream.** While a stream is live, `memory.search` and
+  `vault.read` are refused in conversations.
 - **A sandboxed MCP server connects only where its entry says.** A local server now needs `hosts`
   in `user.yaml` (`api.example.org` for port 443, or `host:port`); without the list it has no
   network. **Existing servers that use the network need the list added**, and a changed list asks

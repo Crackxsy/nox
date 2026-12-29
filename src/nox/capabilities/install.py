@@ -279,6 +279,11 @@ def install(core: CoreLike) -> ExtensionRuntime:
         if clear is not None:
             clear(conversation)
 
+    def note_text(conversation: str) -> None:
+        marker = getattr(engine, "mark_note_text", None)
+        if marker is not None:
+            marker(conversation)
+
     orchestrator = getattr(core, "orchestrator", None)
     if orchestrator is not None:
         orchestrator.tool_loop = ToolLoop(
@@ -288,6 +293,8 @@ def install(core: CoreLike) -> ExtensionRuntime:
             taint=set_tainted,
             user_message=user_message,
             clear_taint=clear_taint,
+            note_text=note_text,
+            heard=note_conversation_words,
         )
     else:
         log.warning("capabilities.no_orchestrator", detail="conversations will have no tools")
