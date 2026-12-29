@@ -14,13 +14,26 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from typing import Any
 
+from nox.security.model import Risk
 from nox.stream.obs_requests import scope_for_tool as obs_request_scope
-from nox.tools.registry import Scope
+from nox.tools.registry import CallScope, Scope
 
 ScopeFactory = Callable[[Mapping[str, Any]], Scope]
 
+
+def _home_cover_scope(_config: Mapping[str, Any]) -> Scope:
+    """Stopping a cover is an action of its own, so a rule can let it through without asking."""
+
+    def scope(payload: dict[str, Any]) -> CallScope:
+        action = "cover.stop" if payload.get("action") == "stop" else "cover"
+        return CallScope(action=action, risk=Risk.MEDIUM)
+
+    return scope
+
+
 #: (plugin id, tool name) -> factory taking the plugin's configuration.
 PLUGIN_TOOL_SCOPES: Mapping[tuple[str, str], ScopeFactory] = {
+    ("home", "home.cover"): _home_cover_scope,
     ("obs", "obs.request"): obs_request_scope,
 }
 

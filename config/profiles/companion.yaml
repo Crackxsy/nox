@@ -50,8 +50,10 @@ permissions:
       reason: "the program, the preset and the trigger were all configured by the user"
     # Smart home. Scripts, automations and thermostats stay confirmable whatever follows: a script
     # can do anything its author put in it, and a wrong target temperature is invisible in the room
-    # until someone notices. Reading is free, and the reversible device verbs are pre-approved -
-    # that is what makes a light switch feel like a light switch instead of a dialog. Which *rooms*
+    # until someone notices. A scene, a switch or a cover has consequences too and asks - unless
+    # the person at this computer clicked it, or it is a step of their own preset. Reading is free,
+    # and lights and media are pre-approved - that is what makes a light switch feel like a light
+    # switch instead of a dialog. Which *rooms*
     # Nox may act in is not expressed here but in `home.areas_allowed`, because a plugin-registered
     # tool carries no permission target a rule could match a room against (docs/PRIVACY.md).
     # Locks, alarm panels, garage doors and valves are absent from this list because they are
@@ -80,22 +82,48 @@ permissions:
       action: "light"
       decision: allow
       reason: "switching a light is immediately visible and immediately reversible"
+    - id: companion.home.own_preset
+      agent: presets
+      tool: "home*"
+      risk: "medium"
+      decision: allow
+      reason: "a step of a preset the user configured"
+    - id: companion.home.own_click_dashboard
+      agent: dashboard
+      tool: "home*"
+      risk: "medium"
+      decision: allow
+      reason: "the user clicked it"
+    - id: companion.home.own_click_shell
+      agent: shell
+      tool: "home*"
+      risk: "medium"
+      decision: allow
+      reason: "the user clicked it"
     - id: companion.home.switch
       tool: "home*"
       action: "switch"
-      decision: allow
+      decision: confirm
+      reason: "what hangs on a socket is not known to Nox"
     - id: companion.home.scene
       tool: "home*"
       action: "scene"
-      decision: allow
+      decision: confirm
+      reason: "a scene can change many devices at once"
     - id: companion.home.media
       tool: "home*"
       action: "media"
       decision: allow
+    - id: companion.home.cover_stop
+      tool: "home*"
+      action: "cover.stop"
+      decision: allow
+      reason: "stopping a cover must never wait for an answer"
     - id: companion.home.cover
       tool: "home*"
       action: "cover"
-      decision: allow
+      decision: confirm
+      reason: "a cover moves in a room nobody may be looking at"
     - id: companion.memory.write
       tool: "memory*"
       action: "write"
