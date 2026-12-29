@@ -33,9 +33,11 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   folder listing, and single files can be moved to another drive.
 - **Tighter limits for files.** Nox's own folders, key and password files and privacy-zone paths are
   out of reach inside every configured folder; reading something that looks sensitive asks first.
+  Profile folders and rules hold for both ends of a move and for calls sent through the device
+  router, and a folder is looked through before it is moved, replaced or deleted.
 - **Tighter limits for mouse and keyboard.** Nothing is sent into privacy zones or terminals.
   Shift+Delete and Ctrl+Enter are never pressed, and send, pay, order and delete steps that Nox can
-  recognise are left to you.
+  recognise are left to you, also on Delphi and WinForms buttons and in typed text.
 - **A stop ends a running answer reliably.** Also when a tool is just running into its time limit
   or the answer was interrupted before: "Stopp", the kill switch, quitting and ending private mode
   cancel it again, and the kill switch ends running tools without waiting for the answer first.

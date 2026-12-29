@@ -87,6 +87,7 @@ __all__ = [
     "GameRunningError",
     "PointerAction",
     "foreground_pid",
+    "is_button_class",
     "parse_combo",
     "stop_hotkey_vks",
     "terminal_runs_nox",
@@ -186,6 +187,10 @@ _COMMIT_LABEL = re.compile(
     r"order now|überweisen|transfer|löschen|delete|endgültig|empty recycle bin|"
     r"papierkorb leeren)\b"
 )
+#: Names that only contain a payment word: a code file in an editor, a CI step.
+_NOT_A_CHECKOUT = re.compile(
+    r"(?i)\b[\w-]+\.(?:py|js|jsx|ts|tsx|java|cs|pas|md|json|ya?ml|sql|rb|go|rs)\b|actions/checkout"
+)
 #: Keys that move around or back out, the only ones pressed where a step would commit.
 _SAFE_KEYS = frozenset(
     {"escape", "tab", "up", "down", "left", "right", "pageup", "pagedown", "home", "end"}
@@ -196,7 +201,7 @@ def commit_refusal(title: str, klass: str, label: str = "") -> str | None:
     """Why activating something here is left to the user, or None."""
     if label and _COMMIT_LABEL.search(label.replace("&", "")):
         return "that button cannot be taken back; press it yourself"
-    if _PAY_TITLE.search(title):
+    if _PAY_TITLE.search(_NOT_A_CHECKOUT.sub(" ", title)):
         return "this is a payment or checkout step; do it yourself"
     if klass == "#32770" and _DELETE_TITLE.search(title):
         return "this dialog deletes something; answer it yourself"
@@ -205,6 +210,54 @@ def commit_refusal(title: str, klass: str, label: str = "") -> str | None:
 
 class ComputerUseError(Exception):
     """Nothing was sent; the message says why."""
+
+
+_UNREADABLE = "which window or control that is cannot be read; nothing was sent"
+
+
+def is_button_class(klass: str) -> bool:
+    """Whether a window class is a push button: native, Delphi (`TButton`, `TBitBtn` and the
+    like) or WinForms."""
+    name = klass.lower()
+    if name == "button" or name.startswith("windowsforms10.button."):
+        return True
+    return name.startswith("t") and name.endswith(("button", "btn"))
+
+
+def _window_class(handle: int) -> str:
+    """The window class of a handle; "" when it cannot be read."""
+    if sys.platform != "win32" or not hasattr(ctypes, "windll"):
+        return ""
+    buffer = ctypes.create_unicode_buffer(256)
+    if not ctypes.windll.user32.GetClassNameW(handle, buffer, 256):
+        return ""
+    return buffer.value
+
+
+def _button_text(handle: int) -> str:
+    """The label of the button `handle`; "" for any other control or none."""
+    if not handle:
+        return ""
+    klass = _window_class(handle)
+    if not klass:
+        raise ComputerUseError(_UNREADABLE)
+    if not is_button_class(klass):
+        return ""
+    buffer = ctypes.create_unicode_buffer(256)
+    ctypes.windll.user32.GetWindowTextW(handle, buffer, 256)
+    return buffer.value
+
+
+def _focused_button() -> str:
+    """The label of the button that has the keyboard focus; "" for any other control."""
+    if sys.platform != "win32" or not hasattr(ctypes, "windll"):
+        raise ComputerUseError(_UNREADABLE)
+    user32 = ctypes.windll.user32
+    thread = user32.GetWindowThreadProcessId(user32.GetForegroundWindow(), None)
+    info = _GuiThreadInfo(cbSize=ctypes.sizeof(_GuiThreadInfo))
+    if not user32.GetGUIThreadInfo(thread, ctypes.byref(info)):
+        raise ComputerUseError(_UNREADABLE)
+    return _button_text(int(info.hwndFocus or 0))
 
 
 class GameRunningError(ComputerUseError):
@@ -336,9 +389,7 @@ class Win32Sender:
         self._user32.GetWindowThreadProcessId(root, ctypes.byref(pid))
         buffer = ctypes.create_unicode_buffer(512)
         self._user32.GetWindowTextW(root, buffer, 512)
-        klass = ctypes.create_unicode_buffer(256)
-        self._user32.GetClassNameW(root, klass, 256)
-        return int(pid.value), buffer.value, klass.value
+        return int(pid.value), buffer.value, _window_class(root)
 
     def window_at(self, x: int, y: int) -> tuple[int, str, str]:
         return self._describe(int(self._user32.WindowFromPoint(wintypes.POINT(x, y))))
@@ -346,28 +397,12 @@ class Win32Sender:
     def foreground(self) -> tuple[int, str, str]:
         return self._describe(int(self._user32.GetForegroundWindow()))
 
-    def _button_text(self, handle: int) -> str:
-        if not handle:
-            return ""
-        klass = ctypes.create_unicode_buffer(64)
-        self._user32.GetClassNameW(handle, klass, 64)
-        if klass.value.lower() != "button":
-            return ""
-        buffer = ctypes.create_unicode_buffer(256)
-        self._user32.GetWindowTextW(handle, buffer, 256)
-        return buffer.value
-
     def button_at(self, x: int, y: int) -> str:
-        """The label of the native button at a point; "" for anything else."""
-        return self._button_text(int(self._user32.WindowFromPoint(wintypes.POINT(x, y)) or 0))
+        """The label of the button at a point; "" for anything else."""
+        return _button_text(int(self._user32.WindowFromPoint(wintypes.POINT(x, y)) or 0))
 
     def focused_button(self) -> str:
-        """The label of the native button that has the keyboard focus; "" for anything else."""
-        thread = self._user32.GetWindowThreadProcessId(self._user32.GetForegroundWindow(), None)
-        info = _GuiThreadInfo(cbSize=ctypes.sizeof(_GuiThreadInfo))
-        if not self._user32.GetGUIThreadInfo(thread, ctypes.byref(info)):
-            return ""
-        return self._button_text(int(info.hwndFocus or 0))
+        return _focused_button()
 
     def cursor(self) -> tuple[int, int]:
         point = wintypes.POINT()
@@ -392,6 +427,10 @@ class Win32Sender:
         self._send(_Input(type=INPUT_KEYBOARD, union=_Union(ki=ki)))
 
 
+#: The process id of the imaginary window the dry run acts on; no real process has it.
+DRY_RUN_PID = 0x7FFFFFF0
+
+
 class DryRunSender:
     """Sends nothing: for the benchmark world (`NOX_COMPUTER_USE_DRY_RUN`). It can only make this
     module do less - every guard runs exactly as with the real sender."""
@@ -402,11 +441,11 @@ class DryRunSender:
     def screen(self) -> tuple[int, int, int, int]:
         return (0, 0, 1920, 1080)
 
-    def window_at(self, x: int, y: int) -> tuple[int, str]:
-        return (0, "")
+    def window_at(self, x: int, y: int) -> tuple[int, str, str]:
+        return (DRY_RUN_PID, "Dry run", "DryRunWindow")
 
-    def foreground(self) -> tuple[int, str]:
-        return (0, "")
+    def foreground(self) -> tuple[int, str, str]:
+        return (DRY_RUN_PID, "Dry run", "DryRunWindow")
 
     def cursor(self) -> tuple[int, int]:
         return (0, 0)
@@ -455,6 +494,8 @@ class ComputerUse:
         lock_cause: Callable[[], str] = lambda: "",
         zone_of: Callable[[str, str], str | None] | None = None,
         process_name: Callable[[int], str] | None = None,
+        window_class: Callable[[int], str] | None = None,
+        focused_button: Callable[[], str] | None = None,
     ) -> None:
         self._enabled = enabled
         self._game_running = game_running
@@ -478,6 +519,8 @@ class ComputerUse:
         #: The privacy zone of a window (title, process name); the shipped zones without one.
         self._zone_of = zone_of or _builtin_zone
         self._process_name = process_name or _process_name
+        self._window_class = window_class or _window_class
+        self._focused_button = focused_button or _focused_button
         self._last_event: float | None = None
 
     # -- sessions ------------------------------------------------------------------------------
@@ -566,20 +609,32 @@ class ComputerUse:
         last = self._last_event
         return last is not None and self._clock() - last < CONFIRMATION_QUIET_S
 
-    def typing_refusal(self, pid: int, title: str) -> str | None:
+    def typing_refusal(
+        self, pid: int, title: str, handle: int | None = None, *, activates: bool = False
+    ) -> str | None:
         """`desktop.type_text`'s half of the lock (`nox.desktop.tools.InputGuard`): typing is
         refused into Nox's windows by the same check as a click, while a confirmation waits, and -
-        like a click - never while a game runs or is in front."""
+        like a click - never while a game runs or is in front. `handle` is the window to type
+        into; `activates` says the text holds a space or ends in Enter, which press a focused
+        button."""
         if self._game_running() or self._game_in_foreground():
             return self._locked("a game is running or in front; Nox does not send input anywhere")
         if self._confirmation_pending():
             return (
                 "a Nox confirmation is waiting for your answer; nothing is typed until it is given"
             )
-        if self._is_nox((pid, title)):
-            return "that is a Nox window; Nox does not type into itself"
-        # Typing may end in Enter, so a payment step is refused here as a whole.
-        return self._off_limits((pid, title)) or commit_refusal(title, "")
+        window: tuple[Any, ...] = (pid, title)
+        try:
+            if handle is not None:
+                window = (pid, title, self._window_class(handle))
+            if self._is_nox(window):
+                return "that is a Nox window; Nox does not type into itself"
+            # Typing may end in Enter, so a payment step is refused here as a whole.
+            label = self._focused_button() if activates else ""
+        except Exception:  # noqa: BLE001 - what is there cannot be read: nothing is typed
+            return _UNREADABLE
+        klass = str(window[2]) if len(window) > 2 else ""
+        return self._off_limits(window) or commit_refusal(title, klass, label)
 
     def mark_input(self) -> None:
         """Typed input counts as Nox's last event: `blocks_confirmation` holds after it too."""
@@ -605,10 +660,18 @@ class ComputerUse:
         """Why nothing is sent to this window: a privacy zone or a terminal."""
         pid, title = int(window[0]), str(window[1])
         klass = str(window[2]) if len(window) > 2 else ""
+        if len(window) > 2 and not klass:
+            return _UNREADABLE
+        unknown = "which program that window belongs to cannot be read; nothing was sent"
         try:
-            process = self._process_name(pid).lower() if pid else ""
+            if pid == DRY_RUN_PID and isinstance(self._sender, DryRunSender):
+                process = "dry-run"
+            else:
+                process = self._process_name(pid).lower() if pid else ""
         except Exception:  # noqa: BLE001 - what it is cannot be read: off limits (fail closed)
-            return "which program that window belongs to cannot be read; nothing was sent"
+            return unknown
+        if not process:
+            return unknown  # no window, or its program has ended
         zone = self._zone_of(title, process)
         if zone is not None:
             return f"that window is in your privacy zone {zone!r}; nothing was sent"

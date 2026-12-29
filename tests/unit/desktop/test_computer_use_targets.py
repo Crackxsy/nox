@@ -8,7 +8,13 @@ from typing import Any
 
 import pytest
 
-from nox.desktop.computer_use import ComputerUse, ComputerUseError
+from nox.desktop.computer_use import (
+    ComputerUse,
+    ComputerUseError,
+    DryRunSender,
+    commit_refusal,
+    is_button_class,
+)
 from nox.security.privacy import PrivacyService
 
 EDITOR = (100, "Unbenannt - Editor", "Notepad")
@@ -193,3 +199,77 @@ def test_ordinary_buttons_and_keys_still_work() -> None:
     computer.keys("enter")
     computer.keys("delete")
     assert len(rec.events) == 6
+
+
+@pytest.mark.parametrize(
+    "window",
+    [(200, "Editor", ""), (0, "Editor", "Notepad"), (999, "Editor", "Notepad")],
+)
+def test_a_window_that_cannot_be_identified_gets_nothing(window: tuple[Any, ...]) -> None:
+    rec = Recorder(front=window, under_cursor=window)
+    refused(make(rec), rec)
+
+
+@pytest.mark.parametrize(
+    ("klass", "refusal"),
+    [("", "cannot be read"), ("ConsoleWindowClass", "terminal"), ("#32770", "deletes")],
+)
+def test_typing_looks_at_the_window_class(klass: str, refusal: str) -> None:
+    computer = make(Recorder(), window_class=lambda _handle: klass)
+
+    assert refusal in (computer.typing_refusal(100, "Datei löschen", 7) or "")
+
+
+@pytest.mark.parametrize(
+    "klass",
+    ["Button", "TButton", "TBitBtn", "TcxButton", "WindowsForms10.BUTTON.app.0.141b42a_r6_ad1"],
+)
+def test_native_delphi_and_winforms_buttons_are_recognised(klass: str) -> None:
+    assert is_button_class(klass)
+
+
+@pytest.mark.parametrize("klass", ["Edit", "TEdit", "WindowsForms10.EDIT.app.0.1", "Notepad"])
+def test_other_controls_are_no_buttons(klass: str) -> None:
+    assert not is_button_class(klass)
+
+
+def test_typing_that_would_press_a_commit_button_is_refused() -> None:
+    computer = make(
+        Recorder(), window_class=lambda _handle: "Notepad", focused_button=lambda: "&Senden"
+    )
+
+    assert computer.typing_refusal(100, "Editor", 7) is None  # letters press nothing
+    assert "yourself" in (computer.typing_refusal(100, "Editor", 7, activates=True) or "")
+
+
+def test_the_focused_button_is_checked_before_space_and_enter_are_typed() -> None:
+    rec = Recorder(button="Jetzt bezahlen")
+    computer = make(rec)
+    for combo in ("space", "enter", "shift+space"):
+        with pytest.raises(ComputerUseError, match="yourself"):
+            computer.keys(combo)
+    assert rec.events == []
+
+
+@pytest.mark.parametrize(
+    "title",
+    ["payment.py - shop - Visual Studio Code", "Run actions/checkout@v4 · Workflow"],
+)
+def test_a_file_or_action_name_is_no_checkout(title: str) -> None:
+    assert commit_refusal(title, "Chrome_WidgetWin_1") is None
+
+
+@pytest.mark.parametrize("title", ["Payment - Example Store", "shop.example/checkout", "Kasse"])
+def test_a_checkout_is_still_one(title: str) -> None:
+    assert commit_refusal(title, "Chrome_WidgetWin_1") is not None
+
+
+def test_the_dry_run_sender_still_works() -> None:
+    computer = make(Recorder())
+    sender = DryRunSender()
+    computer._make_sender = lambda: sender
+
+    computer.pointer("click")
+    computer.keys("enter")
+
+    assert len(sender.events) == 4

@@ -72,6 +72,7 @@ def make(world: World, recorder: Recorder) -> ComputerUse:
         audit=lambda a, t, r: world.audit.append((a, t, r)),
         notice=lambda active, reason: world.notices.append((active, reason)),
         clock=lambda: world.now,
+        process_name=lambda _pid: "editor.exe",
     )
 
 
