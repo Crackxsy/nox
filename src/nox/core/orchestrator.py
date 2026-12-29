@@ -81,6 +81,10 @@ class PresetGate(Protocol):
     `None` means no preset matched and the sentence continues on its ordinary path.
     """
 
+    def claims(self, text: str) -> bool:
+        """Whether `handle` would take `text` as its command; runs nothing."""
+        ...
+
     async def handle(self, text: str, language: str) -> str | None: ...
 
 
@@ -193,6 +197,20 @@ NEW_CONVERSATION_REPLY: dict[str, str] = {
     "de": "Okay, neues Gespräch.",
     "en": "Okay, new conversation.",
 }
+
+
+#: The answer to a follow-up that asks for something only the name or the key may ask for.
+NEEDS_NAME_REPLY = {
+    "de": "Dafür brauche ich meinen Namen oder die Sprechtaste.",
+    "en": "For that I need my name or the talk key.",
+}
+
+
+#: Said to the model about a follow-up turn; the limit itself is enforced by the tool loop.
+FOLLOW_UP_NOTE = (
+    "These words followed your answer without your name, so they may not be meant for you: you "
+    "may only look things up. Anything that changes something needs a request with your name."
+)
 
 
 def is_new_conversation_request(text: str) -> bool:
@@ -406,7 +424,9 @@ class Orchestrator:
         `barge_in=False` (a node's voice satellite) cancels nothing and interrupts no speech:
         the turn waits until the one in flight - and the question it may be waiting on - is over.
         `context_note` is said to the model in this turn's context (where the words came from).
-        `follow_up`: spoken right after an answer, without the wake word or a key.
+        `follow_up`: spoken right after an answer, without the wake word or a key, so possibly by
+        somebody else. It switches nothing, may only use tools that read, and is not counted as
+        the user's words.
         """
         if self._safe_mode:
             raise RuntimeError("safe mode: AI requests are disabled until resume")
@@ -675,7 +695,7 @@ class Orchestrator:
                     on_chunk=on_chunk,
                     started=started,
                 )
-        if is_new_conversation_request(text) and not satellite:
+        if is_new_conversation_request(text) and not satellite and not follow_up:
             self.new_conversation(channel)
             turn = Turn(request_id=request_id, text=text, fast_path="new_conversation")
             turn.conversation = self.conversation_for(channel)
@@ -684,13 +704,16 @@ class Orchestrator:
                 turn, reply, language, speak=speak_enabled, on_chunk=on_chunk, started=started
             )
         turn = Turn(request_id=request_id, text=text, conversation=self.conversation_for(channel))
+        if follow_up and self.tool_loop is not None:
+            self.tool_loop.note_unvouched(turn.conversation, text)
         # Before the first await: words said in private mode stay unrecordable even when the
         # mode is switched off while the turn is still being prepared.
         self._note_privacy(turn)
 
         before = self.feedback.mark() if self.feedback is not None else None
         if self.preset_gate is not None:
-            if satellite:
+            if satellite or follow_up:
+                # Only presets the owner released for words that may not be theirs.
                 from_satellite = getattr(self.preset_gate, "handle_from_satellite", None)
                 spoken = (
                     await from_satellite(text, language, conversation=turn.conversation)
@@ -717,7 +740,14 @@ class Orchestrator:
                     started=started,
                 )
 
-        if self.mode_gate is not None and not satellite:
+        if follow_up and self._is_shortcut(text):
+            turn.fast_path = "needs_name"
+            reply = NEEDS_NAME_REPLY.get(language[:2], NEEDS_NAME_REPLY["en"])
+            return await self._deliver_fast_path(
+                turn, reply, language, speak=speak_enabled, on_chunk=on_chunk, started=started
+            )
+
+        if self.mode_gate is not None and not satellite and not follow_up:
             spoken = await self.mode_gate.handle(text, language)
             if spoken is not None:
                 turn.fast_path = "mode"
@@ -730,7 +760,7 @@ class Orchestrator:
                     started=started,
                 )
 
-        if self.settings_gate is not None and not satellite:
+        if self.settings_gate is not None and not satellite and not follow_up:
             spoken = await self.settings_gate.handle(text, language)
             if spoken is not None:
                 turn.fast_path = "setting"
@@ -753,7 +783,9 @@ class Orchestrator:
         context = await self._retrieve_context(text, turn.timings)
         build_started = time.perf_counter()
         tools = (
-            self.tool_loop.begin(request_id, conversation=turn.conversation, user_text=text)
+            self.tool_loop.begin(
+                request_id, conversation=turn.conversation, user_text=text, follow_up=follow_up
+            )
             if self.tool_loop is not None
             else None
         )
@@ -761,6 +793,8 @@ class Orchestrator:
         for past in await self._history(turn.conversation):
             messages.append(Message(role=past.role, content=past.text, private=past.private))
         messages.append(Message(role="user", content=text))
+        if follow_up:
+            note = "\n".join(part for part in (note, FOLLOW_UP_NOTE) if part)
         turn_context = self._turn_context(context, with_caveats=tools is not None, note=note)
         decision = self.escalation.decide(text, relevance=context.relevance)
         turn.escalated = decision.reason
@@ -815,7 +849,7 @@ class Orchestrator:
             # A failure notice is Nox's, not an answer: the question is kept in the history, the
             # notice is not, so the next turn's model never reads it as something it said.
             await self._record_turn(turn, answer=not failed)
-            if not failed and not turn.unrecordable:
+            if not failed and not turn.unrecordable and not follow_up:
                 self._notify_turn_complete(text, turn.response)
             return turn
         finally:
@@ -828,6 +862,13 @@ class Orchestrator:
             if tools is not None and self.tool_loop is not None:
                 turn.tools_used = list(tools.used)
                 await self.tool_loop.end(tools)
+
+    def _is_shortcut(self, text: str) -> bool:
+        """Whether `text` asks for a new conversation or is the command of a shortcut."""
+        gates = (self.preset_gate, self.mode_gate, self.settings_gate)
+        return is_new_conversation_request(text) or any(
+            gate is not None and gate.claims(text) for gate in gates
+        )
 
     async def _history(self, conversation: str) -> list[RecordedTurn]:
         """What was said in this conversation: the stored turns, then private mode's."""

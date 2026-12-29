@@ -213,9 +213,17 @@ async def test_choosing_a_cloud_level_in_the_dashboard_ends_private_mode(
         world.close()
 
 
-@pytest.mark.parametrize(("follow_up", "still_private"), [(True, True), (False, False)])
-async def test_a_follow_up_without_the_name_cannot_leave_private_mode(
-    tmp_path: Path, follow_up: bool, still_private: bool
+@pytest.mark.parametrize(
+    ("before", "text", "follow_up", "after"),
+    [
+        (True, "private mode off", True, True),
+        (True, "private mode off", False, False),
+        (False, "private mode on", True, False),
+        (False, "private mode on", False, True),
+    ],
+)
+async def test_a_follow_up_without_the_name_switches_nothing(
+    tmp_path: Path, before: bool, text: str, follow_up: bool, after: bool
 ) -> None:
     world = World(tmp_path)
     try:
@@ -230,13 +238,14 @@ async def test_a_follow_up_without_the_name_cannot_leave_private_mode(
         )
         assert runtime.reset is not None
         await runtime.reset
-        await world.on()
+        if before:
+            await world.on()
 
         await world.orchestrator.handle_text(
-            "private mode off", speak=False, channel=VOICE_CHANNEL, follow_up=follow_up
+            text, speak=False, channel=VOICE_CHANNEL, follow_up=follow_up
         )
 
-        assert world.security.privacy.private_session is still_private
+        assert world.security.privacy.private_session is after
         assert world.router.requests == []
     finally:
         world.close()

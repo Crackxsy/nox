@@ -59,6 +59,9 @@ class OfferedTool(BaseModel):
     description: str
     schema_: dict[str, Any] = Field(default_factory=dict, alias="schema")
     asks_first: bool = False
+    #: Only looks something up on this machine: no side effect, nothing sent anywhere. Unknown
+    #: counts as not read-only.
+    read_only: bool = False
 
 
 class ToolCall(BaseModel):

@@ -101,6 +101,9 @@ class SettingsGate:
         self._config = config
         self._apply = apply
 
+    def claims(self, text: str) -> bool:
+        return match_setting_intent(text) is not None
+
     async def handle(self, text: str, language: str) -> str | None:
         intent = match_setting_intent(text)
         if intent is None:

@@ -84,6 +84,9 @@ class VoicePresetGate:
 
     runner: PresetRunner
 
+    def claims(self, text: str) -> bool:
+        return self.runner.match(text) is not None
+
     async def handle(self, text: str, language: str) -> str | None:
         preset = self.runner.match(text)
         if preset is None:

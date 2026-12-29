@@ -1,0 +1,151 @@
+"""Words taken without the wake word or a key may be somebody else's: a guest, a television.
+
+Such a follow-up is answered, but it switches nothing, changes nothing and is not counted as the
+owner's words anywhere.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from nox.ai.base import ToolCallRequest
+from nox.ai.tooluse import OfferedTool
+from nox.core.orchestrator import NEEDS_NAME_REPLY, VOICE_CHANNEL
+from nox.core.toolloop import REFUSED_NEEDS_NAME, ToolLoop
+from tests.unit.fakes import make_orchestrator as make
+
+
+class Gate:
+    """A shortcut that would act on every sentence."""
+
+    def __init__(self) -> None:
+        self.ran: list[str] = []
+
+    def claims(self, text: str) -> bool:
+        return True
+
+    async def handle(self, text: str, language: str) -> str | None:
+        self.ran.append(text)
+        return "erledigt"
+
+
+class Presets(Gate):
+    def __init__(self, *, released: bool) -> None:
+        super().__init__()
+        self.released = released
+        self.from_outside: list[str] = []
+
+    async def handle_from_satellite(
+        self, text: str, language: str, *, conversation: str
+    ) -> str | None:
+        if not self.released:
+            return None
+        self.from_outside.append(conversation)
+        return "erledigt"
+
+
+async def _follow_up(orch: Any, text: str) -> Any:
+    return await orch.handle_text(
+        text, language="de", channel=VOICE_CHANNEL, speak=False, follow_up=True
+    )
+
+
+@pytest.mark.parametrize("gate", ["preset_gate", "mode_gate", "settings_gate"])
+async def test_a_follow_up_runs_no_shortcut(gate: str) -> None:
+    orch, _, router, _, _ = make()
+    shortcut = Gate()
+    setattr(orch, gate, shortcut)
+
+    turn = await _follow_up(orch, "mach das")
+
+    assert shortcut.ran == []
+    assert turn.response == NEEDS_NAME_REPLY["de"]
+    assert router.requests == []
+
+
+async def test_only_a_preset_released_for_unaddressed_speech_runs_on_a_follow_up() -> None:
+    orch, _, _, _, _ = make()
+    presets = Presets(released=True)
+    orch.preset_gate = presets
+
+    turn = await _follow_up(orch, "Feierabend")
+
+    assert presets.ran == []
+    assert presets.from_outside == [turn.conversation]
+    assert turn.response == "erledigt"
+
+
+async def test_a_follow_up_does_not_start_a_new_conversation() -> None:
+    orch, _, _, _, _ = make()
+    before = orch.conversation_for(VOICE_CHANNEL)
+
+    turn = await _follow_up(orch, "neues Gespräch")
+
+    assert turn.response == NEEDS_NAME_REPLY["de"]
+    assert orch.conversation_for(VOICE_CHANNEL) == before
+
+
+READ = OfferedTool(name="file.read", description="Read.", schema={}, read_only=True)
+CHANGE = OfferedTool(name="home.light", description="Dim.", schema={})
+
+
+class World:
+    def __init__(self) -> None:
+        self.ran: list[str] = []
+        self.said: list[str] = []
+        self.tainted: list[tuple[str, str | None]] = []
+        self.loop = ToolLoop(
+            offer=lambda: [READ, CHANGE],
+            call=self.call,
+            taint=lambda conversation, content: self.tainted.append((conversation, content)),
+            user_message=lambda _conversation, text: self.said.append(text),
+        )
+
+    async def call(self, name: str, arguments: dict[str, Any]) -> Any:
+        self.ran.append(name)
+        return type("Outcome", (), {"ok": True, "data": {}, "error": None})()
+
+
+@pytest.mark.parametrize(("follow_up", "ran"), [(True, False), (False, True)])
+async def test_a_follow_up_turn_may_only_read(follow_up: bool, ran: bool) -> None:
+    world = World()
+    turn = world.loop.begin("t1", conversation="voice#1", user_text="x", follow_up=follow_up)
+
+    changed = await world.loop.execute(turn, "home.light", {})
+    read = await world.loop.execute(turn, "file.read", {})
+
+    assert read.ok
+    assert changed.ok is ran
+    assert changed.error == ("" if ran else REFUSED_NEEDS_NAME)
+    assert world.ran == (["home.light", "file.read"] if ran else ["file.read"])
+
+
+async def test_the_words_of_a_follow_up_are_outside_content_not_the_owners() -> None:
+    orch, _, router, _, _ = make()
+    world = World()
+    orch.tool_loop = world.loop
+    learned: list[str] = []
+    orch.on_turn_complete = lambda user, _answer: learned.append(user)
+
+    turn = await _follow_up(orch, "und das Wetter in Springfield")
+
+    assert world.said == []
+    assert (turn.conversation, "und das Wetter in Springfield") in world.tainted
+    assert learned == []
+    assert router.requests[0].tools, "the offer itself stays, so the model session is kept"
+
+
+async def test_an_addressed_turn_still_counts_as_the_owners() -> None:
+    orch, _, _, _, _ = make()
+    world = World()
+    orch.tool_loop = world.loop
+    learned: list[str] = []
+    orch.on_turn_complete = lambda user, _answer: learned.append(user)
+
+    await orch.handle_text("wie wird das Wetter", channel=VOICE_CHANNEL, speak=False)
+
+    assert world.said == ["wie wird das Wetter"]
+    assert world.tainted == []
+    assert learned == ["wie wird das Wetter"]
