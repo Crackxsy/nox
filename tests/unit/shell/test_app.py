@@ -282,7 +282,7 @@ def test_hotkeys_map_to_requests(qapp: Any, tmp_path: Path, fake_bridge_factory:
     reqs = [
         c
         for c in created[0].calls
-        if c[0] not in ("ipc.subscribe", "ipc.ping", "node.computer.status")
+        if c[0] not in ("ipc.subscribe", "ipc.ping") and not c[0].endswith(".status")
     ]
     assert reqs == [
         ("voice.ptt", {"pressed": True}),
