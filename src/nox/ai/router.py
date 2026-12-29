@@ -12,6 +12,13 @@ A provider whose plan limit is used up (`ProviderLimitedError`) is not retried a
 any other failure: it stays out of the chain until the limit resets, `providers()` says so with
 `limited_until`, and ``ai.provider_limited`` is published once so the user is told - not on every
 request that is answered by the next provider in the chain.
+
+A streamed request has one time limit, `AiRequest.timeout_s`, and a model that hangs must not use
+it up for the way around it: while another model follows, part of the time is kept for that one,
+and a chat answer has to start within ``first_chunk_timeout_s``. The fixed rules are reached
+whatever time is left. The privacy rule is asked before every attempt, so the way around never
+leads to a cloud model that is not allowed. A model that has started a tool is not followed by
+another, which would do the same thing again.
 """
 
 from __future__ import annotations
@@ -43,6 +50,8 @@ from nox.util.aio import aclose
 CLOUD_BLOCKING_MODES = frozenset({"private", "offline"})
 #: The provider id of the always-available fixed answers (`nox.ai.providers.rules`): not a model.
 RULES_PROVIDER_ID = "rules"
+#: The most time kept back for the models after the one being asked, at most half of what is left.
+FALLBACK_RESERVE_S = 20.0
 log = get_logger(__name__)
 
 
@@ -200,22 +209,39 @@ class DefaultRouter:
                 decision.notes.append(f"{pid}: skipped ({reason})")
                 withheld = reason
                 continue
+            fixed = pid == RULES_PROVIDER_ID  # answers at once, so it needs no time limit
+            left = deadline - self._clock()
+            if left <= 0 and not fixed:
+                decision.notes.append(f"{pid}: skipped (no time left)")  # not its failure
+                continue
             await self._emit_started(request, pid)
             parts: list[str] = []
             started = time.perf_counter()
             yielded = False
+            answering = False
+            first_limit = self._first_chunk_limit(request, provider, candidates[index + 1 :], left)
+            first_by = self._clock() + first_limit
             iterator = provider.stream(request).__aiter__()
             try:
                 while True:
-                    remaining = deadline - self._clock()
-                    if remaining <= 0:
-                        raise ProviderTimeoutError(pid, f"timeout after {request.timeout_s:.0f}s")
+                    limit = request.timeout_s if answering else first_limit
+                    remaining = (deadline if answering else first_by) - self._clock()
+                    if remaining <= 0 and not fixed:
+                        raise ProviderTimeoutError(pid, f"timeout after {limit:.0f}s")
                     try:
-                        chunk = await asyncio.wait_for(iterator.__anext__(), timeout=remaining)
+                        chunk = await asyncio.wait_for(
+                            iterator.__anext__(), timeout=None if fixed else remaining
+                        )
                     except StopAsyncIteration:
                         break
+                    except TimeoutError as exc:
+                        if isinstance(exc, ProviderError):
+                            raise
+                        raise ProviderTimeoutError(pid, f"timeout after {limit:.0f}s") from exc
+                    answering = True
                     if chunk.delta:
                         parts.append(chunk.delta)
+                    if chunk.delta or chunk.tool_activity or chunk.tool_calls:
                         yielded = True
                     await self._emit_chunk(request, pid, chunk)
                     if chunk.done:
@@ -249,6 +275,24 @@ class DefaultRouter:
         decision.notes.append("all candidates failed")
         self._decisions.append(decision)
         raise self._exhausted(last_error, withheld)
+
+    def _first_chunk_limit(
+        self,
+        request: AiRequest,
+        provider: AiProvider,
+        later: Sequence[AiProvider],
+        left: float,
+    ) -> float:
+        """How long `provider` may take to start (module docstring). The last local model keeps
+        all the time there is: it may be loading, and nothing better follows it."""
+        models_follow = any(
+            other.info.id != RULES_PROVIDER_ID and not self._cloud_withheld(other, request)
+            for other in later
+        )
+        limit = left - min(left / 2, FALLBACK_RESERVE_S) if models_follow else left
+        if request.role is AiRole.CHAT and (models_follow or not provider.info.local):
+            limit = min(limit, self._cfg.first_chunk_timeout_s)
+        return limit
 
     # -- selection ------------------------------------------------------------------------------
 

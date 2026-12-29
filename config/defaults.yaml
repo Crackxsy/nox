@@ -223,6 +223,8 @@ ai:
                                     # took 4-19 s and invented memories, while Claude took 4-9 s.
     background_budget_share: 0.30
     reserve_for_stream: true
+    first_chunk_timeout_s: 20       # a chat answer that has not started by then: ask the next model
+                                    # (the only local model is given the whole time, it may be loading)
   providers:
     claude_code:
       enabled: true
