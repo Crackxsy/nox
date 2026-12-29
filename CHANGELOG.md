@@ -27,6 +27,8 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   `media.now_playing`; titles count as untrusted text and are not read out in panic or safe mode.
 
 ### Fixed
+- **Private mode refuses every tool that keeps text.** Reminders, plans, watches, clip tags and
+  similar were still saved while it was on.
 - **Memory keeps to what you confirmed.** Unconfirmed facts no longer reach the model through
   search, anything that keeps text (memory, note, reminder, plan) asks first when the
   conversation holds text from outside, and

@@ -588,10 +588,16 @@ PRIVATE_SESSION_WRITE_TOOLS: frozenset[str] = frozenset(
 )
 
 
+def _keeps_words(ctx: EvaluationContext) -> bool:
+    """Whether the call puts words somewhere they stay. A request carries the tool and the action
+    apart (`split_tool_action`); the list names both."""
+    request = ctx.request
+    name = f"{request.tool}.{request.action}" if request.action else request.tool
+    return ctx.memory_write or name in PRIVATE_SESSION_WRITE_TOOLS
+
+
 def _private_session_write(ctx: EvaluationContext) -> PermissionResult | None:
-    if not ctx.snapshot.private_session:
-        return None
-    if not ctx.memory_write and ctx.request.tool not in PRIVATE_SESSION_WRITE_TOOLS:
+    if not ctx.snapshot.private_session or not _keeps_words(ctx):
         return None
     return PermissionResult(
         decision=Decision.DENY,
@@ -833,7 +839,7 @@ def tainted_escalation(ctx: EvaluationContext, result: PermissionResult) -> Perm
     if ctx.cloud or request.network:
         reason = "the conversation holds untrusted content and this call sends data out"
         return PermissionResult(decision=Decision.CONFIRM, rule_id="taint.egress", reason=reason)
-    if ctx.memory_write or request.tool in PRIVATE_SESSION_WRITE_TOOLS:
+    if _keeps_words(ctx):
         reason = "the conversation holds untrusted content and this call would keep it"
         return PermissionResult(
             decision=Decision.CONFIRM, rule_id="taint.memory_write", reason=reason

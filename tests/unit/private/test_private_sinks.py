@@ -26,7 +26,7 @@ from nox.private.session import PrivateSession
 from nox.security.model import Decision, PermissionRequest, Risk
 from nox.security.permissions import PRIVATE_SESSION_WRITE_TOOLS
 from nox.security.service import SecurityContext
-from nox.tools.executor import ToolExecutor
+from nox.tools.executor import ToolExecutor, split_tool_action
 from nox.tools.registry import ToolRegistry
 from tests.unit.fakes import FakeBus, FakeRouter, FakeSpeaker, FakeState
 
@@ -148,8 +148,9 @@ async def test_memory_writes_are_refused(world: World) -> None:
 
 @pytest.mark.parametrize("tool", sorted(PRIVATE_SESSION_WRITE_TOOLS))
 async def test_every_tool_that_keeps_words_is_refused(world: World, tool: str) -> None:
+    name, action = split_tool_action(tool)  # as the executor builds it
     request = PermissionRequest(
-        agent="companion", tool=tool, action="write", mode="companion", risk=Risk.LOW
+        agent="companion", tool=name, action=action, mode="companion", risk=Risk.LOW
     )
     await world.on()
     result = world.security.engine.preview(request)
