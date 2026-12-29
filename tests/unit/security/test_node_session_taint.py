@@ -54,6 +54,8 @@ async def test_a_paired_devices_message_during_a_session_never_directs_a_lookup(
             return f"{channel}#1"
 
         async def handle_text(self, text: str, **kw: Any) -> Any:
+            if kw["untrusted"]:
+                engine.mark_tainted(f"{kw['channel']}#1", None)
             # What the tool loop does with every turn: the user's words are noted.
             engine.note_user_message(f"{kw['channel']}#1", text)
             return SimpleNamespace(

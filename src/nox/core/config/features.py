@@ -206,8 +206,8 @@ class StreamAutoSessionConfig(StrictSection):
     #: The modes Nox leaves for stream mode on its own; in any other it only says the stream is
     #: live. Everyday modes by default - never a coding session or a game in progress.
     from_modes: list[str] = Field(default_factory=lambda: ["companion", "idle"])
-    #: How often to ask Twitch whether the channel is live while not streaming; 0 = never (OBS
-    #: going live still starts the session).
+    #: How often to ask Twitch whether the channel is live, also with `enabled` off: a live
+    #: channel keeps personal content out of answers. 0 = never (OBS going live still counts).
     twitch_live_poll_s: float = Field(default=60.0, ge=0.0)
 
     @field_validator("twitch_live_poll_s")

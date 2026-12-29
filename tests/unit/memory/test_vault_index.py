@@ -205,3 +205,100 @@ async def test_a_note_written_during_the_scan_survives_the_pruning_pass(
     indexed = {str(row["path"]) for row in db.fetch_all("SELECT path FROM vault_index")}
     assert "written-during-the-scan.md" in indexed
     assert stats.removed == 0
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [
+        b"---\ntitle: [open\n---\n\nbody\n",  # not YAML
+        b"---\n- a list\n---\n\nbody\n",  # not a mapping
+        b"---\ndate: 2026-13-45\n---\n\nbody\n",  # an impossible date
+        "Gr\u00fc\u00dfe aus M\u00fcnster\n".encode("cp1252"),  # not UTF-8
+    ],
+)
+async def test_one_broken_note_does_not_end_the_scan(
+    db: Database, vault: Path, broken: bytes
+) -> None:
+    (vault / "a_broken.md").write_bytes(broken)
+    (vault / "b.md").write_text("still here\n", encoding="utf-8")
+
+    stats = await VaultIndexer(db, vault).full_scan()
+
+    assert (stats.scanned, stats.indexed, stats.errors) == (2, 1, 1)
+    assert [r["path"] for r in db.fetch_all("SELECT path FROM vault_index")] == ["b.md"]
+
+
+async def test_a_note_that_can_no_longer_be_parsed_leaves_the_index(
+    db: Database, vault: Path
+) -> None:
+    """Its frontmatter may say `nox: ignore` now: unreadable means not indexed."""
+    path = vault / "a.md"
+    path.write_text("public text\n", encoding="utf-8")
+    idx = VaultIndexer(db, vault)
+    await idx.full_scan()
+
+    path.write_text("---\nnox: {ignore: true\n---\n\nsecret\n", encoding="utf-8")
+    outcome = await idx.index_path(path)
+
+    assert outcome.action == "error"
+    assert db.fetch_all("SELECT * FROM vault_index") == []
+    assert db.fetch_all("SELECT * FROM vault_chunks") == []
+
+
+async def test_a_failure_while_indexing_one_note_is_counted(db: Database, vault: Path) -> None:
+    (vault / "a.md").write_text("first\n", encoding="utf-8")
+    (vault / "b.md").write_text("second\n", encoding="utf-8")
+
+    async def hook(path: str, _chunks: int) -> None:
+        if path == "a.md":
+            raise RuntimeError("listener failed")
+
+    stats = await VaultIndexer(db, vault, on_index_updated=hook).full_scan()
+
+    assert (stats.scanned, stats.indexed, stats.errors) == (2, 1, 1)
+
+
+@pytest.mark.parametrize(
+    "note",
+    [
+        "\ufeff---\nnox: {ignore: true}\n---\nbody\n",
+        "--- \nnox: {ignore: true}\n---\t\nbody\n",
+        "\n  ---\nnox: {ignore: true}\n  ---\nbody\n",
+        "---\r\nnox: {ignore: true}\r\n--- \r\nbody\r\n",
+    ],
+    ids=["bom", "trailing-space", "indented", "crlf"],
+)
+async def test_nox_ignore_holds_with_bom_or_spaces(db: Database, vault: Path, note: str) -> None:
+    (vault / "a.md").write_bytes(note.encode("utf-8"))
+
+    stats = await VaultIndexer(db, vault).full_scan()
+
+    assert stats.zoned_skipped == 1
+    assert db.fetch_all("SELECT * FROM vault_index") == []
+
+
+@pytest.mark.parametrize(
+    "note",
+    ["---\nnox: {ignore: true}\nbody\n", "--- x\nnox: {ignore: true}\n---\nbody\n"],
+    ids=["never-closed", "text-on-the-opening-line"],
+)
+async def test_an_unreadable_block_is_not_indexed(db: Database, vault: Path, note: str) -> None:
+    (vault / "a.md").write_text(note, encoding="utf-8")
+
+    stats = await VaultIndexer(db, vault).full_scan()
+
+    assert (stats.indexed, stats.errors) == (0, 1)
+    assert db.fetch_all("SELECT * FROM vault_index") == []
+
+
+@pytest.mark.parametrize(
+    "note",
+    ["---\n---\nbody\n", "\ufeff# Title\n\nbody\n", "----\n\nbody\n"],
+    ids=["empty-block", "bom-without-block", "long-rule"],
+)
+async def test_ordinary_notes_are_still_indexed(db: Database, vault: Path, note: str) -> None:
+    (vault / "a.md").write_bytes(note.encode("utf-8"))
+
+    stats = await VaultIndexer(db, vault).full_scan()
+
+    assert (stats.indexed, stats.errors) == (1, 0)

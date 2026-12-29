@@ -7,7 +7,8 @@ streamen". Two signals now start it:
 * OBS goes live: the `obs` plugin (running in the companion profile as well) reports
   `stream.started`, also when OBS was already live when Nox connected;
 * the Twitch channel goes live: `TwitchLiveWatcher` asks the Twitch API every
-  `twitch_live_poll_s` while Nox is not in stream mode.
+  `twitch_live_poll_s`. It keeps asking in stream mode, because it also reports whether the
+  channel is live at all: that keeps personal content out of answers for a stream without OBS.
 
 From the modes listed in `stream.auto_session.from_modes` (by default the everyday ones) Nox
 switches to stream mode itself and switches back when the stream ends - only if it was the one
@@ -109,11 +110,13 @@ Credentials = Callable[[], tuple[str, str] | None]
 
 
 class TwitchLiveWatcher:
-    """Asks Twitch whether the configured channel is live, while Nox is not streaming.
+    """Asks Twitch whether the configured channel is live.
 
     Uses the chat bot's own login (any user token may read `/helix/streams`) through the core's
     egress guard, so privacy mode PRIVATE/OFFLINE or a profile without `api.twitch.tv` simply
-    stops it. One request per interval, nothing while in stream mode, nothing without a login.
+    stops it. One request per interval, nothing without a login. `on_state` hears every answer
+    Twitch gave (a failed request says nothing); `on_live` only the start of a stream while Nox
+    is not in stream mode.
     """
 
     def __init__(
@@ -125,6 +128,7 @@ class TwitchLiveWatcher:
         current_mode: Callable[[], str],
         on_live: Callable[[], Awaitable[Any]],
         interval_s: float,
+        on_state: Callable[[bool], None] | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
         self._channel = channel
@@ -132,6 +136,7 @@ class TwitchLiveWatcher:
         self._client_factory = client_factory
         self._current_mode = current_mode
         self._on_live = on_live
+        self._on_state = on_state
         self._interval_s = interval_s
         self._sleep = sleep
         self._task: asyncio.Task[None] | None = None
@@ -154,11 +159,11 @@ class TwitchLiveWatcher:
             await self.check_once()
 
     async def check_once(self) -> bool | None:
-        """One look. True/False: live or not; None: not asked (streaming already, no channel,
-        no login, or Twitch could not be reached)."""
+        """One look. True/False: live or not; None: not asked (no channel or no login) or
+        Twitch could not be reached."""
         channel = self._channel().strip().lstrip("#").lower()
         creds = self._credentials()
-        if not channel or creds is None or self._current_mode() == Mode.STREAM.value:
+        if not channel or creds is None:
             self._was_live = False
             return None
         client_id, token = creds
@@ -180,6 +185,11 @@ class TwitchLiveWatcher:
         except ValueError:
             return None
         live = any(str(item.get("type", "")) == "live" for item in data if isinstance(item, dict))
+        if self._on_state is not None:
+            self._on_state(live)
+        if self._current_mode() == Mode.STREAM.value:
+            self._was_live = False
+            return live
         if live and not self._was_live:
             await self._on_live()
         self._was_live = live

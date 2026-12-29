@@ -28,7 +28,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import secrets
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol
 
@@ -92,6 +92,8 @@ class ToolEvent:
     kind: Literal["started", "finished"]
     name: str
     ok: bool = False
+    #: The call's input, as the model gave it.
+    arguments: Mapping[str, Any] = field(default_factory=dict)
 
 
 @dataclass(eq=False)
@@ -263,7 +265,7 @@ class ToolLoop:
         if refusal is not None:
             log.info("toolloop.budget_refused", tool=name, calls=turn.budget.calls)
             return ToolRun(name, ok=False, error=f"{REFUSED_BUDGET}: {refusal}", refused=True)
-        turn.emit(ToolEvent("started", name))
+        turn.emit(ToolEvent("started", name, arguments=arguments))
         # The call's permission check reads the conversation from this context variable; the task
         # copies the context when it is created, so parallel turns never see each other's key.
         reset = CONVERSATION.set(turn.conversation)
@@ -275,7 +277,7 @@ class ToolLoop:
         try:
             outcome = await task
         except asyncio.CancelledError:
-            turn.emit(ToolEvent("finished", name, ok=False))
+            turn.emit(ToolEvent("finished", name, ok=False, arguments=arguments))
             if turn.closed and not _current_task_cancelling():
                 return ToolRun(name, ok=False, error=REFUSED_TURN_OVER, refused=True)
             raise
@@ -283,7 +285,7 @@ class ToolLoop:
             log.warning("toolloop.call_raised", tool=name, error=f"{type(exc).__name__}: {exc}")
             self._mark(turn, name, type(exc).__name__)
             turn.budget.record(name, arguments, ok=False)
-            turn.emit(ToolEvent("finished", name, ok=False))
+            turn.emit(ToolEvent("finished", name, ok=False, arguments=arguments))
             return ToolRun(name, ok=False, error=type(exc).__name__)
         finally:
             turn.tasks.discard(task)
@@ -291,7 +293,7 @@ class ToolLoop:
         turn.used.append(name)
         # Whatever the tool returned - a result or an error text - is now in the model's context.
         self._mark(turn, name, untrusted_text(outcome.data, outcome.error or ""))
-        turn.emit(ToolEvent("finished", name, ok=outcome.ok))
+        turn.emit(ToolEvent("finished", name, ok=outcome.ok, arguments=arguments))
         log.info("toolloop.called", tool=name, ok=outcome.ok)
         return ToolRun(name, ok=outcome.ok, data=outcome.data, error=outcome.error or "")
 
