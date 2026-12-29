@@ -99,6 +99,8 @@ class _Checked:
         self.settings = settings
         self.protect = protect
         self._leads: dict[str, str] = {}
+        #: (path, to) of a move -> the file or folder it was checked to end up as.
+        self._ends: dict[tuple[str, str], str] = {}
         # Per call, not per path: (where it leads, whether it looks sensitive) from `prepare`
         # for `scope`, and from `scope` - what the user is asked about - for the handler.
         self._scanned: ContextVar[tuple[str, bool] | None] = ContextVar("scanned", default=None)
@@ -154,18 +156,26 @@ class _Checked:
     def confirmed_sensitive(self, raw: str) -> bool:
         """Whether this very call was asked about as a sensitive read; False when in doubt."""
         asked = self._asked.get()
-        return bool(asked) and asked.pop() == (self.resolve(raw), True)
+        if not asked:
+            return False
+        return asked.pop() == (self.resolve(raw), True)
 
     def destination(self, payload: dict[str, Any]) -> str:
         """Where a move puts its source: a folder as `to` takes it under its own name."""
         to = self.target(payload, "to")
+        raw = str(payload.get("path") or "")
         folder = Path(to)
-        if folder.is_dir():
-            return str(folder / Path(str(payload.get("path") or "")).name)
-        return to
+        # Named after where the source leads, as `ops.move` composes it.
+        end = str(folder / Path(self.resolve(raw) or raw).name) if folder.is_dir() else to
+        self._remember(self._ends, (raw, str(payload.get("to") or "")), end)
+        return end
+
+    def checked_end(self, payload: dict[str, Any]) -> str | None:
+        """The destination this move was checked with; None when it was not checked."""
+        return self._ends.get((str(payload.get("path") or ""), str(payload.get("to") or "")))
 
     @staticmethod
-    def _remember(store: dict[str, Any], key: str, value: Any) -> None:
+    def _remember(store: dict[Any, Any], key: Any, value: Any) -> None:
         store.pop(key, None)
         store[key] = value
         while len(store) > MAX_PENDING:
@@ -342,6 +352,7 @@ def _build_move(checked: _Checked) -> ToolSpec:
             overwrite=bool(payload.get("overwrite", False)),
             create_folders=bool(payload.get("create_folders", False)),
             protect=checked.protect(),
+            checked_target=checked.checked_end(payload),
         )
 
     def scope(payload: dict[str, Any]) -> CallScope:

@@ -311,8 +311,11 @@ async def move(
     overwrite: bool = False,
     create_folders: bool = False,
     protect: Protection | None = None,
+    checked_target: str | None = None,
 ) -> dict[str, Any]:
     """Move or rename, with both ends inside a configured root.
+
+    `checked_target` is the destination the permission check saw; a different one is refused.
 
     A missing destination folder is created only on request (`create_folders`): sorting files
     into new folders is a common ask, but a folder tree grown from a typo is not.
@@ -322,6 +325,8 @@ async def move(
 
     def work() -> dict[str, Any]:
         target = to_path / from_path.name if to_path.is_dir() else to_path
+        if checked_target is not None and str(target) != checked_target:
+            return {"ok": False, "error": f"the destination {target} changed since it was checked"}
         try:
             # The composed name is a path of its own, and may be protected where the folder is not.
             resolve_inside(str(target), roots, protect=protect)

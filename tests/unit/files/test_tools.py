@@ -77,6 +77,28 @@ async def test_a_path_that_leads_elsewhere_after_the_check_is_refused(
     assert answer["ok"] is False and "changed" in answer["error"]
 
 
+def test_a_move_into_a_folder_is_checked_under_the_name_it_gets(root: Path) -> None:
+    tool = spec(specs(root), "file.move")
+    assert tool.scope is not None
+    (root / "eins" / "sub").mkdir()
+    call = payload(path=str(root / "eins" / "sub" / ".."), to=str(root / "zwei"))
+
+    assert tool.scope(call).other_targets == (str(root / "zwei" / "eins"),)
+
+
+async def test_a_move_whose_destination_changed_after_the_check_is_refused(root: Path) -> None:
+    tool = spec(specs(root), "file.move")
+    assert tool.scope is not None
+    call = payload(path=str(root / "eins" / "a.txt"), to=str(root / "zwei" / "neu"))
+    tool.scope(call)
+    (root / "zwei" / "neu").mkdir()
+
+    answer = await tool.handler(dict(call))
+
+    assert answer["ok"] is False and "changed" in answer["error"]
+    assert (root / "eins" / "a.txt").exists()
+
+
 @pytest.mark.parametrize(
     ("name", "text"),
     [

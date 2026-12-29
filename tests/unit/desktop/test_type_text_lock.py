@@ -84,7 +84,7 @@ def setup(
         confirmation_pending=lambda: world.pending,
         process_name=lambda _pid: "editor.exe",
         window_class=lambda _handle: "Notepad",
-        focused_button=lambda: "",
+        focused_button=lambda: None,
     )
     registry = ToolRegistry()
     probe = Probe([window])
@@ -145,12 +145,12 @@ async def test_without_computer_use_a_window_naming_nox_still_gets_nothing(
 @pytest.mark.parametrize(
     ("arguments", "typed_anything"),
     [
-        ({"text": "hallo"}, True),
+        ({"text": "hallo"}, False),
         ({"text": "hallo welt"}, False),
         ({"text": "x", "press_enter": True}, False),
     ],
 )
-async def test_typing_does_not_press_the_focused_commit_button(
+async def test_nothing_is_typed_into_a_focused_button(
     monkeypatch: pytest.MonkeyPatch, arguments: dict[str, Any], typed_anything: bool
 ) -> None:
     handler, computer, _probe, typed = setup(monkeypatch, EDITOR, World())

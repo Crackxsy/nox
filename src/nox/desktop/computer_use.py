@@ -53,7 +53,8 @@ hosts, terminals and shells - typing a command there would sidestep the shell to
 permissions. A window whose program cannot be read is treated as off limits.
 
 **Steps that cannot be taken back stay with the user.** Shift+Delete and the send shortcut
-Ctrl+Enter are never pressed; a button that says send, pay, order or delete is not activated; and
+Ctrl+Enter are never pressed; a button that says send, pay, order or delete is not activated, no
+text goes into a focused button; and
 on a checkout page or in a delete dialog only Escape and navigation keys work. A button's label can
 only be read on native Windows controls, so this narrows the risk inside web pages (by their
 title) and does not close it.
@@ -187,21 +188,53 @@ _COMMIT_LABEL = re.compile(
     r"order now|überweisen|transfer|löschen|delete|endgültig|empty recycle bin|"
     r"papierkorb leeren)\b"
 )
-#: Names that only contain a payment word: a code file in an editor, a CI step.
-_NOT_A_CHECKOUT = re.compile(
-    r"(?i)\b[\w-]+\.(?:py|js|jsx|ts|tsx|java|cs|pas|md|json|ya?ml|sql|rb|go|rs)\b|actions/checkout"
+#: A code file's name may hold a payment word. Excused only in a code editor: elsewhere, and in a
+#: browser above all, the title is whatever the content says.
+_SOURCE_FILE = re.compile(
+    r"(?i)\b[\w-]+\.(?:py|js|jsx|ts|tsx|java|cs|pas|md|json|ya?ml|sql|rb|go|rs)\b"
 )
+_CODE_EDITORS = frozenset(
+    {
+        "code.exe",
+        "code - insiders.exe",
+        "vscodium.exe",
+        "cursor.exe",
+        "windsurf.exe",
+        "zed.exe",
+        "devenv.exe",
+        "bds.exe",
+        "idea64.exe",
+        "pycharm64.exe",
+        "webstorm64.exe",
+        "rider64.exe",
+        "clion64.exe",
+        "goland64.exe",
+        "phpstorm64.exe",
+        "rubymine64.exe",
+        "rustrover64.exe",
+        "datagrip64.exe",
+        "studio64.exe",
+        "sublime_text.exe",
+        "notepad++.exe",
+    }
+)
+#: The CI step of that name, in exactly this form.
+_CI_CHECKOUT = "actions/checkout@"
 #: Keys that move around or back out, the only ones pressed where a step would commit.
 _SAFE_KEYS = frozenset(
     {"escape", "tab", "up", "down", "left", "right", "pageup", "pagedown", "home", "end"}
 )
 
 
-def commit_refusal(title: str, klass: str, label: str = "") -> str | None:
-    """Why activating something here is left to the user, or None."""
+def commit_refusal(title: str, klass: str, label: str = "", *, process: str = "") -> str | None:
+    """Why activating something here is left to the user, or None. `process`: the executable
+    name of the window's program."""
     if label and _COMMIT_LABEL.search(label.replace("&", "")):
         return "that button cannot be taken back; press it yourself"
-    if _PAY_TITLE.search(_NOT_A_CHECKOUT.sub(" ", title)):
+    named = title.replace(_CI_CHECKOUT, " ")
+    if process.lower() in _CODE_EDITORS:
+        named = _SOURCE_FILE.sub(" ", named)
+    if _PAY_TITLE.search(named):
         return "this is a payment or checkout step; do it yourself"
     if klass == "#32770" and _DELETE_TITLE.search(title):
         return "this dialog deletes something; answer it yourself"
@@ -213,6 +246,7 @@ class ComputerUseError(Exception):
 
 
 _UNREADABLE = "which window or control that is cannot be read; nothing was sent"
+_ON_BUTTON = "a button has the focus; Nox does not type into buttons"
 
 
 def is_button_class(klass: str) -> bool:
@@ -234,22 +268,24 @@ def _window_class(handle: int) -> str:
     return buffer.value
 
 
-def _button_text(handle: int) -> str:
-    """The label of the button `handle`; "" for any other control or none."""
+def _button_text(handle: int) -> str | None:
+    """The label of the button `handle` ("" without one); None for any other control or none."""
     if not handle:
-        return ""
+        return None
     klass = _window_class(handle)
     if not klass:
         raise ComputerUseError(_UNREADABLE)
     if not is_button_class(klass):
-        return ""
+        return None
+    if sys.platform != "win32" or not hasattr(ctypes, "windll"):
+        raise ComputerUseError(_UNREADABLE)
     buffer = ctypes.create_unicode_buffer(256)
     ctypes.windll.user32.GetWindowTextW(handle, buffer, 256)
     return buffer.value
 
 
-def _focused_button() -> str:
-    """The label of the button that has the keyboard focus; "" for any other control."""
+def _focused_button() -> str | None:
+    """The label of the button that has the keyboard focus; None for any other control."""
     if sys.platform != "win32" or not hasattr(ctypes, "windll"):
         raise ComputerUseError(_UNREADABLE)
     user32 = ctypes.windll.user32
@@ -399,9 +435,10 @@ class Win32Sender:
 
     def button_at(self, x: int, y: int) -> str:
         """The label of the button at a point; "" for anything else."""
-        return _button_text(int(self._user32.WindowFromPoint(wintypes.POINT(x, y)) or 0))
+        handle = int(self._user32.WindowFromPoint(wintypes.POINT(x, y)) or 0)
+        return _button_text(handle) or ""
 
-    def focused_button(self) -> str:
+    def focused_button(self) -> str | None:
         return _focused_button()
 
     def cursor(self) -> tuple[int, int]:
@@ -495,7 +532,7 @@ class ComputerUse:
         zone_of: Callable[[str, str], str | None] | None = None,
         process_name: Callable[[int], str] | None = None,
         window_class: Callable[[int], str] | None = None,
-        focused_button: Callable[[], str] | None = None,
+        focused_button: Callable[[], str | None] | None = None,
     ) -> None:
         self._enabled = enabled
         self._game_running = game_running
@@ -610,13 +647,13 @@ class ComputerUse:
         return last is not None and self._clock() - last < CONFIRMATION_QUIET_S
 
     def typing_refusal(
-        self, pid: int, title: str, handle: int | None = None, *, activates: bool = False
+        self, pid: int, title: str, handle: int | None = None, *, in_front: bool = False
     ) -> str | None:
         """`desktop.type_text`'s half of the lock (`nox.desktop.tools.InputGuard`): typing is
         refused into Nox's windows by the same check as a click, while a confirmation waits, and -
         like a click - never while a game runs or is in front. `handle` is the window to type
-        into; `activates` says the text holds a space or ends in Enter, which press a focused
-        button."""
+        into; `in_front` says it now is the foreground window, so the focused control is where
+        the text goes - a button gets none of it."""
         if self._game_running() or self._game_in_foreground():
             return self._locked("a game is running or in front; Nox does not send input anywhere")
         if self._confirmation_pending():
@@ -630,11 +667,16 @@ class ComputerUse:
             if self._is_nox(window):
                 return "that is a Nox window; Nox does not type into itself"
             # Typing may end in Enter, so a payment step is refused here as a whole.
-            label = self._focused_button() if activates else ""
+            on_button = in_front and self._focused_button() is not None
         except Exception:  # noqa: BLE001 - what is there cannot be read: nothing is typed
             return _UNREADABLE
         klass = str(window[2]) if len(window) > 2 else ""
-        return self._off_limits(window) or commit_refusal(title, klass, label)
+        refusal = self._off_limits(window) or commit_refusal(
+            title, klass, process=self._program(pid)
+        )
+        if refusal is None and on_button:
+            return _ON_BUTTON
+        return refusal
 
     def mark_input(self) -> None:
         """Typed input counts as Nox's last event: `blocks_confirmation` holds after it too."""
@@ -684,9 +726,17 @@ class ComputerUse:
         if refusal is not None:
             raise ComputerUseError(refusal)
 
+    def _program(self, pid: int) -> str:
+        """The window's executable name; "" when unknown, which excuses nothing."""
+        try:
+            return self._process_name(pid).lower() if pid else ""
+        except Exception:  # noqa: BLE001 - unknown gets no exception
+            return ""
+
     def _refuse_commit(self, window: tuple[Any, ...], label: str) -> None:
         klass = str(window[2]) if len(window) > 2 else ""
-        refusal = commit_refusal(str(window[1]), klass, label)
+        process = self._program(int(window[0]))
+        refusal = commit_refusal(str(window[1]), klass, label, process=process)
         if refusal is not None:
             raise ComputerUseError(refusal)
 
@@ -766,8 +816,13 @@ class ComputerUse:
             raise ComputerUseError("a Nox window is in front; Nox does not send keys to itself")
         if key not in _SAFE_KEYS:
             focused = getattr(sender, "focused_button", None)
-            label = focused() if focused is not None and key in ("enter", "space") else ""
-            self._refuse_commit(sender.foreground(), label)
+            # A character without Ctrl or Alt is typing; on a button it is its mnemonic.
+            types = len(key) == 1 and set(mods) <= {"shift"}
+            reads = types or key in ("enter", "space")
+            label = focused() if focused is not None and reads else None
+            if types and label is not None:
+                raise ComputerUseError(_ON_BUTTON)
+            self._refuse_commit(sender.foreground(), label or "")
         vks = [MODIFIERS[m] for m in mods] + [MODIFIERS.get(key) or KEYS[key]]
         pressed: list[int] = []
         try:

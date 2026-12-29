@@ -18,7 +18,13 @@ from nox.desktop.computer_use import (
 from nox.security.privacy import PrivacyService
 
 EDITOR = (100, "Unbenannt - Editor", "Notepad")
-PROCESSES = {100: "notepad.exe", 200: "chrome.exe", 300: "keepassxc.exe", 400: "python.exe"}
+PROCESSES = {
+    100: "notepad.exe",
+    200: "chrome.exe",
+    300: "keepassxc.exe",
+    400: "python.exe",
+    600: "code.exe",
+}
 
 
 @dataclass
@@ -47,8 +53,8 @@ class Recorder:
     def button_at(self, x: int, y: int) -> str:
         return self.button
 
-    def focused_button(self) -> str:
-        return self.button
+    def focused_button(self) -> str | None:
+        return self.button or None
 
     def mouse(self, dx: int, dy: int, flags: int, data: int = 0) -> None:
         self.events.append(("mouse", flags))
@@ -233,13 +239,26 @@ def test_other_controls_are_no_buttons(klass: str) -> None:
     assert not is_button_class(klass)
 
 
-def test_typing_that_would_press_a_commit_button_is_refused() -> None:
-    computer = make(
-        Recorder(), window_class=lambda _handle: "Notepad", focused_button=lambda: "&Senden"
-    )
+@pytest.mark.parametrize("label", ["&Senden", "&Speichern", ""])
+def test_nothing_is_typed_into_a_focused_button(label: str) -> None:
+    computer = make(Recorder(), window_class=lambda _h: "Notepad", focused_button=lambda: label)
 
-    assert computer.typing_refusal(100, "Editor", 7) is None  # letters press nothing
-    assert "yourself" in (computer.typing_refusal(100, "Editor", 7, activates=True) or "")
+    assert computer.typing_refusal(100, "Editor", 7) is None  # not yet in front
+    assert "button" in (computer.typing_refusal(100, "Editor", 7, in_front=True) or "")
+
+
+def test_typing_into_any_other_control_goes_on() -> None:
+    computer = make(Recorder(), window_class=lambda _h: "Notepad", focused_button=lambda: None)
+
+    assert computer.typing_refusal(100, "Editor", 7, in_front=True) is None
+
+
+@pytest.mark.parametrize("combo", ["a", "7", "shift+s"])
+def test_no_character_key_goes_into_a_focused_button(combo: str) -> None:
+    rec = Recorder(button="&Speichern")
+    with pytest.raises(ComputerUseError, match="button"):
+        make(rec).keys(combo)
+    assert rec.events == []
 
 
 def test_the_focused_button_is_checked_before_space_and_enter_are_typed() -> None:
@@ -252,11 +271,44 @@ def test_the_focused_button_is_checked_before_space_and_enter_are_typed() -> Non
 
 
 @pytest.mark.parametrize(
-    "title",
-    ["payment.py - shop - Visual Studio Code", "Run actions/checkout@v4 · Workflow"],
+    ("title", "process"),
+    [
+        ("payment.py - shop - Visual Studio Code", "Code.exe"),
+        ("Run actions/checkout@v4 · Workflow", "chrome.exe"),
+    ],
 )
-def test_a_file_or_action_name_is_no_checkout(title: str) -> None:
-    assert commit_refusal(title, "Chrome_WidgetWin_1") is None
+def test_a_file_in_an_editor_or_a_ci_step_is_no_checkout(title: str, process: str) -> None:
+    assert commit_refusal(title, "Chrome_WidgetWin_1", process=process) is None
+
+
+@pytest.mark.parametrize(
+    ("title", "process"),
+    [
+        ("payment.js - Example Store", "chrome.exe"),
+        ("payment.js - Example Store", "firefox.exe"),
+        ("payment.js - Example Store", "msedge.exe"),
+        ("payment.js - Example Store", ""),
+        ("actions/checkout - Example Store", "chrome.exe"),
+        ("Actions/Checkout@v4 - Example Store", "chrome.exe"),
+    ],
+)
+def test_a_page_title_cannot_excuse_itself(title: str, process: str) -> None:
+    assert commit_refusal(title, "Chrome_WidgetWin_1", process=process) is not None
+
+
+@pytest.mark.parametrize(("pid", "allowed"), [(600, True), (200, False)])
+def test_the_program_of_the_window_decides_about_a_file_name(pid: int, allowed: bool) -> None:
+    window = (pid, "payment.py - shop", "Chrome_WidgetWin_1")
+    rec = Recorder(front=window, under_cursor=window)
+    computer = make(rec, window_class=lambda _h: "Chrome_WidgetWin_1")
+
+    assert (computer.typing_refusal(pid, window[1], 7) is None) is allowed
+    for action in (lambda: computer.pointer("click"), lambda: computer.keys("enter")):
+        if allowed:
+            action()
+        else:
+            with pytest.raises(ComputerUseError, match="yourself"):
+                action()
 
 
 @pytest.mark.parametrize("title", ["Payment - Example Store", "shop.example/checkout", "Kasse"])
