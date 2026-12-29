@@ -56,6 +56,7 @@ __all__ = [
     "create_backup",
     "database_in_use",
     "is_valid_backup",
+    "list_archives",
     "list_backups",
     "private_dir",
     "prune_backups",
@@ -342,6 +343,12 @@ def _archives(backups_dir: Path) -> Iterator[tuple[Path, re.Match[str]]]:
                 yield file, match
 
 
+def list_archives(backups_dir: Path) -> list[Path]:
+    """The finished zips, newest first - also one whose database copy has rotated away."""
+    found = [(match.group(2), file) for file, match in _archives(backups_dir) if not match.group(3)]
+    return [file for _, file in sorted(found, reverse=True)]
+
+
 def create_backup(
     db_path: Path, backups_dir: Path, kind: BackupKind, *, now: datetime | None = None
 ) -> BackupInfo:
@@ -414,12 +421,16 @@ def prune_backups(
     max_age: timedelta,
     now: datetime | None = None,
     protect: Collection[Path] = (),
+    keep_archive: Path | None = None,
 ) -> list[Path]:
     """Delete backups beyond `keep_count` or older than `max_age`. Returns what was deleted.
 
     The newest backup always stays. A path in `protect` is exempt from the count, never from the
     age: how long a copy of deleted data may live does not depend on anything else. Half-written
     copies older than an hour go too.
+
+    `keep_archive`, the last complete zip of notes and settings, stays even when its database copy
+    goes: it is deleted only once a newer complete one takes its place.
     """
     moment = now or datetime.now(UTC)
     removed: list[Path] = []
@@ -429,7 +440,8 @@ def prune_backups(
         too_old = moment - info.created_at > max_age
         too_many = index >= keep_count and info.path not in protect
         if too_old or too_many:
-            archive_of(info.path).unlink(missing_ok=True)
+            if archive_of(info.path) != keep_archive:
+                archive_of(info.path).unlink(missing_ok=True)
             info.path.unlink()
             removed.append(info.path)
     for partial in _partials(backups_dir):
@@ -441,7 +453,7 @@ def prune_backups(
         if match.group(3):
             if moment.timestamp() - archive.stat().st_mtime > 3600:
                 archive.unlink(missing_ok=True)
-        elif not (backups_dir / f"{match.group(1)}.db").exists():
+        elif archive != keep_archive and not (backups_dir / f"{match.group(1)}.db").exists():
             created = datetime.strptime(match.group(2), _STAMP).replace(tzinfo=UTC)
             if moment - created > max_age:
                 archive.unlink(missing_ok=True)

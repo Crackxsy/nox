@@ -30,10 +30,16 @@ from nox.data.backup import (
     BackupProblem,
     archive_of,
     create_backup,
+    list_archives,
     list_backups,
     prune_backups,
 )
-from nox.data.backup_files import FileSources, archive_files, read_summary
+from nox.data.backup_files import (
+    FileSources,
+    archive_files,
+    is_complete,
+    read_summary,
+)
 from nox.data.recovery import RecoveryNotice, load_notice
 
 __all__ = ["BACKUP_COMPONENT", "BackupManager", "BackupScheduler"]
@@ -146,6 +152,7 @@ class BackupManager:
                 max_age=timedelta(days=self.policy.max_age_days),
                 now=self._clock(),
                 protect=self._protected(),
+                keep_archive=self._last_complete_archive(),
             )
         except OSError as exc:
             self.last_error = f"rotation failed: {type(exc).__name__}"
@@ -155,19 +162,20 @@ class BackupManager:
             log.info("backup.rotated", removed=len(removed))
         return removed
 
-    def _protected(self) -> set[Path]:
-        """While copies of the files fail, the newest backup that has one keeps its place.
+    def _last_complete_archive(self) -> Path | None:
+        """The zip that must survive while newer ones are missing or incomplete."""
+        if not self._includes_files():
+            return None
+        return next((zip_ for zip_ in list_archives(self.backups_dir) if is_complete(zip_)), None)
 
-        While a recovery notice is unread, the newest backup from before it keeps its place:
+    def _protected(self) -> set[Path]:
+        """While a recovery notice is unread, the newest backup from before it keeps its place:
         backups of a fresh, empty database must not push the last good one out by number."""
-        backups = self.backups()
-        with_files = [info.path for info in backups if archive_of(info.path).is_file()]
-        kept = set(with_files[:1])
         notice = self.notice()
-        if notice is not None and notice.pending:
-            before = [info for info in backups if info.created_at < notice.at]
-            kept.update(info.path for info in before[:1])
-        return kept
+        if notice is None or not notice.pending:
+            return set()
+        before = [info for info in self.backups() if info.created_at < notice.at]
+        return {before[0].path} if before else set()
 
     def due(self) -> bool:
         if not self.policy.enabled or not self.db_path.is_file() or self.held():

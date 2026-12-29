@@ -6,7 +6,8 @@ not in it: they live in the keyring, not in these files.
 
 What it leaves out: hidden files and folders (`.trash`, `.git`, `.obsidian`), Nox's own data
 folders should they lie inside the vault, and - counted as skipped, so health can say the copy is
-incomplete - linked files and folders, what cannot be read and what exceeds `backup.files_max_mb`.
+incomplete - a missing vault, linked files and folders, what cannot be read and what exceeds
+`backup.files_max_mb`.
 
 Restoring never writes over the user's files: the zip is unpacked into a new folder.
 """
@@ -24,7 +25,7 @@ from pathlib import Path, PurePosixPath
 
 from nox.core.config import NoxConfig
 from nox.core.logging import get_logger
-from nox.data.backup import BackupError, BackupProblem, archive_of, private_dir
+from nox.data.backup import PRIVATE_DIR_MODE, BackupError, BackupProblem, archive_of
 from nox.ipc.tokens import restrict_to_owner
 from nox.paths import user_config_path
 
@@ -34,6 +35,7 @@ __all__ = [
     "archive_files",
     "archive_of",
     "extract_files",
+    "is_complete",
     "read_summary",
     "sources_for",
 ]
@@ -76,6 +78,7 @@ def _is_link(path: str) -> bool:
 def _vault_files(sources: FileSources, skipped: list[str]) -> Iterator[tuple[Path, str]]:
     root = sources.vault_dir
     if not root.is_dir():
+        skipped.append("no_vault")
         return
     excluded = {os.path.normcase(folder.resolve()) for folder in sources.exclude}
 
@@ -180,6 +183,23 @@ def read_summary(archive: Path) -> FilesSummary | None:
         return None
 
 
+def is_complete(archive: Path) -> bool:
+    """Whether the zip reads and nothing was left out of it."""
+    summary = read_summary(archive)
+    return summary is not None and not summary.skipped
+
+
+def _restricted_folder(folder: Path) -> None:
+    """Create `folder`, or take the empty one there, and close it to everyone else before anything
+    is written into it."""
+    folder.mkdir(parents=True, exist_ok=True, mode=PRIVATE_DIR_MODE)
+    if not restrict_to_owner(folder, directory=True, strict=False):
+        raise BackupError(
+            f"{folder} could not be made readable by this account only; nothing was written",
+            "not_private",
+        )
+
+
 def _safe(name: str) -> PurePosixPath:
     path = PurePosixPath(name)
     if path.is_absolute() or "\\" in name or ":" in name or ".." in path.parts:
@@ -194,11 +214,14 @@ def extract_files(archive: Path, target: Path) -> int:
             raise BackupError(f"{target} is not an empty folder")
         with zipfile.ZipFile(archive) as opened:
             names = [(name, _safe(name)) for name in opened.namelist() if name != _MANIFEST]
-            private_dir(target)
+            _restricted_folder(target)
             for name, relative in names:
-                path = target.joinpath(*relative.parts)
-                path.parent.mkdir(parents=True, exist_ok=True)
-                with path.open("xb") as out:
+                folder = target
+                for part in relative.parts[:-1]:
+                    folder = folder / part
+                    folder.mkdir(exist_ok=True, mode=PRIVATE_DIR_MODE)
+                flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0)
+                with os.fdopen(os.open(folder / relative.name, flags, 0o600), "wb") as out:
                     out.write(opened.read(name))
     except (OSError, zipfile.BadZipFile) as exc:
         raise BackupError(f"unpacking failed: {type(exc).__name__}: {exc}") from exc

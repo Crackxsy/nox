@@ -225,3 +225,96 @@ def test_an_installation_leaves_its_own_folders_out(tmp_path: Path) -> None:
     assert target.files.vault_dir == Path(config.paths.vault_dir)
     assert Path(config.paths.backups_dir) in target.files.exclude
     assert str(target.files.user_config).startswith(os.environ["NOX_HOME"])
+
+
+def lose_the_vault(target: BackupManager, tmp_path: Path) -> None:
+    assert target.files is not None
+    target.files.vault_dir.rename(tmp_path / "vault-gone")
+
+
+def test_a_missing_vault_makes_the_copy_incomplete(tmp_path: Path) -> None:
+    target = manager(tmp_path)
+    lose_the_vault(target, tmp_path)
+    info = target.create("manual")
+    summary = read_summary(archive_of(info.path))
+    assert summary is not None
+    assert summary.skipped == 1
+    assert target.status() == (HealthStatus.LIMITED, "backup_files_incomplete")
+
+
+@pytest.mark.parametrize("policy", [{"keep_count": 2}, {"max_age_days": 5}])
+def test_the_last_complete_file_copy_outlives_incomplete_ones(
+    tmp_path: Path, policy: dict[str, int]
+) -> None:
+    clock = Clock()
+    target = manager(tmp_path, clock, **policy)
+    good = target.create("manual")
+    lose_the_vault(target, tmp_path)
+    for _ in range(3):
+        clock.now += timedelta(days=4)
+        target.create("manual")
+    target.rotate()
+    assert archive_of(good.path).is_file()
+
+    out = tmp_path / "out"
+    assert backup_cli.unpack_files(target, "latest", out, say=lambda _line: None) == 0
+    assert (out / "vault" / "ideas" / "lantern.md").is_file()
+    lines: list[str] = []
+    backup_cli.show_list(target, lines.append)
+    assert any(archive_of(good.path).name in line or good.name in line for line in lines)
+
+
+def test_an_old_complete_copy_leaves_once_a_newer_complete_one_exists(tmp_path: Path) -> None:
+    clock = Clock()
+    target = manager(tmp_path, clock, max_age_days=5)
+    good = target.create("manual")
+    lose_the_vault(target, tmp_path)
+    clock.now += timedelta(days=6)
+    target.create("manual")
+    (tmp_path / "vault-gone").rename(tmp_path / "home" / "vault")
+    clock.now += timedelta(days=1)
+    target.create("manual")
+    assert not archive_of(good.path).exists()
+
+
+@pytest.mark.parametrize("exists", [False, True])
+def test_unpacking_restricts_the_folder_before_it_writes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, exists: bool
+) -> None:
+    info = manager(tmp_path).create("manual")
+    out = tmp_path / "out"
+    if exists:
+        out.mkdir()
+    seen: list[tuple[Path, bool, int]] = []
+
+    def restrict(path: Path, *, directory: bool = False, strict: bool = True) -> bool:
+        seen.append((path, directory, len(list(path.iterdir()))))
+        return True
+
+    monkeypatch.setattr("nox.data.backup_files.restrict_to_owner", restrict)
+    extract_files(archive_of(info.path), out)
+    assert seen == [(out, True, 0)]
+
+
+def test_unpacking_writes_nothing_into_a_folder_it_cannot_restrict(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    info = manager(tmp_path).create("manual")
+    out = tmp_path / "out"
+    out.mkdir()
+    monkeypatch.setattr("nox.data.backup_files.restrict_to_owner", lambda *_a, **_k: False)
+    with pytest.raises(BackupError) as refused:
+        extract_files(archive_of(info.path), out)
+    assert refused.value.problem == "not_private"
+    assert list(out.iterdir()) == []
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX file modes")
+def test_unpacked_files_are_the_owners_alone(tmp_path: Path) -> None:
+    info = manager(tmp_path).create("manual")
+    out = tmp_path / "out"
+    out.mkdir(mode=0o755)
+    extract_files(archive_of(info.path), out)
+    modes = {path.stat().st_mode & 0o777 for path in out.rglob("*") if path.is_dir()}
+    assert modes | {out.stat().st_mode & 0o777} == {0o700}
+    assert {p.stat().st_mode & 0o777 for p in out.rglob("*") if p.is_file()} == {0o600}

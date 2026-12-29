@@ -12,8 +12,15 @@ from collections.abc import Callable
 from pathlib import Path
 
 from nox.core.config import NoxConfig
-from nox.data.backup import BackupError, BackupInfo, is_valid_backup, purge_backups
-from nox.data.backup_files import archive_of, extract_files, read_summary, sources_for
+from nox.data.backup import (
+    BackupError,
+    BackupInfo,
+    archive_of,
+    is_valid_backup,
+    list_archives,
+    purge_backups,
+)
+from nox.data.backup_files import extract_files, is_complete, read_summary, sources_for
 from nox.data.backup_service import BackupManager
 from nox.data.recovery import DAMAGED_DIR, acknowledge, discard_staging, restore_backup
 
@@ -69,34 +76,49 @@ def create_now(manager: BackupManager, say: Say) -> int:
     return 0
 
 
+def _kept_archives(manager: BackupManager) -> list[Path]:
+    """Zips whose database copy has rotated away."""
+    paired = {archive_of(info.path) for info in manager.backups()}
+    return [zip_ for zip_ in list_archives(manager.backups_dir) if zip_ not in paired]
+
+
 def show_list(manager: BackupManager, say: Say) -> int:
     backups = manager.backups()
-    if not backups:
+    kept = _kept_archives(manager)
+    if not backups and not kept:
         say(f"No backups in {manager.backups_dir}")
         return 0
     for info in backups:
         say(_line(info))
+    for zip_ in kept:
+        say(f"{zip_.name}  last complete notes and settings, no database copy")
     return 0
+
+
+def _pick_archive(manager: BackupManager, name: str) -> Path:
+    """`latest` is the newest complete zip, or the newest one when none is complete. A name is
+    that of the database copy or of the zip."""
+    archives = list_archives(manager.backups_dir)
+    if name == "latest":
+        if not archives:
+            raise BackupError("there is no backup with notes and settings")
+        return next((zip_ for zip_ in archives if is_complete(zip_)), archives[0])
+    for zip_ in archives:
+        if name in (zip_.name, zip_.name.removesuffix(".files.zip") + ".db"):
+            return zip_
+    raise BackupError(f"there are no notes and settings for {name!r} (see: nox backup list)")
 
 
 def unpack_files(manager: BackupManager, name: str, target: Path, *, say: Say) -> int:
     """Unpack the notes and settings of a backup into a new folder; the user's own stay as they
     are."""
     try:
-        if name == "latest":
-            found = [info for info in manager.backups() if archive_of(info.path).is_file()]
-            if not found:
-                raise BackupError("there is no backup with notes and settings")
-            info = found[0]
-        else:
-            info = _pick(manager, name)
-            if not archive_of(info.path).is_file():
-                raise BackupError(f"{info.name} holds the database only")
-        count = extract_files(archive_of(info.path), target)
+        archive = _pick_archive(manager, name)
+        count = extract_files(archive, target)
     except BackupError as exc:
         say(f"Not unpacked: {exc}")
         return 1
-    say(f"Unpacked {count} files from {info.name} into {target}")
+    say(f"Unpacked {count} files from {archive.name} into {target}")
     say("Copy back what you need. This folder is not rotated or purged: delete it afterwards.")
     return 0
 
