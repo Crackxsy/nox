@@ -8,6 +8,12 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 
 ## [Unreleased]
 
+### Added
+- **Music and sound on this PC (Windows).** "Play", "Pause", "nächstes Lied", "Lautstärke auf 30"
+  or "was läuft gerade?", said or typed in German or English, controls whatever player reports to
+  Windows, without an account or a key. The model gets the same through `media.control` and the new
+  `media.now_playing`; titles count as untrusted text and are not read out in panic or safe mode.
+
 ### Fixed
 - The desktop's permission dialog closes as soon as the question is decided elsewhere (the
   dashboard, a paired device or the timeout) instead of staying on screen.

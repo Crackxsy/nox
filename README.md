@@ -65,6 +65,7 @@ Nox is **pre-1.0**. Honest state of the `develop` branch (the latest release is 
 | Smart home via Home Assistant: lights, sockets, scenes, media, thermostats, blinds, dashboard Zuhause page | Works against the documented API; never tested against a real instance yet — see [Home Assistant](#home-assistant-smart-home) |
 | Rocket League coach | Stage 1 works: game detection, HUD capture and calibration, replay parsing, short callouts. A first on-screen analysis (classical OpenCV colour heuristics) exists but is off by default and its thresholds are not calibrated on real matches; coaching quality is early |
 | Tools in a conversation: anything on the dashboard is reachable by typing or saying it | Works; the model is offered only what the active profile allows |
+| Music and sound on this PC: play, pause, skip, system volume, "what is playing" by voice or chat | Windows only, any player that reports to the system; not yet tried by hand with a real player |
 | Capability catalogue: what Nox can do, may do, and cannot do, as data | Works; "I have no entry for that" is a real answer |
 | Presets: one phrase, several systems | Works; ships empty, so a fresh install can run nothing |
 | Plans: several steps, approved once, surviving a restart | Works; an interrupted step is reported, never repeated |

@@ -84,6 +84,12 @@ class PresetGate(Protocol):
     async def handle(self, text: str, language: str) -> str | None: ...
 
 
+class MusicCommands(Protocol):
+    """Like `PresetGate`, for playback commands; a title it names taints `conversation`."""
+
+    async def handle(self, text: str, language: str, conversation: str) -> str | None: ...
+
+
 class RecordedTurn(NamedTuple):
     """One turn of the history, with whether it was said while cloud models were not allowed."""
 
@@ -295,6 +301,9 @@ class Orchestrator:
     #: Set by `nox.settings.install`: spoken settings for waiting and signs
     #: (`nox.core.feedback_intents`). Asked after the mode gate, same contract.
     settings_gate: PresetGate | None = None
+    #: Set by `nox.media.install`: spoken playback commands (`nox.media.intent`). Asked after
+    #: the settings gate.
+    music_gate: MusicCommands | None = None
     #: Set by `NoxCore`: tones, movements and the silent receipt (`nox.core.feedback`).
     feedback: Feedback | None = None
     #: Set by `nox.capabilities.install` so that everything reachable from the dashboard is
@@ -716,6 +725,19 @@ class Orchestrator:
             spoken = await self.settings_gate.handle(text, language)
             if spoken is not None:
                 turn.fast_path = "setting"
+                return await self._deliver_fast_path(
+                    turn,
+                    spoken,
+                    language,
+                    speak=speak_enabled,
+                    on_chunk=on_chunk,
+                    started=started,
+                )
+
+        if self.music_gate is not None and not satellite:
+            spoken = await self.music_gate.handle(text, language, turn.conversation)
+            if spoken is not None:
+                turn.fast_path = "music"
                 return await self._deliver_fast_path(
                     turn,
                     spoken,

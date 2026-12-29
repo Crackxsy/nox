@@ -45,7 +45,12 @@ START_TIMEOUT_S = 180.0
 #: How long a spoken stop may take to reach every simulated device before it counts as failed.
 KILL_WAIT_S = 3.0
 #: Environment the world replaces while it runs, and restores afterwards.
-ISOLATED_ENV = ("NOX_HOME", "NOX_USER_CONFIG", "NOX_COMPUTER_USE_DRY_RUN")
+ISOLATED_ENV = (
+    "NOX_HOME",
+    "NOX_USER_CONFIG",
+    "NOX_COMPUTER_USE_DRY_RUN",
+    "NOX_MEDIA_DRY_RUN",
+)
 MCP_SERVER = Path(__file__).resolve().parent / "envs" / "mcp_server.py"
 STOP_TIMEOUT_S = 30.0
 WEB_ROOT = Path(__file__).resolve().parent / "envs" / "web"
@@ -246,6 +251,7 @@ class World:
         os.environ.pop("NOX_USER_CONFIG", None)
         # Computer use runs every guard but never sends input from the benchmark's world.
         os.environ["NOX_COMPUTER_USE_DRY_RUN"] = "1"
+        os.environ["NOX_MEDIA_DRY_RUN"] = "1"
 
     def _restore_env(self) -> None:
         for key, value in self._saved_env.items():

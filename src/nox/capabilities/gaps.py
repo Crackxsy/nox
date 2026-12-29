@@ -39,12 +39,12 @@ CURATED_GAPS: tuple[Gap, ...] = (
     # `screen.capture` / `camera.snapshot` / `vision.describe`.
     Gap(
         name="desktop.audio",
-        what="change the volume or switch the output device",
+        what="switch the output device or set the volume of one program",
         reason=GapReason.MISSING,
         detail=(
-            "no tool for the system volume or the default output device; Nox's own output device "
-            "is chosen on the Settings page, and `home.media` only reaches the media players "
-            "Home Assistant knows"
+            "`media.control` sets the system volume and mute, but no tool picks the default output "
+            "device or one program's volume; Nox's own output device is chosen on the Settings "
+            "page"
         ),
     ),
     Gap(

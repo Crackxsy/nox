@@ -1,9 +1,12 @@
 """`media.control` on this device: the system's transport keys and the playing media session, on
-Windows (SMTC, Core Audio) and Linux (MPRIS, PipeWire/PulseAudio); macOS has no backend."""
+Windows (SMTC, Core Audio) and Linux (MPRIS, PipeWire/PulseAudio); macOS has no backend.
+`now_playing` (Windows) is used by the core only (`nox.media`)."""
 
 from __future__ import annotations
 
 import asyncio
+import base64
+import json
 import os
 import re
 import shutil
@@ -14,11 +17,16 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from nox.node.device.tools import NodeRefusal, _powershell
+from nox.security.reserved import untrusted_text
 
 _CREATE_NO_WINDOW = 0x08000000
 
 
 _TRANSPORT = ("play", "pause", "toggle", "next", "previous")
+#: Room for one `now_playing` answer: four bounded texts as base64.
+_MAX_OUTPUT = 8192
+#: The longest title, artist, album or app name that is passed on.
+_MAX_TEXT = 120
 
 
 Runner = Callable[[list[str], dict[str, str]], Awaitable[tuple[int, str]]]
@@ -37,7 +45,7 @@ async def run_quietly(argv: list[str], env: dict[str, str]) -> tuple[int, str]:
     except (TimeoutError, asyncio.CancelledError):
         process.kill()
         raise
-    return process.returncode or 0, out.decode("utf-8", "replace")[:200]
+    return process.returncode or 0, out.decode("utf-8", "replace")[:_MAX_OUTPUT]
 
 
 #: Windows: transport through the system media session (SMTC), volume through Core Audio. The
@@ -89,6 +97,13 @@ if(-not $k.Wait(5000)){exit 4};$k.Result}
     r"""
 $s=(W ($T::RequestAsync()) $T).GetCurrentSession()
 if(-not $s){exit 3}
+if($a -eq 'now'){
+function C($x){$t=[string]$x;if($t.Length -gt 200){$t.Substring(0,200)}else{$t}}
+$P=[Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties,Windows.Media.Control,ContentType=WindowsRuntime]
+$p=W ($s.TryGetMediaPropertiesAsync()) $P
+$j=ConvertTo-Json -Compress @{status=[string]$s.GetPlaybackInfo().PlaybackStatus;
+title=(C $p.Title);artist=(C $p.Artist);album=(C $p.AlbumTitle);app=(C $s.SourceAppUserModelId)}
+Write-Output ([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($j)));exit 0}
 switch($a){'play'{$o=$s.TryPlayAsync()}'pause'{$o=$s.TryPauseAsync()}'toggle'{$o=$s.TryTogglePlayPauseAsync()}
 'next'{$o=$s.TrySkipNextAsync()}'previous'{$o=$s.TrySkipPreviousAsync()}default{exit 2}}
 if(W $o ([bool])){exit 0}else{exit 5}
@@ -124,11 +139,37 @@ class PlatformMedia:
             return await self._linux(action, level)
         raise NodeRefusal("media_unsupported_here")
 
-    async def _windows(self, action: str, level: int | None) -> dict[str, Any]:
+    async def now_playing(self) -> dict[str, Any]:
+        """Status and titles of the current media session (Windows). The texts were written by
+        whatever program or web page is playing: untrusted, flattened and cut here."""
+        if self.platform != "win32":
+            return {"ok": False, "error": "unsupported_here"}
+        code, out = await self._powershell_media("now", None)
+        if code == 3:
+            return {"ok": True, "status": "none"}
+        try:
+            if code != 0:
+                raise ValueError(code)
+            read = json.loads(base64.b64decode(out.strip(), validate=True).decode("utf-8"))
+            status = str(read["status"]).lower()
+        except (ValueError, KeyError, TypeError):
+            return {"ok": False, "error": "failed"}
+        return {
+            "ok": True,
+            "status": status if status in ("playing", "paused", "stopped") else "unknown",
+            **{
+                key: untrusted_text(read.get(key), _MAX_TEXT)
+                for key in ("title", "artist", "album", "app")
+            },
+        }
 
+    async def _powershell_media(self, action: str, level: int | None) -> tuple[int, str]:
         argv = [str(_powershell()), "-NoProfile", "-NonInteractive", "-Command", _WINDOWS_MEDIA]
         env = {"NOX_MEDIA_ACTION": action, "NOX_MEDIA_LEVEL": str(level or 0)}
-        code, out = await self.runner(argv, env)
+        return await self.runner(argv, env)
+
+    async def _windows(self, action: str, level: int | None) -> dict[str, Any]:
+        code, out = await self._powershell_media(action, level)
         return _answer(action, code, out)
 
     async def _linux(self, action: str, level: int | None) -> dict[str, Any]:
