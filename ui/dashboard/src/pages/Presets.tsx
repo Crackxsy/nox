@@ -72,21 +72,25 @@ export function PresetsPage({ t, client }: PresetsPageProps) {
   const persist = async (path: string, value: unknown) => {
     if (!client) return;
     setSaveError('');
-    const response = await pinGate.withPin(
-      (p) => api.configSet(client, { [path]: value }, p),
-      pin.trim(),
-    );
-    const errors = (response as { errors?: Record<string, string> }).errors ?? {};
-    const reason = errors[path];
-    if (reason) {
-      setSaveError(reason);
-      return;
+    try {
+      const response = await pinGate.withPin(
+        (p) => api.configSet(client, { [path]: value }, p),
+        pin.trim(),
+      );
+      const errors = (response as { errors?: Record<string, string> }).errors ?? {};
+      const reason = errors[path];
+      if (reason) {
+        setSaveError(reason);
+        return;
+      }
+      const listing = await api.presetsList(client);
+      setData(parsePresets(listing));
+      setEditing(null);
+      setEditingAction(null);
+    } finally {
+      // One attempt, one PIN - whatever came of it.
+      setPin('');
     }
-    const listing = await api.presetsList(client);
-    setData(parsePresets(listing));
-    setEditing(null);
-    setEditingAction(null);
-    setPin('');
   };
 
   const savePreset = (preset: Preset) => {

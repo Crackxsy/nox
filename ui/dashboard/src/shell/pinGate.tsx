@@ -47,11 +47,21 @@ export function usePinGate(t: T): PinGate {
   const [refusal, setRefusal] = useState<PinRefusal>('required');
   const [busy, setBusy] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const cancelRef = useRef<HTMLButtonElement | null>(null);
+  /** A request with the PIN is out: the core may still make the change. */
+  const checkingRef = useRef(false);
+  const locked = refusal === 'locked';
+
+  // The field is disabled by a lockout; focus moves to the one control left.
+  useEffect(() => {
+    if (open && locked) cancelRef.current?.focus();
+  }, [open, locked]);
 
   const finish = useCallback((settle: (pending: Pending) => void) => {
     const pending = pendingRef.current;
     if (!pending) return;
     pendingRef.current = null;
+    checkingRef.current = false;
     setOpen(false);
     setPin('');
     setBusy(false);
@@ -63,7 +73,10 @@ export function usePinGate(t: T): PinGate {
     }, 0);
   }, []);
 
-  const cancel = useCallback(() => finish((p) => p.reject(new PinCancelled())), [finish]);
+  // Not while checking: "cancelled, nothing changed" could then be untrue.
+  const cancel = useCallback(() => {
+    if (!checkingRef.current) finish((p) => p.reject(new PinCancelled()));
+  }, [finish]);
 
   useEffect(
     () => () => {
@@ -97,6 +110,9 @@ export function usePinGate(t: T): PinGate {
     const typed = pin;
     setPin('');
     setBusy(true);
+    checkingRef.current = true;
+    // The clicked button is disabled now; keys (Escape) still have to arrive in the form.
+    inputRef.current?.focus();
     try {
       const result = await pending.send(typed);
       if (pendingRef.current === pending) finish((p) => p.resolve(result));
@@ -107,14 +123,14 @@ export function usePinGate(t: T): PinGate {
         finish((p) => p.reject(e));
         return;
       }
+      checkingRef.current = false;
       setRefusal(why);
       setBusy(false);
-      window.setTimeout(() => inputRef.current?.focus(), 0);
+      if (why !== 'locked') window.setTimeout(() => inputRef.current?.focus(), 0);
     }
   };
 
   const message = MESSAGE[refusal];
-  const locked = refusal === 'locked';
 
   const dialog = (
     <Sheet open={open} onClose={cancel} labelledBy={`${id}-title`} initialFocus={inputRef}>
@@ -148,6 +164,11 @@ export function usePinGate(t: T): PinGate {
             aria-describedby={message ? `${id}-error ${id}-lede` : `${id}-lede`}
             value={pin}
             onChange={(e) => setPin(e.target.value)}
+            // A browser closes a modal dialog on a repeated Escape even if `cancel` was
+            // prevented; focus stays here while checking.
+            onKeyDown={(e) => {
+              if (busy && e.key === 'Escape') e.preventDefault();
+            }}
           />
         </div>
         {message && (
@@ -156,7 +177,13 @@ export function usePinGate(t: T): PinGate {
           </p>
         )}
         <div className="dlg-foot">
-          <button type="button" className="btn btn--quiet" onClick={cancel}>
+          <button
+            ref={cancelRef}
+            type="button"
+            className="btn btn--quiet"
+            disabled={busy}
+            onClick={cancel}
+          >
             {t('secret_cancel')}
           </button>
           <button type="submit" className="btn" disabled={busy || locked || pin === ''}>

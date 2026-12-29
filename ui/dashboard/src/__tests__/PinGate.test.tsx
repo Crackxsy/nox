@@ -108,6 +108,30 @@ describe('PIN dialog on a settings change', () => {
     expect((await screen.findByRole('alert')).textContent).toBe(t('pingate_locked'));
     expect(screen.getByRole('button', { name: t('pingate_submit') })).toHaveProperty('disabled', true);
     expect(screen.getByLabelText(t('pin_label'))).toHaveProperty('disabled', true);
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole('button', { name: t('secret_cancel') })),
+    );
+  });
+
+  it('cannot be closed while the core is checking', async () => {
+    let release: (value: unknown) => void = () => undefined;
+    const { onApplied } = renderSettings((p) => {
+      if (!p.pin) throw denied('config.set requires the security PIN');
+      return new Promise((resolve) => (release = resolve));
+    });
+    const dialog = await screen.findByRole('dialog');
+    enterPin('123456');
+    const cancel = within(dialog).getByRole('button', { name: t('secret_cancel') });
+    expect(cancel).toHaveProperty('disabled', true);
+    expect(document.activeElement).toBe(within(dialog).getByLabelText(t('pin_label')));
+    fireEvent.click(cancel);
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    fireEvent(dialog, new Event('cancel', { cancelable: true }));
+    fireEvent.click(dialog); // the backdrop
+    expect(screen.getByRole('dialog')).toBe(dialog);
+    release(OK);
+    await waitFor(() => expect(onApplied).toHaveBeenCalled());
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   it('cancel closes without an error and keeps the draft', async () => {
