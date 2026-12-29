@@ -15,10 +15,15 @@ the command verb only. What a phone can reach is deliberately small:
   /pair <code>      redeem a one-time code shown locally; /unpair revokes the calling device.
   anything else     chat, routed through the normal orchestrator with `speak=False` and the same
                     personality/prompt path as the desktop - no separate or relaxed profile.
+
+Messages arrive one after the other, so a chat is answered in a task of its own and the commands
+that follow it act at once. Chats still run one at a time, in the order they came in; `/kill` drops
+them all, `/unpair` (or revoking the device) drops that device's.
 """
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime
 from typing import Any, Protocol
@@ -41,6 +46,9 @@ TRANSPORT_SOURCE = PLUGIN_ID_PREFIX + EVENT_OWNERS[E.REMOTE_MESSAGE]
 
 #: The kill-switch origin a phone command carries. Deliberately not in `SECURITY_PATH_ORIGINS`.
 REMOTE_KILL_ORIGIN = "telegram"
+
+#: Chats that may be running or waiting at once; one more is turned away.
+MAX_PENDING_CHATS = 8
 
 Sender = Callable[[str, str], Awaitable[None]]
 StatusProvider = Callable[[], Mapping[str, str]]
@@ -115,6 +123,9 @@ class RemoteService:
         self._channel = channel
         self._clock = clock or (lambda: datetime.now(UTC))
         self._unsub: Callable[[], None] | None = None
+        #: Running and waiting chats, each with the device it answers.
+        self._chats: dict[asyncio.Task[None], str] = {}
+        self._chat_turn = asyncio.Lock()
 
     # -- lifecycle -------------------------------------------------------------------------------
 
@@ -126,6 +137,12 @@ class RemoteService:
         if self._unsub is not None:
             self._unsub()
             self._unsub = None
+        self._drop_chats()
+
+    async def wait_idle(self) -> None:
+        """Return once no chat is running or waiting."""
+        while self._chats:
+            await asyncio.wait(set(self._chats))
 
     async def _on_message(self, event: Event) -> None:
         if event.source != TRANSPORT_SOURCE:
@@ -173,6 +190,7 @@ class RemoteService:
         if device is None:  # pragma: no cover - the policy already rejected this
             return
         if command == "unpair":
+            self._drop_chats(device.id)
             await self._pairing.revoke(device.id, reason="phone")
             await self._reply(message, "Gerät entkoppelt. Weitere Befehle werden abgelehnt.")
             return
@@ -183,6 +201,7 @@ class RemoteService:
             await self._reply(message, _HELP_TEXT)
             return
         if command == "kill":
+            self._drop_chats()
             await self._killswitch.engage(REMOTE_KILL_ORIGIN, "kill switch from paired phone")
             await self._reply(
                 message,
@@ -194,19 +213,61 @@ class RemoteService:
             await self._reply(message, await self._set_privacy(decision.args[0].lower()))
             return
         if command == "chat":
-            await self._handle_chat(message, decision.args[0], device.id)
+            await self._start_chat(message, decision.args[0], device.id)
 
-    async def _handle_chat(self, message: RemoteMessage, text: str, device_id: str) -> None:
+    async def _start_chat(self, message: RemoteMessage, text: str, device_id: str) -> None:
         if self._chat is None:
             await self._reply(message, "Chat ist gerade nicht verfügbar.")
             return
-        try:
-            answer = await self._chat(text, device_id)
-        except Exception as exc:  # noqa: BLE001 - an AI failure must not kill the bus handler
-            log.warning("remote.chat_failed", error=type(exc).__name__)
-            await self._reply(message, "Antwort nicht möglich (KI nicht verfügbar).")
+        if len(self._chats) >= MAX_PENDING_CHATS:
+            await self._reply(message, _DENY_TEXT["rate_limited"])
             return
-        await self._reply(message, answer or "(keine Antwort)")
+        task = asyncio.create_task(
+            self._answer_chat(self._chat, message, text, device_id), name="nox-remote-chat"
+        )
+        self._chats[task] = device_id
+        task.add_done_callback(lambda done: self._chats.pop(done, None))
+
+    def _drop_chats(self, device_id: str | None = None) -> None:
+        for task, owner in list(self._chats.items()):
+            if device_id is None or owner == device_id:
+                task.cancel()
+
+    def _still_paired(self, message: RemoteMessage, device_id: str) -> bool:
+        device = self._repo.find_device_for_sender(self._channel, message.sender_id)
+        return device is not None and device.id == device_id and not device.revoked
+
+    def _paired_now(self, message: RemoteMessage, device_id: str) -> bool | None:
+        """`_still_paired`, or None when it cannot be checked right now."""
+        try:
+            return self._still_paired(message, device_id)
+        except Exception as exc:  # noqa: BLE001 - answered with a fixed notice, never raised
+            log.warning("remote.pairing_check_failed", error=type(exc).__name__)
+            return None
+
+    async def _answer_chat(
+        self, chat: ChatHandler, message: RemoteMessage, text: str, device_id: str
+    ) -> None:
+        async with self._chat_turn:
+            # The device may have been revoked while this chat waited or was being answered.
+            # Unchecked, the model's answer is never sent - but the phone still hears back.
+            paired = self._paired_now(message, device_id)
+            if paired:
+                try:
+                    answer = await chat(text, device_id) or "(keine Antwort)"
+                except asyncio.CancelledError:
+                    task = asyncio.current_task()
+                    if task is None or task.cancelling():
+                        raise
+                    answer = "Antwort abgebrochen."  # the turn was cancelled, not this task
+                except Exception as exc:  # noqa: BLE001 - an AI failure is answered, not raised
+                    log.warning("remote.chat_failed", error=type(exc).__name__)
+                    answer = "Antwort nicht möglich (KI nicht verfügbar)."
+                paired = self._paired_now(message, device_id)
+            if paired is None:
+                await self._reply(message, "Antwort nicht möglich (Kopplung nicht prüfbar).")
+            elif paired:
+                await self._reply(message, answer)
 
     async def _set_privacy(self, mode: str) -> str:
         """Switch the privacy mode and report what actually happened.
