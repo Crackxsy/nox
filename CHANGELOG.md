@@ -15,6 +15,10 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   `media.now_playing`; titles count as untrusted text and are not read out in panic or safe mode.
 
 ### Fixed
+- **A tool that did not work is no longer counted as a success.** When a tool answered that it had
+  failed (a refused file write, a device that is offline), Nox recorded the call as "ok". It is now
+  recorded as failed, the model is told that it did not work and why, and presets, plans, watchers
+  and the dashboard see a failure too.
 - **Home commands: a room, a question, a "not".** "Alle Lichter im Wohnzimmer aus" switched the
   whole home, "Ist das Licht in der Küche an" switched the light on, and "nicht ausmachen" switched
   it off. A sentence is now only executed when every word of it is accounted for: a named room

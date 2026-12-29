@@ -299,6 +299,20 @@ async def test_tool_errors_and_missing_values_are_recorded_not_reported(
     assert row is not None and "not found" in row.last_error and reports == []
 
 
+async def test_a_reported_failure_keeps_the_tools_own_words(
+    db: Database, registry: ToolRegistry
+) -> None:
+    class Broken(Page):
+        async def call(self, name: str, args: dict[str, Any]) -> Result:
+            return Result(False, {"ok": False, "error": "web.http_error"}, "tool.error")
+
+    repo, clock, reports = WatcherRepository(db), Clock(), list[tuple[str, str]]()
+    watcher = add(repo)
+    assert await scheduler(repo, Broken(), registry, clock, reports).tick() == []
+    row = repo.get(watcher.id)
+    assert row is not None and "web.http_error" in row.last_error and reports == []
+
+
 async def test_nothing_is_checked_while_nothing_could_deliver_a_report(
     db: Database, registry: ToolRegistry
 ) -> None:

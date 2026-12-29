@@ -30,7 +30,7 @@ def register_clip_ipc(
         result = await executor.call(
             agent=ctx.role, name="clip.list", arguments=p.model_dump(), mode=mode()
         )
-        if not result.ok:
+        if not result.ok and result.data is None:
             _raise_for(result)
         return result.data or {}
 
@@ -38,7 +38,7 @@ def register_clip_ipc(
         result = await executor.call(
             agent=ctx.role, name="clip.tag", arguments=p.model_dump(), mode=mode()
         )
-        if not result.ok:
+        if not result.ok and result.data is None:
             _raise_for(result)
         return result.data or {}
 
@@ -46,7 +46,7 @@ def register_clip_ipc(
         result = await executor.call(
             agent=ctx.role, name="clip.export", arguments=p.model_dump(), mode=mode()
         )
-        if not result.ok:
+        if not result.ok and result.data is None:
             _raise_for(result)
         return result.data or {}
 
@@ -54,7 +54,7 @@ def register_clip_ipc(
         result = await executor.call(
             agent=ctx.role, name="clip.trim", arguments=p.model_dump(), mode=mode()
         )
-        if not result.ok:
+        if not result.ok and result.data is None:
             _raise_for(result)
         return result.data or {}
 

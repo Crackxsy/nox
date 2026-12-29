@@ -37,6 +37,7 @@ from nox.core.config.presets import (
     WaitStep,
 )
 from nox.core.logging import get_logger
+from nox.tools.executor import failure_reason
 
 log = get_logger(__name__)
 
@@ -337,7 +338,7 @@ class PresetRunner:
         tool = _HOME_TOOLS[type(step)]
         arguments = step.model_dump(exclude={"kind"}, exclude_none=True)
         outcome = await self._call_tool(tool, arguments)
-        return "" if outcome.ok else (outcome.error or f"{tool} failed")
+        return "" if outcome.ok else (failure_reason(outcome) or f"{tool} failed")
 
     async def _perform_run(self, step: RunStep, say: Announcer) -> str:
         """Start a registered program - through the tool executor, never around it.
@@ -362,7 +363,7 @@ class PresetRunner:
         # program did not run. Saying so is the difference between a preset that half worked and
         # one that sounds like it fully worked.
         error = str(
-            (outcome.error if not outcome.ok else result.get("error"))
+            (failure_reason(outcome) if not outcome.ok else result.get("error"))
             or f"{action.name!r} did not run"
         )
         if action.report_failure:

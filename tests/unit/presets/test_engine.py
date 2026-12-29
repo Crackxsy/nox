@@ -189,6 +189,22 @@ async def test_a_failed_program_is_announced() -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_failure_a_tool_reports_is_told_in_its_own_words() -> None:
+    class Reporting(Recorder):
+        async def call_tool(self, name: str, arguments: dict[str, Any]) -> Outcome:
+            data = {"ok": False, "reason": f"{name}: not connected"}
+            return Outcome(ok=False, error="tool.error", data=data)
+
+    recorder = Reporting()
+
+    run = await recorder.runner().activate("gaming")
+
+    errors = [step.error for step in run.failures]
+    assert "home.light: not connected" in errors
+    assert "presets.run_action: not connected" in errors
+
+
+@pytest.mark.asyncio
 async def test_light_arguments_reach_the_tool_unchanged() -> None:
     recorder = Recorder()
 

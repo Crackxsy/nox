@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field
 
 from nox.core.logging import get_logger
 from nox.ipc.overlay_tokens import OBS_LABEL, OverlayTokenStore
-from nox.tools.executor import ToolExecutor, ToolResult
+from nox.tools.executor import ToolExecutor, ToolResult, failure_reason
 
 log = get_logger(__name__)
 
@@ -100,7 +100,7 @@ class OverlayService:
         if not result.ok:
             self._store.revoke(credential.credential_id)
             log.info("stream.overlay_setup_declined", error=result.error)
-            return {"ok": False, "error": result.error or "obs.overlay.setup failed"}
+            return {"ok": False, "error": failure_reason(result) or "obs.overlay.setup failed"}
         replaced = self._store.adopt(credential.credential_id, OBS_LABEL)
         if replaced and self._hub is not None:
             await self._hub.disconnect_credential(replaced, "overlay credential replaced")
