@@ -628,6 +628,8 @@ export function App({ auth, lang, theme: initialTheme, onDeviceGone, notice }: A
           offline={offline}
           lanOff={lanOff}
           onReconnect={() => setAttempt((n) => n + 1)}
+          privacyUnreadable={state.privacyUnreadable}
+          onOpenPrivacy={() => navigate({ area: 'settings', page: 'privacy' })}
           onResumed={() => {
             stoppedRef.current = false;
             setState((s) => ({ ...s, systemLevel: 'running', stoppedAt: null }));

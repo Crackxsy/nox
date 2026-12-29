@@ -38,6 +38,12 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 - **Tighter limits for mouse and keyboard.** Nothing is sent into privacy zones or terminals.
   Shift+Delete and Ctrl+Enter are never pressed, and send, pay, order and delete steps that Nox can
   recognise are left to you, also on Delphi and WinForms buttons and in typed text.
+- **Privacy choices survive a restart.** A stricter privacy mode, a capture device switched off and
+  private mode are still in force after Nox starts again; a kept choice never relaxes the
+  configuration. The banking privacy zone knows more banks, brokers and banking programs, and a
+  zone takes effect even when storing the window sample fails. Private mode now stays on across a
+  restart, and so does the offline mode that panic switches to, until you choose another level. If
+  the saved choice cannot be read or written, Nox takes the strictest state and says so.
 - **A stop ends a running answer reliably.** Also when a tool is just running into its time limit
   or the answer was interrupted before: "Stopp", the kill switch, quitting and ending private mode
   cancel it again, and the kill switch ends running tools without waiting for the answer first.

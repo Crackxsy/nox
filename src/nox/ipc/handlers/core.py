@@ -47,7 +47,7 @@ from nox.security.access import Allow, Approval
 from nox.security.constants import RESUME_ROLES, USER_KILL_ORIGINS
 from nox.security.gate import PinRequiredError, relaxes_privacy
 from nox.security.model import Decision, Risk
-from nox.security.privacy import privacy_state_for_workers
+from nox.security.privacy import PrivacyNotSavedError, privacy_state_for_workers
 from nox.voice.engine_status import HearingState, SpeechState
 
 if TYPE_CHECKING:
@@ -361,6 +361,14 @@ class CoreHandlers:
                 microphone=p.microphone, screen=p.screen, camera=p.camera, by=ctx.role
             )
         await core.state.update("privacy.mode", privacy.mode.value, reason="privacy.set")
+        try:
+            await privacy.flush()  # answered only once the choice survives a restart
+        except PrivacyNotSavedError as exc:
+            raise IpcError(
+                ERR_UNAVAILABLE,
+                "The change is in force now but could not be saved. Check privacy.json in the "
+                "data folder.",
+            ) from exc
         result: dict[str, Any] = privacy.state.model_dump(mode="json")
         return result
 

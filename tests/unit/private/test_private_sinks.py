@@ -219,7 +219,7 @@ async def test_no_log_line_carries_conversation_text(world: World, tmp_path: Pat
     assert "Pflaumenmus" not in written
 
 
-async def test_the_confirmation_says_local_only_and_the_mode_is_off_after_a_start(
+async def test_the_confirmation_says_local_only_and_without_a_kept_choice_the_mode_starts_off(
     world: World, tmp_path: Path
 ) -> None:
     assert world.session.active is False

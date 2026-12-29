@@ -3,6 +3,8 @@ persisting window content beyond the state fields/events themselves, kill-switch
 
 from __future__ import annotations
 
+import pytest
+
 from nox.core.events import E
 from nox.security.privacy import PrivacyService
 from nox.sensors.foreground import ForegroundSensor
@@ -112,3 +114,48 @@ async def test_kill_switch_pauses_polling(
     assert sensor.last is None
     assert state.updates == []
     assert bus.published == []
+
+
+async def test_a_failing_state_write_does_not_leave_a_zoned_window_unprotected(
+    probe: FakeWin32Probe, bus: FakeBus, state: FakeState, privacy: PrivacyService
+) -> None:
+    sensor = ForegroundSensor(probe, bus, state, privacy)
+
+    async def broken(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("state store unavailable")
+
+    working = state.update
+    state.update = broken  # type: ignore[method-assign]
+    probe.set_foreground("KeePass - vault.kdbx", "keepass.exe")
+    with pytest.raises(RuntimeError):
+        await sensor.poll()
+    assert privacy.active_zone == "password_manager"
+
+    # The same window is sampled again until it was written down.
+    state.update = working  # type: ignore[method-assign]
+    await sensor.poll()
+    assert state.get("user.application") == "keepass.exe"
+
+
+async def test_returning_to_a_zoned_window_after_a_failed_sample_zones_it_again(
+    probe: FakeWin32Probe, bus: FakeBus, state: FakeState, privacy: PrivacyService
+) -> None:
+    sensor = ForegroundSensor(probe, bus, state, privacy)
+    probe.set_foreground("KeePass - vault.kdbx", "keepass.exe")
+    await sensor.poll()
+
+    async def broken(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("state store unavailable")
+
+    working = state.update
+    state.update = broken  # type: ignore[method-assign]
+    probe.set_foreground("Notepad", "notepad.exe")
+    with pytest.raises(RuntimeError):
+        await sensor.poll()
+    assert privacy.active_zone is None
+
+    state.update = working  # type: ignore[method-assign]
+    probe.set_foreground("KeePass - vault.kdbx", "keepass.exe")
+    await sensor.poll()
+
+    assert privacy.active_zone == "password_manager"

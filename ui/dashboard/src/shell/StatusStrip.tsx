@@ -1,6 +1,6 @@
 /**
  * The strip under the header for states that must never scroll out of sight:
- * Nox is stopped, Nox steers mouse and keyboard (here, or on a paired PC - one line each, with the
+ * Nox is stopped, the saved privacy choice could not be read, Nox steers mouse and keyboard (here, or on a paired PC - one line each, with the
  * same Stopp as the header), there is no connection to Nox. It has no close
  * button - each line goes away when the core says the state ended.
  *
@@ -34,6 +34,9 @@ export interface StatusStripProps {
   /** A paired device the core did not let in because network access is off. */
   lanOff: boolean;
   onReconnect: () => void;
+  /** The saved privacy choice could not be read and none was saved since. */
+  privacyUnreadable?: boolean;
+  onOpenPrivacy?: () => void;
   onResumed: () => void;
 }
 
@@ -49,6 +52,8 @@ export function StatusStrip({
   offline,
   lanOff,
   onReconnect,
+  privacyUnreadable = false,
+  onOpenPrivacy,
   onResumed,
 }: StatusStripProps) {
   const [pinAsked, setPinAsked] = useState(false);
@@ -150,6 +155,19 @@ export function StatusStrip({
           <p role="alert" className="strip-err">
             {error}
           </p>
+        )}
+      </div>,
+    );
+  }
+
+  if (privacyUnreadable) {
+    lines.push(
+      <div key="privacy" role="alert" className="strip strip--warn">
+        <p>{t('privacy_unreadable')}</p>
+        {!device && (
+          <button type="button" className="btn btn--sm" onClick={onOpenPrivacy}>
+            {t('privacy_unreadable_open')}
+          </button>
         )}
       </div>,
     );
