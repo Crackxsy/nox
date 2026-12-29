@@ -76,7 +76,14 @@ cannot be hidden or disabled by configuration.
 Nox copies its database into the `backups` folder of the data folder (`paths.backups_dir`): once a
 day and before an update changes the database format. A backup holds what the database holds -
 conversations, learned facts, reminders, the audit log, pairings, integration data - and is just as
-unencrypted. It does not hold the vault, your settings, clips or secrets. Each copy is readable by
+unencrypted. A zip next to it holds the vault, `user.yaml` and your own profiles
+(`backup.include_files: false` leaves them out); it is rotated and purged together with the
+database copy. Two exceptions for the last complete zip: rotation by number does not delete it,
+and it outlives its 14 days while no newer zip holds the vault at all (the vault's drive is
+missing, or no newer zip could be written); `nox backup status` then names it. When newer zips
+hold the vault and only leave single files out (a link, too large, unreadable), the 14 days apply.
+Hidden folders, clips and secrets are not in it. A folder you unpack it into with
+`nox backup files` is yours to delete. Each copy is readable by
 your account only: on Windows its access list names only your account (inheritance removed), on
 Linux and macOS its file mode is 0600; a backup folder Nox creates gets the same treatment (0700).
 If that cannot be set - a `paths.backups_dir` on a drive without permissions, such as a FAT32 or

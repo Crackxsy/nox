@@ -407,8 +407,14 @@ All of this is under Settings → *Voice* (in German: *Stimme*), and most of it 
 Nox backs up its database (what it knows about you, conversations, reminders, the audit log,
 pairings) by itself: once a day and before an update changes the database format. By default seven
 copies are kept and none longer than 14 days, in the `backups` folder of the data folder (`backup:`
-in `user.yaml` changes this). The vault, your settings files, clips and secrets are **not** in
-these backups - copy the vault and `user.yaml` yourself.
+in `user.yaml` changes this). Next to each copy lies a zip with the vault, `user.yaml` and your own
+profiles (`backup.include_files`), up to 500 MB (`backup.files_max_mb`). The last complete zip is
+not removed by number, and it stays past 14 days while no newer zip holds the vault at all (for
+instance its drive is missing); `nox backup status` names it. Single left-out files do not extend
+the 14 days. Hidden folders
+(`.trash`, `.obsidian`), linked folders, clips and secrets are **not** in it; if something could not
+be copied, the health page says so. The copies are on the same disk - for a broken or lost disk,
+copy the `backups` folder somewhere else now and then.
 
 | Command | What it does |
 | --- | --- |
@@ -417,6 +423,7 @@ these backups - copy the vault and `user.yaml` yourself.
 | `nox backup status` | folder, rules, and what happened at the last recovery |
 | `nox backup restore <name>` (or `latest`) | put a backup back; stop Nox first, it asks before it changes anything |
 | `nox backup acknowledge` | mark the notice about a recovered database as read |
+| `nox backup files <name> --to <folder>` (or `latest`) | unpack notes and settings into a new folder; your own files are not touched |
 | `nox backup purge` | delete all backups (`--damaged` also the set-aside damaged files) |
 
 `nox restore <name>` is the same on Windows; on a Linux server it restores an update snapshot

@@ -72,6 +72,7 @@ export const enHealth: Record<HealthKey, string> = {
   health_reason_backup_failed: 'The last backup failed. Details are in the local log',
   health_reason_backup_no_space: 'The last backup failed: not enough space',
   health_reason_backup_not_private: 'The last backup could not be made readable by your account only and was not made',
+  health_reason_backup_files_incomplete: 'The newest backup does not hold all notes and settings. More: “nox backup list”',
   health_reason_backups_off: 'Automatic backups are switched off',
   health_reason_backup_pending: 'No backup yet. The first one follows shortly',
   health_reason_backup_overdue: 'The last backup is older than planned',
