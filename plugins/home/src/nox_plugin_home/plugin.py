@@ -237,8 +237,12 @@ class HomePlugin:
             if reason is not None:
                 raise ForbiddenEntityError(entity_id, reason)
             raise ValueError(f"{entity_id!r} is not an entity Nox can see in Home Assistant")
-        attributes = {**row.attributes, "friendly_name": row.name}
-        require_allowed(entity_id, expected_domain=domain, attributes=attributes)
+        require_allowed(
+            entity_id,
+            expected_domain=domain,
+            attributes=row.attributes,
+            names=(row.name, row.area),
+        )
         allowed = [area.strip().lower() for area in self.settings.areas_allowed if area.strip()]
         if allowed and row.area.strip().lower() not in allowed:
             raise ValueError(

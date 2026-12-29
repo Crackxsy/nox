@@ -299,10 +299,11 @@ guard alone would let through.
 
 **The hard boundary.** Nox has no tool for a door lock, an alarm panel, a water or gas valve, or a
 garage door. Those entities never appear in a listing and naming one explicitly is refused with a
-logged reason. A cover that reports no device class, and every switch, is judged by its id and
-name: one about a door, gate, garage, lock, valve or alarm is not listed either. A voice or text
-command never switches a cover or socket in a room like that, also not as part of "alle", and
-"alle" leaves out every cover without a device class. It is enforced in `src/nox/home/boundary.py` and in the plugin that uses it, not by
+logged reason. A cover that reports no device class, and every switch, is judged by its id, all its
+names and its room: one containing a word part for a door, gate, garage, lock, valve or alarm is
+not listed either. This is deliberately too strict ("Store" contains "tor"). Without a readable
+registry (the token needs admin rights) or without any name, such a device is not listed at all.
+"Alle" also leaves out every cover without a device class. It is enforced in `src/nox/home/boundary.py` and in the plugin that uses it, not by
 an instruction in a prompt: a control a text field can talk its way past is not a control.
 
 **Which rooms.** `home.areas_allowed` limits Nox to the rooms you name (empty = every room). It is

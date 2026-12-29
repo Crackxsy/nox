@@ -363,3 +363,38 @@ async def test_no_tool_can_actuate_a_socket_that_opens_a_gate(
         assert ha_server.service_calls == []
     finally:
         await plugin.stop()
+
+
+def _row(entity_id: str, attributes: dict[str, Any]) -> list[dict[str, Any]]:
+    return [{"entity_id": entity_id, "state": "off", "attributes": attributes}]
+
+
+@pytest.mark.parametrize(
+    "registry",
+    [
+        {"name": "Relais", "original_name": "Garagenrelais"},
+        {"original_name": "Hoftor"},
+        {"area_id": "g"},
+    ],
+)
+def test_every_registry_name_and_the_room_count(registry: dict[str, str]) -> None:
+    from nox_plugin_home.inventory import build_inventory
+
+    inventory = build_inventory(
+        _row("switch.r1", {"friendly_name": "Relais"}),
+        areas=[{"area_id": "g", "name": "Garage"}],
+        devices=[],
+        entities=[{"entity_id": "switch.r1", **registry}],
+    )
+    assert inventory.entities == ()
+
+
+@pytest.mark.parametrize("entity_id", ["switch.r1", "cover.r1"])
+def test_without_a_registry_or_a_name_a_switch_or_unclassed_cover_is_locked(entity_id: str) -> None:
+    from nox_plugin_home.inventory import build_inventory
+
+    unreadable = build_inventory(_row(entity_id, {"friendly_name": "Kaffee"}))
+    nameless = build_inventory(_row(entity_id, {}), areas=[], devices=[], entities=[])
+    for inventory in (unreadable, nameless):
+        assert inventory.entities == ()
+        assert inventory.hidden_reason(entity_id) is not None

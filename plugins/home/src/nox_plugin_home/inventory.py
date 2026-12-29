@@ -22,7 +22,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Final
 
-from nox.home.boundary import forbidden_reason, is_exposed
+from nox.home.boundary import domain_of, forbidden_reason, is_exposed
 
 #: Entity attributes that may leave Home Assistant. Everything else stays there - an allow-list,
 #: because the interesting failure is the attribute nobody thought about.
@@ -136,6 +136,7 @@ class _RegistryEntry:
     area_id: str
     device_id: str
     name: str
+    original_name: str
 
 
 def _entity_index(entities: Iterable[Mapping[str, Any]]) -> dict[str, _RegistryEntry]:
@@ -147,9 +148,16 @@ def _entity_index(entities: Iterable[Mapping[str, Any]]) -> dict[str, _RegistryE
         index[entity_id] = _RegistryEntry(
             area_id=str(row.get("area_id") or ""),
             device_id=str(row.get("device_id") or ""),
-            name=str(row.get("name") or row.get("original_name") or ""),
+            name=str(row.get("name") or ""),
+            original_name=str(row.get("original_name") or ""),
         )
     return index
+
+
+def _judged_by_name(entity_id: str, attributes: Mapping[str, Any]) -> bool:
+    """A switch, or a cover that does not say what it is: only its names tell what it moves."""
+    domain = domain_of(entity_id)
+    return domain == "switch" or (domain == "cover" and not attributes.get("device_class"))
 
 
 def build_inventory(
@@ -184,9 +192,19 @@ def build_inventory(
         if not area_id and entry is not None and entry.device_id:
             area_id = device_area.get(entry.device_id, "")
         area = area_names.get(area_id, "")
-        name = _friendly_name(state, entry.name if entry else "", entity_id)
-        # Again with the joined name: without a `friendly_name` only the registry has it.
-        reason = forbidden_reason(entity_id, {**attributes, "friendly_name": name})
+        registry_names = (entry.name, entry.original_name) if entry else ("", "")
+        name = _friendly_name(state, registry_names[0] or registry_names[1], entity_id)
+        # Again after the join, with every name and the room there is.
+        known = (str(attributes.get("friendly_name") or "").strip(), *registry_names)
+        reason = forbidden_reason(entity_id, attributes, names=(*known, area))
+        if reason is None and _judged_by_name(entity_id, attributes):
+            if not available:
+                reason = (
+                    "the Home Assistant registries cannot be read (an admin token is needed), so "
+                    "names and room of this switch or cover cannot be checked"
+                )
+            elif not any(known):
+                reason = "this switch or cover has no name, so it cannot be checked"
         if reason is not None:
             hidden[entity_id] = reason
             continue

@@ -18,7 +18,8 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   Flur, and "Licht aus" without a room works where all lights are in one place. The refusal list also sees
   inside compounds ("Rolltor", "Haustuer", "Tiefgaragenrollladen"), "alle Rollos" and "alle
   Schalter" leave out everything at a door, gate or garage, and "alle Rollos" every cover without a
-  device class. A switch, or a cover without a device class, with such a name is no longer listed.
+  device class. A switch, or a cover without a device class, with such a name or room is no longer listed, and
+  none of them is listed when the registries cannot be read (the token needs admin rights).
 
 ### Added
 - **Private mode.** A switch for one conversation ("Nox, privat" at this computer's microphone,

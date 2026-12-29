@@ -11,8 +11,8 @@ Three lists make up the boundary:
   listing, and naming one explicitly is an error, not a denied permission.
 * :data:`FORBIDDEN_COVER_DEVICE_CLASSES` - `cover` is exposed for blinds, and a garage door is a
   `cover` too. A cover that reports itself as a garage, a gate or a door is therefore treated like
-  a lock. Many report nothing, so a cover without a class is judged by its id and name
-  (:func:`is_entrance_word`), and so is every `switch`: it may be the relay of a gate.
+  a lock. Many report nothing, so a cover without a class is judged by its id, names and room
+  (:func:`names_an_entrance`), and so is every `switch`: it may be the relay of a gate.
 * :data:`CONTROLLABLE_DOMAINS` / :data:`READABLE_DOMAINS` - the allow-list. Anything that is on
   neither list is invisible to Nox, so a domain Home Assistant adds in a future release is not
   silently reachable.
@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Any, Final
 
 from nox.home import lexicon
@@ -96,65 +96,44 @@ def _words(text: str) -> list[str]:
 
 
 def _table(entries: str) -> tuple[str, ...]:
-    """A word list in the spelling the input is compared in ("steuerung" is not one as typed)."""
+    """A word list in the spelling the input is compared in."""
     return tuple(_plain(entry) for entry in entries.split())
 
 
-#: A word ending like this names a way in: "Rolltor", "Haustüre", "side gate".
-_ENTRANCE_ENDINGS: Final = _table("tor tore tur ture turen gate gates door doors")
-#: What may follow the way in within one word: "Torantrieb", "Türöffner", "Toraktor". None of
-#: these may itself be a refused word.
-_COMPOUND_TAILS: Final = _table(
-    "offner opener antrieb motor relais taster summer steuerung aktor aktoren schalter steckdose "
-    "stecker switch rollladen rolladen rollo rollos jalousie jalousien"
+#: Any of these anywhere in a word locks it: "Rolltor", "Doorlock", "Gasventil", "Hausalarm".
+#: Deliberately too strict: an endings heuristic never closes every compound.
+_ENTRANCE_PARTS: Final = _table(
+    "tor tur gate door garage schloss lock alarm ventil valve sperr riegel"
 )
-#: A lamp opens nothing, so "Garagenlicht" stays a light.
-_LIGHT_TAILS: Final = _table("licht lichter lampe lampen leuchte leuchten beleuchtung light lights")
-#: Words that only look like one of the endings.
-_HARMLESS_ENDINGS: Final = _table(
-    "monitor ventilator radiator generator frigerator kondensator transformator akkumulator "
-    "percolator indicator incubator elevator kalkulator calculator projektor detektor sektor "
-    "reflektor kollektor direktor doktor editor adaptor indoor outdoor kultur tastatur "
-    "temperatur armatur garnitur signatur reparatur agentur abenteuer"
-)
+#: Whole words that contain such a part and are harmless. Never matched inside a longer word.
 _HARMLESS_WORDS: Final = _table(
-    "natur rotor temperature aperture armature culture feature fixture furniture lecture mixture "
-    "moisture nature picture signature creature adventure capture future miniature literature "
-    "structure"
+    "motor motoren monitor monitore ventilator ventilatoren deckenventilator radiator generator "
+    "projektor rotor aktor lichtaktor schaltaktor temperatur temperaturen temperature tastatur "
+    "natur kultur armatur indoor outdoor clock turn return"
 )
+#: In a sentence, a lamp opens nothing: "Garagenlicht an" is not about the gate.
+_LIGHT_TAILS: Final = _table("licht lichter lampe lampen leuchte leuchten beleuchtung light lights")
 _REFUSED: Final[frozenset[str]] = frozenset(_plain(word) for word in lexicon.REFUSAL_WORDS)
 
 
+def _locked(word: str) -> bool:
+    if word in _REFUSED:
+        return True
+    return word not in _HARMLESS_WORDS and any(part in word for part in _ENTRANCE_PARTS)
+
+
 def is_entrance_word(word: str) -> bool:
-    """Whether a word of a sentence or a name is about a door, a gate, a garage or a lock."""
-    return any(_is_entrance(part) for part in _words(word))
-
-
-def _is_refused(word: str) -> bool:
-    """On the refusal list, also with the joining letter of a compound ("Alarmanlagen")."""
-    return not _REFUSED.isdisjoint((word, word.removesuffix("n"), word.removesuffix("s")))
-
-
-def _is_entrance(word: str) -> bool:
-    if _is_refused(word):
-        return True
-    if word.endswith(_LIGHT_TAILS):
-        return False
-    if "garage" in word or word.endswith("schloss"):
-        return True
-    while tail := next((t for t in _COMPOUND_TAILS if word.endswith(t)), ""):
-        word = word.removesuffix(tail)
-        if _is_refused(word):
-            return True
-    singular = (word, *(word.removesuffix(ending) for ending in ("n", "en", "s", "e")))
-    if any(form.endswith(_HARMLESS_ENDINGS) or form in _HARMLESS_WORDS for form in singular):
-        return False
-    return word.endswith(_ENTRANCE_ENDINGS)
+    """Whether a word of a sentence is about a door, a gate, a garage, a lock or a valve."""
+    return any(
+        _locked(part)
+        for part in _words(word)
+        if part in _REFUSED or not part.endswith(_LIGHT_TAILS)
+    )
 
 
 def names_an_entrance(*texts: str) -> bool:
-    """Whether any word of a name, room or id says that this is a way into the building."""
-    return any(is_entrance_word(text) for text in texts)
+    """Whether any word of the names, room or id of a device is on the locked side."""
+    return any(_locked(part) for text in texts for part in _words(text))
 
 
 class ForbiddenEntityError(PermissionError):
@@ -183,7 +162,9 @@ def _device_class(attributes: Mapping[str, Any] | None) -> str:
     return str(value).strip().lower() if value is not None else ""
 
 
-def forbidden_reason(entity_id: str, attributes: Mapping[str, Any] | None = None) -> str | None:
+def forbidden_reason(
+    entity_id: str, attributes: Mapping[str, Any] | None = None, *, names: Iterable[str] = ()
+) -> str | None:
     """Why this entity is off limits, or `None` when it is not.
 
     The string is a developer-facing explanation for the log and the tool error; the dashboard
@@ -206,10 +187,10 @@ def forbidden_reason(entity_id: str, attributes: Mapping[str, Any] | None = None
     # its word only when it says what it is.
     if domain == "switch" or (domain == "cover" and not _device_class(attributes)):
         name = str((attributes or {}).get("friendly_name") or "")
-        if names_an_entrance(entity_id.partition(".")[2], name):
+        if names_an_entrance(entity_id.partition(".")[2], name, *names):
             return (
-                f"a {domain} whose name is about a door, gate, garage, lock or alarm is treated "
-                "as an entrance and is never exposed to Nox (hard boundary)"
+                f"a {domain} whose name or room is about a door, gate, garage, lock, valve or "
+                "alarm is never exposed to Nox (hard boundary)"
             )
     if domain in PRIVATE_DOMAINS:
         return f"the {domain!r} domain describes people rather than devices and stays private"
@@ -229,6 +210,7 @@ def require_allowed(
     *,
     expected_domain: str | None = None,
     attributes: Mapping[str, Any] | None = None,
+    names: Iterable[str] = (),
 ) -> str:
     """Check one entity id before a service call is built; returns its domain.
 
@@ -238,7 +220,7 @@ def require_allowed(
     domain = domain_of(entity_id)
     if not domain:
         raise ValueError(f"{entity_id!r} is not a Home Assistant entity id (expected 'domain.id')")
-    reason = forbidden_reason(entity_id, attributes)
+    reason = forbidden_reason(entity_id, attributes, names=names)
     if reason is not None:
         raise ForbiddenEntityError(entity_id, reason)
     if expected_domain is not None and domain != expected_domain:

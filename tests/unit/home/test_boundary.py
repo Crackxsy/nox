@@ -200,12 +200,9 @@ def test_an_entrance_is_forbidden_by_its_id(entity_id: str) -> None:
         "Ventilator",
         "Monitore",
         "Motor",
-        "Traktor Ladegerät",
         "Lichtaktor",
         "Temperaturen",
         "Temperature",
-        "Fixture",
-        "Garagenlicht",
         "Outdoor Steckdose",
     ],
 )
@@ -213,19 +210,31 @@ def test_a_harmless_socket_stays_reachable(name: str) -> None:
     assert forbidden_reason("switch.x", {"friendly_name": name}) is None
 
 
+@pytest.mark.parametrize(
+    "name", ["Gasventil", "Doorlock", "Hausalarm", "Maindoor", "Absperrhahn", "Torlicht"]
+)
+def test_a_part_of_a_word_is_enough(name: str) -> None:
+    assert forbidden_reason("switch.x", {"friendly_name": name}) is not None
+
+
+def test_any_name_or_the_room_is_enough() -> None:
+    attributes = {"friendly_name": "Relais"}
+    assert forbidden_reason("switch.x", attributes) is None
+    assert forbidden_reason("switch.x", attributes, names=("Garage",)) is not None
+    with pytest.raises(ForbiddenEntityError):
+        require_allowed("switch.x", attributes=attributes, names=("Hoftor",))
+
+
 def test_every_table_entry_is_spelled_the_way_the_input_is() -> None:
     """An entry spelled differently ("steuerung") would never match anything."""
     for table in (
-        boundary._ENTRANCE_ENDINGS,
-        boundary._COMPOUND_TAILS,
-        boundary._LIGHT_TAILS,
-        boundary._HARMLESS_ENDINGS,
+        boundary._ENTRANCE_PARTS,
         boundary._HARMLESS_WORDS,
+        boundary._LIGHT_TAILS,
         boundary._REFUSED,
     ):
         for entry in table:
             assert boundary._words(entry) == [entry]
-    assert not set(boundary._COMPOUND_TAILS) & set(boundary._REFUSED)
 
 
 def test_no_word_of_an_ordinary_command_reads_as_an_entrance() -> None:
