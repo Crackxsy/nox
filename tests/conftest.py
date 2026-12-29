@@ -21,6 +21,8 @@ def _isolated_nox_home(
     home = tmp_path_factory.mktemp("nox-home")
     monkeypatch.setenv("NOX_HOME", str(home))
     monkeypatch.delenv("NOX_USER_CONFIG", raising=False)
+    # No test plays, pauses or turns up anything on the machine it runs on.
+    monkeypatch.setenv("NOX_MEDIA_DRY_RUN", "1")
     yield home
 
 

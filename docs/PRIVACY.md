@@ -25,6 +25,12 @@ Depending on what you enabled at onboarding (`nox onboard`) or later:
   setting: no file in the codebase may import an input-synthesis or process-memory API for a game
   window, and CI fails the build if one ever appears.
 - **Twitch chat / stream events** — only if you connected Twitch at onboarding.
+- **What is playing** (Windows) — only when you ask for it (or the model does, to answer you):
+  status, title, artist, album and app name of the current media session, as the player or web page
+  reports them. The answer is part of the conversation like any other: stored with it, and a later
+  turn can send it to the cloud model if the privacy mode allows one. Nox treats these texts as
+  untrusted. In panic and safe mode no title is read out. Privacy zones do not apply to this query:
+  it asks the system's media controls, not a window.
 
 A **capture indicator** in the desktop shell always shows the true mic/screen/camera state. It
 cannot be hidden or disabled by configuration.

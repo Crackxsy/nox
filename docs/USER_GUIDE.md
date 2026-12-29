@@ -295,6 +295,25 @@ what is and is not covered.
   profile); the creative plugin detects creative applications and inspects artifact files. A
   dedicated research assistant is not built.
 
+### Music and sound
+
+On Windows, Nox controls whatever player reports to the system - a music app, a video in the
+browser - through the Windows media controls. No account, key or network is involved. Say or type,
+in German or English:
+
+- "Spiel die Musik ab" / "play the music", "Pause", "nächstes Lied" / "next track",
+  "voriges Lied" / "previous song"
+- "lauter" / "leiser", "Lautstärke auf 30" / "set the volume to 30", "Ton stumm" / "unmute" - this
+  is the volume of the whole system, not of one program
+- "Was läuft gerade?" / "What's playing?" - title and artist as the player reports them
+
+Only whole sentences like these are taken as commands, without asking a language model; anything
+else goes to the model, which has the same two tools. A single "lauter", "leiser" or "stumm" acts
+only while something is playing, and "stumm" then pauses it, so that you still hear Nox. With
+several players open, the one that is playing is meant. Searching for a song or playlist is not
+possible yet, and Linux and macOS have no media tools on the core (a paired Linux node has
+`media.control`).
+
 ### Waiting and signs
 
 All of this is under Settings → *Voice* (in German: *Stimme*), and most of it can be said aloud.

@@ -155,8 +155,11 @@ Nox soll mit **jeder Musikplattform** arbeiten. Reihenfolge:
    eigene Anbindung mit Zustimmung, ausgehend nur über den Egress-Wächter; Zugangsdaten nie ins
    Repo, ins Log oder ans Modell.
 
-Ausgangspunkt: `media.control` (Abspielen, Pause, Weiter, Lautstärke) gibt es für gekoppelte Nodes
-(`src/nox/node/device/world/media.py`). Verwandte Ideen in [IDEAS.md](IDEAS.md): 81, 190, 224.
+Ausgangspunkt: `media.control` (Abspielen, Pause, Weiter, Lautstärke) für gekoppelte Nodes
+(`src/nox/node/device/world/media.py`). Das erste Paket (`src/nox/media`) bringt auf dem
+Windows-Kern `media.control`, `media.now_playing` und Sprach-/Chatbefehle auf Deutsch und Englisch.
+Offen von Schritt 1: Linux-Kern (MPRIS), Titelabfrage auf Nodes, Lautstärke je Programm,
+Ausgabegerät. Verwandte Ideen in [IDEAS.md](IDEAS.md): 81, 190, 224.
 
 ### Arbeitsregeln im Programm
 
