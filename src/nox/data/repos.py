@@ -378,13 +378,17 @@ class TaskRepository:
         )
         return None if row is None else TaskRow.from_row(row)
 
-    def list_by_status(self, *statuses: TaskStatus, limit: int = 100) -> list[TaskRow]:
+    def list_by_status(
+        self, *statuses: TaskStatus, limit: int = 100, kind: str | None = None
+    ) -> list[TaskRow]:
+        """`limit=-1` returns every match."""
         wanted = statuses or (TaskStatus.PENDING, TaskStatus.RUNNING, TaskStatus.PAUSED)
         marks = ",".join("?" for _ in wanted)
+        of_kind = "" if kind is None else "AND kind = ? "
         rows = self._db.fetch_all(
-            f"SELECT * FROM tasks WHERE status IN ({marks}) "  # noqa: S608 - placeholders only
+            f"SELECT * FROM tasks WHERE status IN ({marks}) {of_kind}"  # noqa: S608 - placeholders only
             "ORDER BY priority DESC, created_at, id LIMIT ?",
-            (*wanted, limit),
+            (*wanted, *(() if kind is None else (kind,)), limit),
         )
         return [TaskRow.from_row(r) for r in rows]
 

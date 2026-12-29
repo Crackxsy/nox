@@ -5,18 +5,20 @@ carries low risk; it produces a numbered list a person can read. `plans.start` c
 therefore falls to a confirmation in every profile that does not explicitly allow it - so the model
 can suggest work all day and cannot set any of it going on its own.
 
-One detail worth the closure it costs: the confirmation dialog shows the permission target, so the
-target of `plans.start` is the plan's *title*. "Start: Downloads sortieren" is a question a person
-can answer; a twelve-character identifier is not.
+Two details worth the closures they cost: the permission target of `plans.start` is the plan's
+*title* ("Start: Downloads sortieren" is a question a person can answer; a twelve-character
+identifier is not), and its confirmation lists every step with arguments and risk, because the
+title is the model's own words and says nothing binding about what runs.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
+from difflib import get_close_matches
 from typing import Any
 from uuid import uuid4
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from nox.core.logging import get_logger
 from nox.plans.book import PlanBook
@@ -63,6 +65,68 @@ def _title_of(book: PlanBook, plan_id: str) -> str:
     return plan.title if plan is not None else plan_id
 
 
+def _similar(names: list[str], known: list[str]) -> list[str]:
+    """A few registered names close to the invented ones - the whole catalogue would fill the
+    conversation."""
+    found: dict[str, None] = {}
+    for name in names:
+        found.update(dict.fromkeys(get_close_matches(name, known, n=3)))
+    return list(found)[:6]
+
+
+def _argument_errors(plan: Plan, registry: ToolRegistry) -> list[str]:
+    """What each step's tool would refuse when it runs. Values are never repeated."""
+    errors: list[str] = []
+    for number, step in enumerate(plan.steps, start=1):
+        spec = registry.get(step.tool)
+        if spec is None:  # named by `unknown_tools` before this runs
+            continue
+        try:
+            spec.input_model.model_validate(step.arguments)
+        except ValidationError as exc:
+            for error in exc.errors(include_input=False, include_url=False):
+                where = ".".join(str(part) for part in error["loc"]) or "arguments"
+                errors.append(f"step {number} ({step.tool}) {where}: {error['type']}")
+    return errors[:8]
+
+
+def _step_view(step: PlanStep, registry: ToolRegistry) -> tuple[dict[str, Any], bool]:
+    """One step as the confirmation shows it, and whether its tool hid one of its values."""
+    spec = registry.get(step.tool)
+    risk = "unknown"
+    shown = step.arguments
+    if spec is not None:
+        risk = spec.risk.value
+        if spec.scope is not None:
+            try:
+                payload = spec.input_model.model_validate(step.arguments).model_dump()
+                risk = spec.scope(payload).risk.value
+            except ValueError:
+                risk = "unknown"
+        if spec.preview is not None:
+            shown = dict(spec.preview(step.arguments))
+    hidden = any(key not in shown or shown[key] != value for key, value in step.arguments.items())
+    view: dict[str, Any] = {"tool": step.tool, "risk": risk, "arguments": shown}
+    if step.why:
+        view["why"] = step.why
+    return view, hidden
+
+
+def _confirmation_of(
+    book: PlanBook, registry: ToolRegistry, payload: dict[str, Any]
+) -> dict[str, Any]:
+    plan = book.proposed(str(payload.get("plan") or ""))
+    if plan is None:
+        return payload
+    shown = dict(payload)
+    for number, step in enumerate(plan.steps, start=1):
+        shown[f"step {number}"], hidden = _step_view(step, registry)
+        if hidden:
+            # A changed argument is what tells the dialog that not everything is visible.
+            shown["plan"] = f"{plan.id} (some values are hidden)"
+    return shown
+
+
 #: What the calling conversation holds right now.
 Burden = Callable[[], Taint]
 
@@ -82,14 +146,16 @@ def _build_propose(book: PlanBook, registry: ToolRegistry, burden: Burden) -> To
         if missing:
             return {
                 "ok": False,
-                "error": f"no such tool: {', '.join(missing)}",
-                "available": registry.names(),
+                "error": f"no such tool: {', '.join(missing)}"[:200],
+                "similar": _similar(missing, registry.names()),
             }
+        if invalid := _argument_errors(plan, registry):
+            return {"ok": False, "error": "; ".join(invalid)[:400]}
         book.propose(plan)
         log.info("plans.proposed", plan=plan.id, steps=len(plan.steps))
         return {
             "ok": True,
-            "plan": plan.review(),
+            "plan": plan.review(arguments=False),
             "note": "nothing has run; the user has to approve this with plans.start",
         }
 
@@ -107,7 +173,7 @@ def _build_propose(book: PlanBook, registry: ToolRegistry, burden: Burden) -> To
     )
 
 
-def _build_start(book: PlanBook, burden: Burden) -> ToolSpec:
+def _build_start(book: PlanBook, registry: ToolRegistry, burden: Burden) -> ToolSpec:
     async def handler(payload: dict[str, Any]) -> dict[str, Any]:
         plan_id = str(payload["plan"])
         try:
@@ -128,12 +194,13 @@ def _build_start(book: PlanBook, burden: Burden) -> ToolSpec:
         local=True,
         handler=handler,
         targets=lambda payload: _title_of(book, str(payload.get("plan") or "")),
+        preview=lambda payload: _confirmation_of(book, registry, payload),
     )
 
 
 def _build_waiting(book: PlanBook) -> ToolSpec:
     async def handler(_payload: dict[str, Any]) -> dict[str, Any]:
-        return {"waiting": [plan.review() for plan in book.waiting()]}
+        return {"waiting": [plan.review(arguments=False) for plan in book.waiting()]}
 
     return ToolSpec(
         name="plans.waiting",
@@ -178,7 +245,7 @@ def register_plan_tools(
     for spec in (
         _build_propose(book, registry, burden),
         _build_waiting(book),
-        _build_start(book, burden),
+        _build_start(book, registry, burden),
         _build_status(book),
     ):
         registry.register(spec)

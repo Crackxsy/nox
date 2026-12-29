@@ -19,6 +19,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from nox.security.display import confirmation_detail
+
 __all__ = [
     "MAX_STEPS",
     "Plan",
@@ -90,15 +92,22 @@ class Plan(BaseModel):
     #: Set by the core, never by the model; kept with the task, so it survives a restart.
     taint: Taint = ""
 
-    def review(self) -> dict[str, Any]:
-        """The plan as a person reads it before approving: numbered steps, no argument noise."""
+    def review(self, *, arguments: bool = True) -> dict[str, Any]:
+        """The plan as a person reads it before approving: numbered steps with what each one is
+        called with, secrets hidden.
+
+        `arguments=False` is for answers to the model: what one conversation wrote into a step
+        must not reach another one through reading the list."""
+        steps: list[dict[str, Any]] = []
+        for index, step in enumerate(self.steps):
+            entry: dict[str, Any] = {"step": index, "tool": step.tool, "why": step.why}
+            if arguments:
+                entry["arguments"] = confirmation_detail(step.arguments).text
+            steps.append(entry)
         return {
             "id": self.id,
             "title": self.title,
-            "steps": [
-                {"step": index, "tool": step.tool, "why": step.why}
-                for index, step in enumerate(self.steps)
-            ],
+            "steps": steps,
             "stop_on_error": self.stop_on_error,
         }
 

@@ -73,16 +73,16 @@ async def test_proposing_returns_a_numbered_plan_and_runs_nothing(
     assert book.queue.submitted == [], "proposing must not reach the queue"
 
 
-async def test_a_tool_the_model_invented_is_refused_with_the_real_list(
+async def test_a_tool_the_model_invented_is_refused_with_close_names(
     handlers: dict[str, Any], book: PlanBook
 ) -> None:
     answer = await handlers["plans.propose"](
-        {"title": "Loeschen", "steps": steps("file.delete", "time.now")}
+        {"title": "Loeschen", "steps": steps("vault.reed", "time.now")}
     )
 
     assert answer["ok"] is False
-    assert "file.delete" in answer["error"]
-    assert "time.now" in answer["available"]
+    assert "vault.reed" in answer["error"]
+    assert answer["similar"] == ["vault.read"]
     assert book.waiting() == [], "a plan with an unknown step must not be stored at all"
 
 
