@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import ssl
+import sys
 from collections.abc import AsyncIterator
 from pathlib import Path
 from types import SimpleNamespace
@@ -885,6 +886,10 @@ CALM_SNAPSHOT = frozenset(
         "watch.list",
     }
 )
+#: Registered only where this PC has computer use of its own (`nox.desktop.install`: Windows). It
+#: answers one bool, to the shell and the dashboard on this computer only.
+if sys.platform == "win32":
+    CALM_SNAPSHOT |= {"desktop.computer.status"}
 
 
 #: Every other registered request: refused to a UI client while synthetic input is in play or a
