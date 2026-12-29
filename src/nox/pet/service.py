@@ -126,6 +126,7 @@ class PetService:
             sub(E.AI_REQUEST_STARTED, self._on_ai_started),
             sub(E.AI_RESPONSE_READY, self._on_ai_ready),
             sub(E.AI_REQUEST_FAILED, self._on_ai_failed),
+            sub(E.AI_REQUEST_CANCELLED, self._on_ai_cancelled),
             sub(E.TTS_STARTED, self._on_tts_started),
             sub(E.TTS_FINISHED, self._on_tts_done),
             sub(E.TTS_INTERRUPTED, self._on_tts_done),
@@ -297,6 +298,11 @@ class PetService:
         self._nudge(mood=+0.03, curiosity=+0.02)
         if not self._speaking:
             await self._recompute("ai.response_ready")
+
+    async def _on_ai_cancelled(self, _: Event) -> None:
+        self._thinking = False
+        if not self._speaking:
+            await self._recompute("ai.request_cancelled")
 
     async def _on_ai_failed(self, ev: Event) -> None:
         self._thinking = False

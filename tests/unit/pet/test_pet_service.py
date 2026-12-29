@@ -48,6 +48,15 @@ async def test_voice_flow_listening_thinking_speaking_idle(pet):
     assert svc.functional is PetFunctional.IDLE
 
 
+async def test_a_cancelled_request_ends_the_thinking(pet):
+    svc, bus, _ = pet
+    await _pub(
+        bus, E.AI_REQUEST_STARTED, request_id="r", provider="p", role="chat", mode="companion"
+    )
+    await _pub(bus, E.AI_REQUEST_CANCELLED, request_id="r", provider="p")
+    assert svc.functional is PetFunctional.IDLE
+
+
 async def test_kill_switch_forces_unavailable_and_blocks_updates(pet):
     svc, bus, _ = pet
     await _pub(bus, E.SECURITY_KILL_SWITCH, by="hotkey")

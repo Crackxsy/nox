@@ -67,6 +67,10 @@ STOP_PHRASES: frozenset[tuple[str, ...]] = frozenset(
         ("ruhe",),
         ("stop", "it"),
         ("be", "quiet"),
+        ("abbrechen",),
+        ("abbruch",),
+        ("brich", "ab"),
+        ("cancel",),
     }
 )
 

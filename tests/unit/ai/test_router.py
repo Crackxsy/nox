@@ -243,6 +243,9 @@ async def test_stream_cancellation_propagates(bus: FakeBus) -> None:
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
+    assert [e.payload for e in bus.of(E.AI_REQUEST_CANCELLED)] == [
+        {"request_id": "req-1", "provider": "ollama"}
+    ]
 
 
 async def test_explain_unknown_and_history_limit(bus: FakeBus) -> None:

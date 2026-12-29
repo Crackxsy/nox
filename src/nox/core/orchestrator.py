@@ -40,6 +40,7 @@ from nox.core.logging import get_logger
 from nox.core.state import StateManager
 from nox.core.toolloop import ActiveTurn, ToolEvent, ToolLoop
 from nox.security.taint import FOLLOW_UP_CONVERSATION, UNTRUSTED_CONVERSATIONS
+from nox.voice.barge_in import is_stop_phrase
 from nox.voice.base import Channel, TtsRequest
 from nox.voice.tts.sentences import split_stream
 
@@ -207,6 +208,10 @@ NEW_CONVERSATION_REPLY: dict[str, str] = {
     "de": "Okay, neues Gespräch.",
     "en": "Okay, new conversation.",
 }
+
+
+#: What a typed stop is answered with. Nothing is said aloud: silence is what was asked for.
+STOPPED_REPLY = {"de": "Gestoppt.", "en": "Stopped."}
 
 
 #: The answer to a follow-up that asks for something only the name or the key may ask for.
@@ -402,6 +407,7 @@ class Orchestrator:
     async def start(self) -> None:
         self._unsubs = [
             self.bus.subscribe(E.VOICE_TRANSCRIPT_READY, self._on_transcript),
+            self.bus.subscribe(E.VOICE_STOP_PHRASE, self._on_stop_phrase),
             self.bus.subscribe(E.TTS_INTERRUPTED, self._on_tts_interrupted),
             self.bus.subscribe(E.SECURITY_KILL_SWITCH, self._on_kill),
             self.bus.subscribe(E.SYSTEM_STARTED, self._on_started),
@@ -449,10 +455,15 @@ class Orchestrator:
         `follow_up`: spoken right after an answer, without the wake word or a key, so possibly by
         somebody else. It switches nothing, may only use tools that read, and is not counted as
         the user's words.
+
+        A bare stop phrase ("Nox, stopp") is not a turn: it ends the one that runs, whether it is
+        still thinking, using a tool or speaking, and reaches no model.
         """
         if self._safe_mode:
             raise RuntimeError("safe mode: AI requests are disabled until resume")
         language = language or self.config.default_language
+        if is_stop_phrase(text):
+            return await self._stop_requested(language, on_chunk, channel, barge_in=barge_in)
         # One turn at a time (the slot). A barge-in says so before its first await, cancels what
         # runs and takes the slot next; a waiting turn that gets the slot while a barge-in is
         # pending gives it back at once - so two turns never run together, and a kill or the next
@@ -499,6 +510,40 @@ class Orchestrator:
                     self._active_request_id = None
         finally:
             self._slot.release()
+
+    async def _stop_requested(
+        self,
+        language: str,
+        on_chunk: Callable[[str], Awaitable[None] | None] | None,
+        channel: str,
+        *,
+        barge_in: bool,
+    ) -> Turn:
+        """Answer a stop phrase: cancel what runs and what is about to take the slot. A turn that
+        may not barge in (a node's satellite) stops nothing."""
+        if barge_in:
+            running = self._active is not None and not self._active.done()
+            self._barge_ticket += 1  # a barge-in still waiting for the slot steps aside
+            await self.cancel(reason="user_stop")
+            if running and channel == VOICE_CHANNEL:
+                await self._stop_receipt()
+        reply = STOPPED_REPLY.get(language[:2], STOPPED_REPLY["en"])
+        if on_chunk is not None:
+            result = on_chunk(reply)
+            if result is not None:
+                await result
+        return Turn(
+            request_id=uuid.uuid4().hex,
+            text="",
+            response=reply,
+            provider=FAST_PATH_PROVIDER,
+            fast_path="stop",
+        )
+
+    async def _stop_receipt(self) -> None:
+        """The short tone that says the stop was understood (`Feedback` decides whether)."""
+        if self.feedback is not None:
+            await self.feedback.cue("done")
 
     async def _wait_for_slot(self) -> None:
         """The slot for a turn that waits its turn: never ahead of a pending barge-in."""
@@ -623,6 +668,22 @@ class Orchestrator:
                 text = failure_notice(language, cause, now=datetime.now(UTC))
                 await self._say_failure(text, language, "voice")
                 await self._publish_turn_failed(cause, language)
+
+    async def _on_stop_phrase(self, _: Event) -> None:
+        """The worker heard a stop phrase that is no request of its own: end the voice turn that
+        is still at work. Only a voice turn - a word from the room does not end what somebody is
+        typing. In a task of its own, like a barge-in (`_on_tts_interrupted`)."""
+        turn = self._active
+        if turn is None or turn.done() or self._active_request_id != self._voice_request_id:
+            return
+        task = asyncio.create_task(self._stop_voice_turn(turn), name="nox-stop-cancel")
+        self._barge_cancels.add(task)
+        task.add_done_callback(self._barge_cancels.discard)
+
+    async def _stop_voice_turn(self, turn: asyncio.Task[Turn]) -> None:
+        if self._active is turn:
+            await self.cancel(reason="user_stop")
+            await self._stop_receipt()
 
     async def _on_tts_interrupted(self, ev: Event) -> None:
         """The user talked over Nox (the worker decided that): stop the turn that is still

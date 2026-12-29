@@ -86,6 +86,7 @@ from nox.core.events.stream import (
 )
 from nox.core.events.system import (
     AiProviderLimited,
+    AiRequestCancelled,
     AiRequestFailed,
     AiRequestStarted,
     AiResponseReady,
@@ -109,6 +110,7 @@ from nox.core.events.system import (
     TtsStarted,
     VoiceCaptureNotice,
     VoiceKillPhrase,
+    VoiceStopPhrase,
 )
 
 __all__ = ["PAYLOAD_MODELS", "validate_payload"]
@@ -120,11 +122,13 @@ PAYLOAD_MODELS: dict[str, type[BaseModel]] = {
     E.VOICE_TRANSCRIPT_READY: TranscriptReady,
     E.VOICE_KILL_PHRASE: VoiceKillPhrase,
     E.VOICE_CAPTURE_NOTICE: VoiceCaptureNotice,
+    E.VOICE_STOP_PHRASE: VoiceStopPhrase,
     E.TTS_STARTED: TtsStarted,
     E.TTS_LEVEL: TtsLevel,
     E.AI_REQUEST_STARTED: AiRequestStarted,
     E.AI_RESPONSE_READY: AiResponseReady,
     E.AI_REQUEST_FAILED: AiRequestFailed,
+    E.AI_REQUEST_CANCELLED: AiRequestCancelled,
     E.AI_PROVIDER_LIMITED: AiProviderLimited,
     E.AI_TURN_FAILED: AiTurnFailed,
     E.PET_STATE_CHANGED: PetStateChanged,

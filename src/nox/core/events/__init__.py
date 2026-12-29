@@ -105,6 +105,7 @@ from nox.core.events.stream import (
 )
 from nox.core.events.system import (
     AiProviderLimited,
+    AiRequestCancelled,
     AiRequestFailed,
     AiRequestStarted,
     AiResponseReady,
@@ -128,10 +129,12 @@ from nox.core.events.system import (
     TtsStarted,
     VoiceCaptureNotice,
     VoiceKillPhrase,
+    VoiceStopPhrase,
 )
 
 __all__ = [
     "AiProviderLimited",
+    "AiRequestCancelled",
     "AiRequestFailed",
     "AiRequestStarted",
     "AiResponseReady",
@@ -234,4 +237,5 @@ __all__ = [
     "TwitchResynced",
     "VoiceCaptureNotice",
     "VoiceKillPhrase",
+    "VoiceStopPhrase",
 ]
