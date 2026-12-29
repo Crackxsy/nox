@@ -247,15 +247,35 @@ target:
   The same two windows (and the target point of a move) are matched against the user's privacy
   zones and against terminals: nothing is sent into a banking, password-manager, mail or chat
   window, a console, a terminal or a shell, or a window whose program or class cannot be read
-  (no window, or its program has ended, counts as unreadable).
-  Shift+Delete and Ctrl+Enter are never pressed. A native, Delphi or WinForms button that says
-  send, pay, order or delete is not clicked, nor pressed with Enter or Space while it has the
-  focus (also by typed text with a space or `press_enter`), and on a checkout page or in a delete
-  dialog only Escape and navigation keys work; the user does that step. **What this does not cover:** buttons inside web
-  pages and apps that draw their own controls cannot be read, a checkout or zone is recognised by
-  its title or program name only, and a terminal inside an editor is not recognised. A button that
-  does not have the focus can still be reached without the pointer: by its Alt+letter shortcut, or
-  as a dialog's default button that Enter presses from a text field.
+  (no window, or its program has ended, counts as unreadable). A terminal is recognised by its
+  window class, by a list of terminal programs, or by an interactive shell in the window's process
+  tree (a tree that cannot be read counts as one; code editors and the Explorer are exempt from
+  this last rule, and a shell started for one command does not count).
+  Shift+Delete, Ctrl+Enter and Alt with a character (a button's shortcut) are never pressed. A
+  character without Ctrl (or with AltGr) goes only into a recognised text field with no menu open.
+  A native, Delphi or WinForms button that says send, pay, order or delete is not clicked, nor
+  pressed with Enter or Space while it has the focus (also by typed text). Before Enter - a key
+  combination, `press_enter`, or a line break in typed text - the window's default button is read
+  from the button styles and held to the same rule; a dialog whose default button cannot be read
+  gets no Enter, and a default button without a label counts as unreadable. A self-drawn button
+  (owner-drawn, WinForms, Delphi `TBitBtn`) does not show whether it is the default, so Enter is
+  refused while a visible, enabled one of them says send, pay, order or delete.
+  `desktop.type_text` also types nothing into a dialog (class `#32770`) outside its text fields. On
+  a checkout page or in a delete dialog only Escape and navigation keys work; the user does that
+  step.
+
+  **Covered:** native Windows, Delphi and WinForms buttons with a readable label, and text fields
+  of those toolkits (plus rich edit and Scintilla). **Not covered:**
+
+  - A terminal embedded in a code editor is not recognised: text and Enter typed while it has the
+    focus reach its shell. Refusing Enter in editors would stop writing code, so this gap stays;
+    keep such a terminal out of focus during a session.
+  - Non-native surfaces (web pages, Electron, WPF, Qt and other apps that draw their own
+    controls): their buttons, default actions and focus cannot be read. A checkout or privacy zone
+    there is recognised by its title or program name only.
+  - Menu mnemonics outside dialogs: an open native menu takes no character, but a program that
+    draws its own menu or binds single keys to actions, and `desktop.type_text` outside a dialog,
+    can still trigger them.
 
 `game.input.send` remains in the immutable hard-prohibition list, which no profile, configuration,
 plugin or model can lift.

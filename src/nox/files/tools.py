@@ -99,13 +99,16 @@ class _Checked:
         self.settings = settings
         self.protect = protect
         self._leads: dict[str, str] = {}
-        #: (path, to) of a move -> the file or folder it was checked to end up as.
-        self._ends: dict[tuple[str, str], str] = {}
         # Per call, not per path: (where it leads, whether it looks sensitive) from `prepare`
         # for `scope`, and from `scope` - what the user is asked about - for the handler.
         self._scanned: ContextVar[tuple[str, bool] | None] = ContextVar("scanned", default=None)
         # A list so that using it up is seen even by a handler that runs in a task of its own.
         self._asked: ContextVar[list[tuple[str, bool]] | None] = ContextVar("asked", default=None)
+        #: Per call, from `scope` for the handler: (path, to) of a move and the file or folder it
+        #: was checked to end up as.
+        self._ends: ContextVar[list[tuple[tuple[str, str], str]] | None] = ContextVar(
+            "ends", default=None
+        )
 
     def resolve(self, raw: str) -> str | None:
         """Where `raw` leads, or None when the boundary refuses it (the handler then says why)."""
@@ -167,12 +170,17 @@ class _Checked:
         folder = Path(to)
         # Named after where the source leads, as `ops.move` composes it.
         end = str(folder / Path(self.resolve(raw) or raw).name) if folder.is_dir() else to
-        self._remember(self._ends, (raw, str(payload.get("to") or "")), end)
+        self._ends.set([((raw, str(payload.get("to") or "")), end)])
         return end
 
     def checked_end(self, payload: dict[str, Any]) -> str | None:
-        """The destination this move was checked with; None when it was not checked."""
-        return self._ends.get((str(payload.get("path") or ""), str(payload.get("to") or "")))
+        """The destination this very call was checked with, once; None when it was not checked."""
+        ends = self._ends.get()
+        if not ends:
+            return None
+        key, end = ends.pop()
+        asked = (str(payload.get("path") or ""), str(payload.get("to") or ""))
+        return end if key == asked else None
 
     @staticmethod
     def _remember(store: dict[Any, Any], key: Any, value: Any) -> None:
@@ -345,6 +353,9 @@ def _build_move(checked: _Checked) -> ToolSpec:
 
     async def handler(payload: dict[str, Any]) -> dict[str, Any]:
         config = settings()
+        end = checked.checked_end(payload)
+        if end is None:
+            return {"ok": False, "error": "the destination was not checked; nothing was moved"}
         return await ops.move(
             str(payload["path"]),
             str(payload["to"]),
@@ -352,7 +363,7 @@ def _build_move(checked: _Checked) -> ToolSpec:
             overwrite=bool(payload.get("overwrite", False)),
             create_folders=bool(payload.get("create_folders", False)),
             protect=checked.protect(),
-            checked_target=checked.checked_end(payload),
+            checked_target=end,
         )
 
     def scope(payload: dict[str, Any]) -> CallScope:

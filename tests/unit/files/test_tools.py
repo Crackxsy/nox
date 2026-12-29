@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextvars
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -97,6 +98,27 @@ async def test_a_move_whose_destination_changed_after_the_check_is_refused(root:
 
     assert answer["ok"] is False and "changed" in answer["error"]
     assert (root / "eins" / "a.txt").exists()
+
+
+async def test_a_move_without_a_checked_destination_is_refused(root: Path) -> None:
+    tool = spec(specs(root), "file.move")
+    call = payload(path=str(root / "eins" / "a.txt"), to=str(root / "zwei" / "neu"))
+
+    answer = await tool.handler(call)
+
+    assert answer["ok"] is False and "checked" in answer["error"]
+    assert (root / "eins" / "a.txt").exists()
+
+
+async def test_the_checked_destination_belongs_to_one_call(root: Path) -> None:
+    tool = spec(specs(root), "file.move")
+    assert tool.scope is not None
+    call = payload(path=str(root / "eins" / "a.txt"), to=str(root / "zwei" / "neu"))
+    contextvars.copy_context().run(tool.scope, dict(call))  # another call's check
+
+    answer = await tool.handler(call)
+
+    assert answer["ok"] is False and (root / "eins" / "a.txt").exists()
 
 
 @pytest.mark.parametrize(

@@ -48,10 +48,17 @@ class InputGuard(Protocol):
     """
 
     def typing_refusal(
-        self, pid: int, title: str, handle: int | None = None, *, in_front: bool = False
+        self,
+        pid: int,
+        title: str,
+        handle: int | None = None,
+        *,
+        in_front: bool = False,
+        press_enter: bool = False,
     ) -> str | None:
         """Why nothing may be typed into this window right now, or None. `in_front`: it is the
-        foreground window now, so its focused control is checked too."""
+        foreground window now, so its focused control is checked too. `press_enter`: the typing
+        contains an Enter, so the default button is checked as well."""
 
     def mark_input(self) -> None:
         """Synthetic input is about to go out (or just went out): arm the confirmation lock."""
@@ -61,9 +68,15 @@ class _TitleGuard:
     """Without computer use installed: still never type into a window naming Nox."""
 
     def typing_refusal(
-        self, pid: int, title: str, handle: int | None = None, *, in_front: bool = False
+        self,
+        pid: int,
+        title: str,
+        handle: int | None = None,
+        *,
+        in_front: bool = False,
+        press_enter: bool = False,
     ) -> str | None:
-        del pid, handle, in_front
+        del pid, handle, in_front, press_enter
         if "nox" in title.lower():
             return "that is a Nox window; Nox does not type into itself"
         return None
@@ -262,7 +275,9 @@ def _build_type(probe: WindowProbe, game_pids: GamePids, guard: InputGuard) -> T
         except BoundaryError as exc:
             log.info("desktop.type_refused", pid=window.pid, reason=str(exc))
             return {"ok": False, "error": str(exc)}
-        refusal = guard.typing_refusal(window.pid, window.title, window.handle)
+        # A line break typed as text is an Enter to many programs.
+        enters = ref.press_enter or "\n" in ref.text or "\r" in ref.text
+        refusal = guard.typing_refusal(window.pid, window.title, window.handle, press_enter=enters)
         if refusal is not None:
             log.info("desktop.type_refused", pid=window.pid, reason=refusal)
             return {"ok": False, "error": refusal}
@@ -273,7 +288,9 @@ def _build_type(probe: WindowProbe, game_pids: GamePids, guard: InputGuard) -> T
             }
         # Again right before the keystrokes: a confirmation can open while focus moves, and only
         # now does the focused control belong to this window.
-        refusal = guard.typing_refusal(window.pid, window.title, window.handle, in_front=True)
+        refusal = guard.typing_refusal(
+            window.pid, window.title, window.handle, in_front=True, press_enter=enters
+        )
         if refusal is not None:
             log.info("desktop.type_refused", pid=window.pid, reason=refusal)
             return {"ok": False, "error": refusal}
