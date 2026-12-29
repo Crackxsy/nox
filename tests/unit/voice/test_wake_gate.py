@@ -203,3 +203,10 @@ def test_unloaded_openwakeword_detector_is_inert() -> None:
     assert detector.acoustic is False
     assert detector.health()[0] is HealthStatus.UNAVAILABLE
     assert detector.push(loud()) == 0.0
+
+
+def test_a_follow_up_begun_in_time_passes_after_the_window_has_run_out() -> None:
+    g, _, clock = gate(conversation_window_s=8.0)
+    g.note_addressed()
+    clock.advance(12.0)
+    assert g.decide(duration_ms=6000, ptt=False, follow_up=True) is GateDecision.CONVERSATION

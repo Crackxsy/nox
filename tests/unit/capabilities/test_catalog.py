@@ -8,6 +8,7 @@ it has never heard of.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -15,8 +16,10 @@ from pydantic import BaseModel
 
 from nox.capabilities.catalog import build_report, stale_gaps
 from nox.capabilities.gaps import CURATED_GAPS, derived_gaps
+from nox.capabilities.install import install
 from nox.capabilities.model import CapabilityState, GapReason
 from nox.capabilities.tools import register_capability_tools
+from nox.ipc.dispatch import RequestRegistry
 from nox.security.model import (
     Decision,
     PermissionRequest,
@@ -236,3 +239,46 @@ async def test_the_list_separates_usable_from_asks_first(registry: ToolRegistry)
     assert [entry["name"] for entry in summary["asks_first"]] == ["home.light"]
     assert [entry["name"] for entry in summary["refused_here"]] == ["vault.read"]
     assert summary["missing"], "the gaps have to reach the model, not only the dashboard"
+
+
+@pytest.mark.parametrize(
+    ("name", "risk", "side_effects", "local", "read_only"),
+    [
+        ("vault.read", Risk.READ, False, True, True),
+        ("lamp.set", Risk.MEDIUM, False, True, False),
+        ("web.search", Risk.LOW, False, True, False),
+        ("notes.add", Risk.READ, True, True, False),
+        ("feed.read", Risk.READ, False, False, False),
+    ],
+)
+def test_only_a_local_tool_without_side_effects_is_offered_as_read_only(
+    name: str, risk: Risk, side_effects: bool, local: bool, read_only: bool
+) -> None:
+    tools = ToolRegistry()
+    tools.register(
+        ToolSpec(
+            name=name,
+            description="does it",
+            input_model=_Input,
+            risk=risk,
+            handler=_handler,
+            side_effects=side_effects,
+            local=local,
+        )
+    )
+    privacy = SimpleNamespace(mode=SimpleNamespace(value="balanced"))
+    orchestrator = SimpleNamespace(tool_loop=None)
+    core = SimpleNamespace(
+        tool_registry=tools,
+        security=SimpleNamespace(engine=FakeEngine(profile()), privacy=privacy),
+        registry=RequestRegistry(),
+        orchestrator=orchestrator,
+        state=SimpleNamespace(get=lambda _path: "companion"),
+        config=SimpleNamespace(desktop=SimpleNamespace(computer_use=SimpleNamespace(enabled=True))),
+        extensions={},
+    )
+    install(core)
+
+    offered = {tool.name: tool for tool in orchestrator.tool_loop.current_offer()}
+
+    assert offered[name].read_only is read_only

@@ -448,3 +448,42 @@ async def test_a_plan_limit_after_the_first_words_ends_the_answer_with_a_sentenc
     assert chunks[-1].done and len(told_limits) == 2
     assert provider.last["r1"].text == text_de  # what is recorded is what was said
     await provider.close()
+
+
+async def test_a_follow_up_turn_is_started_without_the_providers_web_search(
+    tmp_path: Path, log: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Words without name or key may be a television's: they must not be able to send anything
+    out through a search that runs outside Nox's own tool checks."""
+    provider, _ = _provider(tmp_path, log, monkeypatch)
+    try:
+        await _collect(provider.stream(_request("hallo")))
+        await _collect(provider.stream(_request("such das mal", follow_up=True)))
+        await _collect(provider.stream(_request("und jetzt ich")))
+    finally:
+        await provider.close()
+
+    started = [entry["argv"] for entry in _log_lines(log) if "argv" in entry]
+    tools = [argv[argv.index("--tools") + 1] for argv in started]
+    allowed = [
+        argv[argv.index("--allowedTools") + 1] if "--allowedTools" in argv else ""
+        for argv in started
+    ]
+    assert tools == ["WebSearch", "", "WebSearch"]
+    assert ["WebSearch" in names for names in allowed] == [True, False, True]
+
+
+async def test_a_follow_up_never_shares_a_session_with_an_addressed_turn(
+    tmp_path: Path, log: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Also without any web search: what the session heard must not stay in the context of a
+    turn that may act."""
+    provider, _ = _provider(tmp_path, log, monkeypatch)
+    try:
+        for follow_up in (False, True, False):
+            request = _request("hallo", privacy_mode="private", follow_up=follow_up)
+            await _collect(provider.stream(request))
+    finally:
+        await provider.close()
+
+    assert len([entry for entry in _log_lines(log) if "argv" in entry]) == 3

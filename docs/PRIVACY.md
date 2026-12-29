@@ -151,6 +151,16 @@ first; audio that does not pass the gate is never transcribed. Short segments st
 recogniser for the voice kill-phrase watchdog, and those transcripts are discarded without
 becoming an event.
 
+Speech without the wake word or the key reaches a language model - a cloud one in the privacy
+modes that allow it - only as a follow-up: the one sentence that starts within
+`voice.stt.conversation_window_s` (default 8 s) after Nox has answered what you said, five in a
+row at most. Nox does not recognise who is speaking, so this can be somebody else in the room.
+Such a sentence is therefore treated as outside content, not as yours: it runs no spoken command
+(only presets marked `from_satellites`), tools may only read on this computer, the conversation
+counts as untrusted content for that turn and no facts are learned from it. Claude Code is started
+without its own web search for such a sentence, in a session of its own (so the answer takes
+longer), and later requests with the name do not get the sentence back as history. `conversation_window_s: 0` switches the window off.
+
 ## Captions under the desktop pet
 
 The pet page never receives the words Nox says: its mouth follows a loudness number. The one

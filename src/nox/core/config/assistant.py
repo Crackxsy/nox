@@ -85,8 +85,9 @@ class SttConfig(StrictSection):
     wake_word_threshold: float = Field(default=0.5, ge=0.0, le=1.0)
     #: How long a detection keeps the gate open for the utterance that follows it.
     wake_window_s: float = Field(default=8.0, gt=0.0)
-    #: After Nox was addressed, follow-up questions may skip the wake word for this long.
-    conversation_window_s: float = Field(default=20.0, ge=0.0)
+    #: After Nox has answered a spoken request, the next sentence needs no wake word when it
+    #: starts within this many seconds (hands-free listening only). 0 = always say the name.
+    conversation_window_s: float = Field(default=8.0, ge=0.0)
     #: Keeps the voice kill phrase reachable without an acoustic model for it: short segments are
     #: still transcribed, checked for the kill phrase and then discarded, never reported.
     kill_phrase_watchdog: bool = True
