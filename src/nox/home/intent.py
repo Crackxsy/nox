@@ -139,8 +139,9 @@ def _asks(text: str, tokens: Sequence[str]) -> bool:
 def _only_entrances(domain: str) -> IntentRefusal:
     return IntentRefusal(
         reason=(
-            "everything that matched is at a door or gate or in a garage, and Nox does not switch "
-            "those (hard boundary, docs/PRIVACY.md)"
+            "everything that matched is at a door or gate, in a garage or a cover without a "
+            "device_class, and Nox does not switch those with 'alle' (hard boundary, "
+            "docs/PRIVACY.md)"
         ),
         matched_word=domain,
     )

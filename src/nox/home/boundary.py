@@ -11,8 +11,8 @@ Three lists make up the boundary:
   listing, and naming one explicitly is an error, not a denied permission.
 * :data:`FORBIDDEN_COVER_DEVICE_CLASSES` - `cover` is exposed for blinds, and a garage door is a
   `cover` too. A cover that reports itself as a garage, a gate or a door is therefore treated like
-  a lock. Many report nothing, so a cover without a class is judged by its name
-  (:func:`is_entrance_word`), and the intent layer judges sockets and relays the same way.
+  a lock. Many report nothing, so a cover without a class is judged by its id and name
+  (:func:`is_entrance_word`), and so is every `switch`: it may be the relay of a gate.
 * :data:`CONTROLLABLE_DOMAINS` / :data:`READABLE_DOMAINS` - the allow-list. Anything that is on
   neither list is invisible to Nox, so a domain Home Assistant adds in a future release is not
   silently reachable.
@@ -82,98 +82,47 @@ CONTROLLABLE_DOMAINS: Final[frozenset[str]] = frozenset(DOMAIN_TOOLS)
 READABLE_DOMAINS: Final[frozenset[str]] = frozenset({"sensor", "binary_sensor", "weather"})
 
 
-#: A word ending like this names a way in: "Rolltor", "Haustür", "side gate".
-_ENTRANCE_ENDINGS: Final[tuple[str, ...]] = (
-    "tor",
-    "tore",
-    "tur",
-    "turen",
-    "gate",
-    "gates",
-    "door",
-    "doors",
-)
-#: What may follow the way in within one word: "Torantrieb", "Türöffner", "Hoftorschalter".
-_COMPOUND_TAILS: Final[tuple[str, ...]] = (
-    "offner",
-    "opener",
-    "antrieb",
-    "motor",
-    "relais",
-    "taster",
-    "summer",
-    "steuerung",
-    "schloss",
-    "schalter",
-    "steckdose",
-    "stecker",
-    "switch",
-    "rollladen",
-    "rolladen",
-    "rollo",
-    "rollos",
-    "jalousie",
-    "jalousien",
-)
-#: A lamp opens nothing, so "Garagenlicht" stays a light.
-_LIGHT_TAILS: Final[tuple[str, ...]] = (
-    "licht",
-    "lichter",
-    "lampe",
-    "lampen",
-    "leuchte",
-    "leuchten",
-    "beleuchtung",
-    "light",
-    "lights",
-)
-#: Words that only look like one of the endings.
-_HARMLESS_ENDINGS: Final[tuple[str, ...]] = (
-    "monitor",
-    "ventilator",
-    "radiator",
-    "generator",
-    "frigerator",
-    "kondensator",
-    "transformator",
-    "akkumulator",
-    "percolator",
-    "indicator",
-    "incubator",
-    "elevator",
-    "kalkulator",
-    "calculator",
-    "projektor",
-    "detektor",
-    "sektor",
-    "reflektor",
-    "kollektor",
-    "direktor",
-    "aktor",
-    "doktor",
-    "editor",
-    "adaptor",
-    "indoor",
-    "outdoor",
-    "kultur",
-    "tastatur",
-    "temperatur",
-    "armatur",
-    "garnitur",
-    "signatur",
-    "reparatur",
-    "agentur",
-    "abenteur",
-)
-_HARMLESS_WORDS: Final[frozenset[str]] = frozenset({"natur", "rotor"})
-
-
-def _words(text: str) -> list[str]:
-    """Lowercase words with "Tür", "Tuer" and "Tur" spelled the same."""
+def _plain(text: str) -> str:
+    """Lowercase, with "Tür", "Tuer" and "Tur" spelled the same."""
     plain = unicodedata.normalize("NFC", text).lower().replace("ß", "ss")
     for umlaut, letter in (("ä", "a"), ("ö", "o"), ("ü", "u"), ("ae", "a"), ("oe", "o")):
         plain = plain.replace(umlaut, letter)
-    return re.findall(r"[a-z0-9]+", plain.replace("ue", "u"))
+    return plain.replace("ue", "u")
+
+
+def _words(text: str) -> list[str]:
+    """The words of a name, numbers apart: "Rolltor2" and "cover.gate_1" name a gate."""
+    return re.findall(r"[a-z]+|[0-9]+", _plain(text))
+
+
+def _table(entries: str) -> tuple[str, ...]:
+    """A word list in the spelling the input is compared in ("steuerung" is not one as typed)."""
+    return tuple(_plain(entry) for entry in entries.split())
+
+
+#: A word ending like this names a way in: "Rolltor", "Haustüre", "side gate".
+_ENTRANCE_ENDINGS: Final = _table("tor tore tur ture turen gate gates door doors")
+#: What may follow the way in within one word: "Torantrieb", "Türöffner", "Toraktor". None of
+#: these may itself be a refused word.
+_COMPOUND_TAILS: Final = _table(
+    "offner opener antrieb motor relais taster summer steuerung aktor aktoren schalter steckdose "
+    "stecker switch rollladen rolladen rollo rollos jalousie jalousien"
+)
+#: A lamp opens nothing, so "Garagenlicht" stays a light.
+_LIGHT_TAILS: Final = _table("licht lichter lampe lampen leuchte leuchten beleuchtung light lights")
+#: Words that only look like one of the endings.
+_HARMLESS_ENDINGS: Final = _table(
+    "monitor ventilator radiator generator frigerator kondensator transformator akkumulator "
+    "percolator indicator incubator elevator kalkulator calculator projektor detektor sektor "
+    "reflektor kollektor direktor doktor editor adaptor indoor outdoor kultur tastatur "
+    "temperatur armatur garnitur signatur reparatur agentur abenteuer"
+)
+_HARMLESS_WORDS: Final = _table(
+    "natur rotor temperature aperture armature culture feature fixture furniture lecture mixture "
+    "moisture nature picture signature creature adventure capture future miniature literature "
+    "structure"
+)
+_REFUSED: Final[frozenset[str]] = frozenset(_plain(word) for word in lexicon.REFUSAL_WORDS)
 
 
 def is_entrance_word(word: str) -> bool:
@@ -181,16 +130,24 @@ def is_entrance_word(word: str) -> bool:
     return any(_is_entrance(part) for part in _words(word))
 
 
+def _is_refused(word: str) -> bool:
+    """On the refusal list, also with the joining letter of a compound ("Alarmanlagen")."""
+    return not _REFUSED.isdisjoint((word, word.removesuffix("n"), word.removesuffix("s")))
+
+
 def _is_entrance(word: str) -> bool:
-    if word in lexicon.REFUSAL_WORDS:
+    if _is_refused(word):
         return True
     if word.endswith(_LIGHT_TAILS):
         return False
-    if "garage" in word:
+    if "garage" in word or word.endswith("schloss"):
         return True
     while tail := next((t for t in _COMPOUND_TAILS if word.endswith(t)), ""):
         word = word.removesuffix(tail)
-    if word in _HARMLESS_WORDS or word.endswith(_HARMLESS_ENDINGS):
+        if _is_refused(word):
+            return True
+    singular = (word, *(word.removesuffix(ending) for ending in ("n", "en", "s", "e")))
+    if any(form.endswith(_HARMLESS_ENDINGS) or form in _HARMLESS_WORDS for form in singular):
         return False
     return word.endswith(_ENTRANCE_ENDINGS)
 
@@ -245,11 +202,14 @@ def forbidden_reason(entity_id: str, attributes: Mapping[str, Any] | None = None
                 f"a cover with device_class {device_class!r} is an entrance, not a blind, "
                 "and is never exposed to Nox (hard boundary)"
             )
+    # A socket or relay opens what it is wired to, whatever class it reports; a cover is taken at
+    # its word only when it says what it is.
+    if domain == "switch" or (domain == "cover" and not _device_class(attributes)):
         name = str((attributes or {}).get("friendly_name") or "")
-        if not device_class and names_an_entrance(entity_id.partition(".")[2], name):
+        if names_an_entrance(entity_id.partition(".")[2], name):
             return (
-                "a cover without a device_class whose name is about a door, gate or garage is "
-                "treated as an entrance and is never exposed to Nox (hard boundary)"
+                f"a {domain} whose name is about a door, gate, garage, lock or alarm is treated "
+                "as an entrance and is never exposed to Nox (hard boundary)"
             )
     if domain in PRIVATE_DOMAINS:
         return f"the {domain!r} domain describes people rather than devices and stays private"

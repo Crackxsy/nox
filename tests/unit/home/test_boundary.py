@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import pytest
 
+from nox.home import boundary, lexicon
 from nox.home.boundary import (
     CONTROLLABLE_DOMAINS,
     DOMAIN_TOOLS,
@@ -17,6 +18,7 @@ from nox.home.boundary import (
     ForbiddenEntityError,
     domain_of,
     forbidden_reason,
+    is_entrance_word,
     is_exposed,
     require_allowed,
 )
@@ -155,3 +157,81 @@ def test_the_entity_id_alone_can_name_the_entrance() -> None:
 )
 def test_a_blind_stays_a_blind(attributes: dict[str, str]) -> None:
     assert forbidden_reason("cover.x", attributes) is None
+
+
+ENTRANCE_NAMES = [
+    "Ventilschalter",
+    "Alarmschalter",
+    "Alarmanlagenschalter",
+    "Alarmanlagen Relais",
+    "Schlossschalter",
+    "Schlosssteuerung",
+    "Vorhängeschloss",
+    "Torsteuerung",
+    "Türsteuerung",
+    "Tor1",
+    "Rolltor2",
+    "Haustüre",
+    "Haustuere",
+    "Toraktor",
+    "Türaktor",
+    "Garagenaktor",
+    "Toröffner",
+]
+
+
+@pytest.mark.parametrize("domain", ["cover", "switch"])
+@pytest.mark.parametrize("name", ENTRANCE_NAMES)
+def test_an_entrance_is_forbidden_by_its_name(domain: str, name: str) -> None:
+    assert forbidden_reason(f"{domain}.x", {"friendly_name": name}) is not None
+    with pytest.raises(ForbiddenEntityError):
+        require_allowed(f"{domain}.x", attributes={"friendly_name": name})
+
+
+@pytest.mark.parametrize("entity_id", ["cover.gate1", "switch.tor_2", "switch.haustuer_relais"])
+def test_an_entrance_is_forbidden_by_its_id(entity_id: str) -> None:
+    assert forbidden_reason(entity_id) is not None
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Kaffeemaschine",
+        "Ventilator",
+        "Monitore",
+        "Motor",
+        "Traktor Ladegerät",
+        "Lichtaktor",
+        "Temperaturen",
+        "Temperature",
+        "Fixture",
+        "Garagenlicht",
+        "Outdoor Steckdose",
+    ],
+)
+def test_a_harmless_socket_stays_reachable(name: str) -> None:
+    assert forbidden_reason("switch.x", {"friendly_name": name}) is None
+
+
+def test_every_table_entry_is_spelled_the_way_the_input_is() -> None:
+    """An entry spelled differently ("steuerung") would never match anything."""
+    for table in (
+        boundary._ENTRANCE_ENDINGS,
+        boundary._COMPOUND_TAILS,
+        boundary._LIGHT_TAILS,
+        boundary._HARMLESS_ENDINGS,
+        boundary._HARMLESS_WORDS,
+        boundary._REFUSED,
+    ):
+        for entry in table:
+            assert boundary._words(entry) == [entry]
+    assert not set(boundary._COMPOUND_TAILS) & set(boundary._REFUSED)
+
+
+def test_no_word_of_an_ordinary_command_reads_as_an_entrance() -> None:
+    words = set(lexicon.DOMAIN_HINTS)
+    for name in lexicon.__all__:
+        table = getattr(lexicon, name)
+        if name != "REFUSAL_WORDS" and isinstance(table, frozenset):
+            words |= {word for word in table if isinstance(word, str)}
+    assert not sorted(word for word in words if is_entrance_word(word))

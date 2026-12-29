@@ -607,14 +607,22 @@ def resolve_targets(
         return None
     # The sentence need not say "Garage" for the thing it means to be in one, so every chosen
     # cover and socket is judged by its own words.
-    entrances = [entity for entity in chosen if _opens_a_way_in(entity)]
+    # A cover that does not say what it is may be a gate with any name ("Zufahrt"): it is only
+    # reached by its name or room, never by "alle" or by "der Rollladen".
+    unspecific = mentions.everything or not (mentions.named or mentions.rooms)
+    entrances = [
+        entity
+        for entity in chosen
+        if _opens_a_way_in(entity)
+        or (unspecific and domain == "cover" and not entity.attributes.get("device_class"))
+    ]
     if entrances:
         if not mentions.everything:
             return None
         chosen = [entity for entity in chosen if entity not in entrances]
         if not chosen:
             return (), label, mentions.score
-        label = f"{label} (ohne Tore und Garage)"
+        label = f"{label} (ohne {len(entrances)} gesperrte)"
     left_out = {entity.entity_id for entity in mentions.excluded}
     ids = _usable(
         entity

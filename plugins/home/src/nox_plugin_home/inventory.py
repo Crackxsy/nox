@@ -184,12 +184,18 @@ def build_inventory(
         if not area_id and entry is not None and entry.device_id:
             area_id = device_area.get(entry.device_id, "")
         area = area_names.get(area_id, "")
+        name = _friendly_name(state, entry.name if entry else "", entity_id)
+        # Again with the joined name: without a `friendly_name` only the registry has it.
+        reason = forbidden_reason(entity_id, {**attributes, "friendly_name": name})
+        if reason is not None:
+            hidden[entity_id] = reason
+            continue
         if area:
             used_areas.setdefault(area, None)
         rows.append(
             EntityRow(
                 entity_id=entity_id,
-                name=_friendly_name(state, entry.name if entry else "", entity_id),
+                name=name,
                 area=area,
                 state=str(state.get("state", "")),
                 attributes=filter_attributes(attributes),

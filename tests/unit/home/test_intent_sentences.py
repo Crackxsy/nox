@@ -324,21 +324,18 @@ def test_no_room_never_means_the_one_thing_in_the_garage(text: str, home: Intent
 # ---- entrances: by every entity, also for "alle", and by the stem of the word --------------------
 
 
-def _covers_and_switches(*names: str) -> IntentSnapshot:
-    """Entities without a `device_class`, so only their words say what they are."""
-    return IntentSnapshot(
-        entities=tuple(
-            KnownEntity(f"{domain}.x{index}", name, area)
-            for index, (domain, name, area) in enumerate(
-                (entry.split("|")[0], entry.split("|")[1], entry.split("|")[2]) for entry in names
-            )
-        ),
-        areas=("Küche", "Hof", "Garage"),
-    )
+def _covers_and_switches(*specs: str) -> IntentSnapshot:
+    """`domain|name|room[|device_class]`; without a class only the words say what it is."""
+    entities = []
+    for index, spec in enumerate(specs):
+        domain, name, area, *device_class = spec.split("|")
+        attributes = {"device_class": device_class[0]} if device_class else {}
+        entities.append(KnownEntity(f"{domain}.x{index}", name, area, attributes=attributes))
+    return IntentSnapshot(entities=tuple(entities), areas=("Küche", "Hof", "Garage"))
 
 
 HARMLESS = (
-    "cover|Rollo Küche|Küche",
+    "cover|Rollo Küche|Küche|blind",
     "switch|Kaffeemaschine|Küche",
     "switch|Ventilator|Küche",
     "switch|Monitor|Küche",
@@ -410,3 +407,34 @@ def test_a_harmless_word_that_only_looks_like_one_still_works(text: str) -> None
 def test_a_named_switch_in_the_garage_is_not_reached_without_saying_so(name: str) -> None:
     home = _covers_and_switches(f"switch|{name}|Garage")
     assert not isinstance(resolve_intent(f"{name} an", home), IntentMatch)
+
+
+# ---- a cover that does not say what it is -------------------------------------------------------
+
+UNCLASSED = _covers_and_switches("cover|Zufahrt|Hof", "cover|Rollo Küche|Küche|shutter")
+
+
+@pytest.mark.parametrize("text", ["alle Rollos hoch", "open all blinds"])
+def test_all_never_includes_a_cover_without_a_device_class(text: str) -> None:
+    result = resolve_intent(text, UNCLASSED)
+    assert isinstance(result, IntentMatch), repr(result)
+    assert result.entity_ids == ("cover.x1",)
+
+
+def test_all_of_nothing_but_unclassed_covers_says_why() -> None:
+    result = resolve_intent("alle Rollos hoch", _covers_and_switches("cover|Zufahrt|Hof"))
+    assert isinstance(result, IntentRefusal), repr(result)
+    assert "device_class" in result.reason
+
+
+def test_no_room_does_not_reach_a_cover_without_a_device_class() -> None:
+    home = _covers_and_switches("cover|Zufahrt|Hof")
+    assert resolve_intent("Rollladen hoch", home) is None
+    assert isinstance(resolve_intent("Rollladen im Hof hoch", home), IntentMatch)
+
+
+@pytest.mark.parametrize(
+    "text", ["Tor1 auf", "mach Rolltor2 auf", "Haustüre auf", "Toraktor an", "Alarmschalter an"]
+)
+def test_digits_plurals_and_actors_do_not_hide_an_entrance(text: str) -> None:
+    assert isinstance(resolve_intent(text, HOUSE), IntentRefusal)
