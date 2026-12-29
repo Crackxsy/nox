@@ -11,8 +11,10 @@ over SSH: removing only narrows, and it ends that node's computer-use lock at on
 `nox node release` lifts a lock a node left behind, with the security PIN; over SSH too, because
 only the owner knows the PIN.
 
-`nox resume` lifts a stop or a panic on a machine without a screen. It needs a terminal somebody
-types in, so no program can start it unattended, and the PIN after a security stop.
+`nox resume` lifts a stop or a panic on a machine without a screen, with the PIN after a security
+stop. It asks for a terminal, which keeps scripts and piped calls out. That is no boundary against
+a program running in the same user account: such a program can make a terminal of its own, or talk
+to the core with the session token.
 """
 
 from __future__ import annotations

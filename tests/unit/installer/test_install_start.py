@@ -157,3 +157,13 @@ def test_nothing_from_the_user_writable_app_folder_runs_elevated() -> None:
     for line in runs + _section(script, "UninstallRun"):
         if "start_node.pyw" in line or "nox.cli" in line:
             assert 'Parameters: "-I ' in line, line
+
+
+def test_a_full_install_has_the_nox_command() -> None:
+    """The messages and the guide say `nox resume` and `nox pin reset`."""
+    command = (REPO / "installer" / "nox.cmd").read_text(encoding="utf-8")
+    assert '"%~dp0runtime\\python.exe" -I -m nox.cli %*' in command
+    script = (REPO / "installer" / "nox.iss").read_text(encoding="utf-8")
+    assert any('"nox.cmd"' in line and "IsCoreMode" in line for line in _section(script, "Files"))
+    path = [line for line in _section(script, "Registry") if 'ValueName: "Path"' in line]
+    assert len(path) == 1 and "NeedsUserPath" in path[0] and "IsNodeMode" not in path[0]

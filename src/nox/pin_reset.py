@@ -1,9 +1,10 @@
 """`nox pin reset`: the way back for an owner who forgot the PIN.
 
-Only at the machine itself. There is no IPC request for it, so no dashboard, paired device, plugin,
-tool or model can ask for it. It needs a terminal somebody types in (a program that starts it gets
-a pipe, not a terminal), Nox stopped (so nothing of Nox can type into that terminal), a typed
-confirmation, and an audit entry that is written before the PIN goes. It releases no stop.
+Only at the machine itself. There is no IPC request for it, so nothing that talks to Nox can ask
+for it. It asks for a terminal, Nox stopped, a typed confirmation, and writes an audit entry before
+the PIN goes. It releases no stop. These are guards against mistakes and remote callers, not a
+boundary against a program running in the same user account, which can make a terminal of its own
+or edit the secret store directly.
 """
 
 from __future__ import annotations

@@ -167,8 +167,9 @@ permission.self_elevate
   shows `unavailable`.
 - **Resume** always requires an explicit user action, and only from a user-controlled path on the
   computer Nox runs on — the dashboard, **Resume** in the tray menu, or `nox resume` in a terminal
-  (IPC roles `dashboard`, `shell`, `supervisor`). `nox resume` refuses without a terminal somebody
-  types in. A resume request from `pet`, `worker`, `plugin`, a paired device (`remote`), or
+  (IPC roles `dashboard`, `shell`, `supervisor`). `nox resume` asks for a terminal, which keeps scripts
+  and piped calls out; that is no boundary against a program in the same user account, which can
+  make a terminal of its own or talk to the core with the session token. A resume request from `pet`, `worker`, `plugin`, a paired device (`remote`), or
   anything originating in the AI layer is rejected outright. A stop that arrives while a resume is
   still being worked on wins.
 - **A restart lifts nothing.** An engagement is recorded twice: in the audit log and in
@@ -344,11 +345,11 @@ old PIN, and wrong ones count towards the lockout). A shorter one set earlier ke
 `security.pin` suggests a longer one.
 
 **Forgotten PIN.** `nox pin reset` removes it without the old one, and only at the computer Nox runs
-on: there is no IPC request for it (no dashboard, phone, plugin, tool or model can ask), it needs a
-terminal somebody types in, Nox stopped, and a typed confirmation. The audit entry `pin.reset` is
-written first; if it cannot be written, the PIN stays. It lifts no stop. This adds nothing an
-account that can already edit the secret store and the data folder could not do by hand; it makes
-that way visible in the log.
+on: there is no IPC request for it (no dashboard or phone can ask), it asks for a terminal, Nox
+stopped, and a typed confirmation. The audit entry `pin.reset` is written first; if it cannot be
+written, the PIN stays. It lifts no stop. The terminal check is no boundary against a program in
+the same user account: such a program can make a terminal of its own, and it could remove the PIN
+from the secret store by hand anyway. The command makes that way visible in the log.
 
 ## Command sandbox on Linux
 

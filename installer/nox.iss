@@ -100,6 +100,8 @@ Source: "{#BuildAppDir}\*"; Excludes: "\ui"; DestDir: "{app}\app"; Flags: ignore
 Source: "{#BuildAppDir}\ui\*"; DestDir: "{app}\app\ui"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist; Check: IsCoreMode
 ; `nox node ...` in a terminal, for the node (pair later, status, log, allow).
 Source: "nox-node.cmd"; DestDir: "{app}"; Flags: ignoreversion; Check: IsNodeMode
+; `nox ...` in a terminal for the full installation (resume, pin, doctor, pair).
+Source: "nox.cmd"; DestDir: "{app}"; Flags: ignoreversion; Check: IsCoreMode
 ; The license texts and the written source offer.
 Source: "{#BuildLegalDir}\*"; DestDir: "{app}"; Flags: ignoreversion
 ; The sandbox-rules helper. Only ever run after its SHA-256 matched the pinned one ([Code]).
@@ -122,9 +124,9 @@ Name: "{group}\Nox Node"; Filename: "{app}\runtime\pythonw.exe"; Parameters: "-I
 Name: "{group}\{cm:NodeShellName}"; Filename: "{cmd}"; Parameters: "/k nox-node.cmd status"; WorkingDir: "{app}"; Comment: "{cm:NodeShellComment}"; Check: IsNodeMode
 
 [Registry]
-; Node: `nox-node` on this user's PATH (no administrator), added once; uninstall takes it out again
+; `nox` (full install) and `nox-node` on this user's PATH (no administrator), added once; uninstall takes it out again
 ; ([Code], RemoveFromUserPath).
-Root: HKCU; Subkey: "Environment"; ValueType: expandsz; ValueName: "Path"; ValueData: "{olddata};{app}"; Check: IsNodeMode and NeedsUserPath(ExpandConstant('{app}'))
+Root: HKCU; Subkey: "Environment"; ValueType: expandsz; ValueName: "Path"; ValueData: "{olddata};{app}"; Check: NeedsUserPath(ExpandConstant('{app}'))
 ; The node's notification sender, per user (no administrator). The 64-bit view explicitly: the
 ; WFP status key once landed in WOW6432Node because a 32-bit view was used by accident.
 Root: HKCU64; Subkey: "Software\Classes\AppUserModelId\Nox.Node"; ValueType: string; ValueName: "DisplayName"; ValueData: "Nox"; Flags: uninsdeletekey; Check: IsNodeMode
