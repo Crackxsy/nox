@@ -159,3 +159,43 @@ async def test_a_cancelled_test_run_kills_its_process_before_any_grace(tmp_path:
         await task
 
     assert calls == ["kill", "stop"]
+
+
+@pytest.mark.parametrize("action", ["deactivate", "forget"])
+async def test_a_skill_is_withdrawn_even_when_its_plugin_cannot_be_stopped(
+    tmp_path: Path, action: str
+) -> None:
+    svc, plugins, enabled, _told, audit = service(tmp_path, FakeSkillBuilder())
+    await svc.learn("Wuerfeln", capability="dice", by="companion")
+    await svc.wait()
+    plugins.allow_egress("dice", ["api.example.com:443"])
+
+    async def refuse(*_args: Any) -> None:
+        raise RuntimeError("still running")
+
+    plugins.disable = plugins.remove = refuse  # type: ignore[method-assign]
+
+    with pytest.raises(RuntimeError, match="still running"):
+        await getattr(svc, action)("dice", by="dashboard")
+
+    assert enabled[-1] == ("dice", False) and "dice" not in plugins.egress
+    assert audit.rows[-1]["result"] == "failed"
+
+
+async def test_a_skill_is_switched_off_although_an_approval_cannot_be_withdrawn(
+    tmp_path: Path,
+) -> None:
+    svc, plugins, enabled, *_ = service(tmp_path, FakeSkillBuilder())
+    await svc.learn("Wuerfeln", capability="dice", by="companion")
+    await svc.wait()
+
+    def refuse(_skill_id: str) -> None:
+        raise OSError("not writable")
+
+    plugins.revoke_egress = refuse  # type: ignore[method-assign]
+
+    with pytest.raises(OSError, match="not writable"):
+        await svc.deactivate("dice", by="dashboard")
+
+    assert enabled[-1] == ("dice", False)
+    assert ("disable", "dice") in plugins.calls

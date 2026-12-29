@@ -53,7 +53,8 @@ def settings(tmp_path: Path, *fake_args: str, **overrides: object) -> Supervisor
         "shutdown_grace_s": 0.5,
         # The real default is 90 s (a cold boot takes 20-40 s on a test machine);
         # scaled down here like every other timing, and overridden per test where it is the subject.
-        "boot_grace_s": 0.4,
+        # Not so far that a slow start of the fake core's interpreter counts as missed beats.
+        "boot_grace_s": 3.0,
         "hotkey_enabled": False,
     }
     base.update(overrides)

@@ -189,3 +189,67 @@ async def test_a_removal_that_could_not_stop_the_process_is_lasting(
 
     assert (await mgr.remove("fake", by="dashboard"))["ok"] is True
     assert holder.config.servers == [] and launcher.launched[0].returncode is not None
+
+
+async def cannot_write(_servers: Any) -> None:
+    raise OSError("disk full")
+
+
+@pytest.mark.parametrize("action", ["remove", "disable"])
+async def test_a_setting_that_cannot_be_saved_does_not_keep_the_server_running(
+    tmp_path: Path, registry: ToolRegistry, launcher: Launcher, action: str
+) -> None:
+    audit, revoked = Audit(), []
+    mgr = manager(
+        tmp_path, registry, Holder([server()]), launcher=launcher, audit=audit, revoked=revoked
+    )
+    await mgr.start()
+    mgr._persist = cannot_write
+
+    if action == "remove":
+        answer = await mgr.remove("fake", by="dashboard")
+    else:
+        answer = await mgr.set_enabled("fake", False, by="dashboard")
+
+    assert answer["ok"] is False
+    assert launcher.launched[0].returncode is not None and registry.names() == []
+    assert "session:mcp/fake." in revoked
+    assert audit.rows[-1]["result"] == "failed"
+    assert mgr.server_ids() == ["fake"]
+
+
+async def test_a_tool_that_cannot_be_unregistered_does_not_keep_the_process(
+    tmp_path: Path, registry: ToolRegistry, launcher: Launcher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mgr = build(tmp_path, registry, launcher)
+    await mgr.start()
+
+    def refuse(_name: str) -> None:
+        raise KeyError("gone")
+
+    monkeypatch.setattr(registry, "unregister", refuse)
+
+    await mgr.halt()
+
+    assert launcher.launched[0].returncode is not None
+
+
+async def test_a_grant_that_cannot_be_revoked_does_not_keep_the_server_switched_on(
+    tmp_path: Path, registry: ToolRegistry, launcher: Launcher
+) -> None:
+    holder = Holder([server()])
+    mgr = manager(tmp_path, registry, holder, launcher=launcher)
+    await mgr.start()
+
+    def refuse(_scope: str) -> None:
+        raise OSError("not writable")
+
+    mgr._revoke_grants = refuse
+
+    answer = await mgr.remove("fake", by="dashboard")
+
+    assert answer["ok"] is False
+    assert [s.enabled for s in holder.config.servers] == [False]
+    assert launcher.launched[0].returncode is not None
+    approvals = ApprovalStore(tmp_path / "approved.json")
+    assert not approvals.approved("fake", fingerprint(server()))

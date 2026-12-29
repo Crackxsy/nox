@@ -30,6 +30,7 @@ import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
+from functools import partial
 from pathlib import Path
 from typing import Any, ClassVar, Protocol
 
@@ -492,21 +493,48 @@ class McpServerManager:
         server = self._servers.get(server_id)
         if server is None:
             return {"ok": False, "reason": "unknown server"}
-        cfg = server.config.model_copy(update={"enabled": enabled})
-        await self._persist([cfg if s.id == server_id else s for s in self._config().servers])
-        server.config = cfg
-        self._record(by, "server.enable" if enabled else "server.disable", server_id, "allow", "ok")
         if enabled:
+            cfg = server.config.model_copy(update={"enabled": True})
+            await self._persist([cfg if s.id == server_id else s for s in self._config().servers])
+            server.config = cfg
+            self._record(by, "server.enable", server_id, "allow", "ok")
             server.restart_times.clear()
             await self._bring_up(server)
         else:
-            stopped = await self._stop_server(server, "disabled by the user")
-            self._forget_grants(server_id)
-            if not stopped:
-                self._record(by, "server.disable", server_id, "allow", "failed", reason=NOT_STOPPED)
-                return {"ok": False, "reason": NOT_STOPPED, "state": server.state.value}
+            if problem := await self._withdraw(server, "disabled by the user", approval=False):
+                self._record(by, "server.disable", server_id, "allow", "failed", reason=problem)
+                return {"ok": False, "reason": problem, "state": server.state.value}
             server.state, server.reason = ServerState.DISABLED, "switched off"
+            self._record(by, "server.disable", server_id, "allow", "ok")
         return {"ok": True, "state": server.state.value}
+
+    async def _withdraw(self, server: _Server, reason: str, *, approval: bool) -> str:
+        """Switch a server off, take back its grants (and approval) and stop it. Every step is
+        taken although an earlier one fails. Returns what failed, or ''."""
+        server_id = server.config.id
+        # Off first: a start under way sees it and gives up.
+        off = server.config.model_copy(update={"enabled": False})
+        server.config = off
+        problem = ""
+        steps = [partial(self._forget_grants, server_id)]
+        if approval:
+            steps.append(partial(self._approvals.forget, server_id))
+        try:
+            for step in steps:
+                try:
+                    step()
+                except Exception as exc:  # noqa: BLE001 - reported below
+                    problem = f"a permission could not be withdrawn ({type(exc).__name__})"
+            try:
+                await self._persist(
+                    [off if s.id == server_id else s for s in self._config().servers]
+                )
+            except Exception as exc:  # noqa: BLE001 - reported below
+                problem = f"the change could not be saved ({type(exc).__name__})"
+        finally:
+            if not await self._stop_server(server, reason):
+                problem = NOT_STOPPED
+        return problem
 
     def _forget_grants(self, server_id: str) -> None:
         """Every "remember" for this server's tools. Their grant scopes are
@@ -518,19 +546,18 @@ class McpServerManager:
         server = self._servers.get(server_id)
         if server is None:
             return {"ok": False, "reason": "unknown server"}
-        # Withdrawn for good before anything is stopped: switched off in the settings, no approval,
-        # no grant. That holds after a restart, and makes a start under way give up. The entry
-        # itself stays until the process is confirmed gone.
-        off = server.config.model_copy(update={"enabled": False})
-        server.config = off
-        self._approvals.forget(server_id)
-        self._forget_grants(server_id)
-        await self._persist([off if s.id == server_id else s for s in self._config().servers])
-        if not await self._stop_server(server, "removed"):
-            self._record(by, "server.remove", server_id, "allow", "failed", reason=NOT_STOPPED)
-            return {"ok": False, "reason": NOT_STOPPED}
+        # Switched off, without approval and grants: that lasts over a restart. The entry itself
+        # stays until the process is confirmed gone.
+        problem = await self._withdraw(server, "removed", approval=True)
+        if not problem:
+            try:
+                await self._persist([s for s in self._config().servers if s.id != server_id])
+            except Exception as exc:  # noqa: BLE001 - reported below
+                problem = f"the change could not be saved ({type(exc).__name__})"
+        if problem:
+            self._record(by, "server.remove", server_id, "allow", "failed", reason=problem)
+            return {"ok": False, "reason": problem}
         self._servers.pop(server_id, None)
-        await self._persist([s for s in self._config().servers if s.id != server_id])
         self._record(by, "server.remove", server_id, "allow", "ok")
         return {"ok": True}
 
@@ -780,7 +807,14 @@ class McpServerManager:
 
     def _unregister(self, server: _Server) -> None:
         for name in list(server.tools):
-            self._registry.unregister(name)
+            try:
+                self._registry.unregister(name)
+            except Exception as exc:  # noqa: BLE001 - the process still has to be ended
+                log.warning(
+                    "mcp.tool_unregister_failed",
+                    server=server.config.id,
+                    error=type(exc).__name__,
+                )
         server.tools.clear()
         server.blocked.clear()
 

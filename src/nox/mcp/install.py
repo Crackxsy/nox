@@ -89,9 +89,11 @@ class McpRuntime:
         if self._cloud_allowed():
             return
         loop = self._tool_loop()
-        if loop is not None:
-            await loop.end_all()
-        self.provider.conversation.halt()
+        try:
+            if loop is not None:
+                await loop.end_all()
+        finally:
+            self.provider.conversation.halt()
         log.info("mcp.halted_for_privacy")
 
     async def _on_kill(self) -> None:

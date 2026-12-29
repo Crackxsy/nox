@@ -30,6 +30,7 @@ import unicodedata
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from datetime import UTC, datetime
 from enum import StrEnum
+from functools import partial
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -450,9 +451,8 @@ class SkillService:
         record = self.get(skill_id)
         if record is None:
             return {"ok": False, "reason": "unknown skill"}
-        await self._plugins.disable(skill_id, "deactivated")
-        self._forget_approvals(skill_id)
-        await self._persist_enabled(skill_id, False)
+        stop = partial(self._plugins.disable, skill_id, "deactivated")
+        await self._withdraw(skill_id, stop, "skill.deactivate", by)
         await asyncio.to_thread(shutil.rmtree, self.plugins_root / skill_id, True)
         if record.state is SkillState.ACTIVE:
             record.state = SkillState.INACTIVE
@@ -467,13 +467,28 @@ class SkillService:
         if record.state is SkillState.BUILDING and self._task is not None:
             self._task.cancel()
             await self.wait()
-        await self._plugins.remove(skill_id)
-        self._forget_approvals(skill_id)
-        await self._persist_enabled(skill_id, False)
+        stop = partial(self._plugins.remove, skill_id)
+        await self._withdraw(skill_id, stop, "skill.forget", by)
         await asyncio.to_thread(shutil.rmtree, self.plugins_root / skill_id, True)
         await asyncio.to_thread(shutil.rmtree, self._dir(skill_id), True)
         self._record(by, "skill.forget", skill_id, "allow", "ok")
         return {"ok": True}
+
+    async def _withdraw(
+        self, skill_id: str, stop: Callable[[], Awaitable[None]], action: str, by: str
+    ) -> None:
+        """Approvals and the enabled setting go first; the plugin is stopped whatever happens."""
+        try:
+            try:
+                try:
+                    self._forget_approvals(skill_id)
+                finally:
+                    await self._persist_enabled(skill_id, False)
+            finally:
+                await stop()
+        except Exception:
+            self._record(by, action, skill_id, "allow", "failed")
+            raise
 
     def _forget_approvals(self, skill_id: str) -> None:
         """Drop the hosts approved for this skill and every "remember" for its tools.

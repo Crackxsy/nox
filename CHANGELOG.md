@@ -40,7 +40,8 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   An MCP server process that did not end is kept and ended again by the next stop, no second one is
   started beside it, and a server still starting is ended too. A kill ends a skill build at once,
   with everything it started. A skill still starting in its sandbox does not come up, and a stop
-  asked for by a plugin goes on although it stops that plugin too.
+  asked for by a plugin goes on although it stops that plugin too. Switching off or removing a
+  server or a skill takes effect even when saving or stopping fails, and says so.
 - First start: "Next" on the privacy step no longer loosens a level that was tightened elsewhere
   while the step was open.
 - First start: the last page says how to talk to Nox, with the push-to-talk key that is set, and

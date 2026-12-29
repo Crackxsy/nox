@@ -257,11 +257,9 @@ class KillSwitchService:
         """A panic read from disk: offline and the panic flag again, before anything starts."""
         if not (self._restored and self._panic) or self._privacy is None:
             return
-        try:
-            await self._privacy.set_panic(True, by="system")
-            await self._privacy.set_mode(PrivacyMode.OFFLINE, by="system")
-        except Exception:  # noqa: BLE001 - the engaged switch already blocks; the boot goes on
-            log.exception("security.restore_privacy_error")
+        # The engaged switch already blocks, so the boot goes on when a step fails.
+        await self._panic_step(self._privacy.set_panic(True, by="system"))
+        await self._panic_step(self._privacy.set_mode(PrivacyMode.OFFLINE, by="system"))
 
     async def reassert(self) -> None:
         """Fire the engaged stop again for listeners and hooks that did not exist when it did."""
@@ -398,19 +396,21 @@ class KillSwitchService:
 
     async def _panic_now(self, by: str, reason: str) -> KillReport:
         report = await self.engage(by, reason, security_path=True, panic=True)
-        try:
-            if self._privacy is not None:
-                await self._privacy.set_mode(PrivacyMode.OFFLINE, by="system")
-                await self._privacy.set_panic(True, by=by)
-            await publish(
-                self._bus, E.SECURITY_PANIC, {"by": by, "reason": reason, "hide_pet": True}
-            )
-            self._audit.append(
-                actor=by, action="panic.engage", target="", details={"reason": reason}
-            )
-        except Exception:  # noqa: BLE001 - panic must never raise
-            log.exception("security.panic_error")
+        if self._privacy is not None:
+            await self._panic_step(self._privacy.set_mode(PrivacyMode.OFFLINE, by="system"))
+            await self._panic_step(self._privacy.set_panic(True, by=by))
+        payload = {"by": by, "reason": reason, "hide_pet": True}
+        await self._panic_step(publish(self._bus, E.SECURITY_PANIC, payload))
+        self._audit.append(actor=by, action="panic.engage", target="", details={"reason": reason})
         return report
+
+    @staticmethod
+    async def _panic_step(step: Awaitable[Any]) -> None:
+        """One failing step must not skip the next, and panic never raises."""
+        try:
+            await step
+        except Exception:  # noqa: BLE001
+            log.exception("security.panic_error")
 
 
 def _parsed(stamp: str) -> datetime | None:

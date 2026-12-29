@@ -448,6 +448,10 @@ class PluginToolCall(BaseModel):
 # ---- the manager ---------------------------------------------------------------------------------
 
 
+def _alive(rec: PluginRecord) -> bool:
+    return rec.process is not None and rec.process.poll() is None
+
+
 class PluginManager:
     """Owns every plugin worker: discovery, validation, spawn, restart, stop, health, IPC."""
 
@@ -520,7 +524,8 @@ class PluginManager:
         self._closing = False
         #: How often `stop_all` ran; a sandbox start that sees it change gives up.
         self._halts = 0
-        self._starting: dict[str, asyncio.Future[None]] = {}
+        #: Sandbox starts under way, one entry per start.
+        self._starting: dict[asyncio.Future[None], PluginRecord] = {}
         self._handlers_registered = False
         self._unsubscribe: Callable[[], None] | None = None
 
@@ -596,7 +601,10 @@ class PluginManager:
         for origin, path in self._manifest_paths():
             plugin_id = path.parent.name
             rec = self._records.get(plugin_id)
-            if rec is not None and rec.state in _LIVE_STATES:
+            # A record with a running process or a start under way is not replaced.
+            if rec is not None and (
+                rec.state in _LIVE_STATES or _alive(rec) or self._is_starting(plugin_id)
+            ):
                 continue
             rec = PluginRecord(plugin_id=plugin_id, path=path.parent, origin=origin)
             self._records[plugin_id] = rec
@@ -670,15 +678,18 @@ class PluginManager:
         rec = self._records.get(plugin_id)
         if rec is None:
             return
-        if rec.state in _LIVE_STATES:
-            await self._stop_plugin(rec, reason, None)
-        if rec.monitor is not None:
-            rec.monitor.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await rec.monitor
-            rec.monitor = None
-        rec.enabled = False
-        rec.reason = reason
+        rec.enabled = False  # first: a start under way sees it and gives up
+        try:
+            await self._end(rec, reason, None)
+        finally:
+            if rec.monitor is not None:
+                rec.monitor.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await rec.monitor
+                rec.monitor = None
+            rec.reason = reason
+        if _alive(rec):
+            raise PluginStopError(f"not stopped: {plugin_id}")
 
     async def remove(self, plugin_id: str) -> None:
         """Disable `plugin_id` and forget its record (its folder is the caller's to delete)."""
@@ -711,9 +722,9 @@ class PluginManager:
         Every plugin is tried; `PluginStopError` when one failed or its process still runs."""
         self._halts += 1
         starting = dict(self._starting)
-        live = [rec for rec in self._records.values() if rec.state in _LIVE_STATES]
+        live = [rec for rec in self._records.values() if rec.state in _LIVE_STATES or _alive(rec)]
         results = await asyncio.gather(
-            *(self._stop_plugin(rec, reason, ack_timeout_s) for rec in live),
+            *(self._end(rec, reason, ack_timeout_s) for rec in live),
             return_exceptions=True,
         )
         left = {
@@ -723,13 +734,9 @@ class PluginManager:
         }
         # A start still under way has no process yet: wait a moment for it to give up.
         if starting:
-            await asyncio.wait(starting.values(), timeout=START_WAIT_S)
-            left |= {plugin_id for plugin_id, done in starting.items() if not done.done()}
-        left |= {
-            rec.plugin_id
-            for rec in self._records.values()
-            if rec.process is not None and rec.process.poll() is None
-        }
+            await asyncio.wait(starting, timeout=START_WAIT_S)
+            left |= {rec.plugin_id for done, rec in starting.items() if not done.done()}
+        left |= {rec.plugin_id for rec in self._records.values() if _alive(rec)}
         if left:
             raise PluginStopError(f"not stopped: {', '.join(sorted(left))}")
 
@@ -751,7 +758,7 @@ class PluginManager:
                 rec.plugin_id in self.settings.enabled
             )
             if wanted and rec.state in (PluginState.VALIDATED, PluginState.STOPPED):
-                if self._safe_mode():
+                if self._safe_mode() or _alive(rec):
                     continue
                 try:
                     check_egress(
@@ -768,7 +775,13 @@ class PluginManager:
                 await self._spawn(rec)
             elif not wanted and rec.state in _LIVE_STATES:
                 rec.enabled = False
-                await self._stop_plugin(rec, f"profile {profile.id!r} does not match", None)
+                try:
+                    await self._stop_plugin(rec, f"profile {profile.id!r} does not match", None)
+                except Exception as exc:  # noqa: BLE001 - the others still have to be stopped
+                    log.warning(
+                        "plugin.stop_incomplete", plugin=rec.plugin_id, error=type(exc).__name__
+                    )
+                    continue
                 rec.reason = f"profile {profile.id!r} not in {manifest.profiles}"
 
     # -- health ------------------------------------------------------------------------------
@@ -881,6 +894,13 @@ class PluginManager:
         manifest = rec.manifest
         if manifest is None:
             return
+        # Replaced, still running or already on its way: never a second process beside it.
+        if (
+            self._records.get(rec.plugin_id) is not rec
+            or _alive(rec)
+            or self._is_starting(rec.plugin_id)
+        ):
+            return
         client_id = f"{PLUGIN_CLIENT_PREFIX}{rec.plugin_id}"
         env = _worker_environment()
         env.update(self._tokens.worker_env(client_id))
@@ -898,7 +918,7 @@ class PluginManager:
                 return
             halts = self._halts
             done: asyncio.Future[None] = asyncio.get_running_loop().create_future()
-            self._starting[rec.plugin_id] = done
+            self._starting[done] = rec
             try:
                 rec.process = await spawner.spawn(
                     plugin_id=rec.plugin_id,
@@ -907,18 +927,16 @@ class PluginManager:
                     hub_url=self._hub.url,
                     token=self._tokens.worker_env(client_id)[WORKER_TOKEN_ENV],
                 )
-                # Stopped or switched off while the sandbox came up: it does not stay.
-                if self._halts != halts or self._closing or rec.stopping or not rec.enabled:
-                    await self._terminate(rec)
-                    self._transition(rec, PluginState.STOPPED, "stopped while starting")
+                # What held when the start began is checked again now that the process exists.
+                if unwanted := self._no_longer_wanted(rec, manifest, halts):
+                    await self._abandon(rec, unwanted)
                     return
             except Exception as exc:  # noqa: BLE001 - nothing runs; the record says why
                 await self._fail(rec, f"sandboxed spawn failed: {type(exc).__name__}: {exc}")
                 return
             finally:
                 done.set_result(None)
-                if self._starting.get(rec.plugin_id) is done:
-                    del self._starting[rec.plugin_id]
+                self._starting.pop(done, None)
             self._transition(rec, PluginState.SPAWNED)
             log.info("plugin.spawned", plugin=rec.plugin_id, pid=rec.process.pid, sandboxed=True)
             rec.monitor = asyncio.create_task(
@@ -937,6 +955,45 @@ class PluginManager:
         rec.monitor = asyncio.create_task(
             self._monitor(rec), name=f"plugin-monitor-{rec.plugin_id}"
         )
+
+    def _is_starting(self, plugin_id: str) -> bool:
+        return any(rec.plugin_id == plugin_id for rec in self._starting.values())
+
+    def _no_longer_wanted(self, rec: PluginRecord, manifest: PluginManifest, halts: int) -> str:
+        """Why a sandbox start that has just finished must not stay, or ''."""
+        if self._halts != halts or self._closing or self._safe_mode():
+            return "stopped while starting"
+        if self._records.get(rec.plugin_id) is not rec or rec.stopping or not rec.enabled:
+            return "switched off while starting"
+        profile = self._engine.active_profile()
+        if not manifest.matches_profile(profile.id):
+            return f"profile {profile.id!r} does not match"
+        try:
+            check_egress(
+                manifest,
+                profile,
+                global_allowlist=self._egress_for(rec.plugin_id),
+                loopback_allowlist=self._loopback,
+            )
+        except ManifestError as exc:
+            return str(exc)
+        return ""
+
+    async def _abandon(self, rec: PluginRecord, reason: str) -> None:
+        try:
+            await self._terminate(rec)
+        except Exception as exc:  # noqa: BLE001 - kept below, so the next stop tries again
+            log.warning("plugin.stop_incomplete", plugin=rec.plugin_id, error=type(exc).__name__)
+        if _alive(rec):
+            self._records.setdefault(rec.plugin_id, rec)  # never lose a running process
+        self._transition(rec, PluginState.STOPPED, reason)
+
+    async def _end(self, rec: PluginRecord, reason: str, ack_timeout_s: float | None) -> None:
+        """Stop a live plugin; end a process left behind by one that is not (a failed one)."""
+        if rec.state in _LIVE_STATES:
+            await self._stop_plugin(rec, reason, ack_timeout_s)
+        else:
+            await self._terminate(rec)
 
     async def _monitor(self, rec: PluginRecord) -> None:
         """Watch the worker process; a crash triggers the backoff restart chain."""
