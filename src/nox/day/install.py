@@ -123,7 +123,9 @@ def install(core: _Core) -> DayRuntime | None:
     def can_speak() -> bool:
         speaker = getattr(core, "speaker", None)
         policy = getattr(core, "speech_policy", None)
-        return speaker is not None and policy is not None and policy.may_speak("proactive")[0]
+        if speaker is None or not speaker.ready or policy is None:
+            return False
+        return bool(policy.may_speak("proactive")[0])
 
     async def fire(reminder: ReminderRow) -> bool:
         proactive = core.extensions.get("proactive") if core.extensions else None
@@ -131,10 +133,13 @@ def install(core: _Core) -> DayRuntime | None:
         if proactive is None:
             log.warning("day.reminder_unspoken", id=reminder.id, reason="proactive not installed")
             return False
+        # A speaker without a worker returns as if it had spoken, so ask before and after.
+        voice_before = can_speak()
         decision = await proactive.service.notify(
             "urgent", "reminder", text, context_key=f"reminder:{reminder.id}"
         )
-        return bool(decision.allowed and ("speech" in decision.channel or on_screen()))
+        spoken = voice_before and "speech" in decision.channel and can_speak()
+        return bool(decision.allowed and (spoken or on_screen()))
 
     def deliverable() -> bool:
         """Whether a reminder fired now would be heard or seen at all."""
@@ -160,7 +165,11 @@ def install(core: _Core) -> DayRuntime | None:
             await asyncio.sleep(_PURGE_INTERVAL_S)
 
     scheduler = ReminderScheduler(
-        repo, fire=fire, poll_s=cfg.reminder_poll_s, deliverable=deliverable
+        repo,
+        fire=fire,
+        poll_s=cfg.reminder_poll_s,
+        deliverable=deliverable,
+        on_screen=on_screen,
     )
     register_day_tools(core.tool_registry, calendar=calendar, reminders=repo, clock=_local_now)
     register_day_ipc(core.registry, calendar=calendar, reminders=repo, clock=_local_now)

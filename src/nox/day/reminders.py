@@ -5,7 +5,8 @@ the one that is noticed most when it is broken. So the store is a table, not a t
 survives a restart and stays visible on the dashboard for the rest of the day after it fired.
 `fired_at` means delivered: it is set only after the callout came back. Before the callout the
 attempt is noted in the row, so one cut off by a crash is replayed once, not forever. A callout
-that reached nobody stays open; one that raises is retried up to `MAX_FIRE_ATTEMPTS` times.
+that reached nobody stays open, and after `MAX_FIRE_ATTEMPTS` such tries waits for a screen; one
+that raises is retried up to `MAX_FIRE_ATTEMPTS` times.
 
 Every timestamp is stored as ISO-8601 UTC and handed back timezone-aware; callers format it in
 the local zone.
@@ -200,11 +201,14 @@ class ReminderScheduler:
         clock: Callable[[], datetime] = _now,
         poll_s: float = 20.0,
         deliverable: Callable[[], bool] = lambda: True,
+        on_screen: Callable[[], bool] = lambda: False,
     ) -> None:
         self._repo = repo
         self._fire = fire
         self._clock = clock
         self._deliverable = deliverable
+        self._on_screen = on_screen
+        self._undelivered: dict[str, int] = {}
         self._poll_s = poll_s
         self._task: asyncio.Task[None] | None = None
         self._attempts: dict[str, int] = {}
@@ -239,6 +243,8 @@ class ReminderScheduler:
             held_until = self._held.get(reminder.id)
             if held_until is not None and self._clock() < held_until:
                 continue
+            if self._undelivered.get(reminder.id, 0) >= MAX_FIRE_ATTEMPTS and not self._on_screen():
+                continue  # the voice keeps failing: it stays open until a screen can show it
             if reminder.attempts >= MAX_UNCONFIRMED_ATTEMPTS:
                 self._repo.mark_fired(reminder.id, self._clock())
                 log.error("reminders.unconfirmed_given_up", id=reminder.id)
@@ -279,10 +285,12 @@ class ReminderScheduler:
         if delivered is False:
             self._repo.release(reminder.id)
             self._held[reminder.id] = self._clock() + HOLD
+            self._undelivered[reminder.id] = self._undelivered.get(reminder.id, 0) + 1
             log.info("reminders.held", id=reminder.id)
             return False
         self._attempts.pop(reminder.id, None)
         self._held.pop(reminder.id, None)
+        self._undelivered.pop(reminder.id, None)
         self._repo.mark_fired(reminder.id, self._clock())
         return True
 

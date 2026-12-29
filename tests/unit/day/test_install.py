@@ -7,15 +7,17 @@ from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
+from nox.core.boot.workers import WorkerSpeaker
 from nox.core.config import NoxConfig
 from nox.core.events import HealthStatus
 from nox.data.db import Database
 from nox.day.install import CALENDAR_SECRETS, install
 from nox.ipc.dispatch import RequestRegistry
+from nox.ipc.server import IpcHub
 from nox.proactive.models import AttentionDecision
 from nox.tools.registry import ToolRegistry
 from tests.unit.fakes import record_health_details
@@ -76,7 +78,7 @@ def core(tmp_path: Path) -> Iterator[Any]:
         extensions={"proactive": SimpleNamespace(service=proactive)},
         health=_Health(),
         proactive=proactive,
-        speaker=object(),
+        speaker=SimpleNamespace(ready=True),
         speech_policy=_Policy(),
         hub=_Hub(),
     )
@@ -194,5 +196,36 @@ async def test_the_purge_forgets_old_reminders_and_notices(core: Any) -> None:
         runtime.reminders.mark_fired(row.id)
         runtime.purge()
         assert runtime.reminders.get(row.id) is None and purged == [True]
+    finally:
+        await runtime.stop()
+
+
+async def test_a_reminder_due_before_the_voice_worker_is_ready_stays_open(core: Any) -> None:
+    client: dict[str, str | None] = {"id": None}
+    core.speaker = WorkerSpeaker(cast(IpcHub, None), lambda: client["id"])
+    runtime = install(core)
+    assert runtime is not None
+    try:
+        runtime.reminders.add(text="Tee", due_at=datetime.now(UTC) - timedelta(seconds=5))
+        assert await runtime.scheduler.tick() == [] and core.proactive.calls == []
+        assert len(runtime.reminders.list_open()) == 1
+        client["id"] = "voice-1"
+        assert len(await runtime.scheduler.tick()) == 1
+    finally:
+        await runtime.stop()
+
+
+async def test_a_voice_worker_lost_during_the_callout_does_not_count_as_spoken(core: Any) -> None:
+    async def notify(*_args: Any, **_kw: Any) -> AttentionDecision:
+        core.speaker.ready = False
+        return AttentionDecision(allowed=True, channel="speech+toast")
+
+    core.proactive.notify = notify
+    runtime = install(core)
+    assert runtime is not None
+    try:
+        runtime.reminders.add(text="Tee", due_at=datetime.now(UTC) - timedelta(seconds=5))
+        assert await runtime.scheduler.tick() == []
+        assert len(runtime.reminders.list_open()) == 1
     finally:
         await runtime.stop()

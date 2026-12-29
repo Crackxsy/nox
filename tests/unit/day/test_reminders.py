@@ -192,3 +192,29 @@ async def test_a_callout_cut_off_by_a_crash_is_replayed_exactly_once(
             await ReminderScheduler(repo, fire=fire, clock=lambda: NOW).tick()
     assert await ReminderScheduler(repo, fire=fire, clock=lambda: NOW).tick() == []
     assert calls == ["tool", "tool"] and repo.list_open() == []
+
+
+async def test_a_voice_that_never_works_is_not_retried_without_end(
+    repo: ReminderRepository,
+) -> None:
+    from nox.day.reminders import MAX_FIRE_ATTEMPTS
+
+    calls: list[str] = []
+    screen = {"there": False}
+    now = {"at": NOW}
+
+    async def fire(reminder: ReminderRow) -> bool:
+        calls.append(reminder.text)
+        return screen["there"]
+
+    repo.add(text="Jetzt", due_at=NOW - timedelta(seconds=30))
+    scheduler = ReminderScheduler(
+        repo, fire=fire, clock=lambda: now["at"], on_screen=lambda: screen["there"]
+    )
+    for _ in range(MAX_FIRE_ATTEMPTS * 4):
+        await scheduler.tick()
+        now["at"] += timedelta(minutes=10)
+    assert len(calls) == MAX_FIRE_ATTEMPTS
+    assert [r.text for r in repo.list_open()] == ["Jetzt"]  # kept for a screen
+    screen["there"] = True
+    assert len(await scheduler.tick()) == 1 and repo.list_open() == []

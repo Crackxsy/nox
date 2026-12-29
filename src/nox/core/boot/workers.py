@@ -65,6 +65,11 @@ class WorkerSpeaker:
         self._hub = hub
         self._client_id = client_id
 
+    @property
+    def ready(self) -> bool:
+        """Whether a voice worker is there; without one `say` returns without a sound."""
+        return self._client_id() is not None
+
     async def say(self, request: TtsRequest) -> None:
         client_id = self._client_id()
         if client_id is None:
