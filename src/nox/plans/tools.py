@@ -28,7 +28,7 @@ from nox.tools.registry import ToolRegistry, ToolSpec
 
 log = get_logger(__name__)
 
-__all__ = ["register_plan_tools"]
+__all__ = ["register_plan_tools", "step_view"]
 
 
 class StepInput(BaseModel):
@@ -74,42 +74,62 @@ def _similar(names: list[str], known: list[str]) -> list[str]:
     return list(found)[:6]
 
 
-def _argument_errors(plan: Plan, registry: ToolRegistry) -> list[str]:
-    """What each step's tool would refuse when it runs. Values are never repeated."""
+def _normalised(plan: Plan, registry: ToolRegistry) -> tuple[Plan, list[str]]:
+    """The plan with each step's arguments as its tool will read them - the one version that is
+    shown, stored and run - and what the tools would refuse. Values are never repeated.
+
+    An argument a tool does not take is refused: it would be shown and then silently dropped, or
+    say something only the core may say."""
+    steps: list[PlanStep] = []
     errors: list[str] = []
     for number, step in enumerate(plan.steps, start=1):
         spec = registry.get(step.tool)
         if spec is None:  # named by `unknown_tools` before this runs
             continue
+        model = spec.input_model
+        known = set(model.model_fields)
+        known |= {field.alias for field in model.model_fields.values() if field.alias}
+        if model.model_config.get("extra") != "allow":
+            for key in sorted(set(step.arguments) - known):
+                errors.append(f"step {number} ({step.tool}) {key[:40]}: unknown argument")
         try:
-            spec.input_model.model_validate(step.arguments)
+            read = model.model_validate(step.arguments)
         except ValidationError as exc:
             for error in exc.errors(include_input=False, include_url=False):
                 where = ".".join(str(part) for part in error["loc"]) or "arguments"
                 errors.append(f"step {number} ({step.tool}) {where}: {error['type']}")
-    return errors[:8]
+            continue
+        arguments = read.model_dump(mode="json", exclude_unset=True, by_alias=True)
+        steps.append(step.model_copy(update={"arguments": arguments}))
+    if errors:
+        return plan, errors[:8]
+    return plan.model_copy(update={"steps": steps}), []
 
 
-def _step_view(step: PlanStep, registry: ToolRegistry) -> tuple[dict[str, Any], bool]:
-    """One step as the confirmation shows it, and whether its tool hid one of its values."""
+def step_view(step: PlanStep, registry: ToolRegistry) -> tuple[dict[str, Any], bool]:
+    """A step's arguments as a person may see them, and whether its tool hid one of them.
+
+    A tool's `preview` runs here without its `prepare`: what that would have found out is unknown,
+    and a preview hides what it cannot judge."""
     spec = registry.get(step.tool)
-    risk = "unknown"
-    shown = step.arguments
-    if spec is not None:
-        risk = spec.risk.value
-        if spec.scope is not None:
-            try:
-                payload = spec.input_model.model_validate(step.arguments).model_dump()
-                risk = spec.scope(payload).risk.value
-            except ValueError:
-                risk = "unknown"
-        if spec.preview is not None:
-            shown = dict(spec.preview(step.arguments))
+    shown: dict[str, Any] = dict(step.arguments)
+    if spec is not None and spec.preview is not None:
+        shown = dict(spec.preview(dict(step.arguments)))
     hidden = any(key not in shown or shown[key] != value for key, value in step.arguments.items())
-    view: dict[str, Any] = {"tool": step.tool, "risk": risk, "arguments": shown}
-    if step.why:
-        view["why"] = step.why
-    return view, hidden
+    return shown, hidden
+
+
+def _risk_of(step: PlanStep, registry: ToolRegistry) -> str:
+    spec = registry.get(step.tool)
+    if spec is None:
+        return "unknown"
+    if spec.scope is None:
+        return spec.risk.value
+    try:
+        payload = spec.input_model.model_validate(step.arguments).model_dump(mode="json")
+        return spec.scope(payload).risk.value
+    except ValueError:
+        return "unknown"
 
 
 def _confirmation_of(
@@ -120,7 +140,11 @@ def _confirmation_of(
         return payload
     shown = dict(payload)
     for number, step in enumerate(plan.steps, start=1):
-        shown[f"step {number}"], hidden = _step_view(step, registry)
+        arguments, hidden = step_view(step, registry)
+        view = {"tool": step.tool, "risk": _risk_of(step, registry), "arguments": arguments}
+        if step.why:
+            view["why"] = step.why
+        shown[f"step {number}"] = view
         if hidden:
             # A changed argument is what tells the dialog that not everything is visible.
             shown["plan"] = f"{plan.id} (some values are hidden)"
@@ -149,13 +173,14 @@ def _build_propose(book: PlanBook, registry: ToolRegistry, burden: Burden) -> To
                 "error": f"no such tool: {', '.join(missing)}"[:200],
                 "similar": _similar(missing, registry.names()),
             }
-        if invalid := _argument_errors(plan, registry):
+        plan, invalid = _normalised(plan, registry)
+        if invalid:
             return {"ok": False, "error": "; ".join(invalid)[:400]}
         book.propose(plan)
         log.info("plans.proposed", plan=plan.id, steps=len(plan.steps))
         return {
             "ok": True,
-            "plan": plan.review(arguments=False),
+            "plan": plan.review(),
             "note": "nothing has run; the user has to approve this with plans.start",
         }
 
@@ -200,7 +225,7 @@ def _build_start(book: PlanBook, registry: ToolRegistry, burden: Burden) -> Tool
 
 def _build_waiting(book: PlanBook) -> ToolSpec:
     async def handler(_payload: dict[str, Any]) -> dict[str, Any]:
-        return {"waiting": [plan.review(arguments=False) for plan in book.waiting()]}
+        return {"waiting": [plan.review() for plan in book.waiting()]}
 
     return ToolSpec(
         name="plans.waiting",

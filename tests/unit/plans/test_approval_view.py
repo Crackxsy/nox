@@ -4,11 +4,16 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
 from pydantic import BaseModel
 
 from nox.data.db import Database
 from nox.data.repos import TaskRepository, TaskStatus
+from nox.hands.browser import register_browser_tools
+from nox.ipc.dispatch import EmptyPayload, RequestContext, RequestRegistry
+from nox.ipc.protocol import Envelope, Kind, Source
 from nox.plans.book import KIND, PlanBook
+from nox.plans.ipc import register_plan_ipc
 from nox.plans.model import Plan
 from nox.plans.tools import register_plan_tools
 from nox.security.model import Risk
@@ -54,15 +59,84 @@ def step(tool: str = "file.write", **arguments: Any) -> dict[str, Any]:
     return {"tool": tool, "arguments": arguments, "why": "weil"}
 
 
-def test_the_review_names_each_steps_target_with_secrets_hidden() -> None:
+def test_the_review_leaves_arguments_out_unless_asked_to_show_them() -> None:
     plan = Plan.model_validate(
-        {"id": "p1", "title": "t", "steps": [step(path="C:/a/b.txt", password="hunter2")]}
+        {"id": "p1", "title": "t", "steps": [step(path="a/b.txt", password="hunter2")]}
     )
 
-    shown = plan.review()["steps"][0]["arguments"]
-
-    assert "C:/a/b.txt" in shown
+    assert "arguments" not in plan.review()["steps"][0]
+    shown = plan.review(show=lambda item: item.arguments)["steps"][0]["arguments"]
+    assert "a/b.txt" in shown
     assert "hunter2" not in shown
+
+
+@pytest.mark.parametrize("role", ["dashboard", "shell", "device"])
+async def test_only_the_local_ui_gets_the_arguments_in_the_list(role: str) -> None:
+    book = PlanBook(queue=FakeQueue(), tasks=FakeTasks())
+    registry = tools(book)
+    await propose(registry, step(path="a/b.txt", password="hunter2"))
+    requests = RequestRegistry()
+    register_plan_ipc(requests, book, tools=registry)
+    context = RequestContext(
+        client_id=f"{role}:1",
+        role=role,
+        request=Envelope(kind=Kind.REQUEST, name="plans.list", src=Source(role=role, id="1")),
+    )
+
+    listing = await requests.get("plans.list").handler(context, EmptyPayload())
+
+    entry = listing["waiting"][0]["steps"][0]
+    assert ("a/b.txt" in entry.get("arguments", "")) is (role != "device")
+    assert "hunter2" not in repr(listing)
+
+
+async def test_typed_text_stays_hidden_while_the_field_is_unknown() -> None:
+    """A plan is shown before the page is there, so nothing can say what the field is."""
+    book = PlanBook(queue=FakeQueue(), tasks=FakeTasks())
+    registry = ToolRegistry()
+    register_browser_tools(registry, object())  # type: ignore[arg-type]
+    register_plan_tools(registry, book)
+    answer = await propose(
+        registry,
+        step("browser.type", origin="https://shop.example", selector="#f", text="hunter22"),
+    )
+    preview = registry.get("plans.start").preview
+    assert preview is not None
+
+    shown = preview({"plan": answer["plan"]["id"]})
+
+    assert "hunter22" not in repr(shown)
+    assert "#f" in repr(shown)
+    assert shown["plan"] != answer["plan"]["id"]
+
+
+@pytest.mark.parametrize("extra", ["secret_field", "recursive"])
+async def test_an_argument_the_tool_does_not_take_is_refused(extra: str) -> None:
+    book = PlanBook(queue=FakeQueue(), tasks=FakeTasks())
+    registry = tools(book)
+
+    answer = await propose(registry, step(path="a.txt", **{extra: False}))
+
+    assert answer["ok"] is False
+    assert extra in answer["error"]
+    assert book.waiting() == []
+
+
+class CountInput(BaseModel):
+    count: int
+    note: str = "leer"
+
+
+async def test_the_stored_arguments_are_the_ones_the_tool_will_read() -> None:
+    book = PlanBook(queue=FakeQueue(), tasks=FakeTasks())
+    spec = ToolSpec(
+        name="count.up", description="", input_model=CountInput, risk=Risk.MEDIUM, handler=_noop
+    )
+    registry = tools(book, spec)
+
+    await propose(registry, step("count.up", count="5"))
+
+    assert book.waiting()[0].steps[0].arguments == {"count": 5}
 
 
 async def test_the_model_does_not_get_the_arguments_back() -> None:

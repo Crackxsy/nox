@@ -10,7 +10,8 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 
 ### Security
 - **Approving a plan shows what runs.** The question before `plans.start` lists every step with
-  tool, risk and arguments, with secrets hidden; `plans.list` carries the arguments too.
+  tool, risk and arguments, with secrets hidden; `plans.list` carries them for the windows on this
+  computer only.
 - **A story title cannot leave the stories folder.** `/` and `\` are refused, and characters a
   filename cannot hold are kept in the title only.
 - **The dashboard asks for the security PIN.** A security or privacy setting, a preset change and

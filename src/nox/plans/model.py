@@ -14,7 +14,7 @@ payload and progress both, so it survives a crash and resumes at the step it rea
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -92,17 +92,20 @@ class Plan(BaseModel):
     #: Set by the core, never by the model; kept with the task, so it survives a restart.
     taint: Taint = ""
 
-    def review(self, *, arguments: bool = True) -> dict[str, Any]:
-        """The plan as a person reads it before approving: numbered steps with what each one is
-        called with, secrets hidden.
+    def review(
+        self, *, show: Callable[[PlanStep], Mapping[str, Any]] | None = None
+    ) -> dict[str, Any]:
+        """The plan as a person reads it before approving: numbered steps.
 
-        `arguments=False` is for answers to the model: what one conversation wrote into a step
-        must not reach another one through reading the list."""
+        Arguments are left out unless `show` says what of them a step may show (the same view the
+        confirmation uses); secrets in them are hidden. Only for the user interfaces on this
+        computer: what one conversation wrote into a step must not reach another one, or a
+        device, through reading the list."""
         steps: list[dict[str, Any]] = []
         for index, step in enumerate(self.steps):
             entry: dict[str, Any] = {"step": index, "tool": step.tool, "why": step.why}
-            if arguments:
-                entry["arguments"] = confirmation_detail(step.arguments).text
+            if show is not None:
+                entry["arguments"] = confirmation_detail(show(step)).text
             steps.append(entry)
         return {
             "id": self.id,
