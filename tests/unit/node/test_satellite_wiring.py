@@ -43,7 +43,7 @@ def _preset_core(executor: Any) -> Any:
         config=SimpleNamespace(presets=presets, identity=SimpleNamespace(ui_language="de")),
         bus=FakeBus(),
         state=SimpleNamespace(get=lambda _key: "companion"),
-        security=SimpleNamespace(engine=None),
+        security=SimpleNamespace(engine=SimpleNamespace(mark_tainted=lambda *_args: None)),
         speaker=None,
         orchestrator=SimpleNamespace(preset_gate=None),
         tool_registry=ToolRegistry(),
@@ -82,7 +82,7 @@ async def test_a_satellite_preset_runs_its_steps_as_the_satellite_agent_through_
         # The mode step is refused by the real `set_mode`, and that is reported.
         assert switched == [] and answer is not None and "nicht geklappt" in answer
         # The same preset said by the owner: the ordinary agent, and the mode does switch.
-        await gate.handle("kuschelabend", "de")
+        await gate.handle("kuschelabend", "de", "chat#1")
         assert calls[-1] == ("presets", "home.scene", "")
         assert switched == ["stream"]
     finally:

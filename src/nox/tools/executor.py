@@ -34,12 +34,15 @@ from nox.security.model import (
     Risk,
     argument_binding,
 )
+from nox.security.reserved import untrusted_text
 from nox.security.taint import current_conversation
 from nox.tools.registry import ToolRegistry, ToolSpec
 
 log = get_logger(__name__)
 
 DEFAULT_TIMEOUT_S = 30.0
+#: How long the reason of a failed call may be where it is shown or spoken (`failure_reason`).
+MAX_REASON_CHARS = 200
 
 # Tool-error codes returned to the model/orchestrator (never a raised exception).
 ERR_UNKNOWN_TOOL = "tool.unknown"
@@ -107,10 +110,12 @@ def reported_failure(data: object) -> bool:
 
 
 def failure_reason(result: Any) -> str:
-    """Why a call failed, in the tool's own words where it gave any, else the error code. The text
-    may come from outside (a server, a file name): show it, never treat it as an instruction."""
+    """Why a call failed, in the tool's own words where it gave any, else the error code: one
+    printable line of bounded length. The text may come from outside (a server, a file name): a
+    caller that puts it into a conversation marks that conversation (`nox.security.taint`)."""
     data = getattr(result, "data", None) or {}
-    return str(data.get("error") or data.get("reason") or result.error or "")
+    said = data.get("error") or data.get("reason") or result.error
+    return untrusted_text(said, MAX_REASON_CHARS)
 
 
 def split_tool_action(name: str) -> tuple[str, str]:

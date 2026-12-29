@@ -37,7 +37,8 @@ from nox.core.config.presets import (
     WaitStep,
 )
 from nox.core.logging import get_logger
-from nox.tools.executor import failure_reason
+from nox.security.reserved import untrusted_text
+from nox.tools.executor import MAX_REASON_CHARS, failure_reason
 
 log = get_logger(__name__)
 
@@ -315,7 +316,8 @@ class PresetRunner:
             error = await self._perform(step, say)
         except Exception as exc:  # a step must never take the whole run down with it
             log.warning("presets.step_crashed", kind=step.kind, error=str(exc))
-            return done(False, f"{step.kind} step failed: {exc}")
+            reason = untrusted_text(f"{step.kind} step failed: {exc}", MAX_REASON_CHARS)
+            return done(False, reason)
         return done(not error, error)
 
     async def _perform(self, step: PresetStep, say: Announcer) -> str:
@@ -362,10 +364,11 @@ class PresetRunner:
         # Refused, unreachable or failed - from where the user sits these are one thing: the
         # program did not run. Saying so is the difference between a preset that half worked and
         # one that sounds like it fully worked.
-        error = str(
-            (failure_reason(outcome) if not outcome.ok else result.get("error"))
-            or f"{action.name!r} did not run"
-        )
+        error = (
+            failure_reason(outcome)
+            if not outcome.ok
+            else untrusted_text(result.get("error"), MAX_REASON_CHARS)
+        ) or f"{action.name!r} did not run"
         if action.report_failure:
             await say(error)
         return error

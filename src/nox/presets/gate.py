@@ -12,6 +12,7 @@ feel broken.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from contextvars import ContextVar
 from dataclasses import dataclass
 
@@ -83,11 +84,18 @@ class VoicePresetGate:
     """Implements `nox.core.orchestrator.PresetGate` on top of a `PresetRunner`."""
 
     runner: PresetRunner
+    #: Marks a conversation as holding content Nox did not author: the reason of a failed step
+    #: may carry a tool's own words.
+    mark: Callable[[str, str], None]
+
+    def _mark_failures(self, run: PresetRun, conversation: str) -> None:
+        if run.failures:
+            self.mark(conversation, " ".join(step.error for step in run.failures))
 
     def claims(self, text: str) -> bool:
         return self.runner.match(text) is not None
 
-    async def handle(self, text: str, language: str) -> str | None:
+    async def handle(self, text: str, language: str, conversation: str) -> str | None:
         preset = self.runner.match(text)
         if preset is None:
             return None
@@ -99,6 +107,7 @@ class VoicePresetGate:
 
         run = await self.runner.activate(preset.id, trigger="phrase", say=collect)
         log.info("presets.spoken", preset=preset.id, ok=run.ok)
+        self._mark_failures(run, conversation)
         return compose_answer(run, spoken, language)
 
     async def handle_from_satellite(
@@ -122,4 +131,5 @@ class VoicePresetGate:
             CONVERSATION.reset(where)
             FROM_SATELLITE.reset(mark)
         log.info("presets.spoken", preset=preset.id, ok=run.ok, from_satellite=True)
+        self._mark_failures(run, conversation)
         return compose_answer(run, spoken, language)
