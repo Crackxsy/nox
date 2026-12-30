@@ -12,7 +12,8 @@ no use for a path that contains the user's account name.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import asyncio
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -20,9 +21,9 @@ from pydantic import BaseModel, Field
 from nox.core.config.presets import ID_PATTERN, PresetsConfig
 from nox.core.logging import get_logger
 from nox.ipc.dispatch import EmptyPayload, RequestContext, RequestRegistry
-from nox.ipc.errors import ERR_NOT_FOUND, IpcError
+from nox.ipc.errors import ERR_NOT_FOUND, ERR_UNAVAILABLE, IpcError
 from nox.ipc.roles import LOCAL_UI_ROLES, UI_ROLES
-from nox.presets.actions import run_action
+from nox.presets.actions import ActionResult, run_action
 from nox.presets.engine import PresetRunner
 
 log = get_logger(__name__)
@@ -48,8 +49,18 @@ class ActionTestInput(BaseModel):
 
 def register_preset_ipc(
     registry: RequestRegistry, runner: PresetRunner, settings: Settings
-) -> None:
-    """Register the three `presets.*` requests for the `shell` and `dashboard` roles."""
+) -> Callable[[], Awaitable[None]]:
+    """Register the three `presets.*` requests for the `shell` and `dashboard` roles.
+
+    Returns the kill switch's hook: it ends the programs being tried out."""
+    testing: set[asyncio.Task[ActionResult]] = set()
+
+    async def stop_tests() -> None:
+        running = list(testing)
+        for run in running:
+            run.cancel()
+        if running:
+            await asyncio.wait(running)
 
     async def p_list(_ctx: RequestContext, _payload: EmptyPayload) -> dict[str, Any]:
         config = settings()
@@ -75,7 +86,16 @@ def register_preset_ipc(
         action = next((a for a in settings().actions if a.id == payload.action), None)
         if action is None:
             raise IpcError(ERR_NOT_FOUND, f"there is no action named {payload.action!r}")
-        result = await run_action(action)
+        run = asyncio.ensure_future(run_action(action))
+        testing.add(run)
+        try:
+            await asyncio.wait({run})
+        finally:
+            testing.discard(run)
+            run.cancel()  # no effect once it is done; else this request itself was cancelled
+        if run.cancelled():
+            raise IpcError(ERR_UNAVAILABLE, f"{action.name!r} was stopped before it finished")
+        result = run.result()
         log.info("presets.action_tested", action=action.id, ok=result.ok)
         return result.as_dict()
 
@@ -84,3 +104,4 @@ def register_preset_ipc(
     registry.register("presets.activate", PresetActivateInput, p_activate, roles=LOCAL_UI_ROLES)
     # Trying out an arbitrary action belongs to setting presets up, on this machine.
     registry.register("presets.test_action", ActionTestInput, p_test_action, roles=LOCAL_UI_ROLES)
+    return stop_tests

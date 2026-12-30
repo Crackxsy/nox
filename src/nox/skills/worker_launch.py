@@ -14,7 +14,7 @@ The core side is `SandboxedWorker`: it holds the hub token itself, connects to t
   `worker.heartbeat`; the hub and the `PluginManager` check each one as for any plugin (a secret
   is handed out per call, and only one the manifest declares);
 * its events (the hub keeps them inside the skill's namespace) and its subscriptions;
-* the core's `tool.call` and `plugin.stop` to the worker.
+* the core's `tool.call` and `plugin.stop` to the worker, and its cancellation of a `tool.call`.
 
 To the `PluginManager` a `SandboxedWorker` is a process like any other (`pid`, `poll`,
 `terminate`, `kill`, `wait`). Without a strong sandbox (`Guarantees.strong`) nothing is started:
@@ -35,7 +35,7 @@ from typing import Any, Protocol
 
 from nox.core.logging import get_logger
 from nox.ipc.errors import ERR_INTERNAL, ERR_PERMISSION, ERR_TIMEOUT, IpcError
-from nox.ipc.protocol import Envelope
+from nox.ipc.protocol import CANCELLABLE_REQUESTS, Envelope
 from nox.plugins.manifest import PluginManifest
 from nox.skills.bundle import BOOTSTRAP, bundle_files, encode_bundle
 from nox.skills.testing import NO_SANDBOX, strong_sandbox
@@ -148,13 +148,25 @@ class SandboxedWorker:
                 await self._send({"t": "req", "id": rid, "name": name, "payload": payload})
                 return await asyncio.wait_for(future, WORKER_ANSWER_S)
             except TimeoutError as exc:
+                self._cancel_in_worker(name, rid)
                 raise IpcError(ERR_TIMEOUT, f"the skill did not answer {name}") from exc
+            except asyncio.CancelledError:
+                self._cancel_in_worker(name, rid)
+                raise
             except OSError as exc:
                 raise IpcError(ERR_INTERNAL, "the skill's worker has exited") from exc
             finally:
                 self._pending.pop(rid, None)
 
         return forward
+
+    def _cancel_in_worker(self, name: str, rid: str) -> None:
+        if name in CANCELLABLE_REQUESTS:
+            self._spawn(self._send_cancel(rid))
+
+    async def _send_cancel(self, rid: str) -> None:
+        with contextlib.suppress(OSError):
+            await self._send({"t": "cancel", "id": rid})
 
     async def _forward_event(self, env: Envelope) -> None:
         with contextlib.suppress(OSError):

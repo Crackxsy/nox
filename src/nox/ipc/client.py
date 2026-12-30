@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+import contextlib
 import threading
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, field
@@ -162,6 +163,9 @@ class IpcClient:
         self._subscriptions: list[str] = []
         self._event_handlers: list[tuple[str, EventHandler]] = []
         self._inbound: dict[str, InboundHandler] = {}
+        #: Requests of the core being worked on, and those of them it has cancelled.
+        self._answering: dict[str, asyncio.Task[Any]] = {}
+        self._cancelled: set[str] = set()
         self._tasks: set[asyncio.Task[Any]] = set()
         self.session_id: str | None = None
         self.auth: AuthResponse | None = None
@@ -304,6 +308,12 @@ class IpcClient:
         """Register a handler for requests the core sends to this client (e.g. `stt.transcribe`)."""
         self._inbound[name] = handler
 
+    def cancel_inbound(self) -> None:
+        """Stop working on every request of the core: nobody can receive an answer any more."""
+        for task in list(self._answering.values()):
+            if not task.done() and not task.cancelling():
+                task.cancel()
+
     async def _send_subscribe(self) -> None:
         env = Envelope(
             kind=Kind.REQUEST,
@@ -372,7 +382,32 @@ class IpcClient:
                 if match_name(pattern, env.name):
                     self._spawn(_call_handler(handler, env))
         elif env.kind is Kind.REQUEST:
-            self._spawn(self._answer(env))
+            task = self._spawn(self._answer(env))
+            self._answering[env.id] = task
+            task.add_done_callback(lambda done: self._answered(env, done))
+        elif env.kind is Kind.CANCEL:
+            self._cancel_request(env.corr or "")
+
+    def _cancel_request(self, request_id: str) -> None:
+        """The core gave up on one of its requests; an unknown or finished one is nothing to do."""
+        task = self._answering.get(request_id)
+        if task is not None and not task.done() and not task.cancelling():
+            self._cancelled.add(request_id)
+            task.cancel()
+
+    def _answered(self, env: Envelope, task: asyncio.Task[Any]) -> None:
+        self._answering.pop(env.id, None)
+        if env.id in self._cancelled:
+            self._cancelled.discard(env.id)
+            if task.cancelled():  # a handler that swallowed it has answered by itself
+                self._spawn(self._confirm_cancelled(env))
+
+    async def _confirm_cancelled(self, env: Envelope) -> None:
+        """Tell the core the work on its cancelled request has ended."""
+        error = IpcError(ERR_UNAVAILABLE, f"{env.name} was cancelled")
+        reply = env.reply(NAME_ERROR, error.to_payload(), self.source, kind=Kind.ERROR)
+        with contextlib.suppress(IpcError):
+            await self._send(reply)
 
     async def _answer(self, env: Envelope) -> None:
         handler = self._inbound.get(env.name)
@@ -442,10 +477,11 @@ class IpcClient:
             except Exception:
                 log.exception("ipc_connection_callback_failed")
 
-    def _spawn(self, coro: Awaitable[None]) -> None:
-        task = asyncio.ensure_future(coro)
+    def _spawn(self, coro: Awaitable[None]) -> asyncio.Task[None]:
+        task: asyncio.Task[None] = asyncio.ensure_future(coro)
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
+        return task
 
 
 async def _call_handler(handler: EventHandler, env: Envelope) -> None:

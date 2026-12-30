@@ -8,13 +8,37 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 
 ## [Unreleased]
 
+### Fixed (stopping plugin tools)
+
+- A resume waits for a stop that is still running instead of being overtaken by it.
+- The tray stop goes to the supervisor when the core does not answer.
+- A reply to the phone that hangs no longer delays a `/kill` sent after it.
+- A listener or privacy step that hangs no longer keeps the kill switch from stopping everything else.
+- The kill switch no longer waits without limit for a stop step that hangs while cleaning up.
+- **Stop ends the work, not only the waiting.** A plugin tool call that is stopped, replaced by new
+  input or past its time limit is now cancelled in the plugin's process too, self-built skills
+  included. A coding session ends its Claude Code CLI and everything it started, also during a
+  repair attempt, and a repair that succeeds is reported as finished instead of failed.
+- **Self-extension** switches the checkout back only after the coding session has ended, and a
+  cancelled proposal ends its test run.
+
 ### Fixed
+- **Stopping ends the programs Nox started.** After a cancel, "stop", the emergency stop or a
+  tool's time limit, preset actions, the test run of a change proposal, git, clip trimming,
+  package installs, cloud calls, notifications, media commands, MCP servers, plugins, workers,
+  model downloads and the automation browser no longer run on, and neither does what they
+  started themselves. An application a program opened and left behind stays open. A preset
+  action may now use its whole configured time, and a package install has 15 minutes. On Linux
+  a cancelled package command is asked to end, not killed.
 - **Backups hold the notes and settings.** A backup held the database only. A zip next to each
   copy now holds the vault, `user.yaml` and own profiles, rotated and purged with it
   (`backup.include_files`, `backup.files_max_mb`); `nox backup files <name> --to <folder>` unpacks
   it without writing over anything. The health page says when the newest one is incomplete.
 ### Fixed (status display)
 
+- A stop now lets go of everything: the model request is closed while Nox is speaking, a
+  voice satellite drops the rest of an answer, a cancelled session close still ends its
+  process, and nothing that was waiting starts during shutdown.
 - A dashboard or pet that loads or reloads shows the microphone, camera and screen permissions in
   force, not "nothing" until the next change.
 - The settings switches for these devices show the value in force; after an unreadable privacy file

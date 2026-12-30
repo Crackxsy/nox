@@ -15,7 +15,8 @@ Messages (one JSON object per line):
   "payload"}`, `{"t": "sub", "patterns"}`, and `{"t": "res", "id", "ok", "payload" | "error"}`
   for a request of the core;
 * core -> worker: `{"t": "res", ...}` for a worker request, `{"t": "evt", "env": <envelope>}`,
-  and `{"t": "req", "id", "name", "payload"}` (`tool.call`, `plugin.stop`).
+  `{"t": "req", "id", "name", "payload"}` (`tool.call`, `plugin.stop`), and `{"t": "cancel",
+  "id"}` when the core no longer waits for that `tool.call`.
 
 Anything the plugin prints goes to stderr: before the plugin is imported, file descriptor 1 and
 `sys.stdout` are pointed at stderr and the protocol keeps a private duplicate of the pipe, so a
@@ -65,6 +66,7 @@ class StdioClient:
         self._handlers: dict[str, Handler] = {}
         self._event_handlers: list[tuple[str, EventHandler]] = []
         self._tasks: set[asyncio.Task[Any]] = set()
+        self._answering: dict[str, asyncio.Task[Any]] = {}
         self._pump: asyncio.Task[None] | None = None
         self.closed = asyncio.Event()
 
@@ -76,6 +78,7 @@ class StdioClient:
 
     async def close(self) -> None:
         self.closed.set()
+        self.cancel_inbound()
         for future in self._pending.values():
             if not future.done():
                 future.set_exception(IpcError(ERR_UNAVAILABLE, "closed"))
@@ -126,6 +129,16 @@ class StdioClient:
     def handle(self, name: str, handler: Handler) -> None:
         self._handlers[name] = handler
 
+    def cancel_inbound(self) -> None:
+        """Stop working on every request of the core."""
+        for rid in list(self._answering):
+            self._cancel_request(rid)
+
+    def _cancel_request(self, rid: str) -> None:
+        task = self._answering.get(rid)
+        if task is not None and not task.done() and not task.cancelling():
+            task.cancel()
+
     # -- the pipes ------------------------------------------------------------------------------
 
     def _write(self, message: dict[str, Any]) -> None:
@@ -150,10 +163,11 @@ class StdioClient:
         finally:
             await self.close()
 
-    def _spawn(self, coro: Awaitable[None]) -> None:
-        task = asyncio.ensure_future(coro)
+    def _spawn(self, coro: Awaitable[None]) -> asyncio.Task[None]:
+        task: asyncio.Task[None] = asyncio.ensure_future(coro)
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
+        return task
 
     def _dispatch(self, message: dict[str, Any]) -> None:
         kind = message.get("t")
@@ -177,7 +191,12 @@ class StdioClient:
                 if match_name(pattern, env.name):
                     self._spawn(_call(handler, env))
         elif kind == "req":
-            self._spawn(self._answer(message))
+            rid = str(message.get("id"))
+            task = self._spawn(self._answer(message))
+            self._answering[rid] = task
+            task.add_done_callback(lambda _: self._answering.pop(rid, None))
+        elif kind == "cancel":
+            self._cancel_request(str(message.get("id")))
 
     async def _answer(self, message: dict[str, Any]) -> None:
         rid = message.get("id")

@@ -219,6 +219,23 @@ async def test_a_new_question_or_a_stop_cancels_the_old_answer(tmp_path: Path) -
     await satellite.shutdown()
 
 
+async def test_a_stop_phrase_ends_the_answer_on_this_device(tmp_path: Path) -> None:
+    satellite, seen = await running_satellite(tmp_path)
+    await satellite._on_event(
+        E.VOICE_TRANSCRIPT_READY, {"text": "Hallo", "language": "de", "addressed_to_nox": True}
+    )
+    turn = seen["asked"][0][1]["turn_id"]
+    tts: FakeTts = seen["engines"].tts
+    await satellite.on_say({"turn_id": turn, "seq": 0, "text": "Hallo Alex."})
+    await wait_until(lambda: len(tts.said) == 1, what="the first sentence was never spoken")
+    await satellite._on_event(E.VOICE_STOP_PHRASE, {"language": "de"})
+    await satellite.on_say({"turn_id": turn, "seq": 1, "text": "Und weiter.", "last": True})
+    await asyncio.sleep(0.1)
+    assert tts.said == ["Hallo Alex."]
+    assert not satellite.turns and not seen["stops"]
+    await satellite.shutdown()
+
+
 async def test_a_refused_question_is_forgotten(tmp_path: Path) -> None:
     satellite, seen = await running_satellite(
         tmp_path, answer={"result": {"accepted": False, "reason": "microphone_off"}}

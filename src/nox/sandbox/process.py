@@ -210,6 +210,9 @@ class SandboxProcess:
                 await asyncio.wait_for(asyncio.shield(self._exited.wait()), grace_s)
             except TimeoutError:
                 self.kill()
+            except asyncio.CancelledError:  # the stop is cut short: no more grace
+                self.kill()
+                raise
         await self._exited.wait()
         await asyncio.shield(self._waiter)
         return self._returncode

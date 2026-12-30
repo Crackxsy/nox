@@ -14,12 +14,16 @@ data, no real session content). Selected by the `FAKE_CLI_MODE` env var:
                    repairable either.
 - "hang"        - init, one Edit tool_use, then sleeps; writes its own pid to `FAKE_CLI_PIDFILE` so
                    a test can assert the process is actually gone after cancel/kill-switch.
+- "fail_then_hang" - "always_fail" on the first attempt, "hang" when resumed for a repair.
+- "child"       - "hang", with a process of its own first (its pid in `FAKE_CLI_CHILD_PIDFILE`),
+                   as the real CLI has when it searches the workspace.
 
 `--version` is answered directly, matching the real CLI's `-p`-independent behavior.
 """
 
 import json
 import os
+import subprocess
 import sys
 import time
 
@@ -54,6 +58,17 @@ emit(
         "tools": ["Read", "Edit", "Write", "Glob", "Grep"],
     }
 )
+
+if mode == "child":
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    with open(os.environ["FAKE_CLI_CHILD_PIDFILE"], "w", encoding="utf-8") as f:
+        f.write(str(child.pid))
+
+if mode == "fail_then_hang":
+    mode = "hang" if "--resume" in args else "always_fail"
+    if mode == "hang" and pidfile:
+        with open(pidfile + ".repair", "w", encoding="utf-8") as f:
+            f.write(str(os.getpid()))
 
 if mode == "noisy":
     sys.stderr.write("x" * (1024 * 1024) + "\nLAST LINE OF STDERR\n")
@@ -135,7 +150,7 @@ emit(
     }
 )
 
-if mode == "hang":
+if mode in ("hang", "child"):
     time.sleep(30)
     sys.exit(0)
 

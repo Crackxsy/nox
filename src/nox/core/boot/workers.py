@@ -22,6 +22,7 @@ from nox.core.logging import get_logger
 from nox.ipc.errors import IpcError
 from nox.ipc.server import IpcHub
 from nox.ipc.tokens import TokenStore
+from nox.util.proc import descendants_of, kill_processes, kill_with_children
 from nox.voice.base import TtsRequest
 
 log = get_logger(__name__)
@@ -199,17 +200,30 @@ class WorkerSupervisor:
         return None
 
     async def terminate_all(self) -> None:
-        for worker in list(self._workers.values()):
-            process = worker.process
-            if process is not None and process.poll() is None:
-                process.terminate()
+        workers = list(self._workers.values())
+        running = [
+            (worker.service, worker.process, descendants_of(worker.process.pid))
+            for worker in workers
+            if worker.process is not None and worker.process.poll() is None
+        ]
+        # Every worker is asked at once, so a cancelled stop has left none out.
+        for _service, process, _children in running:
+            process.terminate()
+        try:
+            for service, process, _children in running:
                 try:
                     await asyncio.wait_for(
                         asyncio.to_thread(process.wait), timeout=TERMINATE_GRACE_S
                     )
                 except TimeoutError:
-                    log.warning("worker.kill_after_timeout", service=worker.service)
-                    process.kill()
+                    log.warning("worker.kill_after_timeout", service=service)
+                    kill_with_children(process)
+        finally:
+            for _service, process, children in running:
+                if process.poll() is None:
+                    kill_with_children(process)
+                kill_processes(children)
+        for worker in workers:
             worker.registered.clear()
             worker.client_id = None
         self._workers.clear()

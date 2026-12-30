@@ -49,6 +49,8 @@ REMOTE_KILL_ORIGIN = "telegram"
 
 #: Chats that may be running or waiting at once; one more is turned away.
 MAX_PENDING_CHATS = 8
+#: How long a message waits for its reply to leave before the next message is taken.
+REPLY_WAIT_S = 1.0
 
 Sender = Callable[[str, str], Awaitable[None]]
 StatusProvider = Callable[[], Mapping[str, str]]
@@ -126,6 +128,7 @@ class RemoteService:
         #: Running and waiting chats, each with the device it answers.
         self._chats: dict[asyncio.Task[None], str] = {}
         self._chat_turn = asyncio.Lock()
+        self._replies: set[asyncio.Task[None]] = set()
 
     # -- lifecycle -------------------------------------------------------------------------------
 
@@ -337,7 +340,15 @@ class RemoteService:
         )
 
     async def _reply(self, message: RemoteMessage, text: str) -> None:
+        """Send `text`, waiting only briefly: messages are handled one after the other, and a
+        send that hangs must not hold back the next one - which may be /kill."""
+        task = asyncio.create_task(self._deliver_reply(message.chat_id, text))
+        self._replies.add(task)
+        task.add_done_callback(self._replies.discard)
+        await asyncio.wait({task}, timeout=REPLY_WAIT_S)
+
+    async def _deliver_reply(self, chat_id: str, text: str) -> None:
         try:
-            await self._send(message.chat_id, text)
+            await self._send(chat_id, text)
         except Exception as exc:  # noqa: BLE001 - a failed send must not tear down the bus handler
             log.warning("remote.reply_failed", error=type(exc).__name__)
