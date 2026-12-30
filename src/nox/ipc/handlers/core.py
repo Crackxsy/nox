@@ -377,7 +377,11 @@ class CoreHandlers:
         engine = core.security.engine
         guard = guard_for(core.security, core.config)
         try:
-            needs_pin = guard.needs_pin(engine, profile_for(p.mode))
+            try:
+                needs_pin = guard.needs_pin(engine, profile_for(p.mode))
+            except ModeSwitchError:
+                # `switch_mode` meets the same failure, closes what it must and reports it.
+                needs_pin = False
             if needs_pin:
                 try:
                     await core.security.gate.require(p.pin, action="mode.set", by=ctx.role)

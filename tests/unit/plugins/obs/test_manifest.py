@@ -52,6 +52,7 @@ def test_obs_manifest_events_match_events_py() -> None:
         "stream.ended",
         "obs.recording_changed",
         "obs.auth_failed",
+        "obs.privacy_scene_checked",
     }
     assert manifest.events.listens == ["security.panic"]
 

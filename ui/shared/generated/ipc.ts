@@ -451,6 +451,12 @@ export interface AuditEntry {
   hash: string;
 }
 
+export interface ProfileSwitchFailed {
+  target: string;
+  active: string;
+  closed?: boolean;
+}
+
 export interface PluginLifecycle {
   plugin_id: string;
   version: string;
@@ -534,6 +540,12 @@ export interface ObsDisconnected {
 
 export interface ObsAuthFailed {
   reason?: string;
+}
+
+export interface ObsPrivacySceneChecked {
+  scene?: string;
+  missing: boolean;
+  panic_failed?: boolean;
 }
 
 export interface ObsSceneChanged {

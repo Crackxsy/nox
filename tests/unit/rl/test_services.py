@@ -454,3 +454,25 @@ async def test_a_muted_nox_says_no_callout(bus: AsyncEventBus) -> None:
     allowed[0] = True
     await bus.publish(event)
     assert len(speaker.said) == 1
+
+
+async def test_a_game_end_that_cannot_restore_closes_and_says_so(bus: AsyncEventBus) -> None:
+    class NoWayBack(FakeSecurityEngine):
+        def set_profile(self, profile_id: str, *, by: str) -> None:
+            if profile_id == "companion":
+                raise KeyError(profile_id)
+            super().set_profile(profile_id, by=by)
+
+    engine = NoWayBack("companion")
+    _, seen = _bridge(bus, engine, "companion")
+    failed: list[Event] = []
+    bus.subscribe(E.SECURITY_PROFILE_SWITCH_FAILED, lambda ev: failed.append(ev))
+
+    await bus.publish(Event(name=E.GAME_DETECTED, payload=GAME))
+    await bus.publish(Event(name=E.GAME_ENDED, payload=GAME))
+
+    assert engine.active == "offline"
+    assert seen[-1].payload["reason"] == "game.ended; security profile restricted"
+    assert [ev.payload for ev in failed] == [
+        {"target": "companion", "active": "offline", "closed": True}
+    ]

@@ -12,7 +12,11 @@ from collections import deque
 from datetime import UTC, datetime, timedelta
 
 from nox.data.db import Database
-from nox.data.repos import DEFAULT_NOTIFICATIONS_RETENTION_DAYS, NotificationRepository
+from nox.data.repos import (
+    DEFAULT_NOTIFICATIONS_RETENTION_DAYS,
+    NotificationRepository,
+    NotificationRow,
+)
 from nox.proactive.models import NotificationRecord
 
 #: Re-exported so callers only need `nox.proactive.store` for the default. See
@@ -24,6 +28,23 @@ DEFAULT_RETENTION_DAYS = DEFAULT_NOTIFICATIONS_RETENTION_DAYS
 
 def _now() -> datetime:
     return datetime.now(UTC)
+
+
+def _record_of(r: NotificationRow) -> NotificationRecord:
+    return NotificationRecord(
+        id=r.id,
+        created_at=r.created_at,
+        kind=r.kind,
+        priority=r.priority,
+        text=r.body,
+        channel=r.channel,
+        spoken=r.spoken,
+        announced=r.announced,
+        suppressed_reason=r.suppressed_reason,
+        source=r.source,
+        dismissed_at=r.dismissed_at,
+        expires_at=r.expires_at,
+    )
 
 
 class NotificationStore:
@@ -56,26 +77,16 @@ class NotificationStore:
             return
         self._records.append(record)
 
+    def get(self, notification_id: str) -> NotificationRecord | None:
+        if self._repo is not None:
+            row = self._repo.get(notification_id)
+            return None if row is None else _record_of(row)
+        return next((r for r in self._records if r.id == notification_id), None)
+
     def list_recent(self, limit: int = 50) -> list[NotificationRecord]:
         if self._repo is not None:
             rows = self._repo.list_recent(limit)
-            return [
-                NotificationRecord(
-                    id=r.id,
-                    created_at=r.created_at,
-                    kind=r.kind,
-                    priority=r.priority,
-                    text=r.body,
-                    channel=r.channel,
-                    spoken=r.spoken,
-                    announced=r.announced,
-                    suppressed_reason=r.suppressed_reason,
-                    source=r.source,
-                    dismissed_at=r.dismissed_at,
-                    expires_at=r.expires_at,
-                )
-                for r in rows
-            ]
+            return [_record_of(r) for r in rows]
         items = list(self._records)[-limit:]
         items.reverse()  # newest first, matching HealthHistoryRepository.list_recent's convention
         return items

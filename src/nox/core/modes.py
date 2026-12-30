@@ -7,7 +7,9 @@ switched to `stream` left the companion profile in force and Twitch and OBS coul
 Every caller - the dashboard, presets, a spoken "lass uns streamen" - goes through
 :func:`switch_mode` now.
 
-A switch is all or nothing: without the profile there is no new mode. And where a PIN is in force,
+A switch is all or nothing: without the profile there is no new mode. A failed switch that was
+meant to close something - back to the everyday or the configured profile - leaves nothing open
+beyond the configured one: Nox falls back to it, or to `offline`. And where a PIN is in force,
 a switch that would allow more than both the current and the configured profile needs it, whoever
 asks - a voice command or a preset cannot enter a PIN, so they are refused. The shipped everyday
 modes stay free on the default setup while its profiles are unedited (`_EVERYDAY_FROM_DEFAULT`).
@@ -15,9 +17,10 @@ modes stay free on the default setup while its profiles are unedited (`_EVERYDAY
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Coroutine, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -33,6 +36,7 @@ __all__ = [
     "ModeGuard",
     "ModePinRequiredError",
     "ModeSwitchError",
+    "close_after_failed_switch",
     "guard_for",
     "profile_for",
     "refusal_sentence",
@@ -46,6 +50,8 @@ PROFILE_FOR_MODE: dict[Mode, str] = {
     Mode.RESEARCH: "research",
 }
 DEFAULT_PROFILE = "companion"
+#: The last resort when a profile that would close something cannot be applied.
+STRICTEST_PROFILE = "offline"
 
 #: The one exception to "allows more needs the PIN": with the shipped default (`companion`)
 #: configured, these profiles may differ in hosts, calendar feeds and rules without it - they are
@@ -65,6 +71,9 @@ SHIPPED_DIGESTS: dict[str, str] = {
 }
 
 _STRENGTH = {"allow": 0, "confirm": 1, "deny": 2}
+
+#: Announcements under way; held here so a cancelled caller does not lose them.
+_announcing: set[asyncio.Task[None]] = set()
 
 
 class _State(Protocol):
@@ -86,7 +95,10 @@ def profile_for(mode: Mode) -> str:
 
 
 class ModeSwitchError(ValueError):
-    """The switch did not happen; mode and profile are as before."""
+    """The switch did not happen. The mode is as before; so is the profile, unless Nox had to
+    fall back to a stricter one (`fallback`)."""
+
+    fallback = ""
 
 
 class ModePinRequiredError(ModeSwitchError):
@@ -259,6 +271,14 @@ def guard_for(security: Any, config: Any) -> ModeGuard:
 def refusal_sentence(error: ModeSwitchError, language: str) -> str:
     """What the person is told when a switch did not happen."""
     german = not language.lower().startswith("en")
+    if error.fallback:
+        return (
+            "Der Modus wurde nicht gewechselt: das Sicherheitsprofil lässt sich nicht "
+            f"anwenden. Vorsorglich gilt jetzt das Profil {error.fallback}."
+            if german
+            else "The mode was not changed: its security profile could not be applied. "
+            f"To be safe, the profile {error.fallback} is now in force."
+        )
     if isinstance(error, ModePinRequiredError):
         return (
             "Dieser Moduswechsel erlaubt mehr und braucht die Sicherheits-PIN. "
@@ -271,6 +291,90 @@ def refusal_sentence(error: ModeSwitchError, language: str) -> str:
         if german
         else "The mode was not changed: its security profile could not be loaded."
     )
+
+
+def _apply(engine: _Engine, profile_id: str, *, by: str) -> bool:
+    """Set `profile_id`, whatever it raises; whether it is in force afterwards."""
+    try:
+        engine.set_profile(profile_id, by=by)
+    except Exception as exc:  # noqa: BLE001 - also an audit entry that could not be written
+        log.error("security.profile_switch_failed", profile=profile_id, error=str(exc))
+    return str(engine.active_profile().id) == profile_id
+
+
+def close_after_failed_switch(
+    engine: _Engine, *, before: str, target: str, baseline: str, by: str
+) -> bool:
+    """After a switch from `before` to `target` failed; whether Nox is now stricter than before.
+
+    A switch to the everyday or the configured profile is meant to close what `before` opened, so
+    that must not stay: the configured profile is applied instead, else the strictest one. Any
+    other failed switch keeps `before`, also when the target was applied before the failure.
+    """
+    closing = target != before and target in (DEFAULT_PROFILE, baseline)
+    active = str(engine.active_profile().id)
+    if active != before:  # applied, and only then did something fail
+        if closing:
+            return True
+        _apply(engine, before, by=by)
+        return False
+    if not closing or before in (baseline, STRICTEST_PROFILE):
+        return False
+    return any(
+        _apply(engine, candidate, by=by)
+        for candidate in (baseline, STRICTEST_PROFILE)
+        if candidate != before
+    )
+
+
+async def _to_the_end(announcement: Coroutine[Any, Any, None]) -> None:
+    """The profile is already in force: a caller that is cancelled now must not leave the mode,
+    the plugins and the person not knowing."""
+    task = asyncio.create_task(announcement)
+    _announcing.add(task)
+    task.add_done_callback(_announcing.discard)
+    await asyncio.shield(task)
+
+
+def _mode_changed(previous: str, current: str, by: str) -> Event:
+    return Event(
+        name=E.SYSTEM_MODE_CHANGED,
+        payload={"previous": previous, "current": current, "reason": by},
+    )
+
+
+async def _commit(state: _State, bus: _Bus, mode: Mode, previous: str, by: str) -> None:
+    await state.update("assistant.mode", mode.value, reason=f"mode switch by {by}")
+    await bus.publish(_mode_changed(previous, mode.value, by))
+
+
+async def _give_up(
+    state: _State,
+    engine: _Engine,
+    bus: _Bus,
+    guard: ModeGuard,
+    error: ModeSwitchError,
+    *,
+    before: str,
+    target: str,
+    by: str,
+) -> None:
+    """Close what must not stay open, then say that the switch failed. Returns normally."""
+    closed = close_after_failed_switch(
+        engine, before=before, target=target, baseline=guard.baseline(), by=by
+    )
+    active = str(engine.active_profile().id)
+    if closed:
+        error.fallback = active
+    mode = str(state.get("assistant.mode"))
+
+    async def announce() -> None:
+        if active != before:  # the plugins follow the profile, so it is announced
+            await bus.publish(_mode_changed(mode, mode, by))
+        payload = {"target": target, "active": active, "closed": closed}
+        await bus.publish(Event(name=E.SECURITY_PROFILE_SWITCH_FAILED, payload=payload))
+
+    await _to_the_end(announce())
 
 
 async def switch_mode(
@@ -290,25 +394,27 @@ async def switch_mode(
     the profile at that moment. The returned id is what the engine reports, not what was asked
     for.
 
-    Raises `ModeSwitchError`, with nothing changed, when the profile cannot be loaded, and
-    `ModePinRequiredError` when `guard` asks for the PIN and the caller has not verified it
+    Raises `ModeSwitchError` when the profile cannot be applied - mode unchanged, profile
+    unchanged or stricter (`close_after_failed_switch`) - and `ModePinRequiredError`, with
+    nothing changed, when `guard` asks for the PIN and the caller has not verified it
     (`authorised`).
     """
     profile = profile_for(mode)
-    if not authorised and guard.needs_pin(engine, profile):
-        log.warning("security.mode_switch_needs_pin", mode=mode.value, by=by)
-        raise ModePinRequiredError(f"switching to {mode.value} needs the security PIN")
-    previous = str(state.get("assistant.mode"))
+    before = str(engine.active_profile().id)
     try:
-        engine.set_profile(profile, by=by)
-    except (KeyError, ValueError, OSError) as exc:
-        log.error("security.profile_switch_failed", profile=profile, error=str(exc))
-        raise ModeSwitchError(f"profile {profile!r} cannot be loaded") from exc
-    await state.update("assistant.mode", mode.value, reason=f"mode switch by {by}")
-    await bus.publish(
-        Event(
-            name=E.SYSTEM_MODE_CHANGED,
-            payload={"previous": previous, "current": mode.value, "reason": by},
-        )
-    )
+        if not authorised and guard.needs_pin(engine, profile):
+            log.warning("security.mode_switch_needs_pin", mode=mode.value, by=by)
+            raise ModePinRequiredError(f"switching to {mode.value} needs the security PIN")
+        previous = str(state.get("assistant.mode"))
+        try:
+            engine.set_profile(profile, by=by)
+        except Exception as exc:
+            log.error("security.profile_switch_failed", profile=profile, error=str(exc))
+            raise ModeSwitchError(f"profile {profile!r} cannot be applied") from exc
+    except ModePinRequiredError:
+        raise
+    except ModeSwitchError as error:
+        await _give_up(state, engine, bus, guard, error, before=before, target=profile, by=by)
+        raise
+    await _to_the_end(_commit(state, bus, mode, previous, by))
     return str(engine.active_profile().id)

@@ -44,7 +44,7 @@ permissions:
     risk: medium                      # cable Nox speaks into
 events:
   emits: [obs.connected, obs.disconnected, obs.scene_changed, stream.started, stream.ended,
-          obs.recording_changed, obs.auth_failed]
+          obs.recording_changed, obs.auth_failed, obs.privacy_scene_checked]
   listens: [security.panic]
 secrets: [nox/obs/websocket_password]
 network:
