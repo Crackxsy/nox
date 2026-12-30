@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import shutil
 import subprocess
 import sys
 from collections.abc import Callable, Iterator
@@ -48,12 +49,13 @@ class Tree:
             await asyncio.sleep(0.02)
         raise AssertionError("the program never started")
 
-    async def assert_ended(self) -> None:
-        _gone, alive = await asyncio.to_thread(psutil.wait_procs, self._seen, 3.0)
+    async def assert_ended(self, *, children: bool = True) -> None:
+        expected = self._seen if children else self._seen[:1]
+        _gone, alive = await asyncio.to_thread(psutil.wait_procs, expected, 3.0)
         for process in alive:  # our own stand-ins
             with contextlib.suppress(psutil.NoSuchProcess):
                 process.kill()
-        assert not alive, f"{len(alive)} of {len(self._seen)} processes run on"
+        assert not alive, f"{len(alive)} of {len(expected)} processes run on"
 
     def cleanup(self) -> None:
         for process in self._seen:
@@ -228,9 +230,14 @@ async def test_cancel_ends_a_clip_trim(
 
 
 async def test_cancel_ends_a_package_command(tree: Tree) -> None:
-    from nox.hands.install import _real_package_runner
+    from nox.hands import install
 
-    await cancel_when_started(tree, _real_package_runner(tree.argv))
+    task = asyncio.ensure_future(install._real_package_runner(tree.argv))
+    await tree.started()
+    await cancel(task)
+    # Windows: the whole tree. Elsewhere only the started program is asked to end - it is `sudo`
+    # there, which passes the request on; the stand-in does not.
+    await tree.assert_ended(children=install.sys.platform == "win32")
 
 
 async def test_on_linux_a_package_command_is_asked_to_end_not_killed(
@@ -318,6 +325,8 @@ async def test_cancel_ends_a_notification(tree: Tree, monkeypatch: pytest.Monkey
     from nox.node.device.tools import PlatformNotifier
 
     redirect_spawn(monkeypatch, tree.argv)
+    # Without notify-send nothing is started on Linux; the stand-in replaces it anyway.
+    monkeypatch.setattr(shutil, "which", lambda *_args, **_kwargs: sys.executable)
     await cancel_when_started(tree, PlatformNotifier().show("Title", "Text"))
 
 

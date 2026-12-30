@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import sys
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import pytest
@@ -76,9 +77,11 @@ async def test_a_cancelled_start_leaves_neither_driver_nor_proxy(
         return driver
 
     monkeypatch.setattr(browser, "EgressProxy", Proxy)
-    monkeypatch.setattr(
-        "playwright.async_api.async_playwright", lambda: SimpleNamespace(start=start_driver)
-    )
+    # Stand-in modules: the test needs no installed Playwright.
+    async_api = ModuleType("playwright.async_api")
+    async_api.async_playwright = lambda: SimpleNamespace(start=start_driver)  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "playwright", ModuleType("playwright"))
+    monkeypatch.setitem(sys.modules, "playwright.async_api", async_api)
     session = BrowserSession.__new__(BrowserSession)
     session._settings = lambda: SimpleNamespace(profile_dir=str(tmp_path / "profile"))
     session._guard = session._resolver = session._open_connection = None
