@@ -269,6 +269,15 @@ default. While a zone is the foreground window: no capture, no screenshot, no cl
 no memory write referencing it. Zone detection happens locally (it only looks at the foreground
 window's title/process name) and that detection itself never leaves the machine.
 
+## Screenshots and camera pictures
+
+Both are off until you turn them on (`privacy.capture.screen`, `privacy.capture.camera`). On
+Windows, a screenshot blanks every visible window that belongs to a zone, not only the foreground
+one. On Linux the other windows are not detected yet, so close them before you allow a screenshot.
+Pictures are kept in a folder only your account can read and are deleted after one hour; ask Nox
+to show or delete them (`captures.list`, `captures.delete`). In PRIVATE and OFFLINE no window
+title is stored.
+
 ## How to inspect or delete your data
 
 - **Where everything is:** `nox where` prints the data folder and how secrets are stored on this
