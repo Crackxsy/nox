@@ -101,6 +101,7 @@ class KillSwitchService:
         #: Stops under way; held so that one outlives a caller that is cancelled.
         self._running: set[asyncio.Task[KillReport]] = set()
         self._hook_runs: set[asyncio.Task[str]] = set()
+        self._panic_steps: set[asyncio.Future[Any]] = set()
         record = state.load() if state is not None else None
         if record is not None and record.engaged:
             self._engaged = self._restored = True
@@ -420,11 +421,17 @@ class KillSwitchService:
         self._audit.append(actor=by, action="panic.engage", target="", details={"reason": reason})
         return report
 
-    @staticmethod
-    async def _panic_step(step: Awaitable[Any]) -> None:
-        """One failing step must not skip the next, and panic never raises."""
+    async def _panic_step(self, step: Awaitable[Any]) -> None:
+        """One failing or hanging step must not skip the next, and panic never raises."""
+        task = asyncio.ensure_future(step)
+        self._panic_steps.add(task)
+        task.add_done_callback(self._panic_steps.discard)
+        done, _ = await asyncio.wait({task}, timeout=self._hook_timeout + HOOK_CLEANUP_S)
+        if not done or task.cancelled():
+            log.error("security.panic_step_unfinished", cancelled=bool(done))
+            return
         try:
-            await step
+            task.result()
         except Exception:  # noqa: BLE001
             log.exception("security.panic_error")
 
