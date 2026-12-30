@@ -5,6 +5,7 @@ behavior."""
 from __future__ import annotations
 
 from collections.abc import Iterator
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -456,23 +457,54 @@ async def test_a_muted_nox_says_no_callout(bus: AsyncEventBus) -> None:
     assert len(speaker.said) == 1
 
 
-async def test_a_game_end_that_cannot_restore_closes_and_says_so(bus: AsyncEventBus) -> None:
-    class NoWayBack(FakeSecurityEngine):
-        def set_profile(self, profile_id: str, *, by: str) -> None:
-            if profile_id == "companion":
-                raise KeyError(profile_id)
-            super().set_profile(profile_id, by=by)
+class NoWayBack(FakeSecurityEngine):
+    def set_profile(self, profile_id: str, *, by: str) -> None:
+        if profile_id == "companion":
+            raise KeyError(profile_id)
+        super().set_profile(profile_id, by=by)
 
-    engine = NoWayBack("companion")
-    _, seen = _bridge(bus, engine, "companion")
+
+async def _play_one_game(bus: AsyncEventBus, engine: FakeSecurityEngine, guard: ModeGuard) -> Any:
+    state = NoxStateManager(bus, StateCheckpointRepository(Database(":memory:")), state=NoxState())
+    RlModeBridge(bus, state, engine, guard).start()
+    seen: list[Event] = []
     failed: list[Event] = []
+    bus.subscribe(E.SYSTEM_MODE_CHANGED, lambda ev: seen.append(ev))
     bus.subscribe(E.SECURITY_PROFILE_SWITCH_FAILED, lambda ev: failed.append(ev))
-
     await bus.publish(Event(name=E.GAME_DETECTED, payload=GAME))
     await bus.publish(Event(name=E.GAME_ENDED, payload=GAME))
+    return seen[-1].payload["reason"], [ev.payload for ev in failed]
+
+
+async def test_a_game_end_that_cannot_restore_adds_no_permission(bus: AsyncEventBus) -> None:
+    engine = NoWayBack("companion")
+
+    reason, failed = await _play_one_game(bus, engine, _guard())
+
+    # offline allows more than the game profile, so it stays
+    assert engine.active == "rocket_league"
+    assert reason == "game.ended; security profile unchanged"
+    assert failed == [{"target": "companion", "active": "rocket_league", "closed": False}]
+
+
+async def test_a_game_end_that_cannot_restore_closes_where_that_adds_nothing(
+    bus: AsyncEventBus,
+) -> None:
+    shipped = {name: PROFILES.get(name) for name in PROFILES.available()}
+    shipped["offline"] = shipped["rocket_league"].model_copy(
+        update={"id": "offline", "memory_writes_allowed": False}
+    )
+
+    class Own(NoWayBack):
+        def active_profile(self) -> Any:
+            return shipped[self.active]
+
+    engine = Own("companion")
+
+    reason, failed = await _play_one_game(
+        bus, engine, replace(_guard(), profile=shipped.__getitem__)
+    )
 
     assert engine.active == "offline"
-    assert seen[-1].payload["reason"] == "game.ended; security profile restricted"
-    assert [ev.payload for ev in failed] == [
-        {"target": "companion", "active": "offline", "closed": True}
-    ]
+    assert reason == "game.ended; security profile restricted"
+    assert failed == [{"target": "companion", "active": "offline", "closed": True}]

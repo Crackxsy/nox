@@ -64,8 +64,8 @@ class SafetyNoticeRelay:
             now_de = f"Vorsorglich gilt jetzt das Profil „{active}“."
             now_en = f"To be safe, the profile '{active}' is now in force."
         else:
-            now_de = f"Es gilt weiter das Profil „{active}“."
-            now_en = f"The profile '{active}' stays in force."
+            now_de = f"Es gilt weiter das Profil „{active}“; der Not-Aus beendet alles sofort."
+            now_en = f"The profile '{active}' stays in force; the emergency stop ends everything."
         await self._say(
             f"Das Sicherheitsprofil „{target}“ lässt sich nicht anwenden. {now_de} "
             "Prüfe die Profildateien und starte Nox neu.",
