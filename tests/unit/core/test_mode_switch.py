@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 
@@ -12,14 +13,17 @@ from nox.core.modes import (
     ModeGuard,
     ModePinRequiredError,
     ModeSwitchError,
+    guard_for,
     switch_mode,
 )
 from nox.core.state import Mode
-from nox.security.model import Profile
+from nox.paths import PROFILES_DIR
+from nox.security.model import Decision, Profile, ProfileRule
+from nox.security.profiles import YamlProfileProvider
 
 
 def _profile(profile_id: str, **fields: Any) -> Profile:
-    return Profile(id=profile_id, rules=[], **fields)
+    return Profile(id=profile_id, **{"rules": [], **fields})
 
 
 PROFILES = {
@@ -67,7 +71,11 @@ class Bus:
 
 def guard(baseline: str = "companion", *, pin: bool = True) -> ModeGuard:
     return ModeGuard(
-        profile=PROFILES.__getitem__, baseline=lambda: baseline, pin_required=lambda: pin
+        profile=PROFILES.__getitem__,
+        baseline=lambda: baseline,
+        pin_required=lambda: pin,
+        egress=tuple,
+        loopback=tuple,
     )
 
 
@@ -127,3 +135,102 @@ async def test_a_spoken_switch_that_is_refused_says_so(language: str) -> None:
     gate = ModeGate(switch=switch, current_mode=lambda: "companion", stream_plugins=list)
     said = await gate.handle("lass uns streamen", language)
     assert said is not None and "PIN" in said
+
+
+def _rule(rule_id: str, decision: str, tool: str = "shell*") -> ProfileRule:
+    return ProfileRule(id=rule_id, tool=tool, decision=Decision(decision))
+
+
+GLOBAL_EGRESS = ("api.example.com:443",)
+
+
+def _needs_pin(configured: dict[str, Any], target: dict[str, Any]) -> bool:
+    profiles = {"own": _profile("own", **configured), "companion": _profile("companion", **target)}
+    own = ModeGuard(
+        profile=profiles.__getitem__,
+        baseline=lambda: "own",
+        pin_required=lambda: True,
+        egress=lambda: GLOBAL_EGRESS,
+        loopback=lambda: ("127.0.0.1:11434",),
+    )
+    engine = SimpleNamespace(active_profile=lambda: profiles["own"])
+    return own.needs_pin(cast("Any", engine), Mode.COMPANION)
+
+
+@pytest.mark.parametrize(
+    ("configured", "target"),
+    [
+        # an empty list with cloud allowed is the global list
+        ({"egress_allowlist": ["home.example.com:443"]}, {}),
+        ({"egress_allowlist": ["none"]}, {}),
+        ({"egress_allowlist": ["none"]}, {"egress_allowlist": ["api.example.com:443"]}),
+        ({}, {"egress_allowlist": ["other.example.com:443"]}),
+        ({}, {"loopback_allowlist": ["127.0.0.1:4455"]}),
+        ({}, {"calendar_feeds": True}),
+        ({"rules": [_rule("a", "deny")]}, {}),
+        ({"rules": [_rule("a", "confirm")]}, {}),
+        ({"rules": [_rule("a", "deny")]}, {"rules": [_rule("a", "confirm")]}),
+        ({}, {"rules": [_rule("a", "allow")]}),
+        # a rule put in front takes over from the restriction behind it
+        (
+            {"rules": [_rule("a", "deny")]},
+            {"rules": [_rule("b", "confirm", "*"), _rule("a", "deny")]},
+        ),
+        (
+            {"rules": [_rule("a", "allow", "git*"), _rule("b", "deny", "*")]},
+            {"rules": [_rule("b", "deny", "*"), _rule("a", "allow", "*")]},
+        ),
+    ],
+)
+def test_anything_that_allows_more_needs_the_pin(
+    configured: dict[str, Any], target: dict[str, Any]
+) -> None:
+    assert _needs_pin(configured, target)
+
+
+@pytest.mark.parametrize(
+    ("configured", "target"),
+    [
+        ({}, {}),
+        ({}, {"egress_allowlist": ["none"]}),
+        ({}, {"egress_allowlist": ["API.example.com:443"]}),
+        ({}, {"loopback_allowlist": ["127.0.0.1:11434"]}),  # already on the global list
+        ({"calendar_feeds": True}, {}),
+        ({"rules": [_rule("a", "confirm")]}, {"rules": [_rule("z", "deny")]}),
+        ({"rules": [_rule("a", "allow")]}, {}),
+    ],
+)
+def test_an_equal_or_stricter_profile_is_free(
+    configured: dict[str, Any], target: dict[str, Any]
+) -> None:
+    assert not _needs_pin(configured, target)
+
+
+def _shipped(baseline: str) -> tuple[ModeGuard, YamlProfileProvider]:
+    provider = YamlProfileProvider(PROFILES_DIR)
+    security = SimpleNamespace(profiles=provider, gate=SimpleNamespace(is_required=lambda: True))
+    config = SimpleNamespace(
+        security=SimpleNamespace(
+            profile=baseline,
+            egress_allowlist=["api.anthropic.com:443"],
+            loopback_allowlist=["127.0.0.1:11434"],
+        )
+    )
+    return guard_for(security, config), provider
+
+
+@pytest.mark.parametrize("current", ["companion", "coding", "stream", "research", "rocket_league"])
+@pytest.mark.parametrize("mode", list(Mode))
+def test_the_shipped_everyday_modes_need_no_pin_on_the_default_setup(
+    current: str, mode: Mode
+) -> None:
+    shipped, provider = _shipped("companion")
+    engine = SimpleNamespace(active_profile=lambda: provider.get(current))
+    assert not shipped.needs_pin(cast("Any", engine), mode)
+
+
+@pytest.mark.parametrize("baseline", ["offline", "work", "coding"])
+def test_the_shipped_exception_holds_for_the_default_setup_only(baseline: str) -> None:
+    shipped, provider = _shipped(baseline)
+    engine = SimpleNamespace(active_profile=lambda: provider.get(baseline))
+    assert shipped.needs_pin(cast("Any", engine), Mode.COMPANION)
