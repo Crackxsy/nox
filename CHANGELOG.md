@@ -8,6 +8,12 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 
 ## [Unreleased]
 
+### Fixed (captures folder)
+- **Deleting pictures no longer follows links.** With a symlink or junction at the captures folder
+  or one of its parents inside Nox's data, `captures.delete` and the automatic clean-up could
+  remove other PNG files at the target, and the folder's access rights could be changed there.
+  A linked folder is now refused, and only files named by Nox are removed.
+
 ### Fixed
 - **Backups hold the notes and settings.** A backup held the database only. A zip next to each
   copy now holds the vault, `user.yaml` and own profiles, rotated and purged with it
