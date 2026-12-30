@@ -49,8 +49,13 @@ from pydantic import BaseModel, Field
 from nox.core.logging import get_logger
 from nox.core.state import PrivacyMode
 from nox.hands.capture_files import (
+    KINDS,
+    MAX_AGE_S,
     CaptureFolderError,
+    CaptureKind,
+    CaptureRetention,
     capture_files,
+    delete_captures,
     is_linked,
     protect_root,
     protected_folder,
@@ -71,11 +76,6 @@ __all__ = [
     "register_sense_tools",
 ]
 
-CaptureKind = Literal["screen", "camera", "browser"]
-KINDS: tuple[CaptureKind, ...] = ("screen", "camera", "browser")
-#: How long a picture stays on disk, and how often that is enforced.
-MAX_AGE_S = 3600.0
-_SWEEP_S = 60.0
 
 #: left, top, right, bottom in screen coordinates.
 Rect = tuple[int, int, int, int]
@@ -442,7 +442,7 @@ class Senses:
     within: Path | None = None
     keep: int = 50
     max_age_s: float = MAX_AGE_S
-    _sweeper: asyncio.Task[None] | None = field(default=None, init=False)
+    _retention: CaptureRetention | None = field(default=None, init=False)
 
     def folder(self, kind: CaptureKind) -> Path:
         return self.captures_root / kind
@@ -462,18 +462,7 @@ class Senses:
 
     def delete(self, kind: str = "", older_than_s: float = 0.0) -> int:
         """Delete the pictures of `kind` (all kinds when empty) older than `older_than_s`."""
-        before = time.time() - older_than_s
-        deleted = 0
-        for modified, found, path in self.captures():
-            if (kind and found != kind) or (older_than_s and modified > before):
-                continue
-            try:
-                path.unlink()
-            except OSError as exc:
-                log.warning("captures.not_deleted", error=type(exc).__name__)
-            else:
-                deleted += 1
-        return deleted
+        return delete_captures(self.captures_root, self._within, kind, older_than_s)
 
     def _restrict(self) -> bool:
         """The captures folder is the owner's alone; what is created in it inherits that."""
@@ -487,28 +476,15 @@ class Senses:
     def start_retention(self) -> None:
         """Enforce the age limit from now on, without waiting for the next capture. Needs a
         running event loop; does nothing without one."""
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
-            return
-        if self._sweeper is None:
-            self._sweeper = loop.create_task(self._sweep(), name="captures-retention")
+        if self._retention is None:
+            self._retention = CaptureRetention(
+                self.captures_root, self._within, self.max_age_s, restrict_to_owner
+            )
+        self._retention.start()
 
     def close(self) -> None:
-        if self._sweeper is not None:
-            self._sweeper.cancel()
-            self._sweeper = None
-
-    async def _sweep(self) -> None:
-        with contextlib.suppress(OSError):
-            if self.captures_root.is_dir():  # pictures an earlier version left readable
-                await asyncio.to_thread(self._restrict)
-        while True:
-            try:
-                await asyncio.to_thread(self.delete, "", self.max_age_s)
-            except OSError as exc:
-                log.warning("captures.sweep_failed", error=type(exc).__name__)
-            await asyncio.sleep(_SWEEP_S)
+        if self._retention is not None:
+            self._retention.close()
 
     async def _store(self, kind: CaptureKind, png: bytes) -> Path:
         folder = self.folder(kind)

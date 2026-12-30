@@ -8,22 +8,41 @@ named the way Nox names its captures are touched.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import re
 import stat
+import time
 from collections.abc import Callable
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Literal
 
+from nox.core.logging import get_logger
 from nox.ipc.tokens import restrict_to_owner
 
 __all__ = [
+    "KINDS",
+    "MAX_AGE_S",
     "CaptureFolderError",
+    "CaptureKind",
+    "CaptureRetention",
     "capture_files",
+    "delete_captures",
     "is_linked",
     "protect_root",
     "protected_folder",
     "trusted_folder",
 ]
+
+log = get_logger(__name__)
+
+CaptureKind = Literal["screen", "camera", "browser"]
+KINDS: tuple[CaptureKind, ...] = ("screen", "camera", "browser")
+
+#: How long a picture is kept.
+MAX_AGE_S = 3600.0
+_SWEEP_S = 60.0
 
 #: The bit of a Windows reparse tag that marks a stand-in for another path (symlink, junction).
 #: Other reparse points (cloud placeholders, deduplication) hold their own content.
@@ -100,3 +119,61 @@ def capture_files(folder: Path, kind: str, within: Path) -> list[tuple[float, Pa
             if stat.S_ISREG(info.st_mode) and own.fullmatch(path.name):
                 found.append((info.st_mtime, path))
     return sorted(found, key=lambda item: item[0], reverse=True)
+
+
+def delete_captures(root: Path, within: Path, kind: str = "", older_than_s: float = 0.0) -> int:
+    """Delete Nox's pictures below `root` of `kind` (all kinds when empty) older than
+    `older_than_s`. Returns how many are gone."""
+    before = time.time() - older_than_s
+    deleted = 0
+    for found in KINDS:
+        if kind and found != kind:
+            continue
+        for modified, path in capture_files(root / found, found, within):
+            if older_than_s and modified > before:
+                continue
+            try:
+                path.unlink()
+            except OSError as exc:
+                log.warning("captures.not_deleted", error=type(exc).__name__)
+            else:
+                deleted += 1
+    return deleted
+
+
+@dataclass(slots=True)
+class CaptureRetention:
+    """Enforces the age limit in the background, whichever tools are switched on."""
+
+    root: Path
+    within: Path
+    max_age_s: float = MAX_AGE_S
+    restrict: Callable[..., bool] | None = None
+    _task: asyncio.Task[None] | None = field(default=None, init=False)
+
+    def start(self) -> None:
+        """Needs a running event loop; does nothing without one."""
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        if self._task is None:
+            self._task = loop.create_task(self._sweep(), name="captures-retention")
+
+    def close(self) -> None:
+        if self._task is not None:
+            self._task.cancel()
+            self._task = None
+
+    async def _sweep(self) -> None:
+        try:
+            if self.root.is_dir():  # pictures an earlier version left readable
+                await asyncio.to_thread(protect_root, self.root, self.within, self.restrict)
+        except OSError as exc:
+            log.warning("captures.folder_not_protected", error=type(exc).__name__)
+        while True:
+            try:
+                await asyncio.to_thread(delete_captures, self.root, self.within, "", self.max_age_s)
+            except OSError as exc:
+                log.warning("captures.sweep_failed", error=type(exc).__name__)
+            await asyncio.sleep(_SWEEP_S)
