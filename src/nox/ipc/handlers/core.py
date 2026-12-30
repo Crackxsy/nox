@@ -413,7 +413,11 @@ class CoreHandlers:
             await privacy.set_mode(p.mode, by=ctx.role, confirmed=p.confirmed)
         if any(value is not None for value in (p.microphone, p.screen, p.camera)):
             await privacy.set_capture(
-                microphone=p.microphone, screen=p.screen, camera=p.camera, by=ctx.role
+                microphone=p.microphone,
+                screen=p.screen,
+                camera=p.camera,
+                by=ctx.role,
+                lasting=True,
             )
         await core.state.update("privacy.mode", privacy.mode.value, reason="privacy.set")
         try:
