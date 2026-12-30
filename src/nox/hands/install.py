@@ -10,7 +10,8 @@ package tools only when the user turned them on, `web.*` whenever the web is all
 store whenever the database is present (`mic` only once a recording backend exists), `browser.*`
 and the senses (`screen.capture`, `camera.snapshot`, `vision.describe`) unless switched off. The
 returned runtime closes the browser on shutdown and lets a test or the benchmark swap the capture
-backends (`runtime.senses`).
+backends (`runtime.senses`). Old pictures are deleted even with the senses switched off: the
+browser and paired devices store them too, and earlier runs may have left some.
 """
 
 from __future__ import annotations
@@ -26,7 +27,7 @@ from nox.core.config import NoxConfig
 from nox.core.extension import ExtensionRuntime
 from nox.core.logging import get_logger
 from nox.hands.browser import BrowserSession, BrowserSettings, register_browser_tools
-from nox.hands.capture_files import trusted_folder
+from nox.hands.capture_files import CaptureRetention, trusted_folder
 from nox.hands.consent_tools import register_consent_ipc, register_consent_tools
 from nox.hands.consents import ConsentRepository
 from nox.hands.mic import Indicator, Transcriber, register_mic_tool
@@ -66,10 +67,14 @@ class HandsRuntime:
 
     browser: BrowserSession | None = None
     senses: Senses | None = None
+    #: The age limit on stored pictures, where the senses are not there to enforce it.
+    retention: CaptureRetention | None = None
 
     async def stop(self) -> None:
         if self.senses is not None:
             self.senses.close()
+        if self.retention is not None:
+            self.retention.close()
         if self.browser is not None:
             await self.browser.close()
 
@@ -182,6 +187,9 @@ def install(core: CoreLike) -> ExtensionRuntime:
     if config.hands.senses_enabled and privacy is not None:
         runtime.senses = _build_senses(core, captures, data, privacy)
         register_sense_tools(registry, runtime.senses)
+    else:
+        runtime.retention = CaptureRetention(captures, data)
+        runtime.retention.start()
 
     log.info(
         "hands.installed",
