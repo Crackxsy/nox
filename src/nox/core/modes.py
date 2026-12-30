@@ -10,11 +10,13 @@ Every caller - the dashboard, presets, a spoken "lass uns streamen" - goes throu
 A switch is all or nothing: without the profile there is no new mode. And where a PIN is in force,
 a switch that would allow more than both the current and the configured profile needs it, whoever
 asks - a voice command or a preset cannot enter a PIN, so they are refused. The shipped everyday
-modes stay free on the default setup (`_EVERYDAY_FROM_DEFAULT`).
+modes stay free on the default setup while its profiles are unedited (`_EVERYDAY_FROM_DEFAULT`).
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -48,7 +50,19 @@ DEFAULT_PROFILE = "companion"
 #: The one exception to "allows more needs the PIN": with the shipped default (`companion`)
 #: configured, these profiles may differ in hosts, calendar feeds and rules without it - they are
 #: the everyday modes Nox ships. Cloud, memory, screenshots, folders and tools are still compared.
+#: It holds only while the active, the configured and the target profile are as shipped.
 _EVERYDAY_FROM_DEFAULT = frozenset(PROFILE_FOR_MODE.values())
+
+#: `_digest` of every profile in `config/profiles`; a test fails when a file and this differ.
+SHIPPED_DIGESTS: dict[str, str] = {
+    "coding": "70c1588110e770b36346d539dd858515fcddce1bac2aa3712622f37001119e45",
+    "companion": "16ab56d72aaa9234b53eff3d4a366726d568951c72d58743cf2ce1b443565007",
+    "offline": "3e45d1d2ec14dd20cc89d6e313a5d81efcf0e649155836899469fe7c43802f68",
+    "research": "05163359602579887e99e5e38a3fa73da1391fcf3de5c120b68cb8f5b4cb429b",
+    "rocket_league": "70c27c3f5655fdd866094572dfe18181b410c75afe60548bee06ae8b7366128f",
+    "stream": "7c93165b8c56814298db6b9177a1d7b4d9e41dec60b08159b3cf65f700edf5ca",
+    "work": "be5adebe081d7abffc819160eda77920d9ccbf589cdd41a19ba186e9caf1a013",
+}
 
 _STRENGTH = {"allow": 0, "confirm": 1, "deny": 2}
 
@@ -105,6 +119,17 @@ class _Profile(Protocol):
 
     @property
     def rules(self) -> Sequence[_Rule]: ...
+
+    def model_dump(self, *, mode: str) -> dict[str, Any]: ...
+
+
+def _digest(profile: _Profile) -> str:
+    content = json.dumps(profile.model_dump(mode="json"), sort_keys=True)
+    return hashlib.sha256(content.encode()).hexdigest()
+
+
+def _as_shipped(*profiles: _Profile) -> bool:
+    return all(SHIPPED_DIGESTS.get(profile.id) == _digest(profile) for profile in profiles)
 
 
 def _widens_permissions(current: _Profile, target: _Profile) -> bool:
@@ -199,7 +224,8 @@ class ModeGuard:
             return True  # an unreadable configured profile grants nothing
         if target.id == baseline.id:
             return False
-        if baseline.id == DEFAULT_PROFILE and target.id in _EVERYDAY_FROM_DEFAULT:
+        everyday = baseline.id == DEFAULT_PROFILE and target.id in _EVERYDAY_FROM_DEFAULT
+        if everyday and _as_shipped(current, baseline, target):
             return _widens_permissions(baseline, target)
         return self._widens(baseline, target)
 
