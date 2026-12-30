@@ -29,7 +29,13 @@ from nox.core.health_reasons import provider_reason_code, shown_plugin_id
 from nox.core.logging import get_logger
 from nox.core.modes import DEFAULT_PROFILE as MODE_DEFAULT_PROFILE
 from nox.core.modes import PROFILE_FOR_MODE as MODE_PROFILES
-from nox.core.modes import ModeSwitchError, guard_for, refusal_sentence, switch_mode
+from nox.core.modes import (
+    ModeSwitchError,
+    guard_for,
+    profile_for,
+    refusal_sentence,
+    switch_mode,
+)
 from nox.core.state import Mode, PrivacyMode, SystemLevel
 from nox.ipc import pet_view
 from nox.ipc.dispatch import EmptyPayload, RequestContext
@@ -371,7 +377,7 @@ class CoreHandlers:
         engine = core.security.engine
         guard = guard_for(core.security, core.config)
         try:
-            needs_pin = guard.needs_pin(engine, p.mode)
+            needs_pin = guard.needs_pin(engine, profile_for(p.mode))
             if needs_pin:
                 try:
                     await core.security.gate.require(p.pin, action="mode.set", by=ctx.role)

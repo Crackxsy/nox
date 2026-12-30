@@ -22,6 +22,7 @@ from nox.core.events import HealthStatus
 from nox.core.health import Check
 from nox.core.health_reasons import OK, note_detail
 from nox.core.logging import get_logger
+from nox.core.modes import guard_for
 from nox.core.tasks import TaskQueue
 from nox.data.repos import TaskRepository, TaskRow
 from nox.data.rl_repos import RlEventRepository, RlMatchRepository, RlReplayRepository
@@ -122,7 +123,12 @@ def install(core: Any) -> RlRuntime:
     replays = RlReplayRepository(core.db)
 
     runtime = RlRuntime(
-        mode_bridge=RlModeBridge(core.bus, core.state, core.security.engine),
+        mode_bridge=RlModeBridge(
+            core.bus,
+            core.state,
+            core.security.engine,
+            guard_for(core.security, core.config),
+        ),
         persistence=RlPersistenceService(
             core.bus,
             matches,

@@ -15,6 +15,7 @@ from typing import Any, Protocol
 
 from nox.core.events import E, Event, EventBus
 from nox.core.logging import get_logger
+from nox.core.modes import ModeGuard, ModeSwitchError
 from nox.data.rl_repos import (
     RlEventRepository,
     RlMatchRepository,
@@ -35,6 +36,8 @@ class ModeSetter(Protocol):
 
     def set_profile(self, profile_id: str, *, by: str) -> None: ...
 
+    def active_profile(self) -> Any: ...
+
 
 # ---- mode bridge ------------------------------------------------------------------
 
@@ -43,17 +46,22 @@ class RlModeBridge:
     """`game.detected`/`game.ended` -> `system.mode_changed`.
 
     Mirrors what the `mode.set` request does (mode + security profile + event), triggered by the
-    plugin's game detector instead of a dashboard or voice request. When the security profile
-    cannot be switched, the published event says so (`profile_applied=False`) instead of implying
-    that the game-mode permissions are in force.
+    plugin's game detector instead of a dashboard or voice request. Nobody can enter a PIN here, so
+    where `guard` asks for one only the mode changes. The end of the game puts back the profile that
+    was active before it, and leaves whatever was chosen during the game. When the security profile
+    does not switch, the published event says so instead of implying that it did.
     """
 
-    def __init__(self, bus: EventBus, state: Any, security_engine: ModeSetter) -> None:
+    def __init__(
+        self, bus: EventBus, state: Any, security_engine: ModeSetter, guard: ModeGuard
+    ) -> None:
         self._bus = bus
         self._state = state
         self._security = security_engine
+        self._guard = guard
         self._unsubs: list[Any] = []
         self._previous_mode = "companion"
+        self._previous_profile: str | None = None
 
     def start(self) -> None:
         self._unsubs = [
@@ -72,6 +80,7 @@ class RlModeBridge:
         current = str(self._state.get("assistant.mode") or "companion")
         if current != "rocket_league":
             self._previous_mode = current
+        reason = self._enter_game_profile()
         await self._state.update("assistant.mode", "rocket_league", reason="game.detected")
         await self._bus.publish(
             Event(
@@ -79,7 +88,7 @@ class RlModeBridge:
                 payload={
                     "previous": self._previous_mode,
                     "current": "rocket_league",
-                    "reason": self._mode_reason("game.detected", "rocket_league"),
+                    "reason": reason,
                     "game_running": True,
                 },
             )
@@ -88,18 +97,40 @@ class RlModeBridge:
     async def _on_ended(self, ev: Event) -> None:
         if str(ev.payload.get("game", "")) != "rocket_league":
             return
-        await self._state.update("assistant.mode", self._previous_mode, reason="game.ended")
+        previous = str(self._state.get("assistant.mode") or "companion")
+        current = self._previous_mode if previous == "rocket_league" else previous
+        reason = "game.ended"
+        if str(self._security.active_profile().id) == "rocket_league":
+            reason = self._mode_reason(reason, self._previous_profile or self._guard.baseline())
+        await self._state.update("assistant.mode", current, reason="game.ended")
         await self._bus.publish(
             Event(
                 name=E.SYSTEM_MODE_CHANGED,
                 payload={
-                    "previous": "rocket_league",
-                    "current": self._previous_mode,
-                    "reason": self._mode_reason("game.ended", "companion"),
+                    "previous": previous,
+                    "current": current,
+                    "reason": reason,
                     "game_running": False,
                 },
             )
         )
+
+    def _enter_game_profile(self) -> str:
+        """Switch to the game profile unless that needs the PIN; returns the event's reason."""
+        active = str(self._security.active_profile().id)
+        if active != "rocket_league":
+            self._previous_profile = active
+        try:
+            refused = self._guard.needs_pin(self._security, "rocket_league")
+        except ModeSwitchError as exc:
+            log.error("rl.profile_switch_failed", profile="rocket_league", error=str(exc))
+            refused = True
+        else:
+            if refused:
+                log.warning("security.mode_switch_needs_pin", mode="rocket_league", by="rl")
+        if refused:
+            return "game.detected; security profile unchanged"
+        return self._mode_reason("game.detected", "rocket_league")
 
     def _mode_reason(self, trigger: str, profile_id: str) -> str:
         """The mode-change reason, including whether the security profile really switched.
