@@ -27,9 +27,7 @@ async def test_the_confirmation_lists_every_step_with_target_and_risk(
 ) -> None:
     book = PlanBook(queue=FakeQueue(), tasks=FakeTasks())
     registry = tools(book)
-    answer = await propose(
-        registry, step(path="eins.txt", password=MADE_UP), step(path="zwei.txt")
-    )
+    answer = await propose(registry, step(path="eins.txt", password=MADE_UP), step(path="zwei.txt"))
     executor = make_executor(registry, engine, audit, bus, killswitch)
     shown: list[dict[str, Any]] = []
 
