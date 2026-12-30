@@ -22,6 +22,7 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 
 from nox.core.logging import get_logger
+from nox.core.modes import ModeSwitchError, refusal_sentence
 from nox.core.state import Mode
 
 log = get_logger(__name__)
@@ -136,14 +137,20 @@ class ModeGate:
         if target is Mode.COMPANION:
             if self.current_mode() != Mode.STREAM.value:
                 return None  # "Begleitermodus" while not streaming is talk, not a command
-            await self.switch(Mode.COMPANION)
+            try:
+                await self.switch(Mode.COMPANION)
+            except ModeSwitchError as exc:
+                return refusal_sentence(exc, language)
             log.info("mode_intent.stream_ended")
             if german:
                 return "Stream-Modus aus. Ich bin wieder ganz bei dir."
             return "Stream mode off. I'm all yours again."
         if self.current_mode() == Mode.STREAM.value:
             return self._report(already=True, german=german)
-        profile = await self.switch(Mode.STREAM)
+        try:
+            profile = await self.switch(Mode.STREAM)
+        except ModeSwitchError as exc:
+            return refusal_sentence(exc, language)
         log.info("mode_intent.stream_started", profile=profile)
         await self._wait_for_plugins()
         return self._report(already=False, german=german)

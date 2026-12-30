@@ -19,6 +19,7 @@ import { isRecord, str } from '../../../shared/guards';
 import { refusalText, useIpcAction } from '../hooks';
 import { type Key, type T, fill, modeHeadline, modeLabel, privacyLabel, profileLabel } from '../i18n';
 import { type IpcClient, IpcError, api } from '../ipc';
+import { usePinGate } from './pinGate';
 import { type CaptureFlags, type DashboardState, PRIVACY_MODES, pinErrorKey } from '../model';
 import { MORE_MODES, PRIMARY_MODES, profileForMode } from './presence';
 
@@ -64,6 +65,7 @@ export function ModeChoice({ t, state, client, device }: ModeChoiceProps) {
   const [draft, setDraft] = useState<string | null>(null);
   const [answer, setAnswer] = useState<{ mode: string; profile: string } | null>(null);
   const { busy, error, run } = useIpcAction(client, t, (e) => refusalText(t, e));
+  const pinGate = usePinGate(t);
   const chosen = draft ?? current;
   const locked = client === null || device;
   const moreOpen = (MORE_MODES as readonly string[]).includes(chosen);
@@ -72,7 +74,7 @@ export function ModeChoice({ t, state, client, device }: ModeChoiceProps) {
     if (!draft || draft === current) return;
     const mode = draft;
     void run('mode', async (c) => {
-      const reply = await api.setMode(c, mode);
+      const reply = await pinGate.withPin((pin) => api.setMode(c, mode, pin));
       const profile = isRecord(reply) ? str(reply.profile) : '';
       setAnswer({ mode, profile: profile || profileForMode(mode) });
       setDraft(null);
@@ -97,6 +99,7 @@ export function ModeChoice({ t, state, client, device }: ModeChoiceProps) {
 
   return (
     <div className="choice-form">
+      {pinGate.dialog}
       <fieldset className="choice" disabled={locked}>
         <legend className="sr-only">{t('mode_title')}</legend>
         {PRIMARY_MODES.map(option)}
