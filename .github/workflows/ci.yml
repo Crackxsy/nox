@@ -36,17 +36,18 @@ jobs:
     # Windows runner the job needs about 20 minutes now.
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-python@v7.1.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
 
       - name: Install uv
-        run: python -m pip install uv
+        run: |
+          python -m pip install --require-hashes --no-deps --only-binary :all: -r scripts/uv-requirements.txt
 
       - name: Sync dependencies
-        run: python -m uv sync --extra dev --extra shell --extra rl
+        run: python -m uv sync --locked --extra dev --extra shell --extra rl
 
       - name: Put the project venv on PATH
         shell: pwsh
@@ -104,9 +105,9 @@ jobs:
         # ubuntu-24.04-arm is the Raspberry Pi's architecture (aarch64).
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-python@v7.1.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
 
@@ -127,7 +128,7 @@ jobs:
       # No `shell` extra: the server has no desktop, and PySide6 has no wheel for the Pi's glibc.
       # `rl` for the Rocket League plugin's tests (OpenCV headless has ARM64 wheels).
       - name: Sync dependencies
-        run: python -m uv sync --extra dev --extra rl
+        run: python -m uv sync --locked --extra dev --extra rl
 
       - name: shellcheck the installers
         run: shellcheck --severity=warning scripts/install-linux.sh scripts/install-macos.sh installer/linux/nox-command.sh
@@ -180,9 +181,9 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-python@v7.1.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
 
@@ -195,7 +196,7 @@ jobs:
         run: python -m uv sync --frozen --no-build --dry-run --extra senses --extra browser --extra voice --extra voice-supertonic --extra shell
 
       - name: Sync dependencies
-        run: python -m uv sync --extra dev
+        run: python -m uv sync --locked --extra dev
 
       - name: Put the project venv on PATH
         run: echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
@@ -217,7 +218,7 @@ jobs:
       matrix:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Root runs uv, so it is never piped from a download into a shell: the archive is checked
       # against hashes pinned in the script - which must be the ones uv published.
@@ -568,7 +569,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: A user manager for the runner account, as a desktop session has one
         run: |
@@ -701,9 +702,9 @@ jobs:
       matrix:
         app: [pet, dashboard]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22"
           cache: "npm"
@@ -740,7 +741,7 @@ jobs:
       # scripts/relief/build_relief.py makes from the checked-in configs and art; the script's
       # dependencies are pinned in its header. vitest already compares the recorded hashes
       # (reliefAssets.test.ts); this rebuilds every creature and compares the bytes.
-      - uses: actions/setup-python@v7.1.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         if: matrix.app == 'pet'
         with:
           python-version: "3.13"
@@ -749,7 +750,7 @@ jobs:
         if: matrix.app == 'pet'
         shell: bash
         run: |
-          python -m pip install uv
+          python -m pip install --require-hashes --no-deps --only-binary :all: -r scripts/uv-requirements.txt
           for config in ui/pet/scripts/relief/creatures/*.json; do
             python -m uv run --no-project ui/pet/scripts/relief/build_relief.py "$(basename "$config" .json)" --check
           done
@@ -759,7 +760,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Observation-only boundary (docs/SECURITY.md). Rocket League is observation-only (ENGINEERING.md hard rules), and
       # input synthesis is allowed in exactly two files - typing (`keyboard.py`) and the approved
@@ -768,7 +769,7 @@ jobs:
       # keybd_event, mouse_event, SetCursorPos, Post/SendMessage with keyboard or mouse-button
       # messages, and the automation / process-memory APIs; the unit test
       # tests/unit/security/test_input_synthesis_guard.py runs the same script.
-      - uses: actions/setup-python@v7.1.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
       - name: Input synthesis stays in two guarded files
@@ -780,19 +781,20 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # secrets_scan.py needs the base branch and the history, not a shallow clone
 
-      - uses: actions/setup-python@v7.1.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
 
       - name: Install uv
-        run: python -m pip install uv
+        run: |
+          python -m pip install --require-hashes --no-deps --only-binary :all: -r scripts/uv-requirements.txt
 
       - name: Sync dependencies
-        run: python -m uv sync --extra dev --extra shell
+        run: python -m uv sync --locked --extra dev --extra shell
 
       - name: Put the project venv on PATH
         shell: pwsh
@@ -834,7 +836,7 @@ jobs:
 
       - name: Upload third-party license report
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: third-party-licenses
           path: docs/THIRD_PARTY_LICENSES.md
@@ -846,11 +848,11 @@ jobs:
     outputs:
       terms: ${{ steps.terms.outputs.active }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # commit authors, messages and added lines of the whole range
 
-      - uses: actions/setup-python@v7.1.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
 
@@ -886,11 +888,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
-      - uses: actions/setup-python@v7.1.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
 
@@ -911,23 +913,24 @@ jobs:
     # a red run fails the build like any other job.
     continue-on-error: false
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-python@v7.1.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
 
       - name: Install uv
-        run: python -m pip install uv
+        run: |
+          python -m pip install --require-hashes --no-deps --only-binary :all: -r scripts/uv-requirements.txt
 
       - name: Sync dependencies (with e2e extra)
-        run: python -m uv sync --extra dev --extra shell --extra e2e
+        run: python -m uv sync --locked --extra dev --extra shell --extra e2e
 
       - name: Put the project venv on PATH
         shell: pwsh
         run: Add-Content -Path $env:GITHUB_PATH -Value "$pwd\.venv\Scripts"
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22"
           cache: "npm"
@@ -959,7 +962,7 @@ jobs:
 
       - name: Upload click-test videos and screenshots
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: e2e-clicktests
           path: ${{ runner.temp }}/e2e-artifacts
