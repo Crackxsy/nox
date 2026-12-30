@@ -18,6 +18,7 @@ from nox.core.modes import (
     ModeSwitchError,
     _digest,
     guard_for,
+    profile_for,
     switch_mode,
 )
 from nox.core.state import Mode
@@ -158,7 +159,7 @@ def _needs_pin(configured: dict[str, Any], target: dict[str, Any]) -> bool:
         loopback=lambda: ("127.0.0.1:11434",),
     )
     engine = SimpleNamespace(active_profile=lambda: profiles["own"])
-    return own.needs_pin(cast("Any", engine), Mode.COMPANION)
+    return own.needs_pin(cast("Any", engine), "companion")
 
 
 @pytest.mark.parametrize(
@@ -230,14 +231,14 @@ def test_the_shipped_everyday_modes_need_no_pin_on_the_default_setup(
 ) -> None:
     shipped, provider = _shipped("companion")
     engine = SimpleNamespace(active_profile=lambda: provider.get(current))
-    assert not shipped.needs_pin(cast("Any", engine), mode)
+    assert not shipped.needs_pin(cast("Any", engine), profile_for(mode))
 
 
 @pytest.mark.parametrize("baseline", ["offline", "work", "coding"])
 def test_the_shipped_exception_holds_for_the_default_setup_only(baseline: str) -> None:
     shipped, provider = _shipped(baseline)
     engine = SimpleNamespace(active_profile=lambda: provider.get(baseline))
-    assert shipped.needs_pin(cast("Any", engine), Mode.COMPANION)
+    assert shipped.needs_pin(cast("Any", engine), "companion")
 
 
 def test_the_digests_match_the_shipped_profiles() -> None:
@@ -283,4 +284,22 @@ def test_an_edited_profile_loses_the_shipped_exception(
     profiles[changed] = change(profiles[changed])
     own = replace(shipped, profile=profiles.__getitem__)
     engine = SimpleNamespace(active_profile=lambda: profiles[current])
-    assert own.needs_pin(cast("Any", engine), mode)
+    assert own.needs_pin(cast("Any", engine), profile_for(mode))
+
+
+@pytest.mark.parametrize("current", ["companion", "coding", "stream", "research", "rocket_league"])
+def test_the_shipped_game_profile_is_free_on_the_default_setup(current: str) -> None:
+    shipped, provider = _shipped("companion")
+    engine = SimpleNamespace(active_profile=lambda: provider.get(current))
+    assert not shipped.needs_pin(cast("Any", engine), "rocket_league")
+
+
+def test_an_edited_game_profile_loses_the_shipped_exception() -> None:
+    shipped, provider = _shipped("companion")
+    profiles = {name: provider.get(name) for name in provider.available()}
+    profiles["rocket_league"] = _with_deny(profiles["rocket_league"]).model_copy(
+        update={"egress_allowlist": ["x.example.com:443"]}
+    )
+    own = replace(shipped, profile=profiles.__getitem__)
+    engine = SimpleNamespace(active_profile=lambda: profiles["companion"])
+    assert own.needs_pin(cast("Any", engine), "rocket_league")
