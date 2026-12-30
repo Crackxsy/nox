@@ -14,7 +14,8 @@ write and the zone becoming active. This sensor checks the zone itself
 title text never does, in or out of a zone check. In privacy mode private (private mode
 included) and offline no title is persisted or published at all; switching into one of them takes
 the current title out at once (`NoxStateManager` also removes it from the checkpoint history). A
-stop (kill switch) takes the current title out at the next poll. `PrivacyService.observe_foreground` still gets
+stop (kill switch) takes the current title out at the next poll.
+`PrivacyService.observe_foreground` still gets
 the real title (it needs it to match), but never stores or forwards it either.
 """
 
