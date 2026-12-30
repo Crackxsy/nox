@@ -116,7 +116,10 @@ def install(core: CoreLike) -> PresetsRuntime:
     runner = PresetRunner(settings=settings, call_tool=call_tool, set_mode=set_mode, say=say)
 
     register_preset_tools(core.tool_registry, runner, settings)
-    register_preset_ipc(core.registry, runner, settings)
+    stop_tests = register_preset_ipc(core.registry, runner, settings)
+    killswitch = getattr(getattr(core, "security", None), "killswitch", None)
+    if killswitch is not None:
+        killswitch.register_stop_hook("presets.action_tests", stop_tests)
 
     if core.orchestrator is not None:
         core.orchestrator.preset_gate = VoicePresetGate(

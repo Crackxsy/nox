@@ -61,6 +61,7 @@ from nox.security.privacy import privacy_state_for_workers
 from nox.tools import executor as tool_errors
 from nox.tools.effects import TOOL_EFFECTS
 from nox.tools.registry import CallScope, Scope
+from nox.util.proc import descendants_of, kill_processes, kill_with_children
 
 WORKER_TOKEN_ENV = "NOX_WORKER_TOKEN"  # noqa: S105 - an env var name, not a secret
 
@@ -1170,6 +1171,8 @@ class PluginManager:
         proc = rec.process
         if proc is None or proc.poll() is not None:
             return
+        # What the worker started, noted while it can still be found through it.
+        children = descendants_of(proc.pid)
         proc.terminate()
         try:
             await asyncio.wait_for(
@@ -1177,8 +1180,12 @@ class PluginManager:
             )
         except TimeoutError:
             log.warning("plugin.terminate_timeout", plugin=rec.plugin_id)
-            proc.kill()
-            with contextlib.suppress(TimeoutError):  # a killed process takes a moment to be gone
+        finally:  # also when the stop is cancelled (the kill switch bounds its hooks)
+            if proc.poll() is None:
+                kill_with_children(proc)
+            kill_processes(children)
+        if proc.poll() is None:  # a killed process takes a moment to be gone
+            with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(
                     asyncio.to_thread(proc.wait), timeout=self.settings.terminate_timeout_s
                 )

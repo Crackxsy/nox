@@ -58,6 +58,9 @@ def install(core: Any) -> VoiceModelService:
     )
     register_voice_model_ipc(core.registry, hearing, "voice.hearing")
     service.companion = hearing
+    killswitch = getattr(getattr(core, "security", None), "killswitch", None)
+    if killswitch is not None:
+        killswitch.register_stop_hook("voice.downloads", service.cancel_download)
     bus = getattr(core, "bus", None)
     if bus is not None:
         service.watch(bus)

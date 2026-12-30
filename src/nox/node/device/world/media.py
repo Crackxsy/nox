@@ -18,6 +18,7 @@ from typing import Any, Protocol
 
 from nox.node.device.tools import NodeRefusal, _powershell
 from nox.security.reserved import untrusted_text
+from nox.util.proc import end_process
 
 _CREATE_NO_WINDOW = 0x08000000
 
@@ -42,9 +43,8 @@ async def run_quietly(argv: list[str], env: dict[str, str]) -> tuple[int, str]:
     )
     try:
         out, _ = await asyncio.wait_for(process.communicate(), 15)
-    except (TimeoutError, asyncio.CancelledError):
-        process.kill()
-        raise
+    finally:
+        await end_process(process)
     return process.returncode or 0, out.decode("utf-8", "replace")[:_MAX_OUTPUT]
 
 

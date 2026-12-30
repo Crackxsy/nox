@@ -18,6 +18,13 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   cancelled proposal ends its test run.
 
 ### Fixed
+- **Stopping ends the programs Nox started.** After a cancel, "stop", the emergency stop or a
+  tool's time limit, preset actions, the test run of a change proposal, git, clip trimming,
+  package installs, cloud calls, notifications, media commands, MCP servers, plugins, workers,
+  model downloads and the automation browser no longer run on, and neither does what they
+  started themselves. An application a program opened and left behind stays open. A preset
+  action may now use its whole configured time, and a package install has 15 minutes. On Linux
+  a cancelled package command is asked to end, not killed.
 - **Backups hold the notes and settings.** A backup held the database only. A zip next to each
   copy now holds the vault, `user.yaml` and own profiles, rotated and purged with it
   (`backup.include_files`, `backup.files_max_mb`); `nox backup files <name> --to <folder>` unpacks

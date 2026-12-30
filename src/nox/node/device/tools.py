@@ -25,6 +25,7 @@ from pydantic import BaseModel
 from nox.node.device.appid import toast_app_id
 from nox.node.wire.arguments import NoArgs, NotifyArgs
 from nox.node.wire.sysinfo import system_info
+from nox.util.proc import end_process
 
 __all__ = [
     "NodeRefusal",
@@ -157,8 +158,9 @@ class PlatformNotifier:
         try:
             _out, err = await asyncio.wait_for(process.communicate(), 15)
         except TimeoutError:
-            process.kill()
             raise RuntimeError("the notification service did not answer") from None
+        finally:
+            await end_process(process)
         if process.returncode != 0:
             raise RuntimeError(f"the notification failed: {err.decode(errors='replace')[:200]}")
 

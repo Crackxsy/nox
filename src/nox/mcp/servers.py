@@ -799,13 +799,17 @@ class McpServerManager:
                 monitor.cancel()
                 with contextlib.suppress(asyncio.CancelledError, Exception):
                     await monitor
-        if server.client is not None:
-            with contextlib.suppress(Exception):
-                await server.client.close()
-            server.client = None
         process = server.process
-        if process is None:
-            return True
+        try:
+            if server.client is not None:
+                with contextlib.suppress(Exception):
+                    await server.client.close()
+                server.client = None
+        finally:  # a stop cancelled while closing the connection still ends the process
+            stopped = process is None or await self._end_process(server, process, grace_s)
+        return stopped
+
+    async def _end_process(self, server: _Server, process: LaunchedServer, grace_s: float) -> bool:
         try:
             await process.terminate(grace_s)
             await asyncio.wait_for(process.wait(), EXIT_WAIT_S)

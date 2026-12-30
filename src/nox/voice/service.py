@@ -34,6 +34,7 @@ from typing import Any, Protocol
 from nox.core.events.names import E
 from nox.ipc.dispatch import EmptyPayload, RequestContext, RequestRegistry
 from nox.ipc.roles import LOCAL_UI_ROLES
+from nox.util.proc import descendants_of, kill_processes
 from nox.voice._logging import get_logger
 from nox.voice.engine_status import loggable_error, safe_detail
 from nox.voice.model_setup import (
@@ -204,6 +205,7 @@ class VoiceModelService:
     async def _run(self, argv: list[str], engine: str) -> None:
         last_log = ""
         code: int | None = None
+        process: DownloadProcess | None = None
         try:
             process = await self._spawn(argv)
             self._process = process
@@ -239,6 +241,8 @@ class VoiceModelService:
             log.warning("voice.model_download_failed", engine=engine, error=loggable_error(exc))
             return
         finally:
+            if process is not None and process.returncode is None:  # cancelled or failed
+                self._end(process)
             self._process = None
         if self._abort_reason:
             self._finish_privacy_abort(engine)
@@ -287,6 +291,24 @@ class VoiceModelService:
             task.cancel()
         await asyncio.gather(task, return_exceptions=True)
         return True
+
+    def _end(self, process: DownloadProcess) -> None:
+        children = descendants_of(process.pid)
+        self._terminate(process)
+        kill_processes(children)
+
+    async def cancel_download(self) -> None:
+        """Kill switch: end the running download, and the companion's. Nothing is removed, and
+        the service stays usable."""
+        if self.companion is not None:
+            await self.companion.cancel_download()
+        task = self._task
+        if task is None or task.done():
+            return
+        if self._process is not None:
+            self._end(self._process)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
 
     @staticmethod
     def _terminate(process: DownloadProcess) -> None:

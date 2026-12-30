@@ -39,7 +39,7 @@ from nox.ai.providers.claude_session import kill_tree
 from nox.core.jobobject import JobObject
 from nox.core.logging import get_logger
 from nox.util.aio import maybe_await
-from nox.util.proc import creation_flags
+from nox.util.proc import creation_flags, kill_with_children
 
 log = get_logger(__name__)
 
@@ -588,10 +588,7 @@ async def _kill(proc: asyncio.subprocess.Process, job: JobObject | None) -> None
         job.close()  # also what has outlived its parent
     if proc.returncode is not None:
         return
-    try:
-        proc.kill()
-    except ProcessLookupError:
-        return
+    kill_with_children(proc)
     try:
         await asyncio.wait_for(proc.wait(), timeout=5.0)
     except TimeoutError:

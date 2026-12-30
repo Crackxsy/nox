@@ -25,6 +25,9 @@ log = get_logger(__name__)
 
 __all__ = ["PackageResult", "RunPackage", "register_package_tools", "winget_argv", "apt_argv"]
 
+#: How long an install or removal may take; the executor ends the installer when it passes.
+PACKAGE_TIMEOUT_S = 15 * 60.0
+
 #: A package id: letters, digits and the few punctuation marks real ids use. No spaces, no shell
 #: metacharacters - so the id can never smuggle a second command into the fixed argv.
 _PACKAGE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$")
@@ -108,6 +111,7 @@ def register_package_tools(registry: ToolRegistry, run: RunPackage) -> None:
                 input_model=PackageInput,
                 risk=Risk.HIGH,
                 handler=_make(action),
+                timeout_s=PACKAGE_TIMEOUT_S,
                 side_effects=True,
                 local=False,
                 rememberable=False,

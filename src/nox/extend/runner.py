@@ -18,19 +18,18 @@ Nothing here merges, pushes or restarts anything.
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import re
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any, Protocol
 from uuid import uuid4
 
-from nox.ai.providers.claude_session import kill_tree
 from nox.core.config.extend import ExtendConfig
 from nox.core.jobobject import JobObject
 from nox.core.logging import get_logger
 from nox.extend import repo
 from nox.extend.model import Proposal, ProposalState
+from nox.util.proc import end_process
 
 log = get_logger(__name__)
 
@@ -276,12 +275,12 @@ class ProposalRunner:
         except TimeoutError:
             return (f"the tests took longer than {config.test_timeout_s:.0f}s", False)
         finally:
-            # Timed out or cancelled: neither the suite nor what it started goes on writing.
-            if process.returncode is None:
-                kill_tree(process.pid)
-            job.close()
-            with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(process.wait(), timeout=5.0)
+            # Over time or cancelled: the whole test run goes. The job object also ends
+            # what has outlived its parent.
+            try:
+                await end_process(process)
+            finally:
+                job.close()
         text = _ANSI.sub("", out.decode("utf-8", errors="replace"))
         # The tail is where a test runner says what failed; the head is machine configuration.
         tail = "\n".join(text.strip().splitlines()[-20:])

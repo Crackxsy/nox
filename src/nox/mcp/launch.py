@@ -32,6 +32,7 @@ from typing import Any, Protocol
 from nox.core.logging import get_logger
 from nox.core.netloc import NetlocError, split_netloc
 from nox.mcp.client import MAX_MESSAGE_BYTES, McpClientError, StdioTransport, Transport
+from nox.util.proc import descendants_of, kill_processes, kill_with_children
 
 log = get_logger(__name__)
 
@@ -152,15 +153,20 @@ class _Process:
 
     async def terminate(self, timeout_s: float = 2.0) -> None:
         if self._process.returncode is None:
+            # Noted before the server is asked to end: afterwards they have no parent to be
+            # found by.
+            children = descendants_of(self._process.pid)
             with contextlib.suppress(ProcessLookupError):
                 self._process.terminate()
             try:
-                await asyncio.wait_for(self._process.wait(), timeout_s)
-            except TimeoutError:
-                with contextlib.suppress(ProcessLookupError):
-                    self._process.kill()
-                with contextlib.suppress(Exception):
+                with contextlib.suppress(TimeoutError):
                     await asyncio.wait_for(self._process.wait(), timeout_s)
+            finally:  # also when the stop itself is cancelled
+                if self._process.returncode is None:
+                    kill_with_children(self._process)
+                kill_processes(children)
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(self._process.wait(), timeout_s)
         if self._stderr_task is not None:
             self._stderr_task.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):

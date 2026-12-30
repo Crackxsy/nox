@@ -15,7 +15,6 @@ than asked of the caller:
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import os
 import subprocess
 import sys
@@ -25,6 +24,7 @@ from pathlib import Path
 
 from nox.core.config.presets import PresetActionConfig
 from nox.core.logging import get_logger
+from nox.util.proc import end_process
 
 log = get_logger(__name__)
 
@@ -76,16 +76,12 @@ def _working_directory(action: PresetActionConfig) -> str | None:
     return str(directory) if directory.is_dir() else None
 
 
-async def _terminate(process: asyncio.subprocess.Process) -> None:
-    """End a process that outstayed its deadline, without waiting on it forever in turn."""
-    with contextlib.suppress(ProcessLookupError):
-        process.kill()
-    with contextlib.suppress(TimeoutError):
-        await asyncio.wait_for(process.wait(), timeout=2.0)
-
-
 async def run_action(action: PresetActionConfig) -> ActionResult:
-    """Start one registered action and wait for it, up to its own timeout."""
+    """Start one registered action and wait for it, up to its own timeout.
+
+    A program still running at the timeout, or when this call is cancelled, is ended together
+    with everything it started. What it leaves behind after it has ended itself (an application
+    it opened) stays."""
     started = time.perf_counter()
 
     def elapsed_ms() -> float:
@@ -120,7 +116,7 @@ async def run_action(action: PresetActionConfig) -> ActionResult:
     try:
         _, stderr = await asyncio.wait_for(process.communicate(), timeout=action.timeout_s)
     except TimeoutError:
-        await _terminate(process)
+        await end_process(process)
         log.warning("presets.action_timeout", action=action.id, timeout_s=action.timeout_s)
         return ActionResult(
             ok=False,
@@ -129,6 +125,8 @@ async def run_action(action: PresetActionConfig) -> ActionResult:
             duration_ms=elapsed_ms(),
             timed_out=True,
         )
+    finally:
+        await end_process(process)  # cancelled: the kill switch, a stop, the tool's time limit
 
     if process.returncode == 0:
         log.info("presets.action_ran", action=action.id, duration_ms=round(elapsed_ms(), 1))

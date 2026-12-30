@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -41,8 +42,12 @@ from nox.paths import nox_home
 from nox.sandbox import Sandbox, SandboxUnavailable, make_sandbox
 from nox.sandbox.netguard import NetGuard, resolve_all
 from nox.tools.registry import ToolRegistry
+from nox.util.proc import end_process
 
 log = get_logger(__name__)
+
+#: How long a removal or install asked to end may take to do so before Nox stops waiting.
+PACKAGE_END_WAIT_S = 10.0
 
 __all__ = ["install"]
 
@@ -67,8 +72,6 @@ class HandsRuntime:
 
 
 def _shell_program() -> tuple[str, ...]:
-    import sys
-
     if sys.platform == "win32":
         return (
             r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe",
@@ -165,6 +168,9 @@ def install(core: CoreLike) -> ExtensionRuntime:
             guard,
         )
         register_browser_tools(registry, runtime.browser)
+        killswitch = getattr(getattr(core, "security", None), "killswitch", None)
+        if killswitch is not None:  # the next page tool starts it again
+            killswitch.register_stop_hook("hands.browser", runtime.browser.close)
     privacy = getattr(getattr(core, "security", None), "privacy", None)
     if config.hands.senses_enabled and privacy is not None:
         runtime.senses = _build_senses(core, captures, privacy)
@@ -235,8 +241,26 @@ async def _real_package_runner(argv: list[str]) -> tuple[int, str, str]:
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
     )
-    out, err = await proc.communicate()
+    try:
+        out, err = await proc.communicate()
+    finally:
+        await _end_package_command(proc)
     return proc.returncode or 0, out.decode("utf-8", "replace"), err.decode("utf-8", "replace")
+
+
+async def _end_package_command(proc: asyncio.subprocess.Process) -> None:
+    """A cancelled install or removal does not carry on. Windows: the whole tree is killed.
+    Elsewhere the program is `sudo`: it passes a termination request on to apt-get, while killing
+    it would leave apt-get running, so it is only asked to end."""
+    if sys.platform == "win32":
+        await end_process(proc)
+        return
+    if proc.returncode is not None:
+        return
+    with contextlib.suppress(ProcessLookupError):
+        proc.terminate()
+    with contextlib.suppress(TimeoutError):
+        await asyncio.wait_for(proc.wait(), PACKAGE_END_WAIT_S)
 
 
 def capture_indicator_state(privacy: Any, kind: str, active: bool) -> Any:
