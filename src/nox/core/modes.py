@@ -9,8 +9,8 @@ Every caller - the dashboard, presets, a spoken "lass uns streamen" - goes throu
 
 A switch is all or nothing: without the profile there is no new mode. And where a PIN is in force,
 a switch that would allow more than both the current and the configured profile needs it, whoever
-asks - a voice command or a preset cannot enter a PIN, so they are refused. On the default setup
-no mode switch is affected.
+asks - a voice command or a preset cannot enter a PIN, so they are refused. The shipped everyday
+modes stay free on the default setup (`_EVERYDAY_FROM_DEFAULT`).
 """
 
 from __future__ import annotations
@@ -45,6 +45,13 @@ PROFILE_FOR_MODE: dict[Mode, str] = {
 }
 DEFAULT_PROFILE = "companion"
 
+#: The one exception to "allows more needs the PIN": with the shipped default (`companion`)
+#: configured, these profiles may differ in hosts, calendar feeds and rules without it - they are
+#: the everyday modes Nox ships. Cloud, memory, screenshots, folders and tools are still compared.
+_EVERYDAY_FROM_DEFAULT = frozenset(PROFILE_FOR_MODE.values())
+
+_STRENGTH = {"allow": 0, "confirm": 1, "deny": 2}
+
 
 class _State(Protocol):
     def get(self, path: str) -> Any: ...
@@ -72,16 +79,35 @@ class ModePinRequiredError(ModeSwitchError):
     """The switch would loosen a restriction and needs the security PIN."""
 
 
+class _Rule(Protocol):
+    agent: str
+    tool: str
+    action: str
+    mode: str
+    risk: str
+    target: str
+    device: str
+
+    @property
+    def decision(self) -> str: ...
+
+
 class _Profile(Protocol):
     id: str
     cloud_allowed: bool
     memory_writes_allowed: bool
     screenshots_to_cloud: bool
+    calendar_feeds: bool
+    egress_allowlist: list[str]
+    loopback_allowlist: list[str]
     filesystem_roots: list[str]
     tools_allowed: list[str]
 
+    @property
+    def rules(self) -> Sequence[_Rule]: ...
 
-def _widens(current: _Profile, target: _Profile) -> bool:
+
+def _widens_permissions(current: _Profile, target: _Profile) -> bool:
     """Whether `target` allows cloud, memory, screenshots, folders or tools that `current` does not.
 
     An empty folder or tool list inherits the global one, so it is the widest.
@@ -100,6 +126,51 @@ def _widens(current: _Profile, target: _Profile) -> bool:
     return any(old and (not new or not set(new) <= set(old)) for old, new in lists)
 
 
+def _hosts(entries: Sequence[str]) -> set[str]:
+    return {entry.strip().lower() for entry in entries}
+
+
+def _egress(profile: _Profile, global_egress: Sequence[str]) -> set[str]:
+    """The remote hosts in force, as `EgressGuard` picks them; entries are compared as written."""
+    own = profile.egress_allowlist or not profile.cloud_allowed
+    hosts = _hosts(profile.egress_allowlist if own else global_egress)
+    return set() if "none" in hosts else hosts
+
+
+def _widens_rules(current: Sequence[_Rule], target: Sequence[_Rule]) -> bool:
+    """A new `allow`, or a `deny`/`confirm` of `current` that is gone, weaker or overtaken.
+
+    The first matching rule decides, so a weaker rule newly placed in front counts too.
+    """
+
+    def signature(rule: _Rule) -> tuple[str, ...]:
+        match = (rule.agent, rule.tool, rule.action, rule.mode, rule.risk, rule.target)
+        return (*match, rule.device, str(rule.decision))
+
+    old = [signature(rule) for rule in current]
+    new = [signature(rule) for rule in target]
+    if any(rule[-1] == "allow" and rule not in old for rule in new):
+        return True
+    for index, rule in enumerate(old):
+        strength = _STRENGTH[rule[-1]]
+        if not strength:
+            continue
+        kept = next(
+            (
+                position
+                for position, other in enumerate(new)
+                if other[:-1] == rule[:-1] and _STRENGTH[other[-1]] >= strength
+            ),
+            None,
+        )
+        if kept is None:
+            return True
+        ahead = set(old[:index])
+        if any(_STRENGTH[other[-1]] < strength and other not in ahead for other in new[:kept]):
+            return True
+    return False
+
+
 @dataclass(frozen=True, slots=True)
 class ModeGuard:
     """What decides whether a mode switch needs the PIN."""
@@ -108,6 +179,9 @@ class ModeGuard:
     #: The id of the configured profile (`security.profile`).
     baseline: Callable[[], str]
     pin_required: Callable[[], bool]
+    #: The global allow-lists (`security.egress_allowlist`, `security.loopback_allowlist`).
+    egress: Callable[[], Sequence[str]]
+    loopback: Callable[[], Sequence[str]]
 
     def needs_pin(self, engine: _Engine, mode: Mode) -> bool:
         if not self.pin_required():
@@ -117,13 +191,32 @@ class ModeGuard:
             target = self.profile(profile_for(mode))
         except (KeyError, ValueError, OSError) as exc:
             raise ModeSwitchError(f"profile {profile_for(mode)!r} cannot be loaded") from exc
-        if target.id == current.id or not _widens(current, target):
+        if target.id == current.id or not self._widens(current, target):
             return False
         try:
             baseline = self.profile(self.baseline())
         except (KeyError, ValueError, OSError):
             return True  # an unreadable configured profile grants nothing
-        return _widens(baseline, target)
+        if target.id == baseline.id:
+            return False
+        if baseline.id == DEFAULT_PROFILE and target.id in _EVERYDAY_FROM_DEFAULT:
+            return _widens_permissions(baseline, target)
+        return self._widens(baseline, target)
+
+    def _widens(self, current: _Profile, target: _Profile) -> bool:
+        """Whether `target` allows anything `current` does not; when in doubt it does."""
+        if _widens_permissions(current, target):
+            return True
+        if target.calendar_feeds and target.cloud_allowed:
+            if not (current.calendar_feeds and current.cloud_allowed):
+                return True
+        egress = self.egress()
+        if not _egress(target, egress) <= _egress(current, egress):
+            return True
+        known = _hosts(current.loopback_allowlist) | _hosts(self.loopback())
+        if not _hosts(target.loopback_allowlist) <= known:
+            return True
+        return _widens_rules(current.rules, target.rules)
 
 
 def guard_for(security: Any, config: Any) -> ModeGuard:
@@ -132,6 +225,8 @@ def guard_for(security: Any, config: Any) -> ModeGuard:
         profile=lambda profile_id: security.profiles.get(profile_id),
         baseline=lambda: str(config.security.profile),
         pin_required=lambda: bool(security.gate.is_required()),
+        egress=lambda: list(config.security.egress_allowlist),
+        loopback=lambda: list(config.security.loopback_allowlist),
     )
 
 
