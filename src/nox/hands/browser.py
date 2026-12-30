@@ -58,7 +58,7 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, Field
 
 from nox.core.logging import get_logger
-from nox.hands.capture_files import capture_files, is_linked
+from nox.hands.capture_files import CaptureFolderError, capture_files, protected_folder
 from nox.sandbox.netguard import BlockedAddress, NetGuard, resolve_all
 from nox.sandbox.proxy import EgressProxy, Resolver, StreamPair
 from nox.security.model import Risk
@@ -433,15 +433,16 @@ class BrowserSession:
         async with self._lock:
             if self._page is None:
                 return {"ok": False, "error": "browser.no_page", "detail": "open a page first"}
+            if not cfg.screenshots_dir:
+                return _no_capture("no captures folder is configured")
             folder = Path(cfg.screenshots_dir)
             within = Path(cfg.screenshots_within) if cfg.screenshots_within else folder.parent
-            if is_linked(folder, within):
-                return {
-                    "ok": False,
-                    "error": "capture.unavailable",
-                    "detail": "the captures folder is a link",
-                }
-            await asyncio.to_thread(folder.mkdir, parents=True, exist_ok=True)
+            try:
+                await asyncio.to_thread(protected_folder, folder.parent, folder.name, within)
+            except CaptureFolderError as exc:
+                return _no_capture(str(exc))
+            except OSError:
+                return _no_capture("the captures folder could not be protected")
             path = folder / f"browser-{int(time.time())}-{uuid.uuid4().hex[:8]}.png"
             await self._page.screenshot(path=str(path), full_page=full_page)
             await asyncio.to_thread(_prune, folder, cfg.keep_screenshots, within)
@@ -551,6 +552,10 @@ class BrowserSession:
 
 class BrowserUnavailable(RuntimeError):  # noqa: N818 - a state, like SandboxUnavailable
     """Playwright or its Chromium is not installed (or cannot start) on this machine."""
+
+
+def _no_capture(detail: str) -> dict[str, Any]:
+    return {"ok": False, "error": "capture.unavailable", "detail": detail}
 
 
 def _prune(folder: Path, keep: int, within: Path) -> None:
