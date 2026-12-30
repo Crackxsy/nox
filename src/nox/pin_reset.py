@@ -114,11 +114,13 @@ def reset_pin(
         raise PinResetError(text["running"])
     store = secrets if secrets is not None else open_secret_store(config.security.secret_store)
     try:
-        if store.get(PIN_SECRET_NAME) is None:
-            say(text["none"])
-            return
+        missing = store.get(PIN_SECRET_NAME) is None
     except SecretStoreError as exc:
         raise PinResetError(text["store"].format(error=exc)) from exc
+    # A PIN that was set and is not in this store still holds: this is the way out of that.
+    if missing and not _pin_recorded(config):
+        say(text["none"])
+        return
     say(text["warning"])
     if ask(text["confirm"].format(word=word)).strip() != word:
         raise PinResetError(text["aborted"])
@@ -126,6 +128,22 @@ def reset_pin(
         raise PinResetError(text["running"])
     _remove(config, store, text)
     say(text["done"])
+
+
+def _pin_recorded(config: NoxConfig) -> bool:
+    path = Path(config.paths.database_dir) / "nox.db"
+    if not path.is_file():
+        return False
+    try:
+        database = Database(path)
+    except (OSError, sqlite3.Error):
+        return False
+    try:
+        return SqlitePinAttemptStore(database.connection, lock=database.lock).pin_recorded()
+    except sqlite3.Error:
+        return False
+    finally:
+        database.close()
 
 
 def _remove(config: NoxConfig, store: SecretStore, text: dict[str, str]) -> None:
@@ -159,6 +177,8 @@ def _remove(config: NoxConfig, store: SecretStore, text: dict[str, str]) -> None
         except SecretStoreError as exc:
             record(audit, "failed")
             raise PinResetError(text["store"].format(error=exc)) from exc
-        SqlitePinAttemptStore(database.connection, lock=database.lock).clear()  # a lockout too
+        attempts = SqlitePinAttemptStore(database.connection, lock=database.lock)
+        attempts.clear()  # a lockout too
+        attempts.record_pin(False)
     finally:
         database.close()

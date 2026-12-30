@@ -9,6 +9,8 @@ store one - and it must not be one the model can use on its own. Two ways in, bo
 * **The tool** (`consent.grant`), for "Nox, note that the class agreed to ...": HIGH risk and never
   rememberable, so every single grant waits for the user's confirmation in the local dashboard
   (confirmations are answered only by the desktop shell). The model cannot store consent by itself.
+  Where the dashboard would ask for the PIN, the tool refuses and points there: a PIN given in a
+  conversation would reach the model.
 
 Every row records who agreed, the wording, when, and how it was recorded (`recorded_by`), so the
 record shows whether a person typed it or confirmed a sentence the model proposed. Revoking needs no
@@ -61,9 +63,24 @@ def _grant_target(p: dict[str, Any]) -> str:
     return f"{p.get('context', '')} | who: {p.get('who', '')} | wording: {p.get('wording', '')}"
 
 
-def register_consent_tools(registry: ToolRegistry, consents: ConsentRepository) -> None:
+def register_consent_tools(
+    registry: ToolRegistry, consents: ConsentRepository, gate: Any = None
+) -> None:
+    """`consent.grant` as a tool; `gate` is the PIN gate."""
+    from nox.security.gate import PinRequiredError
+
     async def grant(payload: dict[str, Any]) -> dict[str, Any]:
         model = ConsentGrant.model_validate(payload)
+        if gate is not None:
+            try:
+                await gate.require(None, action="consent.grant", by="conversation")
+            except PinRequiredError:
+                return {
+                    "ok": False,
+                    "error": "consent.pin_required",
+                    "message": "A PIN is set: the consent has to be entered in the dashboard, "
+                    "with the PIN. Nothing was stored.",
+                }
         row = consents.grant(
             context=model.context,
             who=model.who,

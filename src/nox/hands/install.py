@@ -154,7 +154,9 @@ def install(core: CoreLike) -> ExtensionRuntime:
         _maybe_register_mic(
             registry, consents, getattr(getattr(core, "security", None), "privacy", None)
         )
-        register_consent_tools(registry, consents)
+        register_consent_tools(
+            registry, consents, getattr(getattr(core, "security", None), "gate", None)
+        )
         ipc = getattr(core, "registry", None)
         if ipc is not None:
             register_consent_ipc(ipc, consents, getattr(core.security, "gate", None))
