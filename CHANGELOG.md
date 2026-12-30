@@ -32,6 +32,16 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   or one of its parents inside Nox's data, `captures.delete` and the automatic clean-up could
   remove other PNG files at the target, and the folder's access rights could be changed there.
   A linked folder is now refused, and only files named by Nox are removed.
+### Fixed (modes and request limits)
+
+- A mode is switched together with its security profile or not at all; if the profile cannot be
+  loaded, Nox says so and keeps the previous mode.
+- With a PIN set, a mode switch that would allow more than both the current and the configured
+  profile (cloud, memory, screenshots, folders, tools) asks for it; voice and presets cannot
+  enter a PIN and are refused. The default setup is unaffected.
+- Only loopback addresses and `localhost` count as this computer, not host names that merely
+  start with `127.`.
+- A chat message is limited to 16,000 characters.
 
 ### Fixed
 - **Stopping ends the programs Nox started.** After a cancel, "stop", the emergency stop or a

@@ -27,6 +27,7 @@ import httpx
 
 from nox.core.events import E, Event, EventBus
 from nox.core.logging import get_logger
+from nox.core.modes import ModeSwitchError
 from nox.core.state import Mode
 
 log = get_logger(__name__)
@@ -87,7 +88,10 @@ class AutoStreamSession:
             if previous is None or self._current_mode() != Mode.STREAM.value:
                 return
             log.info("stream.auto_session_ended", back_to=previous)
-            await self._switch_mode(Mode(previous), "stream.ended")
+            try:
+                await self._switch_mode(Mode(previous), "stream.ended")
+            except ModeSwitchError:
+                log.warning("stream.auto_session_back_refused", mode=previous)
 
     async def live(self, *, source: str) -> bool:
         """The stream is live (`source`: obs | twitch). Returns whether Nox switched modes."""
@@ -99,9 +103,14 @@ class AutoStreamSession:
                 log.info("stream.auto_session_skipped", mode=mode, source=source)
                 await self._notify(mode)
                 return False
+            try:
+                await self._switch_mode(Mode.STREAM, f"stream.live.{source}")
+            except ModeSwitchError:
+                log.warning("stream.auto_session_refused", mode=mode, source=source)
+                await self._notify(mode)
+                return False
             self._switched_from = mode
             log.info("stream.auto_session_started", source=source, previous=mode)
-            await self._switch_mode(Mode.STREAM, f"stream.live.{source}")
             return True
 
 
