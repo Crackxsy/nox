@@ -7,9 +7,10 @@ little state and pushes the events a core would (`settings.changed`, `security.k
 `remote.paired`, ...), so every click has a visible consequence.
 
 One journey per size (phone 390x844, tablet 834x1194, desktop 1440x900) and colour scheme:
-first run -> ask Nox something -> allow a permission question on Heute and deny one in the sheet ->
-pair a phone -> add an extension (MCP) -> change the Modus -> set up the stream -> Stopp and
-Fortsetzen. After the main steps the page is checked with axe-core (WCAG 2.2 AA rules, zero
+first run (skipping the voluntary PIN) -> ask Nox something -> allow a permission question on
+Heute and deny one in the sheet -> pair a phone -> add an extension (MCP) -> change the Modus ->
+set up the stream -> Stopp and Fortsetzen.
+After the main steps the page is checked with axe-core (WCAG 2.2 AA rules, zero
 findings) and for sideways scrolling.
 
 Artifacts (one video per journey, a screenshot per step) go to `NOX_UX_ARTIFACTS` when set,
@@ -686,7 +687,7 @@ def test_household_journey(journey: Journey) -> None:  # noqa: PLR0915 - one jou
     expect(page.locator(".app[data-conn=online]")).to_have_count(1, timeout=UI_TIMEOUT_MS)
 
     # 1. First run: name, what Nox thinks with, voice, the two downloads, privacy (Standard
-    # preselected), how to talk.
+    # preselected), the voluntary PIN, how to talk.
     first = page.get_by_role("dialog", name="Wie heißt du?")
     expect(first).to_be_visible(timeout=UI_TIMEOUT_MS)
     journey.shot("01-first-run")
@@ -704,7 +705,15 @@ def test_household_journey(journey: Journey) -> None:  # noqa: PLR0915 - one jou
     page.get_by_role("button", name="Weiter").click()
     expect(page.get_by_role("radio", name=re.compile("^Standard"))).to_be_checked()
     page.get_by_role("button", name="Weiter").click()
+    # The PIN is voluntary: the step offers to set one, and skipping it sets none.
+    pin = page.get_by_role("dialog", name="Sicherheits-PIN (freiwillig)")
+    expect(pin.get_by_label("Neue PIN", exact=True)).to_be_visible(timeout=UI_TIMEOUT_MS)
+    journey.shot("01c-first-run-pin")
+    journey.axe("first-run-pin")
+    journey.no_sideways_scroll()
+    pin.get_by_role("button", name="Überspringen").click()
     expect(page.get_by_role("heading", level=1, name="So sprichst du mit Nox")).to_be_visible()
+    assert "security.pin.set" not in stub.names()
     page.get_by_role("button", name="Fertig").click()
     expect(page.locator(".first")).to_have_count(0, timeout=UI_TIMEOUT_MS)
     expect(page.get_by_role("heading", level=1, name=re.compile(r"Mila\.$"))).to_be_visible(
