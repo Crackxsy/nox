@@ -132,7 +132,8 @@ class SecurityConfig(StrictSection):
 class CaptureConfig(StrictSection):
     microphone: bool = True
     camera: bool = False
-    screen: bool = True
+    #: Off until the owner turns it on.
+    screen: bool = False
 
 
 class RetentionConfig(StrictSection):

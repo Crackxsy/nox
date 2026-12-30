@@ -6,6 +6,7 @@ from __future__ import annotations
 import pytest
 
 from nox.core.events import E
+from nox.core.state import PrivacyMode
 from nox.security.privacy import PrivacyService
 from nox.sensors.foreground import ForegroundSensor
 from tests.unit.fakes import FakeBus, FakeState
@@ -159,3 +160,24 @@ async def test_returning_to_a_zoned_window_after_a_failed_sample_zones_it_again(
     await sensor.poll()
 
     assert privacy.active_zone == "password_manager"
+
+
+@pytest.mark.parametrize("mode", [PrivacyMode.PRIVATE, PrivacyMode.OFFLINE])
+async def test_no_title_is_kept_in_private_or_offline_mode(
+    probe: FakeWin32Probe,
+    bus: FakeBus,
+    state: FakeState,
+    privacy: PrivacyService,
+    mode: PrivacyMode,
+) -> None:
+    sensor = ForegroundSensor(probe, bus, state, privacy)
+    probe.set_foreground("Entwurf Muster - Editor", "editor.exe")
+    await sensor.poll()
+
+    await privacy.set_mode(mode)
+    await sensor.poll()  # the same window: what was written before is taken out again
+
+    assert state.get("user.window_title") == ""
+    assert state.get("user.application") == "editor.exe"
+    changed = [e for e in bus.published if e.name == E.SENSOR_FOREGROUND_CHANGED]
+    assert changed[-1].payload == {"process": "editor.exe", "title": ""}

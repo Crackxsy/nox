@@ -40,6 +40,7 @@ TOOL_EFFECTS: Mapping[str, ToolEffects] = {
     # The calendar feeds are fetched through the network policy; a call sends nothing of its own.
     **dict.fromkeys(("calendar.today", "calendar.upcoming"), _LOCAL),
     **dict.fromkeys(("capabilities.check", "capabilities.list"), _LOCAL),
+    **dict.fromkeys(("captures.delete", "captures.list"), _LOCAL),
     **dict.fromkeys(("clip.export", "clip.list", "clip.trim"), _LOCAL),
     "clip.tag": _KEEPS,
     **dict.fromkeys(

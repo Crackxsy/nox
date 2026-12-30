@@ -4,13 +4,17 @@ Where a picture may go is the whole design, so it is decided here, below the mod
 result says it plainly:
 
 * **Captures stay on this machine.** `screen.capture` and `camera.snapshot` write a PNG under
-  Nox's runtime folder (`hands/captures/<kind>/`, the newest few kept) and return its *path*, never
-  the image. Nothing leaves unless `vision.describe` is asked to look at it.
+  Nox's runtime folder (`hands/captures/<kind>/`) and return its *path*, never the image. Nothing
+  leaves unless `vision.describe` is asked to look at it. The folder is restricted to the owner's
+  account, a picture is deleted after an hour (and only the newest few are kept until then), and
+  `captures.list` / `captures.delete` show and remove them.
 * **`screen.capture`** (MEDIUM, confirmed, rememberable for the session) runs only in FULL or
   BALANCED - the permission engine refuses PRIVATE and OFFLINE, and this handler checks again -
   and never while a privacy zone is in the foreground, panic or safe mode is on, or the screen
-  capture flag is off. On a headless Pi (no X11 display) it is honestly unavailable; Wayland
-  without X11 too, until the desktop portal is supported.
+  capture flag is off (it is off until the owner turns it on). On Windows, every visible window
+  of a protected zone is blanked in the picture, not only the foreground one; when the windows
+  cannot be listed there is no picture. On a headless Pi (no X11 display) it is honestly
+  unavailable; Wayland without X11 too, until the desktop portal is supported.
 * **`camera.snapshot`** (MEDIUM, confirmed every time - never remembered) needs the camera capture
   flag, which is off by default. While it captures, the capture indicator shows the camera as
   active. Its pictures are processed locally only: `vision.describe` never sends a camera image to
@@ -35,7 +39,7 @@ import sys
 import time
 import uuid
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
@@ -44,6 +48,7 @@ from pydantic import BaseModel, Field
 
 from nox.core.logging import get_logger
 from nox.core.state import PrivacyMode
+from nox.ipc.tokens import restrict_to_owner
 from nox.security.model import Risk
 from nox.tools.registry import ToolRegistry, ToolSpec
 from nox.util.proc import end_process
@@ -61,6 +66,14 @@ __all__ = [
 
 CaptureKind = Literal["screen", "camera", "browser"]
 KINDS: tuple[CaptureKind, ...] = ("screen", "camera", "browser")
+#: How long a picture stays on disk, and how often that is enforced.
+MAX_AGE_S = 3600.0
+_SWEEP_S = 60.0
+
+#: left, top, right, bottom in screen coordinates.
+Rect = tuple[int, int, int, int]
+#: (title, process name) -> the protected zone the window belongs to, or None.
+ZoneMatch = Callable[[str, str], str | None]
 #: Never describe people as anyone in particular - in a camera picture above all.
 _PROMPT_RULES = (
     "Describe only what is visible. Do not identify, name or guess the identity of any person, "
@@ -87,6 +100,8 @@ class PrivacyView(Protocol):
     def allows_cloud(self) -> bool: ...
 
     def allows_screenshot_to_cloud(self) -> bool: ...
+
+    def match_zone(self, window_title: str = "", process_name: str = "") -> str | None: ...
 
 
 Grabber = Callable[[], Awaitable[bytes]]
@@ -135,7 +150,75 @@ def screen_support() -> str | None:
     return None
 
 
-async def grab_screen() -> bytes:
+def visible_windows() -> list[tuple[str, str, Rect]]:
+    """(title, process name, area) of every window that can be seen; empty outside Windows.
+    Raises `CaptureUnavailable` when the windows cannot be listed."""
+    if sys.platform != "win32":
+        return []
+    import ctypes
+    from ctypes import wintypes
+
+    import psutil
+
+    user32 = ctypes.WinDLL("user32")
+    dwmapi = ctypes.WinDLL("dwmapi")
+    enum_proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    user32.EnumWindows.argtypes = [enum_proc, wintypes.LPARAM]
+    for name in ("IsWindowVisible", "IsIconic", "GetWindowTextLengthW"):
+        getattr(user32, name).argtypes = [wintypes.HWND]
+    user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+    user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    dwmapi.DwmGetWindowAttribute.argtypes = [
+        wintypes.HWND,
+        wintypes.DWORD,
+        ctypes.c_void_p,
+        wintypes.DWORD,
+    ]
+    windows: list[tuple[str, str, Rect]] = []
+
+    def one(hwnd: int, _lparam: int) -> bool:
+        if not user32.IsWindowVisible(hwnd) or user32.IsIconic(hwnd):
+            return True
+        cloaked = wintypes.DWORD()  # DWMWA_CLOAKED: on another virtual desktop, not on screen
+        dwmapi.DwmGetWindowAttribute(hwnd, 14, ctypes.byref(cloaked), ctypes.sizeof(cloaked))
+        area = wintypes.RECT()
+        if cloaked.value or not user32.GetWindowRect(hwnd, ctypes.byref(area)):
+            return True
+        title = ctypes.create_unicode_buffer(user32.GetWindowTextLengthW(hwnd) + 1)
+        user32.GetWindowTextW(hwnd, title, len(title))
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+        process = ""
+        with contextlib.suppress(psutil.Error, ValueError):
+            process = psutil.Process(pid.value).name()
+        windows.append((title.value, process, (area.left, area.top, area.right, area.bottom)))
+        return True
+
+    if not user32.EnumWindows(enum_proc(one), 0):
+        raise CaptureUnavailable("the windows could not be checked for protected zones")
+    return windows
+
+
+def protected_areas(windows: list[tuple[str, str, Rect]], match: ZoneMatch) -> list[Rect]:
+    return [area for title, process, area in windows if match(title, process) is not None]
+
+
+def blank_areas(
+    rgb: bytearray, size: tuple[int, int], origin: tuple[int, int], areas: list[Rect]
+) -> None:
+    """Paint `areas` (screen coordinates) black in `rgb`, a picture of `size` taken at `origin`."""
+    width, height = size
+    for left, top, right, bottom in areas:
+        x0, x1 = max(left - origin[0], 0), min(right - origin[0], width)
+        y0, y1 = max(top - origin[1], 0), min(bottom - origin[1], height)
+        if x0 >= x1:
+            continue
+        for y in range(y0, y1):
+            rgb[(y * width + x0) * 3 : (y * width + x1) * 3] = bytes((x1 - x0) * 3)
+
+
+async def grab_screen(protected: ZoneMatch | None = None) -> bytes:
     reason = screen_support()
     if reason is not None:
         raise CaptureUnavailable(reason)
@@ -146,8 +229,15 @@ async def grab_screen() -> bytes:
 
         with mss.mss() as sct:
             monitor = sct.monitors[1] if len(sct.monitors) > 1 else sct.monitors[0]
+            # Looked at before and after the grab, so a window that moves meanwhile is covered.
+            before = protected_areas(visible_windows(), protected) if protected else []
             shot = sct.grab(monitor)
-            png = mss.tools.to_png(shot.rgb, shot.size)
+            rgb = bytearray(shot.rgb)
+            if protected:
+                after = protected_areas(visible_windows(), protected)
+                origin = (monitor["left"], monitor["top"])
+                blank_areas(rgb, (shot.size[0], shot.size[1]), origin, before + after)
+            png = mss.tools.to_png(bytes(rgb), shot.size)
         if not png:
             raise CaptureUnavailable("the screen grab returned nothing")
         return bytes(png)
@@ -232,7 +322,8 @@ class OllamaVision:
                         break
         except (httpx.HTTPError, ValueError, AttributeError) as exc:
             log.info("vision.ollama_unreachable", error=type(exc).__name__)
-        self._cached = (now, found)
+        # "none" is not remembered: a model installed a moment ago counts at once.
+        self._cached = (now, found) if found is not None else None
         return found
 
     async def describe(self, png: bytes, prompt: str) -> str:
@@ -333,24 +424,88 @@ class Senses:
 
     captures_root: Path
     privacy: PrivacyView
-    screen: Grabber = grab_screen
+    #: None: `grab_screen`, with the windows of protected zones blanked.
+    screen: Grabber | None = None
     camera: Grabber = grab_camera
     local_vision: Describer | None = None
     local_model: Callable[[], Awaitable[str | None]] | None = None
     cloud_vision: Describer | None = None
     indicator: Indicator | None = None
     keep: int = 50
+    max_age_s: float = MAX_AGE_S
+    _restricted: bool = field(default=False, init=False)
+    _sweeper: asyncio.Task[None] | None = field(default=None, init=False)
 
     def folder(self, kind: CaptureKind) -> Path:
         return self.captures_root / kind
+
+    def captures(self) -> list[tuple[float, CaptureKind, Path]]:
+        """Every picture on disk as (modified, kind, path), newest first."""
+        found: list[tuple[float, CaptureKind, Path]] = []
+        for kind in KINDS:
+            for path in self.folder(kind).glob("*.png"):
+                with contextlib.suppress(OSError):
+                    found.append((path.stat().st_mtime, kind, path))
+        return sorted(found, key=lambda item: item[0], reverse=True)
+
+    def delete(self, kind: str = "", older_than_s: float = 0.0) -> int:
+        """Delete the pictures of `kind` (all kinds when empty) older than `older_than_s`."""
+        before = time.time() - older_than_s
+        deleted = 0
+        for modified, found, path in self.captures():
+            if (kind and found != kind) or (older_than_s and modified > before):
+                continue
+            try:
+                path.unlink()
+            except OSError as exc:
+                log.warning("captures.not_deleted", error=type(exc).__name__)
+            else:
+                deleted += 1
+        return deleted
+
+    def _restrict(self) -> bool:
+        """The captures folder is the owner's alone; what is created in it inherits that."""
+        if not self._restricted:
+            self.captures_root.mkdir(parents=True, exist_ok=True)
+            self._restricted = restrict_to_owner(self.captures_root, directory=True, strict=False)
+        return self._restricted
+
+    def start_retention(self) -> None:
+        """Enforce the age limit from now on, without waiting for the next capture. Needs a
+        running event loop; does nothing without one."""
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        if self._sweeper is None:
+            self._sweeper = loop.create_task(self._sweep(), name="captures-retention")
+
+    def close(self) -> None:
+        if self._sweeper is not None:
+            self._sweeper.cancel()
+            self._sweeper = None
+
+    async def _sweep(self) -> None:
+        with contextlib.suppress(OSError):
+            if self.captures_root.is_dir():  # pictures an earlier version left readable
+                await asyncio.to_thread(self._restrict)
+        while True:
+            try:
+                await asyncio.to_thread(self.delete, "", self.max_age_s)
+            except OSError as exc:
+                log.warning("captures.sweep_failed", error=type(exc).__name__)
+            await asyncio.sleep(_SWEEP_S)
 
     async def _store(self, kind: CaptureKind, png: bytes) -> Path:
         folder = self.folder(kind)
         path = folder / f"{kind}-{int(time.time())}-{uuid.uuid4().hex[:8]}.png"
 
         def write() -> None:
+            if not self._restrict():
+                raise CaptureUnavailable("the captures folder could not be protected")
             folder.mkdir(parents=True, exist_ok=True)
             path.write_bytes(png)
+            self.delete("", self.max_age_s)
             files = sorted(folder.glob(f"{kind}-*.png"), key=lambda p: p.stat().st_mtime)
             for old in files[: max(len(files) - max(self.keep, 1), 0)]:
                 with contextlib.suppress(OSError):
@@ -378,11 +533,17 @@ class Senses:
             return _refused("a privacy zone is in the foreground")
         if not privacy.allows_capture("screen"):
             return _refused("screen capture is off (capture setting, panic or safe mode)")
+        grab = self.screen
+        if grab is None:
+
+            async def grab() -> bytes:
+                return await grab_screen(privacy.match_zone)
+
         try:
-            png = await self._with_indicator("screen", self.screen)
+            png = await self._with_indicator("screen", grab)
+            path = await self._store("screen", png)
         except CaptureUnavailable as exc:
             return {"ok": False, "error": "capture.unavailable", "detail": str(exc)}
-        path = await self._store("screen", png)
         return {
             "ok": True,
             "path": str(path),
@@ -398,9 +559,9 @@ class Senses:
             )
         try:
             png = await self._with_indicator("camera", self.camera)
+            path = await self._store("camera", png)
         except CaptureUnavailable as exc:
             return {"ok": False, "error": "capture.unavailable", "detail": str(exc)}
-        path = await self._store("camera", png)
         return {"ok": True, "path": str(path), "stays_local": True, "cloud_allowed": False}
 
     def resolve_capture(self, raw: str) -> tuple[CaptureKind, Path] | None:
@@ -428,6 +589,7 @@ class Senses:
                 "browser screenshots)",
             }
         kind, path = found
+        await asyncio.to_thread(self.delete, "", self.max_age_s)
         try:
             png = await asyncio.to_thread(path.read_bytes)
         except OSError:
@@ -485,6 +647,10 @@ class _NoInput(BaseModel):
     pass
 
 
+class DeleteInput(BaseModel):
+    kind: Literal["", "screen", "camera", "browser"] = ""  # empty = every kind
+
+
 class DescribeInput(BaseModel):
     path: str = Field(min_length=1, max_length=1024)
     question: str = Field(default="", max_length=2000)
@@ -501,10 +667,53 @@ def register_sense_tools(registry: ToolRegistry, senses: Senses) -> None:
         model = DescribeInput.model_validate(payload)
         return await senses.describe(model.path, model.question)
 
+    async def listing(_payload: dict[str, Any]) -> dict[str, Any]:
+        await asyncio.to_thread(senses.delete, "", senses.max_age_s)
+        found = await asyncio.to_thread(senses.captures)
+        now = time.time()
+        return {
+            "ok": True,
+            "deleted_after_minutes": int(senses.max_age_s // 60),
+            "captures": [
+                {"kind": kind, "path": str(path), "age_seconds": max(int(now - modified), 0)}
+                for modified, kind, path in found
+            ],
+        }
+
+    async def delete(payload: dict[str, Any]) -> dict[str, Any]:
+        model = DeleteInput.model_validate(payload)
+        return {"ok": True, "deleted": await asyncio.to_thread(senses.delete, model.kind)}
+
+    senses.start_retention()
+    registry.register(
+        ToolSpec(
+            name="captures.list",
+            description="The pictures Nox has taken and still keeps (screen, camera, browser), "
+            "newest first.",
+            input_model=_NoInput,
+            risk=Risk.READ,
+            handler=listing,
+            side_effects=False,
+            local=True,
+        )
+    )
+    registry.register(
+        ToolSpec(
+            name="captures.delete",
+            description="Delete the pictures Nox has taken: all of them, or one kind.",
+            input_model=DeleteInput,
+            risk=Risk.LOW,
+            handler=delete,
+            side_effects=True,
+            local=True,
+            targets=lambda p: str(p.get("kind") or "all"),
+        )
+    )
     registry.register(
         ToolSpec(
             name="screen.capture",
-            description="Screenshot of the main screen, saved locally (returns the path).",
+            description="Screenshot of the main screen, saved locally for an hour (returns the "
+            "path).",
             input_model=_NoInput,
             risk=Risk.MEDIUM,
             handler=screen,
@@ -517,7 +726,7 @@ def register_sense_tools(registry: ToolRegistry, senses: Senses) -> None:
     registry.register(
         ToolSpec(
             name="camera.snapshot",
-            description="One camera picture, kept locally (returns the path).",
+            description="One camera picture, kept locally for an hour (returns the path).",
             input_model=_NoInput,
             risk=Risk.MEDIUM,
             handler=camera,
