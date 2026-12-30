@@ -81,7 +81,7 @@ privacy:
   capture:
     microphone: true
     camera: false
-    screen: true
+    screen: false              # screenshots: off until you turn them on
   zones:                         # apps/windows whose content is never analyzed (titles may be known)
     - banking
     - password_manager

@@ -11,7 +11,9 @@ write and the zone becoming active. This sensor checks the zone itself
 (`PrivacyService.match_zone`, a pure/sync lookup) *before* deciding what to persist: while zoned,
 `user.window_title` and the `sensor.foreground_changed` payload carry an empty string - only
 `user.application` (the process/app identity, "an app was open") and the zone id ever persist, the
-title text never does, in or out of a zone check. `PrivacyService.observe_foreground` still gets
+title text never does, in or out of a zone check. In privacy mode private (private mode
+included) and offline no title is persisted or published at all; switching into one of them takes
+the current title out again within one poll cycle. `PrivacyService.observe_foreground` still gets
 the real title (it needs it to match), but never stores or forwards it either.
 """
 
@@ -21,7 +23,7 @@ import asyncio
 from collections.abc import Callable
 
 from nox.core.events import E, Event, EventBus
-from nox.core.state import StateManager
+from nox.core.state import PrivacyMode, StateManager
 from nox.security.privacy import PrivacyService
 from nox.sensors.history import SensorHistoryStore
 from nox.sensors.win32 import ForegroundInfo, Win32Probe
@@ -48,6 +50,7 @@ class ForegroundSensor:
         self._interval = poll_interval_s
         self._safe_mode = safe_mode
         self._last: ForegroundInfo | None = None
+        self._last_local_only = False
         self._task: asyncio.Task[None] | None = None
         self.last_error = ""
 
@@ -83,8 +86,10 @@ class ForegroundSensor:
         info = self._probe.foreground()
         if self._history is not None:
             self._history.record("foreground", {"process": info.process_name, "changed": False})
+        local_only = self._privacy.mode in (PrivacyMode.PRIVATE, PrivacyMode.OFFLINE)
         if (
             self._last is not None
+            and local_only == self._last_local_only
             and info.title == self._last.title
             and (info.process_name == self._last.process_name)
         ):
@@ -101,7 +106,7 @@ class ForegroundSensor:
         # SQLite, so a zoned title must never reach it even for one write. `match_zone` is a pure
         # lookup (no side effects), safe to call ahead of the actual `observe_foreground()`.
         zoned = self._privacy.match_zone(info.title, info.process_name) is not None
-        visible_title = "" if zoned else info.title
+        visible_title = "" if zoned or local_only else info.title
 
         await self._state.update("user.application", info.process_name, reason="sensor.foreground")
         await self._state.update("user.window_title", visible_title, reason="sensor.foreground")
@@ -122,4 +127,5 @@ class ForegroundSensor:
                 },
             )
         self._last = info
+        self._last_local_only = local_only
         return info

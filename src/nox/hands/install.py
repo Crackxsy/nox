@@ -67,6 +67,8 @@ class HandsRuntime:
     senses: Senses | None = None
 
     async def stop(self) -> None:
+        if self.senses is not None:
+            self.senses.close()
         if self.browser is not None:
             await self.browser.close()
 

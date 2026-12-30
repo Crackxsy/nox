@@ -106,7 +106,8 @@ def install(core: _Core) -> SensorsRuntime:
     (`await runtime.stop`) before reinstalling."""
     cfg = core.config.sensors
     history = SensorHistoryStore(maxlen=cfg.history_len)
-    core.tool_registry.register(make_sensors_status_read_tool(history))
+    privacy = getattr(core.security, "privacy", None)
+    core.tool_registry.register(make_sensors_status_read_tool(history, privacy))
 
     runtime = SensorsRuntime(history=history)
     if not cfg.enabled:

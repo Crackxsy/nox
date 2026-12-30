@@ -160,7 +160,7 @@ def test_from_config_reads_defaults_yaml() -> None:
     svc = PrivacyService.from_config(cfg.privacy)
     assert svc.mode is PrivacyMode.BALANCED
     assert len(svc.zones) == 6
-    assert svc.allows_capture("screen") and not svc.allows_capture("camera")
+    assert not svc.allows_capture("screen") and not svc.allows_capture("camera")
 
 
 # ---- ordering of capture states ------------------------------------------------------------------

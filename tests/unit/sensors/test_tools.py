@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from nox.security.model import Risk
+from nox.security.privacy import PrivacyService
 from nox.sensors.history import SensorHistoryStore
 from nox.sensors.tools import make_sensors_status_read_tool
 
@@ -25,3 +26,20 @@ async def test_returns_latest_sample_per_sensor_or_all() -> None:
 
     missing = await tool.handler({"sensor": "idle"})
     assert missing == {"sensors": {"idle": None}}
+
+
+async def test_says_what_nox_perceives_right_now() -> None:
+    privacy = PrivacyService(capture={"camera": False, "screen": False}, zones=["banking"])
+    tool = make_sensors_status_read_tool(SensorHistoryStore(maxlen=10), privacy)
+
+    await privacy.observe_foreground("Musterbank", "browser.exe")
+    perceiving = (await tool.handler({}))["perceiving"]
+
+    assert perceiving == {
+        "privacy_mode": "balanced",
+        "privacy_zone": "banking",
+        "microphone": False,
+        "camera": False,
+        "screen": False,
+        "window_titles_kept": False,
+    }
