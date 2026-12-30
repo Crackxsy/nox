@@ -14,7 +14,7 @@ from nox.security.model import Decision
 from nox.security.permissions import DefaultPermissionEngine
 from tests.unit.fakes import FakeBus
 from tests.unit.plans.doubles import FakeQueue, FakeTasks
-from tests.unit.plans.test_approval_view import propose, step, tools
+from tests.unit.plans.test_approval_view import MADE_UP, propose, step, tools
 from tests.unit.tools.conftest import FakeKillSwitch
 from tests.unit.tools.test_executor import make_executor
 
@@ -28,7 +28,7 @@ async def test_the_confirmation_lists_every_step_with_target_and_risk(
     book = PlanBook(queue=FakeQueue(), tasks=FakeTasks())
     registry = tools(book)
     answer = await propose(
-        registry, step(path="eins.txt", password="hunter2"), step(path="zwei.txt")
+        registry, step(path="eins.txt", password=MADE_UP), step(path="zwei.txt")
     )
     executor = make_executor(registry, engine, audit, bus, killswitch)
     shown: list[dict[str, Any]] = []
@@ -46,7 +46,7 @@ async def test_the_confirmation_lists_every_step_with_target_and_risk(
     detail = shown[0]["detail"]
     for text in ("step 1", "step 2", "file.write", "medium", "eins.txt", "zwei.txt"):
         assert text in detail
-    assert "hunter2" not in detail
+    assert MADE_UP not in detail
     assert shown[0]["detail_masked"] is True
 
 

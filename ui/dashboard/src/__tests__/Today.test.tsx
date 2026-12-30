@@ -127,7 +127,7 @@ describe('Heute', () => {
 });
 
 describe('the first run', () => {
-  it('walks four skippable steps and writes only what was answered', async () => {
+  it('walks the steps and writes only what was answered', async () => {
     window.localStorage.removeItem(FIRST_RUN_KEY);
     const { client, calls } = fake({
       'config.get': {
@@ -158,6 +158,11 @@ describe('the first run', () => {
     expect((screen.getByRole('radio', { name: /^Standard/ }) as HTMLInputElement).checked).toBe(true);
     await act(async () => screen.getByRole('button', { name: t('ux_first_next') }).click());
     expect(calls.some((c) => c.name === 'privacy.set')).toBe(false);
+    // The PIN is voluntary: skipping it sets none.
+    expect(screen.getByRole('heading', { name: t('first_pin_title') })).toBeTruthy();
+    expect(await screen.findByLabelText(t('pinmanage_new'))).toBeTruthy();
+    await act(async () => screen.getByRole('button', { name: t('ux_first_skip') }).click());
+    expect(calls.some((c) => c.name === 'security.pin.set')).toBe(false);
     await act(async () => screen.getByRole('button', { name: t('ux_first_done') }).click());
     expect(done).toHaveBeenCalled();
     expect(firstRunDone()).toBe(true);

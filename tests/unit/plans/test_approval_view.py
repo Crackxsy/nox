@@ -55,26 +55,30 @@ async def propose(registry: ToolRegistry, *steps: dict[str, Any]) -> dict[str, A
     return await handler({"title": "Aufraeumen", "steps": list(steps)})
 
 
+#: A value that must never be shown. Invented.
+MADE_UP = "never-to-be-shown"
+
+
 def step(tool: str = "file.write", **arguments: Any) -> dict[str, Any]:
     return {"tool": tool, "arguments": arguments, "why": "weil"}
 
 
 def test_the_review_leaves_arguments_out_unless_asked_to_show_them() -> None:
     plan = Plan.model_validate(
-        {"id": "p1", "title": "t", "steps": [step(path="a/b.txt", password="hunter2")]}
+        {"id": "p1", "title": "t", "steps": [step(path="a/b.txt", password=MADE_UP)]}
     )
 
     assert "arguments" not in plan.review()["steps"][0]
     shown = plan.review(show=lambda item: item.arguments)["steps"][0]["arguments"]
     assert "a/b.txt" in shown
-    assert "hunter2" not in shown
+    assert MADE_UP not in shown
 
 
 @pytest.mark.parametrize("role", ["dashboard", "shell", "device"])
 async def test_only_the_local_ui_gets_the_arguments_in_the_list(role: str) -> None:
     book = PlanBook(queue=FakeQueue(), tasks=FakeTasks())
     registry = tools(book)
-    await propose(registry, step(path="a/b.txt", password="hunter2"))
+    await propose(registry, step(path="a/b.txt", password=MADE_UP))
     requests = RequestRegistry()
     register_plan_ipc(requests, book, tools=registry)
     context = RequestContext(
@@ -87,7 +91,7 @@ async def test_only_the_local_ui_gets_the_arguments_in_the_list(role: str) -> No
 
     entry = listing["waiting"][0]["steps"][0]
     assert ("a/b.txt" in entry.get("arguments", "")) is (role != "device")
-    assert "hunter2" not in repr(listing)
+    assert MADE_UP not in repr(listing)
 
 
 async def test_typed_text_stays_hidden_while_the_field_is_unknown() -> None:
