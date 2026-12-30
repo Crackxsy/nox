@@ -26,6 +26,7 @@ from nox.core.config import NoxConfig
 from nox.core.extension import ExtensionRuntime
 from nox.core.logging import get_logger
 from nox.hands.browser import BrowserSession, BrowserSettings, register_browser_tools
+from nox.hands.capture_files import trusted_folder
 from nox.hands.consent_tools import register_consent_ipc, register_consent_tools
 from nox.hands.consents import ConsentRepository
 from nox.hands.mic import Indicator, Transcriber, register_mic_tool
@@ -160,12 +161,14 @@ def install(core: CoreLike) -> ExtensionRuntime:
 
     runtime = HandsRuntime()
     captures = Path(config.paths.runtime_dir) / "hands" / "captures"
+    data = trusted_folder(config.paths)
     if config.hands.browser_enabled:
         runtime.browser = BrowserSession(
             lambda: BrowserSettings(
                 enabled=config.hands.browser_enabled,
                 profile_dir=str(nox_home() / "browser" / "profile"),
                 screenshots_dir=str(captures / "browser"),
+                screenshots_within=str(data),
             ),
             guard,
         )
@@ -175,7 +178,7 @@ def install(core: CoreLike) -> ExtensionRuntime:
             killswitch.register_stop_hook("hands.browser", runtime.browser.close)
     privacy = getattr(getattr(core, "security", None), "privacy", None)
     if config.hands.senses_enabled and privacy is not None:
-        runtime.senses = _build_senses(core, captures, privacy)
+        runtime.senses = _build_senses(core, captures, data, privacy)
         register_sense_tools(registry, runtime.senses)
 
     log.info(
@@ -190,7 +193,7 @@ def install(core: CoreLike) -> ExtensionRuntime:
     return runtime
 
 
-def _build_senses(core: CoreLike, captures: Path, privacy: Any) -> Senses:
+def _build_senses(core: CoreLike, captures: Path, within: Path, privacy: Any) -> Senses:
     """The senses with their real backends: mss/OpenCV grabbers, Ollama and Claude vision."""
     config = core.config
     ollama_cfg = config.ai.providers.ollama
@@ -201,7 +204,7 @@ def _build_senses(core: CoreLike, captures: Path, privacy: Any) -> Senses:
         mode = getattr(getattr(state, "assistant", None), "mode", None)
         return mode is None or str(getattr(mode, "value", mode)) in ollama_cfg.gpu_allowed_modes
 
-    senses = Senses(captures_root=captures, privacy=privacy)
+    senses = Senses(captures_root=captures, within=within, privacy=privacy)
     if egress is not None and ollama_cfg.enabled:
         local = OllamaVision(
             lambda: egress.client(timeout=30.0),
