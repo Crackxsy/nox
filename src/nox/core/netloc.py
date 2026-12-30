@@ -9,6 +9,9 @@ without one, exactly as in a URL.
 
 from __future__ import annotations
 
+import ipaddress
+import re
+
 __all__ = [
     "LOOPBACK_HOSTS",
     "NetlocError",
@@ -19,6 +22,11 @@ __all__ = [
 
 #: Spellings of "this machine" that all denote the same address.
 LOOPBACK_HOSTS: frozenset[str] = frozenset({"localhost", "127.0.0.1", "::1", "0:0:0:0:0:0:0:1"})
+
+
+#: The numeric short forms of a 127.x address (`127.1`, `127.000.000.001`): `ipaddress` rejects
+#: them, the operating system resolves them. Digits only, so no DNS name can match.
+_SHORT_LOOPBACK = re.compile(r"127(\.(0x[0-9a-f]+|[0-9]+)){1,3}\.?")
 
 
 class NetlocError(ValueError):
@@ -71,9 +79,21 @@ def _port(entry: str, port: str) -> str:
 
 
 def is_loopback(host: str) -> bool:
-    """Whether `host` addresses this machine: any `127.x` address, `localhost` or `::1`."""
+    """Whether `host` addresses this machine: a `127.x` address, `::1` or `localhost`.
+
+    The address is parsed, not prefix-matched: a DNS name that merely begins with `127.` is an
+    ordinary remote host.
+    """
     normalised = host.strip().lower().strip("[]")
-    return normalised in LOOPBACK_HOSTS or normalised.startswith("127.")
+    if normalised in LOOPBACK_HOSTS or _SHORT_LOOPBACK.fullmatch(normalised):
+        return True
+    try:
+        address = ipaddress.ip_address(normalised)
+    except ValueError:
+        return False
+    if isinstance(address, ipaddress.IPv4Address):
+        return address.is_loopback
+    return address == ipaddress.IPv6Address("::1")
 
 
 def normalize_loopback_host(host: str) -> str:

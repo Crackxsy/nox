@@ -62,7 +62,7 @@ from nox.core.jobobject import JobObject
 from nox.core.logging import configure_logging, get_logger, shutdown_logging
 from nox.core.loopwatch import LoopWatch
 from nox.core.mode_intents import ModeGate, PluginStatus
-from nox.core.modes import switch_mode
+from nox.core.modes import guard_for, switch_mode
 from nox.core.orchestrator import Orchestrator, OrchestratorConfig
 from nox.core.speech_policy import SpeechPolicy
 from nox.core.state import Mode, PetFunctional, SystemLevel
@@ -629,7 +629,10 @@ class NoxCore:
 
     async def _switch_mode(self, mode: Mode) -> str:
         assert self.state is not None and self.security is not None and self.bus is not None
-        return await switch_mode(self.state, self.security.engine, self.bus, mode, by="voice")
+        guard = guard_for(self.security, self.config)
+        return await switch_mode(
+            self.state, self.security.engine, self.bus, mode, by="voice", guard=guard
+        )
 
     def _stream_plugin_statuses(self) -> list[PluginStatus]:
         """The enabled plugins the stream profile runs, each running or with its reason."""
