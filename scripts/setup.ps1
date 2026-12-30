@@ -49,6 +49,22 @@ if ($python.Source -like '*WindowsApps*') {
     exit 1
 }
 
+# Windows on ARM64 needs the x86-64 Python, which Windows runs emulated: some packages Nox depends
+# on (sqlite-vec, and ctranslate2 for voice) publish nothing for ARM64, and the hashes uv is checked
+# against do not include an ARM64 one. Said here, before anything is installed.
+$pythonPlatform = & python -c "import sysconfig; print(sysconfig.get_platform())"
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "python could not be started. Install Python 3.13 from python.org." -ForegroundColor Red
+    exit 1
+}
+if ("$pythonPlatform".Trim() -eq 'win-arm64') {
+    Write-Host "This is the ARM64 build of Python. Nox cannot be set up with it: some packages it" -ForegroundColor Red
+    Write-Host "needs are not published for Windows on ARM64. Install the x86-64 build of Python 3.13" -ForegroundColor Red
+    Write-Host "(`"Windows installer (64-bit)`" on https://www.python.org/downloads/windows/), put it" -ForegroundColor Red
+    Write-Host "first on PATH, delete a .venv folder left in the checkout and run this again." -ForegroundColor Red
+    exit 1
+}
+
 # The uv that CI and the releases use, checked against the hashes in the file.
 $uvLock = Join-Path $PSScriptRoot 'uv-requirements.txt'
 Step "uv" { python -m pip install --quiet --require-hashes --no-deps --only-binary :all: -r $uvLock }
