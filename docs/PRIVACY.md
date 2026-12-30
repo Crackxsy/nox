@@ -277,9 +277,12 @@ happens to a picture depends on who takes it.
 - **This computer** (`screen.capture`, `camera.snapshot`, browser screenshots): on Windows,
   `screen.capture` blanks every visible window that belongs to a zone, not only the foreground one.
   On Linux the other windows are not detected yet, so close them before you allow a screenshot.
-  The pictures are kept in a folder restricted to your account and are deleted after one hour; ask
-  Nox to show or delete them (`captures.list`, `captures.delete`). Nox only removes files it named
-  itself, and it does not use a captures folder that is a symlink or junction.
+  The pictures are kept in a folder that Nox restricts to your account before each picture; if
+  that does not work (a drive without permissions, for example), the picture is not taken or not
+  kept, and the request fails. While Nox runs, pictures older than one hour are deleted, also with
+  these tools switched off; what was left when Nox stopped goes at the next start. With the tools
+  on, you can ask Nox to show or delete them (`captures.list`, `captures.delete`). Nox only removes
+  files it named itself, and it does not use a captures folder that is a symlink or junction.
 - **A paired device** (a screen or camera picture taken on another computer): **zones are not
   blanked.** The core checks its privacy mode and capture switches, the device shows a notice, and
   the whole screen is sent to the core, where it is kept and deleted like a local capture.
@@ -288,7 +291,18 @@ happens to a picture depends on who takes it.
   screen. It is saved under `runtime/creative/screenshots/`, is **not** deleted after an hour, and
   `captures.list` and `captures.delete` do not cover it. Delete those files yourself.
 
-In PRIVATE and OFFLINE no window title is stored.
+## Window titles
+
+Nox looks at the title of the window in front to recognise privacy zones. The database keeps the
+last 200 snapshots of Nox's state, and a snapshot holds that title and the program's name. The
+title is left empty while a zone is in front. In PRIVATE and OFFLINE (private mode and panic
+included) no title is kept: switching to them empties the current one and removes the titles from
+all older snapshots, overwriting them on disk. A stop (kill switch) empties the current title
+within about a second; older snapshots keep theirs unless the mode is PRIVATE or OFFLINE.
+
+This covers what Nox records on its own. A title that became part of a conversation or of a tool's
+record is stored as described under "What is stored". Backups made before the switch keep the
+titles until they are rotated out (see [Backups](#backups)).
 
 ## How to inspect or delete your data
 
