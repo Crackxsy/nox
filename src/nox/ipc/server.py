@@ -567,7 +567,7 @@ class IpcHub:
         s = self._settings
         candidates = [0] if s.port == 0 else list(range(s.port, s.port + s.port_attempts))
         # The library logs every rejected and every opened connection at INFO.
-        library_log = logging.getLogger("nox.ipc.websockets")
+        library_log = logging.getLogger(f"{__name__}.websockets")
         library_log.setLevel(logging.WARNING)
         last_error: OSError | None = None
         for port in candidates:
