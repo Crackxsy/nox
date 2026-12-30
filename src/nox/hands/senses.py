@@ -48,7 +48,13 @@ from pydantic import BaseModel, Field
 
 from nox.core.logging import get_logger
 from nox.core.state import PrivacyMode
-from nox.hands.capture_files import capture_files, is_linked
+from nox.hands.capture_files import (
+    CaptureFolderError,
+    capture_files,
+    is_linked,
+    protect_root,
+    protected_folder,
+)
 from nox.ipc.tokens import restrict_to_owner
 from nox.security.model import Risk
 from nox.tools.registry import ToolRegistry, ToolSpec
@@ -436,7 +442,6 @@ class Senses:
     within: Path | None = None
     keep: int = 50
     max_age_s: float = MAX_AGE_S
-    _restricted: bool = field(default=False, init=False)
     _sweeper: asyncio.Task[None] | None = field(default=None, init=False)
 
     def folder(self, kind: CaptureKind) -> Path:
@@ -472,13 +477,12 @@ class Senses:
 
     def _restrict(self) -> bool:
         """The captures folder is the owner's alone; what is created in it inherits that."""
-        if is_linked(self.captures_root, self._within):
-            log.warning("captures.folder_is_a_link")
-            return False  # restricting it would change the rights of the link's target
-        if not self._restricted:
-            self.captures_root.mkdir(parents=True, exist_ok=True)
-            self._restricted = restrict_to_owner(self.captures_root, directory=True, strict=False)
-        return self._restricted
+        try:
+            protect_root(self.captures_root, self._within, restrict_to_owner)
+        except OSError as exc:
+            log.warning("captures.folder_not_protected", error=type(exc).__name__)
+            return False
+        return True
 
     def start_retention(self) -> None:
         """Enforce the age limit from now on, without waiting for the next capture. Needs a
@@ -511,11 +515,12 @@ class Senses:
         path = folder / f"{kind}-{int(time.time())}-{uuid.uuid4().hex[:8]}.png"
 
         def write() -> None:
-            if not self._restrict():
-                raise CaptureUnavailable("the captures folder could not be protected")
-            if is_linked(folder, self._within):
-                raise CaptureUnavailable("the captures folder is a link")
-            folder.mkdir(parents=True, exist_ok=True)
+            try:
+                protected_folder(self.captures_root, kind, self._within, restrict_to_owner)
+            except CaptureFolderError as exc:
+                raise CaptureUnavailable(str(exc)) from exc
+            except OSError as exc:
+                raise CaptureUnavailable("the captures folder could not be protected") from exc
             path.write_bytes(png)
             self.delete("", self.max_age_s)
             for _, old in capture_files(folder, kind, self._within)[max(self.keep, 1) :]:

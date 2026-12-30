@@ -1,4 +1,4 @@
-"""Which files in a captures folder are Nox's to read and remove.
+"""The captures folder: how it is protected, and which files in it are Nox's to read and remove.
 
 Nox deletes pictures on its own (after an hour, beyond the newest few) and restricts the folder to
 the owner's account. A symlink or junction at the folder, or at a parent inside Nox's data, would
@@ -11,9 +11,19 @@ from __future__ import annotations
 import contextlib
 import re
 import stat
+from collections.abc import Callable
 from pathlib import Path
 
-__all__ = ["capture_files", "is_linked", "trusted_folder"]
+from nox.ipc.tokens import restrict_to_owner
+
+__all__ = [
+    "CaptureFolderError",
+    "capture_files",
+    "is_linked",
+    "protect_root",
+    "protected_folder",
+    "trusted_folder",
+]
 
 #: The bit of a Windows reparse tag that marks a stand-in for another path (symlink, junction).
 #: Other reparse points (cloud placeholders, deduplication) hold their own content.
@@ -46,6 +56,35 @@ def is_linked(folder: Path, within: Path) -> bool:
         return True
     below = folder.relative_to(within).parts
     return any(_is_link(within.joinpath(*below[: end + 1])) for end in range(len(below)))
+
+
+class CaptureFolderError(OSError):
+    """No picture may be written to the captures folder. The message names no path."""
+
+
+def protect_root(root: Path, within: Path, restrict: Callable[..., bool] | None = None) -> None:
+    """Create the captures folder `root` and make it the owner's alone; what is created in it
+    inherits that. Done on every call: the folder may have been deleted and created anew since.
+    Raises `OSError` when that is not possible."""
+    if is_linked(root, within):
+        # Restricting it would change the rights of the link's target.
+        raise CaptureFolderError("the captures folder is a link")
+    root.mkdir(parents=True, exist_ok=True)
+    if not (restrict or restrict_to_owner)(root, directory=True, strict=False):
+        raise CaptureFolderError("the captures folder could not be protected")
+
+
+def protected_folder(
+    root: Path, kind: str, within: Path, restrict: Callable[..., bool] | None = None
+) -> Path:
+    """`root/kind`, ready for a picture, below a protected `root`. Raises `OSError` otherwise."""
+    folder = root / kind
+    if is_linked(folder, within):
+        raise CaptureFolderError("the captures folder is a link")
+    protect_root(root, within, restrict)
+    # Without parents: a root that just vanished is not created again unprotected.
+    folder.mkdir(exist_ok=True)
+    return folder
 
 
 def capture_files(folder: Path, kind: str, within: Path) -> list[tuple[float, Path]]:

@@ -58,7 +58,7 @@ from nox.desktop.computer_tools import KeysInput, PointerInput, SessionStartInpu
 from nox.desktop.tools import Empty, ProcessRef, TypeInput, WindowRef
 from nox.hands.browser import ClickInput, OpenInput, ReadInput
 from nox.hands.browser import TypeInput as BrowserType
-from nox.hands.capture_files import capture_files, is_linked
+from nox.hands.capture_files import capture_files, protected_folder
 from nox.hands.senses import cloud_refusal
 from nox.node.hub.registry import BLOB_RESULT_KEY, SESSION_RESULT_KEY, NodeEntry, NodeRegistry
 from nox.node.hub.router import CannotShow, NodeAround, NodeCall, routed_spec
@@ -95,12 +95,10 @@ def store_capture(
     root: Path, kind: str, png: bytes, *, keep: int = KEEP_CAPTURES, within: Path | None = None
 ) -> Path:
     """A node's picture under this core's captures folder, named like the core's own
-    (`nox.hands.senses`), the oldest beyond `keep` removed."""
-    folder = root / kind
+    (`nox.hands.senses`), the oldest beyond `keep` removed. Raises `OSError` when the folder
+    cannot be protected."""
     anchor = within or root.parent
-    if is_linked(folder, anchor):
-        raise OSError("the captures folder is a link")
-    folder.mkdir(parents=True, exist_ok=True)
+    folder = protected_folder(root, kind, anchor)
     path = folder / f"{kind}-{int(time.time())}-{uuid.uuid4().hex[:8]}.png"
     path.write_bytes(png)
     for _, old in capture_files(folder, kind, anchor)[max(keep, 1) :]:
