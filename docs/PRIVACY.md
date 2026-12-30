@@ -201,12 +201,9 @@ Switching to a *more* private mode (e.g. FULL → PRIVATE) is always immediate, 
 Switching back toward FULL always asks you to confirm first — Nox never silently becomes less
 private.
 
-**Your choice survives a restart.** The mode you picked, the capture devices you switched and
+**Your choice survives a restart.** The mode you picked, a capture device you switched off and
 private mode are kept in `privacy.json` in the data folder. At the next start the stricter of that
-file and your configuration applies, with one exception: a capture device switched on with the
-request `privacy.set` (only this computer's own surfaces may send it) while the configuration had
-it off stays on until it is switched off again, with `privacy.set` or in the settings. If the
-configuration switches it on in the meantime and off again later, it is off.
+file and your configuration applies, so the file can never open anything the configuration closes.
 A file that cannot be read counts as the strictest state (offline, private mode, nothing captured)
 until you choose again. The dashboard says so, with the way out, until a new choice of yours is saved; Nox also
 speaks it at the start when voice is ready. A choice that cannot
