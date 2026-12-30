@@ -174,6 +174,31 @@ async def test_a_late_dashboard_learns_of_an_unreadable_choice_until_one_is_save
         await third.stop()
 
 
+async def test_screenshots_allowed_with_privacy_set_survive_a_restart(
+    tmp_path: Path,
+) -> None:
+    core = _core(tmp_path)
+    await core.start()
+    try:
+        assert core.security is not None
+        assert core.security.privacy.capture_flags["screen"] is False  # as shipped
+        await CoreHandlers(core).privacy_set(
+            SimpleNamespace(role="dashboard"),  # type: ignore[arg-type]
+            PrivacySet(screen=True),
+        )
+    finally:
+        await core.stop()
+
+    restarted = _core(tmp_path)
+    await restarted.start()
+    try:
+        assert restarted.security is not None
+        flags = restarted.security.privacy.capture_flags
+        assert flags["screen"] is True and flags["camera"] is False
+    finally:
+        await restarted.stop()
+
+
 @pytest.mark.parametrize("ready", [True, False])
 async def test_an_unreadable_choice_is_spoken_only_to_a_ready_voice_worker(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ready: bool
