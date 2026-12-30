@@ -298,12 +298,13 @@ class ObsPlugin:
         self._background.add(task)
         task.add_done_callback(self._background.discard)
 
-    async def _privacy_scene_missing(self) -> bool:
-        """True only when OBS answers and the configured privacy scene is not among its scenes."""
+    async def _privacy_scene_missing(self) -> bool | None:
+        """Whether the configured privacy scene is not among OBS's scenes; None if OBS did not
+        answer."""
         try:
             result = await self.client.request("GetSceneList")
         except (ConnectionError, ObsRequestError, TimeoutError):
-            return False
+            return None
         live = {s.get("sceneName", "") for s in result.get("scenes", [])}
         return self._privacy_scene() not in live
 
@@ -466,20 +467,21 @@ class ObsPlugin:
             overall = "red"
         elif any(i["status"] == "amber" for i in items):
             overall = "amber"
-        elif unknown:
-            overall = "unknown"  # never green while something was not checked
         else:
-            overall = "green"
+            # Never green: the items only others can observe are always unchecked.
+            overall = "unknown"
         return {"items": items, "overall": overall, "unknown": unknown}
 
     async def _privacy_scene_item(self, connected: bool) -> dict[str, Any]:
         status, detail = "unknown", "OBS not connected"
         if connected:
-            missing = not self._privacy_scene() or await self._privacy_scene_missing()
-            status = "red" if missing else "green"
-            detail = (
-                f"{self._privacy_scene()!r} does not exist in OBS" if missing else "present in OBS"
-            )
+            missing = True if not self._privacy_scene() else await self._privacy_scene_missing()
+            if missing is None:
+                detail = "OBS did not return its scene list"
+            elif missing:
+                status, detail = "red", f"{self._privacy_scene()!r} does not exist in OBS"
+            else:
+                status, detail = "green", "present in OBS"
         return {"name": "privacy_scene", "status": status, "detail": detail}
 
     async def _scene_set_item(self, connected: bool) -> dict[str, Any]:

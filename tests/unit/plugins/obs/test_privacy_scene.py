@@ -40,3 +40,17 @@ async def test_a_present_privacy_scene_keeps_health_available(
         assert (await plugin.health())[0] is HealthStatus.AVAILABLE
     finally:
         await plugin.stop()
+
+
+async def test_an_unreadable_scene_list_leaves_the_privacy_scene_unknown(
+    obs_server, fake_client: FakeClient
+) -> None:
+    obs_server.set_response("GetSceneList", RuntimeError("scene list unavailable"))
+    _api, plugin = await _plugin(obs_server, fake_client)
+    try:
+        result = await _api.tools.call("obs.preflight.check", {})
+        by_name = {item["name"]: item for item in result["items"]}
+        assert by_name["privacy_scene"]["status"] == "unknown"
+        assert "privacy_scene" in result["unknown"]
+    finally:
+        await plugin.stop()
