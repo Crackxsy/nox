@@ -27,6 +27,11 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 - `installer/README.md` says how to check a downloaded Windows installer against the signed
   release manifest, with the trusted keys named outside the release.
 - `scripts/setup.ps1` stops at Microsoft Store Python instead of saying Nox will run with it.
+### Fixed (captures folder)
+- **Deleting pictures no longer follows links.** With a symlink or junction at the captures folder
+  or one of its parents inside Nox's data, `captures.delete` and the automatic clean-up could
+  remove other PNG files at the target, and the folder's access rights could be changed there.
+  A linked folder is now refused, and only files named by Nox are removed.
 
 ### Fixed
 - **Stopping ends the programs Nox started.** After a cancel, "stop", the emergency stop or a

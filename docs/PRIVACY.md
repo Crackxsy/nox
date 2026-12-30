@@ -271,12 +271,24 @@ window's title/process name) and that detection itself never leaves the machine.
 
 ## Screenshots and camera pictures
 
-Both are off until you turn them on (`privacy.capture.screen`, `privacy.capture.camera`). On
-Windows, a screenshot blanks every visible window that belongs to a zone, not only the foreground
-one. On Linux the other windows are not detected yet, so close them before you allow a screenshot.
-Pictures are kept in a folder only your account can read and are deleted after one hour; ask Nox
-to show or delete them (`captures.list`, `captures.delete`). In PRIVATE and OFFLINE no window
-title is stored.
+Both are off until you turn them on (`privacy.capture.screen`, `privacy.capture.camera`). What
+happens to a picture depends on who takes it.
+
+- **This computer** (`screen.capture`, `camera.snapshot`, browser screenshots): on Windows,
+  `screen.capture` blanks every visible window that belongs to a zone, not only the foreground one.
+  On Linux the other windows are not detected yet, so close them before you allow a screenshot.
+  The pictures are kept in a folder restricted to your account and are deleted after one hour; ask
+  Nox to show or delete them (`captures.list`, `captures.delete`). Nox only removes files it named
+  itself, and it does not use a captures folder that is a symlink or junction.
+- **A paired device** (a screen or camera picture taken on another computer): **zones are not
+  blanked.** The core checks its privacy mode and capture switches, the device shows a notice, and
+  the whole screen is sent to the core, where it is kept and deleted like a local capture.
+- **Creative apps** (screenshots the creative extension asks for): **zones are not blanked**; only
+  the creative app's own window is checked against the zones. The picture shows the whole main
+  screen. It is saved under `runtime/creative/screenshots/`, is **not** deleted after an hour, and
+  `captures.list` and `captures.delete` do not cover it. Delete those files yourself.
+
+In PRIVATE and OFFLINE no window title is stored.
 
 ## How to inspect or delete your data
 

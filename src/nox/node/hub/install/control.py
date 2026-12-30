@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 
 from nox.core.config import NoxConfig
 from nox.core.logging import get_logger
+from nox.hands.capture_files import trusted_folder
 from nox.ipc.dispatch import RequestContext
 from nox.ipc.errors import ERR_UNAVAILABLE, IpcError
 from nox.ipc.roles import LOCAL_UI_ROLES, UI_ROLES
@@ -206,6 +207,7 @@ def build_world(
         defaults=defaults,
         control=control,
         captures_root=lambda: captures,
+        captures_within=trusted_folder(config.paths),
         privacy=lambda: security.privacy,
     )
     return specs, control

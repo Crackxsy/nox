@@ -363,8 +363,10 @@ def _aged(tmp_path: Path, kind: str, name: str, age_s: float) -> Path:
 
 
 async def test_pictures_older_than_the_limit_are_deleted(tmp_path: Path) -> None:
-    old = [_aged(tmp_path, k, f"{k}-1-a.png", 2 * 3600) for k in ("screen", "camera", "browser")]
-    fresh = _aged(tmp_path, "screen", "screen-2-b.png", 60)
+    old = [
+        _aged(tmp_path, k, f"{k}-1-0000000a.png", 2 * 3600) for k in ("screen", "camera", "browser")
+    ]
+    fresh = _aged(tmp_path, "screen", "screen-2-0000000b.png", 60)
     senses = _senses(tmp_path, FakePrivacy())
     result = await senses.describe(str(old[0]), "")
     assert result["error"] == "vision.missing"
@@ -372,7 +374,7 @@ async def test_pictures_older_than_the_limit_are_deleted(tmp_path: Path) -> None
 
 
 async def test_the_limit_holds_without_any_further_call(tmp_path: Path) -> None:
-    old = _aged(tmp_path, "camera", "camera-1-a.png", 2 * 3600)
+    old = _aged(tmp_path, "camera", "camera-1-0000000a.png", 2 * 3600)
     senses = _senses(tmp_path, FakePrivacy())
     register_sense_tools(ToolRegistry(), senses)
     try:
@@ -412,8 +414,8 @@ async def test_no_picture_is_written_where_it_cannot_be_restricted(
 
 
 async def test_captures_can_be_listed_and_deleted(tmp_path: Path) -> None:
-    screen = _aged(tmp_path, "screen", "screen-1-a.png", 60)
-    camera = _aged(tmp_path, "camera", "camera-1-a.png", 30)
+    screen = _aged(tmp_path, "screen", "screen-1-0000000a.png", 60)
+    camera = _aged(tmp_path, "camera", "camera-1-0000000a.png", 30)
     other = tmp_path / "keep.png"
     other.write_bytes(PNG)
     registry = ToolRegistry()
