@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -10,9 +12,11 @@ import pytest
 from nox.core.events import Event
 from nox.core.mode_intents import ModeGate
 from nox.core.modes import (
+    SHIPPED_DIGESTS,
     ModeGuard,
     ModePinRequiredError,
     ModeSwitchError,
+    _digest,
     guard_for,
     switch_mode,
 )
@@ -234,3 +238,49 @@ def test_the_shipped_exception_holds_for_the_default_setup_only(baseline: str) -
     shipped, provider = _shipped(baseline)
     engine = SimpleNamespace(active_profile=lambda: provider.get(baseline))
     assert shipped.needs_pin(cast("Any", engine), Mode.COMPANION)
+
+
+def test_the_digests_match_the_shipped_profiles() -> None:
+    provider = YamlProfileProvider(PROFILES_DIR)
+    actual = {name: _digest(provider.get(name)) for name in provider.available()}
+    assert actual == SHIPPED_DIGESTS
+
+
+def _without_deny(profile: Profile) -> Profile:
+    rules = [rule for rule in profile.rules if rule.decision is not Decision.DENY]
+    assert len(rules) < len(profile.rules)
+    return profile.model_copy(update={"rules": rules})
+
+
+def _with_deny(profile: Profile) -> Profile:
+    return profile.model_copy(update={"rules": [_rule("own", "deny"), *profile.rules]})
+
+
+def _offline_egress(profile: Profile) -> Profile:
+    return profile.model_copy(update={"egress_allowlist": ["none"]})
+
+
+@pytest.mark.parametrize(
+    ("changed", "change", "current", "mode"),
+    [
+        ("stream", _without_deny, "companion", Mode.STREAM),
+        ("companion", _with_deny, "companion", Mode.STREAM),
+        ("companion", _offline_egress, "companion", Mode.STREAM),
+        ("coding", _with_deny, "coding", Mode.STREAM),
+        (
+            "research",
+            lambda p: p.model_copy(update={"egress_allowlist": ["x.example.com:443"]}),
+            "companion",
+            Mode.RESEARCH,
+        ),
+    ],
+)
+def test_an_edited_profile_loses_the_shipped_exception(
+    changed: str, change: Callable[[Profile], Profile], current: str, mode: Mode
+) -> None:
+    shipped, provider = _shipped("companion")
+    profiles = {name: provider.get(name) for name in provider.available()}
+    profiles[changed] = change(profiles[changed])
+    own = replace(shipped, profile=profiles.__getitem__)
+    engine = SimpleNamespace(active_profile=lambda: profiles[current])
+    assert own.needs_pin(cast("Any", engine), mode)
