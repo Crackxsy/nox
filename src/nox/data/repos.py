@@ -77,13 +77,33 @@ class StateCheckpointRepository:
         self._keep = keep
 
     def save(self, version: int, reason: str, state_json: str) -> int:
-        with self._db.transaction() as conn:
+        # A row holds a window title: what the history limit drops is overwritten on disk.
+        with _erasing(self._db), self._db.transaction() as conn:
             cur = conn.execute(
                 "INSERT INTO state_checkpoints (version, ts, reason, json) VALUES (?, ?, ?, ?)",
                 (version, _iso(_now()), reason, state_json),
             )
             self._prune(conn)
         return int(cur.lastrowid or 0)
+
+    def forget_window_titles(self) -> int:
+        """Take the window title out of the whole history; return how many rows changed. A row
+        that is no JSON cannot be searched for one and is dropped. The old pages are overwritten
+        and the write-ahead log is emptied. Raises `sqlite3.Error` when the rows stay as they
+        were."""
+        with _erasing(self._db):
+            with self._db.transaction() as conn:
+                dropped = conn.execute(
+                    "DELETE FROM state_checkpoints WHERE NOT json_valid(json)"
+                ).rowcount
+                changed = conn.execute(
+                    "UPDATE state_checkpoints SET json = json_set(json, '$.user.window_title', '')"
+                    " WHERE json_extract(json, '$.user.window_title') != ''"
+                ).rowcount
+            busy = self._db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]
+        if busy:
+            log.warning("db.erase_incomplete", error="busy")
+        return int(dropped) + int(changed)
 
     def latest(self) -> StateCheckpointRow | None:
         row = self._db.fetch_one("SELECT * FROM state_checkpoints ORDER BY id DESC LIMIT 1")
