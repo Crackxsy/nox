@@ -51,7 +51,7 @@ DEFAULT_PROFILE = "companion"
 #: configured, these profiles may differ in hosts, calendar feeds and rules without it - they are
 #: the everyday modes Nox ships. Cloud, memory, screenshots, folders and tools are still compared.
 #: It holds only while the active, the configured and the target profile are as shipped.
-_EVERYDAY_FROM_DEFAULT = frozenset(PROFILE_FOR_MODE.values())
+_EVERYDAY_FROM_DEFAULT = frozenset({*PROFILE_FOR_MODE.values(), "rocket_league"})
 
 #: `_digest` of every profile in `config/profiles`; a test fails when a file and this differ.
 SHIPPED_DIGESTS: dict[str, str] = {
@@ -208,14 +208,14 @@ class ModeGuard:
     egress: Callable[[], Sequence[str]]
     loopback: Callable[[], Sequence[str]]
 
-    def needs_pin(self, engine: _Engine, mode: Mode) -> bool:
+    def needs_pin(self, engine: _Engine, profile_id: str) -> bool:
         if not self.pin_required():
             return False
         current: _Profile = engine.active_profile()
         try:
-            target = self.profile(profile_for(mode))
+            target = self.profile(profile_id)
         except (KeyError, ValueError, OSError) as exc:
-            raise ModeSwitchError(f"profile {profile_for(mode)!r} cannot be loaded") from exc
+            raise ModeSwitchError(f"profile {profile_id!r} cannot be loaded") from exc
         if target.id == current.id or not self._widens(current, target):
             return False
         try:
@@ -295,7 +295,7 @@ async def switch_mode(
     (`authorised`).
     """
     profile = profile_for(mode)
-    if not authorised and guard.needs_pin(engine, mode):
+    if not authorised and guard.needs_pin(engine, profile):
         log.warning("security.mode_switch_needs_pin", mode=mode.value, by=by)
         raise ModePinRequiredError(f"switching to {mode.value} needs the security PIN")
     previous = str(state.get("assistant.mode"))

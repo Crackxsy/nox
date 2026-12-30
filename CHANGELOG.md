@@ -15,6 +15,8 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 - With a PIN set, a mode switch that would allow more than both the current and the configured
   profile (cloud, memory, screenshots, folders, tools, hosts, rules) asks for it; voice and presets
   cannot enter a PIN and are refused. The shipped everyday modes need none on the default setup while the profiles are unedited.
+- A detected Rocket League match follows the same rule: where the game profile would need the PIN,
+  only the mode changes. The end of the game restores the profile that was active before it.
 - Only loopback addresses and `localhost` count as this computer, not host names that merely
   start with `127.`.
 - A chat message is limited to 16,000 characters.
