@@ -65,6 +65,9 @@ class _Kept(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     mode: PrivacyMode | None = None
     capture: dict[CaptureKind, bool] = Field(default_factory=dict)
+    #: Devices the owner opened with `privacy.set` while the configuration closed them. Only these
+    #: open again at the next start.
+    granted: list[CaptureKind] = Field(default_factory=list)
     private_session: bool = False
     #: This is the strictest state taken for an unreadable file, not yet replaced by the owner.
     unreadable: bool = False
@@ -119,6 +122,11 @@ def _replace_file(path: Path, data: str) -> None:
     finally:
         with contextlib.suppress(OSError):
             os.unlink(name)
+
+
+def _dump(kept: _Kept) -> str:
+    """Without an empty `granted`: an earlier version reads a key it does not know as damage."""
+    return kept.model_dump_json(exclude=None if kept.granted else {"granted"})
 
 
 def _write_kept(path: Path, data: str) -> None:
@@ -307,6 +315,7 @@ class PrivacyService:
         safe_mode: Callable[[], bool] | None = None,
         clock: Clock | None = None,
         store_path: Path | None = None,
+        configured_capture: Callable[[], Mapping[str, bool]] | None = None,
     ) -> None:
         self._bus = bus
         self._audit = SafeAuditLog(audit, tool="privacy")
@@ -316,6 +325,9 @@ class PrivacyService:
         flags = {"microphone": True, "camera": False, "screen": True}
         flags.update({k: bool(v) for k, v in (capture or {}).items() if k in flags})
         self._capture: dict[str, bool] = flags
+        #: What the configuration says now; the settings page changes it while Nox runs.
+        at_start = dict(flags)
+        self._configured_capture = configured_capture or (lambda: at_start)
         self._zones: tuple[ZoneSpec, ...] = tuple(_build_zone(z) for z in zones)
         self._active_zone: str | None = None
         self._panic = False
@@ -341,6 +353,7 @@ class PrivacyService:
     @classmethod
     def from_config(cls, privacy_config: PrivacyConfig, **kwargs: Any) -> PrivacyService:
         """Build from the typed `privacy` section of `NoxConfig`."""
+        kwargs.setdefault("configured_capture", lambda: privacy_config.capture.model_dump())
         return cls(
             mode=PrivacyMode(privacy_config.mode),
             capture=privacy_config.capture.model_dump(),
@@ -355,11 +368,24 @@ class PrivacyService:
         self.kept_choice_unreadable = kept.unreadable
         if kept.mode is not None:
             self._mode = max(self._mode, kept.mode, key=_STRICTNESS.index)
+        configured = self._configured_capture()
         for kind, allowed in kept.capture.items():
-            self._capture[kind] = self._capture[kind] and allowed
+            opened = allowed and kind in kept.granted and not configured.get(kind, False)
+            self._capture[kind] = opened or (self._capture[kind] and allowed)
         if kept.private_session:
             self._private_session = True
             set_private_logging(True)
+        self._drop_covered_grants(configured)
+
+    def _drop_covered_grants(self, configured: Mapping[str, bool]) -> None:
+        """A device the configuration opens needs no grant any more - and one left behind would
+        reopen it after the configuration closed it again. Written at once, before the start."""
+        covered = [kind for kind in self._kept.granted if configured.get(kind, False)]
+        if not covered or self._store_path is None:
+            return
+        self._kept.granted = [kind for kind in self._kept.granted if kind not in covered]
+        with contextlib.suppress(PrivacyNotSavedError):  # logged; the next start is strictest
+            _write_kept(self._store_path, _dump(self._kept))
 
     def _chosen_by(self, actor: str) -> None:
         """A change the owner makes at this machine replaces the state taken for an unreadable
@@ -380,7 +406,7 @@ class PrivacyService:
         async with self._write_lock:  # one at a time, each with the newest choice
             unreadable = self._kept.unreadable
             try:
-                await asyncio.to_thread(_write_kept, path, self._kept.model_dump_json())
+                await asyncio.to_thread(_write_kept, path, _dump(self._kept))
             except PrivacyNotSavedError as exc:
                 self._unsaved = exc  # for whoever asks in `flush`; already logged
             else:
@@ -624,14 +650,22 @@ class PrivacyService:
         camera: bool | None = None,
         screen: bool | None = None,
         by: str = "user",
+        lasting: bool = False,
     ) -> CaptureChanged:
+        """Switch capture devices. `lasting` is the owner's own request (`privacy.set`): what it
+        opens stays open after a restart although the configuration closes it. Every other change
+        ends that for the devices it names."""
         changes = {"microphone": microphone, "camera": camera, "screen": screen}
-        for kind, value in changes.items():
-            if value is not None:
-                self._capture[kind] = bool(value)
-        self._kept.capture.update(
-            {kind: bool(changes[kind]) for kind in CAPTURE_KINDS if changes[kind] is not None}
-        )
+        configured = self._configured_capture()
+        for kind in CAPTURE_KINDS:
+            value = changes[kind]
+            if value is None:
+                continue
+            self._capture[kind] = self._kept.capture[kind] = bool(value)
+            granted = [other for other in self._kept.granted if other != kind]
+            if lasting and value and not configured.get(kind, False):
+                granted.append(kind)
+            self._kept.granted = granted
         self._chosen_by(by)
         self._keep()
         self._audit.append(
