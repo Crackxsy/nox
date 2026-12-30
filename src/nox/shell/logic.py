@@ -372,6 +372,15 @@ def kill_path(model: ShellModel) -> str:
     return "core" if model.connected else "supervisor"
 
 
+def stop_complete(answer: object) -> bool:
+    """Whether the core's answer to `security.kill` reports that everything stopped."""
+    report = answer.get("report") if isinstance(answer, dict) else None
+    if not isinstance(report, dict):
+        return True
+    hooks = report.get("hooks") or {}
+    return not report.get("partial_failure") and all(state == "ok" for state in hooks.values())
+
+
 def toggle_privacy(model: ShellModel) -> PrivacyMode:
     """Hotkey semantics: jump to PRIVATE, or back to the last normal mode."""
     if model.privacy_mode in (PrivacyMode.PRIVATE, PrivacyMode.OFFLINE):

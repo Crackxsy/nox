@@ -233,6 +233,16 @@ class PermissionDecided(BaseModel):
     reason: str = ""
 
 
+class ProfileSwitchFailed(BaseModel):
+    """A mode switch could not apply the security profile `target`."""
+
+    target: str
+    #: The profile in force now.
+    active: str
+    #: Nox fell back to a stricter profile than the one it was in.
+    closed: bool = False
+
+
 class AuditEntry(BaseModel):
     seq: int
     actor: str

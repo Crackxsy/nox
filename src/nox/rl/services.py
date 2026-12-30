@@ -15,7 +15,7 @@ from typing import Any, Protocol
 
 from nox.core.events import E, Event, EventBus
 from nox.core.logging import get_logger
-from nox.core.modes import ModeGuard, ModeSwitchError
+from nox.core.modes import ModeGuard, ModeSwitchError, close_after_failed_switch
 from nox.data.rl_repos import (
     RlEventRepository,
     RlMatchRepository,
@@ -62,6 +62,8 @@ class RlModeBridge:
         self._unsubs: list[Any] = []
         self._previous_mode = "companion"
         self._previous_profile: str | None = None
+        #: The payload of a failed profile switch still to be reported.
+        self._switch_failed: dict[str, Any] | None = None
 
     def start(self) -> None:
         self._unsubs = [
@@ -93,6 +95,7 @@ class RlModeBridge:
                 },
             )
         )
+        await self._report_failed_switch()
 
     async def _on_ended(self, ev: Event) -> None:
         if str(ev.payload.get("game", "")) != "rocket_league":
@@ -114,6 +117,12 @@ class RlModeBridge:
                 },
             )
         )
+        await self._report_failed_switch()
+
+    async def _report_failed_switch(self) -> None:
+        payload, self._switch_failed = self._switch_failed, None
+        if payload is not None:
+            await self._bus.publish(Event(name=E.SECURITY_PROFILE_SWITCH_FAILED, payload=payload))
 
     def _enter_game_profile(self) -> str:
         """Switch to the game profile unless that needs the PIN; returns the event's reason."""
@@ -125,6 +134,7 @@ class RlModeBridge:
         except ModeSwitchError as exc:
             log.error("rl.profile_switch_failed", profile="rocket_league", error=str(exc))
             refused = True
+            self._switch_failed = {"target": "rocket_league", "active": active, "closed": False}
         else:
             if refused:
                 log.warning("security.mode_switch_needs_pin", mode="rocket_league", by="rl")
@@ -135,9 +145,11 @@ class RlModeBridge:
     def _mode_reason(self, trigger: str, profile_id: str) -> str:
         """The mode-change reason, including whether the security profile really switched.
 
-        A failed switch leaves the permissions of the previous profile in place, so the event says
-        so rather than implying that the new mode's permissions are in force.
+        A failed switch leaves the permissions of the previous profile in place - or stricter
+        ones, where it was meant to close something (`close_after_failed_switch`) - so the event
+        says so rather than implying that the new mode's permissions are in force.
         """
+        before = str(self._security.active_profile().id)
         try:
             self._security.set_profile(profile_id, by="rl")
         except Exception as exc:  # noqa: BLE001 - reported on the event, never swallowed
@@ -146,7 +158,19 @@ class RlModeBridge:
                 profile=profile_id,
                 error=f"{type(exc).__name__}: {exc}",
             )
-            return f"{trigger}; security profile unchanged"
+            closed = close_after_failed_switch(
+                self._security,
+                before=before,
+                target=profile_id,
+                baseline=self._guard.baseline(),
+                by="rl",
+            )
+            self._switch_failed = {
+                "target": profile_id,
+                "active": str(self._security.active_profile().id),
+                "closed": closed,
+            }
+            return f"{trigger}; security profile {'restricted' if closed else 'unchanged'}"
         return trigger
 
 

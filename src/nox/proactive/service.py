@@ -119,10 +119,23 @@ class ProactiveService:
         if self._purged_at is None or self._clock() - self._purged_at >= PURGE_INTERVAL:
             self.purge_expired()
 
+    def only_the_person_dismisses(self, notification_id: str) -> bool:
+        """Whether this is a security or data-loss notice."""
+        record = self._store.get(notification_id)
+        return (
+            record is not None and record.kind == "urgent" and record.priority in INTERRUPT_ELIGIBLE
+        )
+
     async def dismiss(self, notification_id: str) -> bool:
         """`proactive.notification.dismiss`. Publishes `proactive.notification.dismissed`
         only on an actual state change (unknown id / already-dismissed id -> no event, matching
-        `_gate_hint`'s "no event for a no-op" shape elsewhere in this service)."""
+        `_gate_hint`'s "no event for a no-op" shape elsewhere in this service).
+
+        A security or data-loss notice is never dismissed here: this is what a tool call reaches.
+        The person takes its toast away in the dashboard."""
+        if self.only_the_person_dismisses(notification_id):
+            log.warning("proactive.dismiss_refused", id=notification_id)
+            return False
         dismissed = self._store.dismiss(notification_id)
         if dismissed:
             await self._publish_event("proactive.notification.dismissed", {"id": notification_id})
@@ -152,15 +165,18 @@ class ProactiveService:
         speak: bool = True,
     ) -> AttentionDecision:
         """`speak=False` keeps a notice off the speakers whatever the gates say: for text that
-        must not be heard on stream, a login code for instance. Only the lesser-urgent
-        categories take it; the others decide about speech themselves."""
+        must not be heard on stream, a login code for instance. A reminder and an ordinary hint
+        decide about speech themselves. With proactivity off, only security and data-loss notices
+        still appear, unspoken."""
         self._purge_if_due()
+        category = UrgentCategory(priority) if kind == "urgent" else None
         if not self._config.proactive.enabled:
-            return await self._suppress(kind, priority, "proactive_disabled")
-        if kind == "urgent":
-            category = UrgentCategory(priority)
+            if category not in INTERRUPT_ELIGIBLE:
+                return await self._suppress(kind, priority, "proactive_disabled")
+            speak = False
+        if category is not None:
             if category in INTERRUPT_ELIGIBLE:
-                return await self._notify_interrupt_eligible(category, text)
+                return await self._notify_interrupt_eligible(category, text, speak=speak)
             if category is UrgentCategory.REMINDER:
                 return await self._notify_reminder(text)
             return await self._notify_lesser_urgent(category, text, context_key, speak=speak)
@@ -169,9 +185,9 @@ class ProactiveService:
     # ---- URGENT: security / data-loss (may interrupt) ---------------------------
 
     async def _notify_interrupt_eligible(
-        self, category: UrgentCategory, text: str
+        self, category: UrgentCategory, text: str, *, speak: bool = True
     ) -> AttentionDecision:
-        speak_allowed, _reason = self._speech_policy.may_speak("urgent")
+        speak_allowed = speak and self._speech_policy.may_speak("urgent")[0]
         spoken = False
         failure = ""
         if speak_allowed:
