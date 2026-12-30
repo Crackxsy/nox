@@ -335,4 +335,4 @@ def test_uv_is_installed_by_hash_only() -> None:
     assert sum("scripts/uv-requirements.txt" in run for run in installs) == 2
     text = (WORKFLOW.parents[2] / "scripts" / "uv-requirements.txt").read_text("utf-8")
     assert re.search(r"^uv==[0-9.]+ \\$", text, re.MULTILINE)
-    assert len(re.findall(r"--hash=sha256:[0-9a-f]{64}", text)) == 2
+    assert len(re.findall(r"--hash=sha256:[0-9a-f]{64}", text)) == 4
