@@ -29,7 +29,7 @@ from nox.core.health_reasons import provider_reason_code, shown_plugin_id
 from nox.core.logging import get_logger
 from nox.core.modes import DEFAULT_PROFILE as MODE_DEFAULT_PROFILE
 from nox.core.modes import PROFILE_FOR_MODE as MODE_PROFILES
-from nox.core.modes import switch_mode
+from nox.core.modes import ModeSwitchError, guard_for, refusal_sentence, switch_mode
 from nox.core.state import Mode, PrivacyMode, SystemLevel
 from nox.ipc import pet_view
 from nox.ipc.dispatch import EmptyPayload, RequestContext
@@ -97,6 +97,9 @@ DEFAULT_PROFILE = MODE_DEFAULT_PROFILE
 
 # ---- payload models -----------------------------------------------------------------------------
 
+#: Longest chat message, in characters: it goes into the model's context and the stored history.
+CHAT_TEXT_MAX = 16_000
+
 
 class StateGet(BaseModel):
     path: str | None = None
@@ -104,6 +107,8 @@ class StateGet(BaseModel):
 
 class ModeSet(BaseModel):
     mode: Mode
+    #: Needed only when the mode allows more than the current and the configured profile.
+    pin: str | None = Field(default=None, max_length=128)
 
 
 class PrivacySet(BaseModel):
@@ -156,10 +161,10 @@ class VoiceMute(BaseModel):
 
 
 class ChatSend(BaseModel):
-    text: str
-    session_id: str | None = None
+    text: str = Field(max_length=CHAT_TEXT_MAX)
+    session_id: str | None = Field(default=None, max_length=128)
     speak: bool = True
-    language: str | None = None
+    language: str | None = Field(default=None, max_length=35)
 
 
 class PetInteract(BaseModel):
@@ -356,13 +361,34 @@ class CoreHandlers:
     async def mode_set(self, ctx: RequestContext, p: ModeSet) -> dict[str, Any]:
         """Switch the assistant mode and the permission profile that belongs to it.
 
-        The profile comes from a vetted file and every mode is meant to be one click away, so this
-        is not PIN-gated. It reports the profile the engine actually ended up on: telling the UI a
+        Every mode is meant to be one click away; the PIN is asked only when the profile would
+        allow more than the current and the configured one (`nox.core.modes`). It reports
+        the profile the engine actually ended up on: telling the UI a
         profile changed when it did not is the kind of small lie that costs trust later.
         """
         core = self._core
         assert core.state is not None and core.security is not None and core.bus is not None
-        active = await switch_mode(core.state, core.security.engine, core.bus, p.mode, by=ctx.role)
+        engine = core.security.engine
+        guard = guard_for(core.security, core.config)
+        try:
+            needs_pin = guard.needs_pin(engine, p.mode)
+            if needs_pin:
+                try:
+                    await core.security.gate.require(p.pin, action="mode.set", by=ctx.role)
+                except PinRequiredError as exc:
+                    raise IpcError(ERR_PERMISSION, exc.reason) from exc
+            active = await switch_mode(
+                core.state,
+                engine,
+                core.bus,
+                p.mode,
+                by=ctx.role,
+                guard=guard,
+                authorised=needs_pin,
+            )
+        except ModeSwitchError as exc:
+            language = core.config.identity.ui_language
+            raise IpcError(ERR_UNAVAILABLE, refusal_sentence(exc, language)) from exc
         return {"ok": True, "mode": p.mode.value, "profile": active}
 
     async def privacy_set(self, ctx: RequestContext, p: PrivacySet) -> dict[str, Any]:

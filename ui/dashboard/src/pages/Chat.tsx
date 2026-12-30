@@ -234,6 +234,7 @@ export function ChatPage({
               id="chat-input"
               ref={inputRef}
               rows={2}
+              maxLength={16000}
               value={draft}
               disabled={disabled}
               placeholder={stopped ? t('ux_input_stopped_short') : t('ux_composer_placeholder')}
