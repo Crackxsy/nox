@@ -14,10 +14,11 @@
 import { useState } from 'react';
 
 import { formatTimestamp } from '../../../shared/format';
-import { useIpcAction } from '../hooks';
+import { refusalText, useIpcAction } from '../hooks';
 import { type Lang, type T, pluginBlockedProfile, pluginStatusLabel, profileLabel, tierLabel } from '../i18n';
 import { type IpcClient, api } from '../ipc';
 import { type DashboardState, applyFunkenTop, viewerName } from '../model';
+import { usePinGate } from '../shell/pinGate';
 import { Detail, StateWord, toneFor } from '../ui';
 
 export interface StreamProps {
@@ -198,12 +199,15 @@ export interface StreamTechProps extends StreamProps {
 }
 
 export function StreamTech({ t, state, client, device, onOpenStreamSettings }: StreamTechProps) {
-  const { busy, error, run } = useIpcAction(client, t);
+  const { busy, error, run } = useIpcAction(client, t, (e) => refusalText(t, e));
+  // The same PIN dialog as the mode choice: the core decides whether this switch needs one.
+  const pinGate = usePinGate(t);
   const { session, pluginReason } = state.stream;
   const blockedProfile = pluginBlockedProfile(pluginReason);
 
   return (
     <>
+      {pinGate.dialog}
       {error && (
         <p role="alert" className="alert">
           {error}
@@ -244,7 +248,7 @@ export function StreamTech({ t, state, client, device, onOpenStreamSettings }: S
             type="button"
             className="btn btn--sm"
             disabled={client === null || busy === 'mode'}
-            onClick={() => void run('mode', (c) => api.setMode(c, 'stream'))}
+            onClick={() => void run('mode', (c) => pinGate.withPin((pin) => api.setMode(c, 'stream', pin)))}
           >
             {t('ux_stream_to_mode')}
           </button>
