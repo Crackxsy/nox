@@ -211,7 +211,13 @@ Nothing has been measured on a device yet: the write counter (`/sys/block/mmcblk
 - Masked: Bluetooth (`bluetooth`, `hciuart`), `triggerhappy`, `ModemManager`. avahi stays: it
   answers for `nox.local`. `nox.service` is unchanged and as hardened as `installer/linux/`
   ships it (user `nox`, `ProtectSystem=strict`, no capabilities - checked by `check-image.sh`).
-- Updates: `unattended-upgrades` is a later step of its own (sub-stage `05-updates`), not here.
+- **Security updates of the operating system:** `unattended-upgrades` runs every day and installs
+  what Debian's security archive publishes, and nothing else
+  (`/etc/apt/apt.conf.d/52nox-os-updates`). Where an update only takes effect after a restart, the
+  device restarts at 04:00 local time; a stop stays in force across it. Not covered: packages from
+  the Raspberry Pi archive (kernel and firmware among them), which has no separate security
+  channel - they change with a new image or by hand. Updates of Nox itself are a different thing
+  (sub-stage `05-updates`, later).
 - **Console status** on the first screen (tty1) instead of a login prompt: Nox-OS and Nox
   version, addresses, the dashboard's address, network access and paired devices, health, SSH on
   or off. No secrets, no login, refreshed every 10 s, run as a throwaway user without rights
@@ -577,7 +583,7 @@ asking: Claude Code, Ollama and models, Playwright's Chromium, voice models and 
 | `pi-gen/config` | pi-gen settings: Lite stages + `stage-nox`, hostname, locked first user, SSH and cloud-init off |
 | `pi-gen/build.sh` | Fetches the pinned pi-gen, adds `stage-nox` and the Nox inputs, runs pi-gen in Docker |
 | `pi-gen/stage-nox/` | Nox's stage; numbered sub-stages in build order (`03-hardening`, then `04-firstboot`; updates follow) |
-| `pi-gen/stage-nox/03-hardening/files/` | Firewall generator, root helper, console status, their units, sshd and system settings |
+| `pi-gen/stage-nox/03-hardening/files/` | Firewall generator, root helper, console status, their units, sshd, system and update settings |
 | `pi-gen/stage-nox/04-firstboot/files/` | First boot and setup mode (`nox_setup.py`), the setup portal, their units, captive DNS |
 | `provisioning/` | The provisioning file's JSON schema and a fictitious example |
 | `pi-gen/export-nox/` | One step in pi-gen's export (removes `userconf-pi` again, which the export installs) |
