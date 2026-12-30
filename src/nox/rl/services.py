@@ -145,11 +145,11 @@ class RlModeBridge:
     def _mode_reason(self, trigger: str, profile_id: str) -> str:
         """The mode-change reason, including whether the security profile really switched.
 
-        A failed switch leaves the permissions of the previous profile in place - or stricter
-        ones, where it was meant to close something (`close_after_failed_switch`) - so the event
-        says so rather than implying that the new mode's permissions are in force.
+        A failed switch leaves the permissions of the previous profile in place - or those of one
+        that allows nothing more (`close_after_failed_switch`) - so the event says so rather than
+        implying that the new mode's permissions are in force.
         """
-        before = str(self._security.active_profile().id)
+        before = self._security.active_profile()
         try:
             self._security.set_profile(profile_id, by="rl")
         except Exception as exc:  # noqa: BLE001 - reported on the event, never swallowed
@@ -162,7 +162,7 @@ class RlModeBridge:
                 self._security,
                 before=before,
                 target=profile_id,
-                baseline=self._guard.baseline(),
+                guard=self._guard,
                 by="rl",
             )
             self._switch_failed = {

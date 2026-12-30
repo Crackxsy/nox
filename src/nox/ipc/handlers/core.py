@@ -18,6 +18,7 @@ Two boundaries are enforced in this module rather than left to the caller:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, Field, StrictBool
@@ -377,16 +378,16 @@ class CoreHandlers:
         engine = core.security.engine
         guard = guard_for(core.security, core.config)
         try:
-            try:
-                needs_pin = guard.needs_pin(engine, profile_for(p.mode))
-            except ModeSwitchError:
-                # `switch_mode` meets the same failure, closes what it must and reports it.
-                needs_pin = False
-            if needs_pin:
-                try:
-                    await core.security.gate.require(p.pin, action="mode.set", by=ctx.role)
-                except PinRequiredError as exc:
-                    raise IpcError(ERR_PERMISSION, exc.reason) from exc
+            pin_verified = False
+            # A check that fails verifies nothing: `switch_mode` asks the guard again, still
+            # requires the PIN where it says so, and reports a profile it cannot load.
+            with contextlib.suppress(ModeSwitchError):
+                if guard.needs_pin(engine, profile_for(p.mode)):
+                    try:
+                        await core.security.gate.require(p.pin, action="mode.set", by=ctx.role)
+                    except PinRequiredError as exc:
+                        raise IpcError(ERR_PERMISSION, exc.reason) from exc
+                    pin_verified = True
             active = await switch_mode(
                 core.state,
                 engine,
@@ -394,7 +395,7 @@ class CoreHandlers:
                 p.mode,
                 by=ctx.role,
                 guard=guard,
-                authorised=needs_pin,
+                authorised=pin_verified,
             )
         except ModeSwitchError as exc:
             language = core.config.identity.ui_language
