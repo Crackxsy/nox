@@ -10,6 +10,9 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 
 ### Fixed (stopping plugin tools)
 
+- A resume waits for a stop that is still running instead of being overtaken by it.
+- The tray stop goes to the supervisor when the core does not answer.
+- A reply to the phone that hangs no longer delays a `/kill` sent after it.
 - A listener or privacy step that hangs no longer keeps the kill switch from stopping everything else.
 - The kill switch no longer waits without limit for a stop step that hangs while cleaning up.
 - **Stop ends the work, not only the waiting.** A plugin tool call that is stopped, replaced by new

@@ -7,10 +7,13 @@ the privacy switch is one-way, and every attempt lands in both audit trails.
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
 from nox.core.events import E, Event, RemoteMessage
 from nox.core.state import PrivacyMode
+from nox.remote import service as remote_service
 from nox.remote.policy import RemoteCommandPolicy, RemoteRateLimiter
 from nox.remote.service import REMOTE_KILL_ORIGIN, RemoteService
 
@@ -340,3 +343,26 @@ async def test_an_applied_privacy_switch_reports_the_new_mode(service, pairing, 
     await service.handle(msg("/privacy offline", update_id=2))
 
     assert "offline" in channel.texts[-1]
+
+
+async def test_a_reply_that_hangs_does_not_hold_back_a_kill(
+    service, pairing, killswitch, channel, monkeypatch
+) -> None:
+    await pair(service, pairing)
+    release = asyncio.Event()
+
+    async def hangs(chat_id: str, text: str) -> None:
+        await release.wait()
+
+    monkeypatch.setattr(remote_service, "REPLY_WAIT_S", 0.05, raising=False)
+    monkeypatch.setattr(service, "_send", hangs)
+    try:
+        # One after the other, as messages arrive from the transport.
+        async with asyncio.timeout(2.0):
+            await service.handle(msg("/status", update_id=2))
+            kill = asyncio.create_task(service.handle(msg("/kill", update_id=3)))
+            await asyncio.sleep(0.05)
+            assert killswitch.engaged
+    finally:
+        release.set()
+    await kill

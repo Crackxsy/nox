@@ -117,7 +117,7 @@ class AsyncEventBus:
         self._dropped = 0
         self._handler_errors = 0
         self._errors_by_handler: dict[str, int] = {}
-        self._stop_handlers: set[asyncio.Future[object]] = set()
+        self._stop_handlers: dict[asyncio.Future[object], str] = {}
 
     # ---- subscriptions -----------------------------------------------------------------------
 
@@ -215,13 +215,17 @@ class AsyncEventBus:
             except Exception as exc:  # noqa: BLE001 - isolation: one handler never breaks the others
                 await self._handler_failed(event, sub, exc)
 
+    def unfinished_stop_handlers(self) -> list[str]:
+        """Listeners of a stop event that were no longer waited for and still run."""
+        return sorted({name for task, name in self._stop_handlers.items() if not task.done()})
+
     async def _wait_until(
         self, deadline: float, event: Event, sub: _Subscription, result: Awaitable[object]
     ) -> bool:
         """A stop handler, waited for until `deadline`. False: not finished, or cancelled."""
         task = asyncio.ensure_future(result)
-        self._stop_handlers.add(task)
-        task.add_done_callback(self._stop_handlers.discard)
+        self._stop_handlers[task] = sub.name
+        task.add_done_callback(lambda done: self._stop_handlers.pop(done, None))
         left = deadline - asyncio.get_running_loop().time()
         done, _ = await asyncio.wait({task}, timeout=max(left, 0.05))
         if not done:
