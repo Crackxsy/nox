@@ -53,6 +53,7 @@ from nox.ipc.errors import (
     IpcError,
 )
 from nox.ipc.protocol import (
+    CANCELLABLE_REQUESTS,
     NAME_AUTH,
     NAME_ERROR,
     NAME_PING,
@@ -430,6 +431,8 @@ class ClientSession:
     #: A plugin's events: the exact names its manifest declares.
     emits: set[str] = field(default_factory=set)
     pending: dict[str, asyncio.Future[Envelope]] = field(default_factory=dict)
+    #: Requests the core gave up on that the client has not answered yet: still being worked on.
+    abandoned: dict[str, asyncio.Future[None]] = field(default_factory=dict)
     urgent_bucket: TokenBucket = field(default_factory=lambda: TokenBucket(2.0, 20))
     event_bucket: TokenBucket = field(default_factory=lambda: TokenBucket(200.0, 400))
     #: Charged for every dropped event; empty means the flood does not stop.
@@ -690,15 +693,39 @@ class IpcHub:
             self._enqueue(c, env)
             reply = await asyncio.wait_for(fut, timeout or self._settings.request_timeout_s)
         except TimeoutError:
+            self._abandon(c, env, fut)
             raise IpcError(
                 ERR_TIMEOUT, f"{name} to {client_id} timed out", retryable=True
             ) from None
+        except asyncio.CancelledError:
+            self._abandon(c, env, fut)
+            raise
         finally:
             c.pending.pop(env.id, None)
             c.stream_handlers.pop(env.id, None)
         if reply.kind is Kind.ERROR:
             raise IpcError.from_payload(reply.payload)
         return reply.payload
+
+    def _abandon(self, c: ClientSession, env: Envelope, fut: asyncio.Future[Envelope]) -> None:
+        """Nobody waits for `env` any more: tell the client to stop working on it. Never waits
+        for the client, so one that goes on regardless holds nothing up."""
+        answered = env.id not in c.pending or (fut.done() and not fut.cancelled())
+        if env.name not in CANCELLABLE_REQUESTS or answered or c.closing:
+            return
+        c.abandoned[env.id] = asyncio.get_running_loop().create_future()
+        self._enqueue(c, Envelope(kind=Kind.CANCEL, name=env.name, corr=env.id, src=CORE_SOURCE))
+
+    async def wait_abandoned(self, client_id: str) -> None:
+        """Return once `client_id` works on no request the core gave up on: each was answered, or
+        the connection ended. The caller bounds the wait."""
+        while waiting := [
+            ended
+            for c in self._clients.values()
+            if c.client_id == client_id
+            for ended in c.abandoned.values()
+        ]:
+            await asyncio.wait(waiting)
 
     async def disconnect(self, client_id: str, reason: str = "disconnected by core") -> None:
         c = self._find(client_id)
@@ -813,6 +840,10 @@ class IpcHub:
                         IpcError(ERR_UNAVAILABLE, "client disconnected", retryable=True)
                     )
             client.pending.clear()
+            for ended in client.abandoned.values():
+                if not ended.done():
+                    ended.set_result(None)
+            client.abandoned.clear()
             writer.cancel()
             pump = client.event_pump
             if pump is not None:
@@ -980,9 +1011,15 @@ class IpcHub:
             client.tasks.add(task)
             task.add_done_callback(client.tasks.discard)
         elif env.kind in (Kind.RESPONSE, Kind.ERROR):
-            fut = client.pending.get(env.corr or "")
+            corr = env.corr or ""
+            ended = client.abandoned.pop(corr, None)
+            if ended is not None and not ended.done():
+                ended.set_result(None)
+            fut = client.pending.get(corr)
             if fut is not None and not fut.done():
                 fut.set_result(env)
+            elif fut is not None and fut.cancelled():
+                client.pending.pop(corr)  # answered before the waiter could give up on it
         elif env.kind is Kind.STREAM:
             handler = client.stream_handlers.get(env.corr or "")
             if handler is not None:
@@ -1298,6 +1335,8 @@ class IpcHub:
 def _awaited(client: ClientSession, env: Envelope) -> bool:
     """Whether this frame answers, or streams for, a request the core sent to this client."""
     if env.kind in (Kind.RESPONSE, Kind.ERROR):
+        if (env.corr or "") in client.abandoned:
+            return True
         fut = client.pending.get(env.corr or "")
         return fut is not None and not fut.done()
     return env.kind is Kind.STREAM and (env.corr or "") in client.stream_handlers

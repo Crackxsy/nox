@@ -35,6 +35,8 @@ from enum import StrEnum
 from typing import Any
 
 from nox.ai.providers.claude_code import ClaudeStreamParser, StreamItem
+from nox.ai.providers.claude_session import kill_tree
+from nox.core.jobobject import JobObject
 from nox.core.logging import get_logger
 from nox.util.aio import maybe_await
 from nox.util.proc import creation_flags
@@ -124,6 +126,8 @@ class SessionRecord:
     #: Tail of the run's stderr, kept so a failed session can say what the CLI complained about.
     stderr_tail: str = ""
     process: asyncio.subprocess.Process | None = None
+    #: Holds the CLI and everything it starts (Windows); closing it ends all of them.
+    job: JobObject | None = None
 
     def record_tool_use(self, event: ToolUseEvent) -> None:
         touched = event.file_touched
@@ -295,11 +299,13 @@ class SessionRunner:
         max_turns: int | None = None,
         on_started: Callable[[SessionRecord], Awaitable[None] | None] | None = None,
         on_progress: ProgressHandler | None = None,
+        on_cancelled: Callable[[SessionRecord], Awaitable[None] | None] | None = None,
     ) -> SessionRecord:
         """Start a session; on a fixable-looking CLI failure, resume with a repair prompt up to
         `max_repair_attempts` times, then stop and report (no infinite retry,
         no silent stall). The whole of it runs against `session_timeout_s`: past it the CLI is
-        stopped and the session is a failure that says so, never one left running unattended."""
+        stopped and the session is a failure that says so, never one left running unattended.
+        Cancelling the caller ends the session too, and `on_cancelled` hears of it."""
         started: list[SessionRecord] = []
 
         async def remember(record: SessionRecord) -> None:
@@ -326,6 +332,14 @@ class SessionRunner:
             record.outcome = SessionOutcome.FAILED
             log.warning("session.timeout", session=record.session_id)
             return record
+        except asyncio.CancelledError:
+            if started and started[0].outcome is SessionOutcome.RUNNING:
+                record = started[0]
+                await self.cancel(record.session_id, reason="the call was cancelled")
+                record.process = None
+                if on_cancelled is not None:
+                    await maybe_await(on_cancelled(record))
+            raise
 
     async def _run_with_repair(
         self,
@@ -351,6 +365,8 @@ class SessionRunner:
             and record.repair_attempts < self.max_repair_attempts
         ):
             record.repair_attempts += 1
+            # A repair is a running attempt: stop and the kill switch have to reach it.
+            record.outcome = SessionOutcome.RUNNING
             record.stage = SessionStage.REPAIRING
             if on_progress is not None:
                 await maybe_await(on_progress(record, SessionStage.REPAIRING, None))
@@ -401,7 +417,7 @@ class SessionRunner:
             record.outcome = SessionOutcome.CANCELLED
             record.last_error = reason
         if record.process is not None:
-            await _kill(record.process)
+            await _kill(record.process, record.job)
         return record
 
     async def terminate_all(self, *, reason: str = "kill_switch") -> list[SessionRecord]:
@@ -413,7 +429,7 @@ class SessionRunner:
                 record.outcome = SessionOutcome.CANCELLED
                 record.last_error = reason
                 if record.process is not None:
-                    await _kill(record.process)
+                    await _kill(record.process, record.job)
                 terminated.append(record)
         return terminated
 
@@ -448,16 +464,18 @@ class SessionRunner:
         record.stage = SessionStage.IMPLEMENT
         proc = await self._spawn(args, cwd=record.workspace)
         record.process = proc
+        record.job = JobObject()
+        record.job.assign(proc.pid)
         if record.outcome is SessionOutcome.CANCELLED:
             # `cancel()` ran while the process was being spawned: it saw no process to kill, so
             # the kill is ours. Without this the CLI was left running after a "cancelled" stop.
-            await _kill(proc)
+            await _kill(proc, record.job)
             self._finish(record, None)
             return
         if proc.stdin is None or proc.stdout is None or proc.stderr is None:
             # `_spawn` asks for all three pipes; without them there is no session to run, and an
             # `assert` here would vanish under `python -O` and fail on the next line instead.
-            await _kill(proc)
+            await _kill(proc, record.job)
             raise SessionError(
                 record.session_id, "the Claude CLI process has no stdin/stdout/stderr pipe"
             )
@@ -491,7 +509,7 @@ class SessionRunner:
         except TimeoutError:
             log.warning("session.exit_timeout", session=record.session_id, pid=proc.pid)
         finally:
-            await _kill(proc)
+            await _kill(proc, record.job)
             record.stderr_tail = await _collect_stderr(
                 stderr_task, stderr_tail, session_id=record.session_id
             )
@@ -562,8 +580,12 @@ async def _collect_stderr(task: asyncio.Future[None], tail: bytearray, *, sessio
     return text
 
 
-async def _kill(proc: asyncio.subprocess.Process) -> None:
-    """Kill the child if it is still running, and say so when it refuses to die."""
+async def _kill(proc: asyncio.subprocess.Process, job: JobObject | None) -> None:
+    """End the CLI and everything it started, and say so when it refuses to die."""
+    if proc.returncode is None:
+        kill_tree(proc.pid)  # while the parent lives, its children can still be found
+    if job is not None:
+        job.close()  # also what has outlived its parent
     if proc.returncode is not None:
         return
     try:

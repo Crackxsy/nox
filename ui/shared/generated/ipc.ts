@@ -10,7 +10,7 @@
 
 export type HealthStatus = "available" | "limited" | "unavailable";
 
-export type Kind = "event" | "request" | "response" | "error" | "stream";
+export type Kind = "event" | "request" | "response" | "error" | "stream" | "cancel";
 
 export interface PmFocusEntry {
   id: string;

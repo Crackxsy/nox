@@ -1347,6 +1347,13 @@ class PluginManager:
 
         return handler
 
+    async def wait_calls_ended(self, plugin_id: str) -> None:
+        """Return once the plugin works on no tool call the core has given up on. The caller
+        bounds the wait."""
+        wait = getattr(self._hub, "wait_abandoned", None)
+        if callable(wait):
+            await wait(f"{PLUGIN_CLIENT_PREFIX}{plugin_id}")
+
     async def _h_secret_get(self, ctx: RequestContext, p: PluginSecretGet) -> dict[str, Any]:
         rec = self._record_for(ctx)
         manifest = _manifest_of(rec)

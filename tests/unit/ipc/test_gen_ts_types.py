@@ -47,7 +47,8 @@ def test_covers_chat_stream_frame_and_result() -> None:
 
 def test_covers_envelope_and_shared_enums() -> None:
     out = gen_ts_types.generate()
-    assert 'export type Kind = "event" | "request" | "response" | "error" | "stream";' in out
+    kinds = ["event", "request", "response", "error", "stream", "cancel"]
+    assert "export type Kind = " + " | ".join(f'"{k}"' for k in kinds) + ";" in out
     assert "export interface Envelope {" in out
     assert "export interface Source {" in out
     assert "export interface AuthRequest {" in out

@@ -209,6 +209,10 @@ class PluginWorker:
         self._link.changed(connected)
         if not connected:
             self.privacy.close()
+            # The core has failed its calls and can no longer cancel them.
+            cancel = getattr(self.client, "cancel_inbound", None)
+            if callable(cancel):
+                cancel()
             return
         if not self._registered_once:
             return  # the first connect: `run()` registers itself

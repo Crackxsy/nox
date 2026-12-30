@@ -9,19 +9,25 @@ Claude Code session with Read, Edit, Write, Glob and Grep and deliberately no sh
 workspace under its own `filesystem_roots`. This module does not write code. It prepares a place for
 one to be written, asks, and reports what came back.
 
+The checkout is only switched back once the coding session has ended: a cancelled call ends it a
+moment later, and what it still writes belongs on the proposal's branch.
+
 Nothing here merges, pushes or restarts anything.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import re
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any, Protocol
 from uuid import uuid4
 
+from nox.ai.providers.claude_session import kill_tree
 from nox.core.config.extend import ExtendConfig
+from nox.core.jobobject import JobObject
 from nox.core.logging import get_logger
 from nox.extend import repo
 from nox.extend.model import Proposal, ProposalState
@@ -33,6 +39,10 @@ __all__ = ["CODING_TOOL", "ProposalRunner"]
 #: The plugin tool that actually writes the change. Absent unless the `coding` plugin is running,
 #: which it only does under the `coding` profile - a state the answer names rather than hides.
 CODING_TOOL = "coding.session.start"
+
+#: How long a proposal waits for its checkout to be put back. A session that has not ended by then
+#: keeps the branch checked out, and the switch back happens once it has.
+RESTORE_WAIT_S = 10.0
 
 
 class Outcome(Protocol):
@@ -83,10 +93,13 @@ class ProposalRunner:
         settings: Callable[[], ExtendConfig],
         call_tool: CallTool,
         tool_known: Known,
+        session_ended: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
         self._settings = settings
         self._call = call_tool
         self._known = tool_known
+        self._session_ended = session_ended
+        self._restoring: asyncio.Task[None] | None = None
         self._proposals: list[Proposal] = []
 
     # ---- what happened -------------------------------------------------------------------------
@@ -107,6 +120,8 @@ class ProposalRunner:
         """The reason a proposal cannot even be started, or an empty string."""
         if not config.enabled:
             return "self-extension is switched off (extend.enabled)"
+        if self._restoring is not None and not self._restoring.done():
+            return "an earlier coding session is still ending in this checkout; ask again later"
         if not config.workspace.strip():
             return (
                 "no checkout is configured for this; name one in extend.workspace and Nox will "
@@ -123,6 +138,11 @@ class ProposalRunner:
                 "under the coding profile - switch to it and ask again"
             )
         return ""
+
+    async def settle(self) -> None:
+        """Until the checkout of the last proposal has been put back."""
+        if self._restoring is not None:
+            await asyncio.shield(self._restoring)
 
     # ---- the one thing it does -----------------------------------------------------------------
 
@@ -164,8 +184,25 @@ class ProposalRunner:
             # work, or what the test run of a finished one wrote, each under its own name.
             if branch:
                 message = LEFT_BY_TESTS if finished else _commit_message(intent, unfinished=True)
-                await self._keep_on_branch(workspace, message)
-            await repo.back_to(workspace, base)
+                await self._put_back(workspace, base, message)
+            else:
+                await repo.back_to(workspace, base)
+
+    async def _put_back(self, workspace: Path, base: str, message: str) -> None:
+        # A task of its own: a second cancellation ends the waiting, never the switch back.
+        self._restoring = asyncio.create_task(self._restore(workspace, base, message))
+        done, _ = await asyncio.wait({self._restoring}, timeout=RESTORE_WAIT_S)
+        for task in done:
+            task.result()
+        if not done:
+            log.warning("extend.checkout_restore_waiting", branch=base)
+
+    async def _restore(self, workspace: Path, base: str, message: str) -> None:
+        if self._session_ended is not None:
+            await asyncio.sleep(0)  # a cancelled call passes its cancellation on first
+            await self._session_ended()
+        await self._keep_on_branch(workspace, message)
+        await repo.back_to(workspace, base)
 
     async def _keep_on_branch(self, workspace: Path, message: str) -> None:
         try:
@@ -232,11 +269,19 @@ class ProposalRunner:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
         )
+        job = JobObject()
+        job.assign(process.pid)
         try:
             out, _ = await asyncio.wait_for(process.communicate(), timeout=config.test_timeout_s)
         except TimeoutError:
-            process.kill()
             return (f"the tests took longer than {config.test_timeout_s:.0f}s", False)
+        finally:
+            # Timed out or cancelled: neither the suite nor what it started goes on writing.
+            if process.returncode is None:
+                kill_tree(process.pid)
+            job.close()
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(process.wait(), timeout=5.0)
         text = _ANSI.sub("", out.decode("utf-8", errors="replace"))
         # The tail is where a test runner says what failed; the head is machine configuration.
         tail = "\n".join(text.strip().splitlines()[-20:])

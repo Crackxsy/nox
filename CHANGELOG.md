@@ -8,6 +8,15 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 
 ## [Unreleased]
 
+### Fixed (stopping plugin tools)
+
+- **Stop ends the work, not only the waiting.** A plugin tool call that is stopped, replaced by new
+  input or past its time limit is now cancelled in the plugin's process too, self-built skills
+  included. A coding session ends its Claude Code CLI and everything it started, also during a
+  repair attempt, and a repair that succeeds is reported as finished instead of failed.
+- **Self-extension** switches the checkout back only after the coding session has ended, and a
+  cancelled proposal ends its test run.
+
 ### Fixed
 - **Backups hold the notes and settings.** A backup held the database only. A zip next to each
   copy now holds the vault, `user.yaml` and own profiles, rotated and purged with it
