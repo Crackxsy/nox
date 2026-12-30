@@ -13,9 +13,10 @@ What counts as relaxing, and what deliberately does not:
 * editing a `security.*` or `privacy.*` setting from the dashboard is gated,
 * changing a stored credential is gated - that check already lived in the secrets service and
   stays there,
-* switching the assistant mode is not gated. The profile it selects comes from a vetted file and
-  every mode is meant to be one click away; asking for a PIN to switch to coding mode would only
-  teach the user to type it without reading.
+* switching the assistant mode is gated only where the mode's security profile would allow more
+  than both the current and the configured one; the shipped everyday modes stay free on the
+  default setup while their profiles are unedited, so the PIN is not typed without reading
+  (`nox.core.modes` decides which switch that is).
 
 Without a PIN configured - a fresh install - nothing is gated: there is no secret to prove, and a
 gate that cannot be satisfied is a lock-out, not a protection. The exception are the switches in
