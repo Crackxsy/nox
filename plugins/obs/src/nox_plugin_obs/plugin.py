@@ -308,15 +308,29 @@ class ObsPlugin:
         live = {s.get("sceneName", "") for s in result.get("scenes", [])}
         return self._privacy_scene() not in live
 
+    async def _report_privacy_scene(self, *, missing: bool, panic_failed: bool = False) -> None:
+        payload = {
+            "scene": self._privacy_scene(),
+            "missing": missing,
+            "panic_failed": panic_failed,
+        }
+        try:
+            await self.api.events.emit("obs.privacy_scene_checked", payload)
+        except Exception as exc:  # noqa: BLE001 - the health report still says it
+            self.api.log.warning("obs.privacy_scene_unreported", error=type(exc).__name__)
+
     async def _sync_stream_state(self) -> None:
-        if await self._privacy_scene_missing():
+        missing = await self._privacy_scene_missing()
+        if missing:
             self.api.log.error("obs.privacy_scene_missing", scene=self._privacy_scene())
         try:
             status = await self.client.request("GetStreamStatus")
         except (ConnectionError, ObsRequestError, TimeoutError) as exc:
             self.api.log.warning("obs.stream_status_unavailable", error=str(exc))
-            return
-        await self._on_stream_state(bool(status.get("outputActive", False)))
+        else:
+            await self._on_stream_state(bool(status.get("outputActive", False)))
+        if missing is not None:
+            await self._report_privacy_scene(missing=missing)
 
     async def _on_obs_auth_failed(self, reason: str) -> None:
         """Tell the core once per run of failures; it reports it to the user (health, notice)."""
@@ -392,11 +406,15 @@ class ObsPlugin:
         scene = str(self.api.config.get("privacy_scene", ""))
         if not scene:
             self.api.log.warning("obs.panic_no_privacy_scene")
+            await self._report_privacy_scene(missing=True, panic_failed=True)
             return
         try:
             await self.client.request("SetCurrentProgramScene", {"sceneName": scene})
         except Exception as exc:  # noqa: BLE001 - panic must never raise into the event bus
             self.api.log.warning("obs.panic_scene_switch_failed", error=str(exc))
+            # Not `missing` unless OBS said so: an unreachable OBS may well have the scene.
+            missing = bool(await self._privacy_scene_missing())
+            await self._report_privacy_scene(missing=missing, panic_failed=True)
 
     # -- tools -------------------------------------------------------------------------------------
 

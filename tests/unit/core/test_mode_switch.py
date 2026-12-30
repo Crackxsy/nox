@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import sqlite3
 from collections.abc import Callable
 from dataclasses import replace
 from types import SimpleNamespace
@@ -9,7 +11,7 @@ from typing import Any, cast
 
 import pytest
 
-from nox.core.events import Event
+from nox.core.events import E, Event
 from nox.core.mode_intents import ModeGate
 from nox.core.modes import (
     SHIPPED_DIGESTS,
@@ -19,6 +21,7 @@ from nox.core.modes import (
     _digest,
     guard_for,
     profile_for,
+    refusal_sentence,
     switch_mode,
 )
 from nox.core.state import Mode
@@ -89,7 +92,7 @@ async def test_a_profile_that_cannot_be_loaded_keeps_the_mode() -> None:
     with pytest.raises(ModeSwitchError):
         await switch_mode(state, Engine(broken=True), bus, Mode.CODING, by="t", guard=guard())
     assert state.mode == "idle"
-    assert bus.events == []
+    assert [event.name for event in bus.events] == [E.SECURITY_PROFILE_SWITCH_FAILED]
 
 
 @pytest.mark.parametrize(("start", "mode"), [("offline", Mode.COMPANION), ("work", Mode.STREAM)])
@@ -303,3 +306,146 @@ def test_an_edited_game_profile_loses_the_shipped_exception() -> None:
     own = replace(shipped, profile=profiles.__getitem__)
     engine = SimpleNamespace(active_profile=lambda: profiles["companion"])
     assert own.needs_pin(cast("Any", engine), "rocket_league")
+
+
+# -- a switch that fails must not leave more open than was asked for ------------------------------
+
+
+class Partial(Engine):
+    """An engine for which only some profiles cannot be applied."""
+
+    def __init__(self, active: str, *unusable: str) -> None:
+        super().__init__(active)
+        self.unusable = unusable
+
+    def set_profile(self, profile_id: str, *, by: str) -> None:
+        if profile_id in self.unusable:
+            raise KeyError(profile_id)
+        self.active = profile_id
+
+
+class Unrecorded(Engine):
+    """The profile is applied and writing the audit entry fails afterwards."""
+
+    def set_profile(self, profile_id: str, *, by: str) -> None:
+        self.active = profile_id
+        raise sqlite3.OperationalError("database is locked")
+
+
+def _names(bus: Bus) -> list[str]:
+    return [event.name for event in bus.events]
+
+
+async def test_a_failed_return_to_the_everyday_mode_closes_to_offline() -> None:
+    state, engine, bus = State(), Partial("stream", "companion"), Bus()
+    state.mode = "stream"
+    with pytest.raises(ModeSwitchError) as failure:
+        await switch_mode(state, engine, bus, Mode.COMPANION, by="t", guard=guard())
+    assert (engine.active, state.mode) == ("offline", "stream")
+    # the plugins follow the profile, so it is announced although the mode stays
+    assert _names(bus) == [E.SYSTEM_MODE_CHANGED, E.SECURITY_PROFILE_SWITCH_FAILED]
+    assert bus.events[0].payload["current"] == "stream"
+    assert bus.events[1].payload == {"target": "companion", "active": "offline", "closed": True}
+    for language in ("de", "en"):
+        assert "offline" in refusal_sentence(failure.value, language)
+
+
+async def test_a_target_the_pin_check_cannot_load_closes_too() -> None:
+    profiles = {name: value for name, value in PROFILES.items() if name != "companion"}
+    broken = replace(guard(), profile=profiles.__getitem__)
+    engine = Partial("stream", "companion")
+    with pytest.raises(ModeSwitchError):
+        await switch_mode(State(), engine, Bus(), Mode.COMPANION, by="t", guard=broken)
+    assert engine.active == "offline"
+
+
+async def test_the_configured_profile_is_tried_before_offline() -> None:
+    engine = Partial("stream", "companion")
+    with pytest.raises(ModeSwitchError):
+        await switch_mode(State(), engine, Bus(), Mode.COMPANION, by="t", guard=guard("work"))
+    assert engine.active == "work"
+
+
+@pytest.mark.parametrize(
+    ("active", "mode"),
+    [("companion", Mode.STREAM), ("stream", Mode.CODING), ("offline", Mode.COMPANION)],
+)
+async def test_a_failed_switch_that_would_not_close_anything_keeps_the_profile(
+    active: str, mode: Mode
+) -> None:
+    engine, bus = Partial(active, profile_for(mode)), Bus()
+    with pytest.raises(ModeSwitchError):
+        await switch_mode(State(), engine, bus, mode, by="t", guard=guard(pin=False))
+    assert engine.active == active
+    assert _names(bus) == [E.SECURITY_PROFILE_SWITCH_FAILED]
+    assert bus.events[0].payload["closed"] is False
+
+
+async def test_when_nothing_can_be_applied_the_failure_is_still_reported() -> None:
+    engine, bus = Partial("stream", "companion", "offline"), Bus()
+    with pytest.raises(ModeSwitchError):
+        await switch_mode(State(), engine, bus, Mode.COMPANION, by="t", guard=guard())
+    assert engine.active == "stream"
+    assert bus.events[-1].payload == {"target": "companion", "active": "stream", "closed": False}
+
+
+async def test_a_looser_profile_applied_without_a_record_is_taken_back() -> None:
+    engine, state, bus = Unrecorded("companion"), State(), Bus()
+    with pytest.raises(ModeSwitchError):
+        await switch_mode(state, engine, bus, Mode.STREAM, by="t", guard=guard())
+    assert (engine.active, state.mode) == ("companion", "idle")
+    assert _names(bus) == [E.SECURITY_PROFILE_SWITCH_FAILED]
+
+
+async def test_a_stricter_profile_applied_without_a_record_stays() -> None:
+    engine, bus = Unrecorded("stream"), Bus()
+    with pytest.raises(ModeSwitchError):
+        await switch_mode(State(), engine, bus, Mode.COMPANION, by="t", guard=guard())
+    assert engine.active == "companion"
+    assert _names(bus) == [E.SYSTEM_MODE_CHANGED, E.SECURITY_PROFILE_SWITCH_FAILED]
+
+
+class SlowState(State):
+    def __init__(self) -> None:
+        super().__init__()
+        self.entered = asyncio.Event()
+        self.release = asyncio.Event()
+
+    async def update(self, _path: str, value: str, *, reason: str) -> None:
+        self.entered.set()
+        await self.release.wait()
+        self.mode = value
+
+
+class SignallingBus(Bus):
+    def __init__(self) -> None:
+        super().__init__()
+        self.published = asyncio.Event()
+
+    async def publish(self, event: Event) -> None:
+        await super().publish(event)
+        self.published.set()
+
+
+async def test_a_cancelled_caller_does_not_leave_the_switch_unannounced() -> None:
+    state, engine, bus = SlowState(), Engine("stream"), SignallingBus()
+    switching = asyncio.create_task(
+        switch_mode(state, engine, bus, Mode.COMPANION, by="t", guard=guard())
+    )
+    await state.entered.wait()
+    switching.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await switching
+    state.release.set()
+    async with asyncio.timeout(5):
+        await bus.published.wait()
+    assert (engine.active, state.mode) == ("companion", "companion")
+
+
+async def test_two_switches_at_once_end_with_mode_and_profile_together() -> None:
+    state, engine, bus = State(), Engine(), Bus()
+    await asyncio.gather(
+        switch_mode(state, engine, bus, Mode.STREAM, by="a", guard=guard()),
+        switch_mode(state, engine, bus, Mode.CODING, by="b", guard=guard()),
+    )
+    assert profile_for(Mode(state.mode)) == engine.active

@@ -254,6 +254,68 @@ def remember_label(request: dict[str, Any], language: str = "de") -> str | None:
     return t["remember_minute"] if minutes == 1 else t["remember_minutes"].format(n=minutes)
 
 
+_STOP_FAILURES = {
+    "failed": {
+        "de": (
+            "Stopp fehlgeschlagen: {why} Nox läuft vielleicht noch. Drücke den Stopp noch "
+            "einmal; hilft das nicht, melde dich ab oder starte den Rechner neu."
+        ),
+        "en": (
+            "Stop failed: {why} Nox may still be running. Press Stop again; if that does not "
+            "help, sign out or restart the computer."
+        ),
+    },
+    "incomplete": {
+        "de": (
+            "Stopp unvollständig: {why} Beende Nox über sein Symbol (\u201eBeenden\u201c); "
+            "läuft dann noch etwas, melde dich ab oder starte den Rechner neu."
+        ),
+        "en": (
+            "Stop incomplete: {why} Quit Nox from its icon (Quit); if something still runs, "
+            "sign out or restart the computer."
+        ),
+    },
+}
+_STOP_CAUSES = {
+    "no_token": {
+        "de": "der Zugang zum Wächterprozess fehlt.",
+        "en": "the key to the watchdog is missing.",
+    },
+    "unreachable": {
+        "de": "der Wächterprozess antwortet nicht.",
+        "en": "the watchdog does not answer.",
+    },
+    "refused": {
+        "de": "der Wächterprozess hat ihn nicht bestätigt.",
+        "en": "the watchdog did not confirm it.",
+    },
+    "unfinished": {
+        "de": "nicht alles ließ sich anhalten.",
+        "en": "not everything could be stopped.",
+    },
+}
+
+
+def stop_failure_text(cause: str, language: str) -> str:
+    """What the person reads when the stop did not work, and what to do then."""
+    lang = _lang(language)
+    kind = "incomplete" if cause == "unfinished" else "failed"
+    why = _STOP_CAUSES[cause][lang]
+    return _STOP_FAILURES[kind][lang].format(why=why[0].upper() + why[1:])
+
+
+def stop_failure_box(text: str, parent: QWidget | None = None) -> QMessageBox:
+    """A warning that stays until the person closes it; not modal, so the stop stays usable."""
+    box = QMessageBox(parent)
+    box.setIcon(QMessageBox.Icon.Critical)
+    box.setWindowTitle("Nox")
+    box.setTextFormat(Qt.TextFormat.PlainText)
+    box.setText(text)
+    box.setWindowModality(Qt.WindowModality.NonModal)
+    box.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint)
+    return box
+
+
 class PermissionDialog:
     """Wraps a QMessageBox so tests can inspect it offscreen without exec."""
 
