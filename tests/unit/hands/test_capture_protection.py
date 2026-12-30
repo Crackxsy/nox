@@ -27,7 +27,7 @@ class FakePage:
     url = "https://beispiel.test/"
 
     async def screenshot(self, *, path: str, full_page: bool = False) -> None:
-        Path(path).write_bytes(PNG)
+        Path(path).write_bytes(PNG)  # noqa: ASYNC240 - a stand-in for Playwright
 
 
 def _senses(data: Path) -> Senses:
