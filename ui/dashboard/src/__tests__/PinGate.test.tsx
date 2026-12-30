@@ -9,12 +9,13 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { translator } from '../i18n';
+import { pluginBlockedProfile, translator } from '../i18n';
 import { type IpcClient, IpcError } from '../ipc';
 import { McpAddForm } from '../pages/capabilities/McpAddForm';
 import { McpSection } from '../pages/capabilities/McpSection';
 import { ConfigForm } from '../pages/settings/ConfigForm';
-import { parseEditableConfig } from '../model';
+import { StreamTech } from '../pages/Stream';
+import { INITIAL_STATE, parseEditableConfig } from '../model';
 
 const t = translator('de');
 const PATH = 'security.pin_required_for_security_changes';
@@ -218,5 +219,75 @@ describe('PIN dialog on MCP servers', () => {
     enterPin('123456');
     await waitFor(() => expect(onAdded).toHaveBeenCalledWith('files'));
     expect(of('mcp.servers.add')[1]!.pin).toBe('123456');
+  });
+});
+
+const BLOCKED = "profile 'work' does not allow the stream plugins";
+
+function renderStreamTech(handler: Handler) {
+  const fake = fakeClient({ 'mode.set': handler });
+  const state = {
+    ...INITIAL_STATE,
+    stream: { ...INITIAL_STATE.stream, pluginReason: BLOCKED },
+  };
+  render(
+    <StreamTech
+      t={t}
+      lang="de"
+      state={state}
+      client={fake.client}
+      device={false}
+      onState={() => {}}
+      onOpenStreamSettings={() => {}}
+    />,
+  );
+  const button = screen.getByRole('button', { name: t('ux_stream_to_mode') }) as HTMLButtonElement;
+  fireEvent.click(button);
+  return { ...fake, button };
+}
+
+describe('PIN dialog on the stream page mode switch', () => {
+  it('asks after the refusal and resends the mode with the PIN', async () => {
+    expect(pluginBlockedProfile(BLOCKED)).toBe('work');
+    const { of } = renderStreamTech(gated('mode.set', { ok: true, mode: 'stream', profile: 'stream' }));
+
+    await screen.findByRole('dialog', { name: t('pingate_title') });
+    enterPin('123456');
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(of('mode.set')).toEqual([{ mode: 'stream' }, { mode: 'stream', pin: '123456' }]);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('says nothing went wrong when the dialog is cancelled', async () => {
+    const { of, button } = renderStreamTech(gated('mode.set', { ok: true }));
+
+    const dialog = await screen.findByRole('dialog', { name: t('pingate_title') });
+    fireEvent.click(within(dialog).getByRole('button', { name: t('secret_cancel') }));
+
+    await waitFor(() => expect(button.disabled).toBe(false));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(of('mode.set')).toEqual([{ mode: 'stream' }]);
+  });
+
+  it('points at `nox pin set` when no PIN exists yet', async () => {
+    renderStreamTech(() => {
+      throw denied('mode.set: set a security PIN first');
+    });
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('nox pin set');
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('words any other refusal in this UI', async () => {
+    renderStreamTech(() => {
+      throw new IpcError('unavailable', 'the profile could not be switched', false);
+    });
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('the profile could not be switched');
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 });
