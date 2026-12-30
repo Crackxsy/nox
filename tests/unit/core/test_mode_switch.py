@@ -449,3 +449,63 @@ async def test_two_switches_at_once_end_with_mode_and_profile_together() -> None
         switch_mode(state, engine, bus, Mode.CODING, by="b", guard=guard()),
     )
     assert profile_for(Mode(state.mode)) == engine.active
+
+
+# -- a failed switch never allows more than before ------------------------------------------------
+
+
+@pytest.mark.parametrize(("baseline", "pin"), [("companion", True), ("stream", False)])
+async def test_a_fallback_looser_than_the_profile_before_is_not_applied(
+    baseline: str, pin: bool
+) -> None:
+    engine, bus = Partial("work", "companion"), Bus()
+    with pytest.raises(ModeSwitchError) as failure:
+        await switch_mode(
+            State(), engine, bus, Mode.COMPANION, by="t", guard=guard(baseline, pin=pin)
+        )
+    assert engine.active == "work"
+    assert failure.value.fallback == ""
+    assert bus.events[-1].payload == {"target": "companion", "active": "work", "closed": False}
+
+
+@pytest.mark.parametrize(
+    ("before", "baseline", "unusable"),
+    [
+        ("work", "stream", ("companion", "offline")),
+        ("stream", "companion", ("companion",)),  # offline would apply, but cannot be checked
+    ],
+)
+async def test_an_offline_profile_that_cannot_be_loaded_is_not_assumed_stricter(
+    before: str, baseline: str, unusable: tuple[str, ...]
+) -> None:
+    known = {name: value for name, value in PROFILES.items() if name != "offline"}
+    own = replace(guard(baseline, pin=False), profile=known.__getitem__)
+    engine, bus = Partial(before, *unusable), Bus()
+    with pytest.raises(ModeSwitchError):
+        await switch_mode(State(), engine, bus, Mode.COMPANION, by="t", guard=own)
+    assert engine.active == before
+    assert bus.events[-1].payload["closed"] is False
+
+
+async def test_a_looser_target_applied_without_a_record_is_not_called_closed() -> None:
+    engine, bus = Unrecorded("work"), Bus()
+    with pytest.raises(ModeSwitchError):
+        await switch_mode(State(), engine, bus, Mode.COMPANION, by="t", guard=guard(pin=False))
+    assert engine.active == "work"
+    assert bus.events[-1].payload == {"target": "companion", "active": "work", "closed": False}
+
+
+@pytest.mark.parametrize("before", ["coding", "research", "rocket_league", "stream", "work"])
+async def test_with_the_shipped_profiles_a_failed_return_adds_nothing(before: str) -> None:
+    shipped, provider = _shipped("companion")
+
+    class Shipped(Partial):
+        def active_profile(self) -> Profile:
+            return provider.get(self.active)
+
+    engine = Shipped(before, "companion")
+    with pytest.raises(ModeSwitchError):
+        await switch_mode(
+            State(), engine, Bus(), Mode.COMPANION, by="t", guard=shipped, authorised=True
+        )
+    assert engine.active == before
