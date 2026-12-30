@@ -58,6 +58,7 @@ from nox.desktop.computer_tools import KeysInput, PointerInput, SessionStartInpu
 from nox.desktop.tools import Empty, ProcessRef, TypeInput, WindowRef
 from nox.hands.browser import ClickInput, OpenInput, ReadInput
 from nox.hands.browser import TypeInput as BrowserType
+from nox.hands.capture_files import capture_files, is_linked
 from nox.hands.senses import cloud_refusal
 from nox.node.hub.registry import BLOB_RESULT_KEY, SESSION_RESULT_KEY, NodeEntry, NodeRegistry
 from nox.node.hub.router import CannotShow, NodeAround, NodeCall, routed_spec
@@ -90,15 +91,19 @@ def _all_args(payload: dict[str, Any]) -> str:
 # ---- captures ------------------------------------------------------------------------------------
 
 
-def store_capture(root: Path, kind: str, png: bytes, *, keep: int = KEEP_CAPTURES) -> Path:
+def store_capture(
+    root: Path, kind: str, png: bytes, *, keep: int = KEEP_CAPTURES, within: Path | None = None
+) -> Path:
     """A node's picture under this core's captures folder, named like the core's own
     (`nox.hands.senses`), the oldest beyond `keep` removed."""
     folder = root / kind
+    anchor = within or root.parent
+    if is_linked(folder, anchor):
+        raise OSError("the captures folder is a link")
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / f"{kind}-{int(time.time())}-{uuid.uuid4().hex[:8]}.png"
     path.write_bytes(png)
-    files = sorted(folder.glob(f"{kind}-*.png"), key=lambda p: p.stat().st_mtime)
-    for old in files[: max(len(files) - max(keep, 1), 0)]:
+    for _, old in capture_files(folder, kind, anchor)[max(keep, 1) :]:
         with contextlib.suppress(OSError):
             old.unlink()
     return path
@@ -116,7 +121,9 @@ def capture_refusal(kind: str, privacy: Any) -> str | None:
     return None
 
 
-def _capture_around(kind: str, root: Callable[[], Path], privacy: Callable[[], Any]) -> NodeAround:
+def _capture_around(
+    kind: str, root: Callable[[], Path], privacy: Callable[[], Any], within: Path | None
+) -> NodeAround:
     async def around(entry: NodeEntry, _args: dict[str, Any], call: NodeCall) -> dict[str, Any]:
         refusal = capture_refusal(kind, privacy())
         if refusal is not None:
@@ -147,7 +154,15 @@ def _capture_around(kind: str, root: Callable[[], Path], privacy: Callable[[], A
         if late is not None:
             del data
             return {"ok": False, "error": "capture.refused", "detail": late, "device": entry.label}
-        path = await asyncio.to_thread(store_capture, root(), kind, data)
+        try:
+            path = await asyncio.to_thread(store_capture, root(), kind, data, within=within)
+        except OSError as exc:
+            return {
+                "ok": False,
+                "error": "capture.unavailable",
+                "detail": f"the picture could not be stored ({type(exc).__name__})",
+                "device": entry.label,
+            }
 
         view = privacy()
         return {
@@ -886,11 +901,12 @@ def world_specs(
     control: NodeControl,
     captures_root: Callable[[], Path],
     privacy: Callable[[], Any],
+    captures_within: Path | None = None,
 ) -> list[ToolSpec]:
     """The routable specs of the world tools, each the core's own tool when the call stays here."""
 
     def captures(kind: str) -> NodeAround:
-        return _capture_around(kind, captures_root, privacy)
+        return _capture_around(kind, captures_root, privacy, captures_within)
 
     specs: list[ToolSpec] = []
     for route in _routes(control, captures, privacy):
