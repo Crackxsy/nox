@@ -423,6 +423,14 @@ listener and the node listener close, ending the sessions of paired devices, nod
 With a PIN set, switching on a learned skill asks for it. A shorter one set earlier keeps working;
 after it is used, the health entry `security.pin` suggests a longer one.
 
+**What does not get past it.** A recording consent is stored with the PIN, in the dashboard; while
+a change would ask for the PIN, the `consent.grant` tool of a conversation refuses and says so.
+That a PIN was set is noted in the database next to the attempt counter: with another
+`security.secret_store`, or an emptied keyring, the PIN counts as set and cannot be verified, so
+everything that needs it stays closed until the earlier store is back or `nox pin reset` has run.
+A lockout ends only when both the date and the computer's running time say 15 minutes have passed;
+after a restart of the computer only the date is left.
+
 **Forgotten PIN.** Quit Nox and open "Nox - reset the PIN" in the Windows Start menu (it runs
 `nox pin reset`; elsewhere run that command yourself). It removes the PIN without the old one,
 switches off the same network access and computer control, and works only at the computer Nox runs
