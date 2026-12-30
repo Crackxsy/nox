@@ -1,1 +1,1 @@
-nftables python3-yaml
+nftables python3-yaml unattended-upgrades

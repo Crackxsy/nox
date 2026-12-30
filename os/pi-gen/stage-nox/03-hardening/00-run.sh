@@ -1,6 +1,7 @@
 #!/bin/bash -e
 # Nox-OS hardening (stage-nox/README.md, os/README.md): firewall, remote maintenance off with a
-# switch in the dashboard, SD-card wear, kernel settings, unused services off, console status.
+# switch in the dashboard, SD-card wear, kernel settings, unused services off, console status,
+# security updates of the operating system.
 # os/tools/check-image.sh checks every guarantee here on the finished image.
 
 lib="${ROOTFS_DIR}/usr/local/lib/nox-os"
@@ -74,10 +75,17 @@ EOF2
 # ---- kernel and network settings ----------------------------------------------------------
 install -m 0644 files/90-nox-os.conf "${ROOTFS_DIR}/etc/sysctl.d/90-nox-os.conf"
 
+# ---- security updates of the operating system, every day ----------------------------------------
+# unattended-upgrades from Debian's security archive only, with a restart at night where one is
+# needed (os/README.md). The file sorts after the package's own and replaces its list of origins.
+install -m 0644 files/52nox-os-updates "${ROOTFS_DIR}/etc/apt/apt.conf.d/52nox-os-updates"
+on_chroot <<'EOF2'
+systemctl enable apt-daily.timer apt-daily-upgrade.timer unattended-upgrades.service
+EOF2
+
 # ---- services a headless Nox does not use: masked, so nothing pulls them in again ---------------
 # Bluetooth (and the Pi 3/Zero 2 W UART helper for it), the keyboard-hotkey daemon, modem
-# management. avahi stays: it answers for nox.local. Updates (unattended-upgrades) are a later
-# sub-stage (05-updates), not here.
+# management. avahi stays: it answers for nox.local.
 on_chroot <<'EOF2'
 for unit in bluetooth.service hciuart.service triggerhappy.service triggerhappy.socket \
 	ModemManager.service; do

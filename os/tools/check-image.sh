@@ -102,6 +102,16 @@ kernel_hardened() {
     'kernel.unprivileged_bpf_disabled = 1' 'net.ipv4.conf.all.rp_filter = 2' \
     'net.ipv4.conf.all.accept_redirects = 0' 'net.ipv6.conf.all.accept_redirects = 0'
 }
+# Security updates of the operating system: installed, run daily, Debian's security archive only.
+security_updates_on() {
+  local cfg="$root/etc/apt/apt.conf.d/52nox-os-updates"
+  files "$root/usr/bin/unattended-upgrade" || return 1
+  has_lines "$cfg" 'APT::Periodic::Update-Package-Lists "1";' \
+    'APT::Periodic::Unattended-Upgrade "1";' '#clear Unattended-Upgrade::Origins-Pattern;' \
+    '#clear Unattended-Upgrade::Allowed-Origins;' || return 1
+  ! grep -E '^[[:space:]]*"(origin|o)=' "$cfg" | grep -qv 'label=Debian-Security"' || return 1
+  enabled timers.target apt-daily.timer && enabled timers.target apt-daily-upgrade.timer
+}
 # sudo for nox-admin only from /run (written while remote maintenance is on, gone at reboot).
 sudo_only_while_maintained() {
   [ "$(grep -vE '^[[:space:]]*(#|$)' "$root/etc/sudoers.d/50-nox-os" 2>/dev/null)" = '@includedir /run/nox-os/sudoers.d' ]
@@ -250,6 +260,7 @@ run_checks() {
   check "Bluetooth, triggerhappy, ModemManager masked" masked bluetooth.service hciuart.service \
     triggerhappy.service ModemManager.service
   check "console status on tty1, no login prompt there" console_on_tty1
+  check "security updates of the system every day, from Debian's security archive only" security_updates_on
 
   # First boot without a screen - provisioning, setup window, hotspot, portal, claim.
   check "systemd-firstboot.service masked (Nox-OS answers what it would ask)" masked systemd-firstboot.service
