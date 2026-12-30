@@ -314,6 +314,11 @@ class VoiceSatellite:
             # Never text for the core: this device stops, which stops Nox everywhere.
             self.audit("node.voice_kill_phrase", "stopped")
             self.stop_here("Nox, Notaus (voice satellite)")
+        elif name == E.VOICE_STOP_PHRASE:
+            # "Stopp" over an answer: the pipeline has hushed the running sentence; the rest of
+            # that answer must not follow it.
+            for turn_id in list(self.turns):
+                self._cancel(turn_id)
         elif name == E.VOICE_INPUT_STARTED:
             # Said while this device spoke (or just after): its own voice, not a question - unless
             # push-to-talk is held (a person's deliberate act).

@@ -15,6 +15,9 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   it without writing over anything. The health page says when the newest one is incomplete.
 ### Fixed (status display)
 
+- A stop now lets go of everything: the model request is closed while Nox is speaking, a
+  voice satellite drops the rest of an answer, a cancelled session close still ends its
+  process, and nothing that was waiting starts during shutdown.
 - A dashboard or pet that loads or reloads shows the microphone, camera and screen permissions in
   force, not "nothing" until the next change.
 - The settings switches for these devices show the value in force; after an unreadable privacy file

@@ -432,6 +432,8 @@ class Orchestrator:
     #: Cancellations started by a barge-in event, held so they are not collected mid-run.
     _barge_cancels: set[asyncio.Task[None]] = field(default_factory=set)
     _safe_mode: bool = False
+    #: Shutdown has begun: nothing that still waits for its turn may start.
+    _stopping: bool = False
     #: The live conversation of each channel (`conversation_for`).
     _conversations: dict[tuple[str, bool], _Conversation] = field(default_factory=dict)
     #: What currently reports a running stream, whatever the mode (`set_live_source`).
@@ -455,6 +457,7 @@ class Orchestrator:
         self._fact_sources.add(name, source)
 
     async def start(self) -> None:
+        self._stopping = False
         self._unsubs = [
             self.bus.subscribe(E.VOICE_TRANSCRIPT_READY, self._on_transcript),
             self.bus.subscribe(E.VOICE_STOP_PHRASE, self._on_stop_phrase),
@@ -471,6 +474,7 @@ class Orchestrator:
         )
 
     async def stop(self) -> None:
+        self._stopping = True
         for u in self._unsubs:
             u()
         self._unsubs.clear()
@@ -543,6 +547,8 @@ class Orchestrator:
         try:
             if self._safe_mode:
                 raise RuntimeError("safe mode: AI requests are disabled until resume")
+            if self._stopping:
+                raise RuntimeError("shutting down: no new requests")
             request_id = uuid.uuid4().hex
             task = asyncio.create_task(
                 self._run(
@@ -868,6 +874,7 @@ class Orchestrator:
         self._safe_mode = False
 
     async def _on_stopping(self, _: Event) -> None:
+        self._stopping = True
         await self.cancel(reason="stopping")
 
     # -- core flow ---------------------------------------------------------------------------------
@@ -1384,43 +1391,49 @@ class Orchestrator:
         buffer = ""
         calls: list[ToolCallRequest] = []
         stream = self.router.stream(request)
-        async for chunk in stream:
-            turn.chunks += 1
-            self._note_privacy(turn)
-            if chunk.tool_activity:
-                self._on_provider_tools(chunk.tool_activity, speech, language, turn)
-            calls.extend(chunk.tool_calls)
-            if self._overtaken(turn):
-                break
-            if not chunk.delta and not chunk.done:
-                continue
-            if chunk.delta and turn.timings.first_token_ms == 0.0:
-                turn.timings.first_token_ms = (time.perf_counter() - started) * 1000
-            produced += chunk.delta
-            turn.response += chunk.delta
-            buffer += chunk.delta
-            if chunk.delta:
-                speech.text_arrived()
-            if on_chunk is not None and chunk.delta:
-                result = on_chunk(chunk.delta)
-                if result is not None:
-                    await result
-            if speech.speak:
-                sentences, buffer = self._split(buffer, final=chunk.done, first=not speech.spoken)
-                for sentence in sentences:
-                    if self._overtaken(turn):
-                        break
+        try:
+            async for chunk in stream:
+                turn.chunks += 1
+                self._note_privacy(turn)
+                if chunk.tool_activity:
+                    self._on_provider_tools(chunk.tool_activity, speech, language, turn)
+                calls.extend(chunk.tool_calls)
+                if self._overtaken(turn):
+                    break
+                if not chunk.delta and not chunk.done:
+                    continue
+                if chunk.delta and turn.timings.first_token_ms == 0.0:
+                    turn.timings.first_token_ms = (time.perf_counter() - started) * 1000
+                produced += chunk.delta
+                turn.response += chunk.delta
+                buffer += chunk.delta
+                if chunk.delta:
+                    speech.text_arrived()
+                if on_chunk is not None and chunk.delta:
+                    result = on_chunk(chunk.delta)
+                    if result is not None:
+                        await result
+                if speech.speak:
+                    sentences, buffer = self._split(
+                        buffer, final=chunk.done, first=not speech.spoken
+                    )
+                    for sentence in sentences:
+                        if self._overtaken(turn):
+                            break
+                        self._note_first_sentence(turn, started)
+                        speech.spoken = True
+                        await self._speak(sentence, language, turn.request_id)
+                elif turn.timings.first_sentence_ms == 0.0 and _SENTENCE_END.search(buffer):
+                    # Not speaking, but the number still matters: it is when speech *could* start.
                     self._note_first_sentence(turn, started)
-                    speech.spoken = True
-                    await self._speak(sentence, language, turn.request_id)
-            elif turn.timings.first_sentence_ms == 0.0 and _SENTENCE_END.search(buffer):
-                # Not speaking, but the number still matters: it is when speech *could* start.
-                self._note_first_sentence(turn, started)
-            if self._overtaken(turn):
-                break
-        if self._overtaken(turn):
+                if self._overtaken(turn):
+                    break
+        finally:
+            # A stop can arrive while a sentence is being spoken, with the stream suspended:
+            # close it here, so the provider lets go of its request now.
             if isinstance(stream, AsyncGenerator):
                 await stream.aclose()
+        if self._overtaken(turn):
             return produced, [], True
         if speech.speak and buffer.strip():
             self._note_first_sentence(turn, started)
