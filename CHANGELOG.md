@@ -37,8 +37,8 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 - A mode is switched together with its security profile or not at all; if the profile cannot be
   loaded, Nox says so and keeps the previous mode.
 - With a PIN set, a mode switch that would allow more than both the current and the configured
-  profile (cloud, memory, screenshots, folders, tools) asks for it; voice and presets cannot
-  enter a PIN and are refused. The default setup is unaffected.
+  profile (cloud, memory, screenshots, folders, tools, hosts, rules) asks for it; voice and presets
+  cannot enter a PIN and are refused. The shipped everyday modes need none on the default setup.
 - Only loopback addresses and `localhost` count as this computer, not host names that merely
   start with `127.`.
 - A chat message is limited to 16,000 characters.
