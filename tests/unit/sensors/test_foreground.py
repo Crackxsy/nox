@@ -181,3 +181,66 @@ async def test_no_title_is_kept_in_private_or_offline_mode(
     assert state.get("user.application") == "editor.exe"
     changed = [e for e in bus.published if e.name == E.SENSOR_FOREGROUND_CHANGED]
     assert changed[-1].payload == {"process": "editor.exe", "title": ""}
+
+
+async def test_a_stop_does_not_leave_the_last_title_standing(
+    probe: FakeWin32Probe, bus: FakeBus, state: FakeState, privacy: PrivacyService
+) -> None:
+    stopped = False
+    sensor = ForegroundSensor(probe, bus, state, privacy, safe_mode=lambda: stopped)
+    probe.set_foreground("Entwurf Muster - Editor", "editor.exe")
+    await sensor.poll()
+
+    stopped = True
+    await sensor.poll()
+
+    assert state.get("user.window_title") == ""
+    assert sensor.last is None  # the title is not held in memory either
+    writes = len(state.updates)
+    await sensor.poll()  # nothing is sampled, nothing more is written
+    assert len(state.updates) == writes
+
+    stopped = False
+    await sensor.poll()
+    assert state.get("user.window_title") == "Entwurf Muster - Editor"
+
+
+async def test_a_title_that_could_not_be_removed_at_a_stop_is_removed_at_the_next_poll(
+    probe: FakeWin32Probe, bus: FakeBus, state: FakeState, privacy: PrivacyService
+) -> None:
+    stopped = False
+    sensor = ForegroundSensor(probe, bus, state, privacy, safe_mode=lambda: stopped)
+    probe.set_foreground("Entwurf Muster - Editor", "editor.exe")
+    await sensor.poll()
+
+    async def broken(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("state store unavailable")
+
+    working = state.update
+    state.update = broken  # type: ignore[method-assign]
+    stopped = True
+    with pytest.raises(RuntimeError):
+        await sensor.poll()
+
+    state.update = working  # type: ignore[method-assign]
+    await sensor.poll()
+
+    assert state.get("user.window_title") == ""
+
+
+async def test_a_switch_to_private_while_a_sample_is_taken_keeps_the_title_out(
+    probe: FakeWin32Probe, bus: FakeBus, state: FakeState, privacy: PrivacyService
+) -> None:
+    sensor = ForegroundSensor(probe, bus, state, privacy)
+    observe = privacy.observe_foreground
+
+    async def switched_meanwhile(title: str, process_name: str = "") -> str | None:
+        await privacy.set_mode(PrivacyMode.PRIVATE)
+        return await observe(title, process_name)
+
+    privacy.observe_foreground = switched_meanwhile  # type: ignore[method-assign]
+    probe.set_foreground("Entwurf Muster - Editor", "editor.exe")
+    await sensor.poll()
+
+    assert state.get("user.window_title") == ""
+    assert all("Entwurf" not in str(event.payload) for event in bus.published)
