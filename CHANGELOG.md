@@ -10,6 +10,7 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 
 ### Fixed (stopping plugin tools)
 
+- The kill switch no longer waits without limit for a stop step that hangs while cleaning up.
 - **Stop ends the work, not only the waiting.** A plugin tool call that is stopped, replaced by new
   input or past its time limit is now cancelled in the plugin's process too, self-built skills
   included. A coding session ends its Claude Code CLI and everything it started, also during a

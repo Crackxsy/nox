@@ -40,6 +40,9 @@ from nox.security.privacy import PrivacyService
 
 log = get_logger(__name__)
 
+#: How long past its budget a cancelled stop hook may take to clean up before the switch moves on.
+HOOK_CLEANUP_S = 1.0
+
 StopHook = Callable[[], Awaitable[None]]
 Clock = Callable[[], datetime]
 
@@ -97,6 +100,7 @@ class KillSwitchService:
         self._stops = 0
         #: Stops under way; held so that one outlives a caller that is cancelled.
         self._running: set[asyncio.Task[KillReport]] = set()
+        self._hook_runs: set[asyncio.Task[str]] = set()
         record = state.load() if state is not None else None
         if record is not None and record.engaged:
             self._engaged = self._restored = True
@@ -303,6 +307,18 @@ class KillSwitchService:
         return out
 
     async def _run_hook(self, name: str, hook: StopHook) -> str:
+        """`hook` within its budget. The switch never waits for more than that and a short
+        clean-up: a hook that hangs while it is being cancelled goes on by itself."""
+        run = asyncio.get_running_loop().create_task(self._run_within_budget(name, hook))
+        self._hook_runs.add(run)
+        run.add_done_callback(self._hook_runs.discard)
+        done, _pending = await asyncio.wait({run}, timeout=self._hook_timeout + HOOK_CLEANUP_S)
+        if done:
+            return run.result()
+        log.warning("security.stop_hook_stuck", hook=name)
+        return "timeout"
+
+    async def _run_within_budget(self, name: str, hook: StopHook) -> str:
         try:
             async with asyncio.timeout(self._hook_timeout) as budget:
                 await hook()
