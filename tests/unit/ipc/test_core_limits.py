@@ -67,7 +67,7 @@ async def test_leaving_the_offline_setup_over_ipc_needs_the_pin() -> None:
         bus=recorder,
         security=SimpleNamespace(engine=engine, gate=Gate(), profiles=PROFILES),
         config=SimpleNamespace(
-            security=SimpleNamespace(profile="offline"),
+            security=SimpleNamespace(profile="offline", egress_allowlist=[], loopback_allowlist=[]),
             identity=SimpleNamespace(ui_language="en"),
         ),
     )
