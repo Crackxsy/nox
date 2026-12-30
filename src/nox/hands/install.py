@@ -259,8 +259,11 @@ async def _end_package_command(proc: asyncio.subprocess.Process) -> None:
         return
     with contextlib.suppress(ProcessLookupError):
         proc.terminate()
-    with contextlib.suppress(TimeoutError):
+    try:
         await asyncio.wait_for(proc.wait(), PACKAGE_END_WAIT_S)
+    except TimeoutError:
+        # apt-get may be in the middle of unpacking; killing it would damage the package state.
+        log.warning("hands.package_command_still_running", pid=proc.pid)
 
 
 def capture_indicator_state(privacy: Any, kind: str, active: bool) -> Any:
