@@ -139,6 +139,13 @@ def _o2(root: Path) -> None:
         (HARDENING / "90-nox-os.conf").read_text("utf-8"),
     )
     _write(
+        root / "etc" / "apt" / "apt.conf.d" / "52nox-os-updates",
+        (HARDENING / "52nox-os-updates").read_text("utf-8"),
+    )
+    _write(root / "usr" / "bin" / "unattended-upgrade")
+    for unit in ("apt-daily.timer", "apt-daily-upgrade.timer"):
+        _link(system / "timers.target.wants" / unit, f"/usr/lib/systemd/system/{unit}")
+    _write(
         root / "etc" / "fstab",
         "proc /proc proc defaults 0 0\n"
         "PARTUUID=0000-01 /boot/firmware vfat defaults 0 2\n"
@@ -332,6 +339,21 @@ SPOILERS: dict[str, Spoil] = {
     "a shipped maintenance passphrase": lambda r, b: _write(r / "var/lib/nox-os/maintenance", "x"),
     "a boot firewall letting SSH in from the device itself": lambda r, b: _replace(
         r / "etc/nftables.conf", 'iif "lo" tcp dport 22 drop\n', ""
+    ),
+    # security updates
+    "no security updates": lambda r, b: (r / "usr/bin/unattended-upgrade").unlink(),
+    "the daily upgrade switched off": lambda r, b: (
+        r / "etc/systemd/system/timers.target.wants/apt-daily-upgrade.timer"
+    ).unlink(),
+    "updates from every archive": lambda r, b: _replace(
+        r / "etc/apt/apt.conf.d/52nox-os-updates",
+        "#clear Unattended-Upgrade::Origins-Pattern;\n",
+        "",
+    ),
+    "updates from a further archive": lambda r, b: _replace(
+        r / "etc/apt/apt.conf.d/52nox-os-updates",
+        "};\n",
+        '\t"origin=Debian,codename=trixie,label=Debian";\n};\n',
     ),
     # first boot
     "systemd-firstboot not masked": lambda r, b: (
