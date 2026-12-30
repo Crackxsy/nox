@@ -52,6 +52,36 @@ A published release builds it the same way and attaches it with its SHA-256
 Output: `installer/out/Nox-Setup-<version>.exe` (git-ignored, like `installer/build/` - see
 `.gitignore`; `build/` at the repo root, where `build.py` actually writes, was already ignored).
 
+## Checking a downloaded installer
+
+The installer is **not Authenticode-signed**: Windows shows no verified publisher. The `.sha256`
+file next to it in the release only shows that the download is complete, not who made it. To check
+that, compare with the signed release manifest, using a key that is **not** part of the release:
+
+| Key id | Public key | Accepted until |
+|---|---|---|
+| `306d7c114db7e216` (CI) | `MCowBQYDK2VwAyEAU+qRJ6vGP2JUXp8PFHXGKDjtD1yDmPAZj1Y7n7xth+o=` | 2028-11-30 |
+| `4735ec2541181aed` (recovery) | `MCowBQYDK2VwAyEA9+aGl10Xs1YC3vxbFemdrxZCBeBUI5IBd83B8iy+2AA=` | 2031-11-30 |
+
+Put `Nox-Setup-<version>.exe`, `release-manifest.json` and `release-manifest.json.sig` of one
+release in a new folder, open PowerShell there and run (`openssl` comes with
+[Git for Windows](https://git-scm.com/download/win)):
+
+```powershell
+$signature = Get-Content release-manifest.json.sig -Raw | ConvertFrom-Json
+$signature.key_id   # which row of the table above
+[IO.File]::WriteAllBytes("$PWD\sig.bin", [Convert]::FromBase64String($signature.signature))
+'-----BEGIN PUBLIC KEY-----', '<public key of that row>', '-----END PUBLIC KEY-----' | Set-Content release.pub
+$openssl = "$(git --exec-path)\..\..\..\usr\bin\openssl.exe"
+& $openssl pkeyutl -verify -pubin -inkey release.pub -rawin -in release-manifest.json -sigfile sig.bin
+Select-String 'Nox-Setup-' release-manifest.json -Context 0,2   # the SHA-256 and size the key signed
+(Get-FileHash Nox-Setup-*.exe).Hash                             # must be the same SHA-256
+```
+
+Run the installer only if it says `Signature Verified Successfully`, both SHA-256 values are the
+same (upper and lower case do not matter) and the `"tag"` in the manifest is the release you meant
+to download.
+
 ## What the installer does
 
 - Installs to `%LOCALAPPDATA%\Programs\Nox` (per-user, `PrivilegesRequired=lowest` - the install
