@@ -15,6 +15,6 @@ async def test_ending_the_cli_ends_its_children(tree: Tree) -> None:
     process = await asyncio.create_subprocess_exec(*tree.argv)
     await tree.started()
 
-    await session._kill(process)
+    await session._kill(process, None)
 
     await tree.assert_ended()
