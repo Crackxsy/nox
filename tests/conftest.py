@@ -3,15 +3,44 @@
 Each test runs against its own Nox folder. Without this, a test that resolves the user layer, the
 runtime directory or the secret store would read - or write - the real ones of whoever runs the
 suite: their `user.yaml`, and on a Linux machine without a keyring their `secrets.json`.
+
+The whole suite is also cut off from the machine's keyring and from the network beyond loopback,
+in this process and in every Python process a test starts (`tests/_guard`).
 """
 
 from __future__ import annotations
 
+import os
 import sys
 from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+
+#: Before anything under test is imported. The folder goes on the path of child processes too.
+_GUARD = str(Path(__file__).parent / "_guard")
+sys.path.insert(0, _GUARD)
+os.environ["PYTHONPATH"] = os.pathsep.join(
+    entry for entry in (_GUARD, os.environ.get("PYTHONPATH")) if entry
+)
+
+import nox_test_guard  # noqa: E402 - needs the path above
+
+nox_test_guard.install()
+
+
+@pytest.fixture(autouse=True)
+def _cut_off_from_the_machine(request: pytest.FixtureRequest) -> Iterator[None]:
+    """Each test gets an empty keyring. Only a test marked `network` - deselected unless asked
+    for - may leave loopback; the real keyring stays out of reach for that one as well."""
+    import keyring
+
+    keyring.set_keyring(nox_test_guard.MemoryKeyring())
+    nox_test_guard.network_allowed(request.node.get_closest_marker("network") is not None)
+    try:
+        yield
+    finally:
+        nox_test_guard.network_allowed(False)
 
 
 @pytest.fixture(autouse=True)

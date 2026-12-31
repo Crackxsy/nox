@@ -10,6 +10,7 @@ to reach through `plugin.secret.get` into a real secret store; the auth path its
 from __future__ import annotations
 
 import asyncio
+import os
 import shutil
 import sys
 from pathlib import Path
@@ -313,17 +314,11 @@ async def test_a_panic_pressed_twice_does_not_claim_that_obs_was_not_switched(
 @pytest.mark.network
 async def test_real_obs_connection_and_scene_list() -> None:
     """Facts: OBS 32.2.1 with obs-websocket v5 on 127.0.0.1:4455, auth on. Skipped until the
-    maintainer runs `nox secrets set nox/obs/websocket_password` - no fake data, no fabricated
-    pass."""
-    from nox.security.secret_names import SecretStoreError
-    from nox.security.secrets import KeyringSecretStore
-
-    try:
-        password = KeyringSecretStore().get("nox/obs/websocket_password")
-    except SecretStoreError:  # no keyring on this machine (a headless runner): no password either
-        password = None
+    maintainer passes its password in `NOX_TEST_OBS_PASSWORD` (the suite has no access to the
+    keyring) - no fake data, no fabricated pass."""
+    password = os.environ.get("NOX_TEST_OBS_PASSWORD")
     if not password:
-        pytest.skip("nox/obs/websocket_password is not set; run `nox secrets set ...` first")
+        pytest.skip("NOX_TEST_OBS_PASSWORD is not set")
 
     from nox_plugin_obs.ws_client import ObsWebSocketClient
 
