@@ -36,6 +36,7 @@ __all__ = [
     "MEDIA_PREVIOUS",
     "NUMBER_UNITS",
     "OPEN_WORDS_STRONG",
+    "QUANTITY_WORDS",
     "REQUEST_PAIRS",
     "REFUSAL_WORDS",
     "SCENE_WORDS",
@@ -202,6 +203,11 @@ FILLER_WORDS: Final[frozenset[str]] = frozenset(
     wiedergabe farbe color
     """.split()
 )
+
+#: "ein bisschen", "etwas", "a little": how far is for the model to judge. A blind is not moved all
+#: the way and a lamp not switched fully on or off by such a sentence; a step ("etwas heller"), a
+#: position in percent and a plain switch stay commands.
+QUANTITY_WORDS: Final[frozenset[str]] = frozenset({"etwas", "bisschen", "bit", "little"})
 
 #: Imperatives and infinitives: a sentence with one of these asks for something to be done.
 COMMAND_VERBS: Final[frozenset[str]] = frozenset(

@@ -247,7 +247,7 @@ def _cover_intent(tokens: Sequence[str], text: str, snapshot: IntentSnapshot) ->
     arguments: dict[str, Any]
     if percent is None:
         action = _cover_action(tokens)
-        if action is None:
+        if action is None or first_of(tokens, lexicon.QUANTITY_WORDS) is not None:
             return None
         arguments = {"action": action}
         verb = "auf" if action == "open" else "zu"
@@ -341,6 +341,8 @@ def _light_or_switch_intent(tokens: Sequence[str], text: str, snapshot: IntentSn
     # Two changes, or a change and "aus": one of them would be dropped.
     if len(asked) > 1 or (asked and state is False) or (not asked and state is None):
         return None
+    if not asked and domain == "light" and first_of(tokens, lexicon.QUANTITY_WORDS) is not None:
+        return None
     targets = resolve_targets(
         tokens, snapshot, domain, values=1 if asked and "brightness_pct" in asked[0] else 0
     )
@@ -399,6 +401,8 @@ def _named_entity_intent(tokens: Sequence[str], _text: str, snapshot: IntentSnap
         return None
     entity = best_entity(tokens, snapshot, _NAMED_ON_OFF_DOMAINS)
     if entity is None:
+        return None
+    if entity.domain == "light" and first_of(tokens, lexicon.QUANTITY_WORDS) is not None:
         return None
     if forbidden_reason(entity.entity_id, entity.attributes) is not None:
         return None
