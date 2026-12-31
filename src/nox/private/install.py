@@ -16,7 +16,6 @@ from nox.ipc.roles import LOCAL_UI_ROLES
 from nox.private.phrases import match_private_command, mentions_private_mode
 from nox.private.session import PrivateSession, how_to_switch
 from nox.security.privacy import PrivacyNotSavedError, PrivacyService
-from nox.settings.first_start import keep_microphone_closed_until_asked
 
 log = get_logger(__name__)
 
@@ -71,8 +70,6 @@ class PrivateRuntime:
     reset: asyncio.Task[Any] | None = None
     #: Confirmations being spoken, held so they are not collected mid-sentence.
     speaking: set[asyncio.Task[None]] = field(default_factory=set)
-    #: Switching the microphone off on a new installation; None on every other start.
-    first_start: asyncio.Task[Any] | None = None
 
 
 def install(core: Any) -> PrivateRuntime:
@@ -81,8 +78,6 @@ def install(core: Any) -> PrivateRuntime:
     session = PrivateSession(privacy, core.state, orchestrator)
     orchestrator.private_session = lambda: privacy.private_session
     runtime = PrivateRuntime(session)
-    # Here because this is one of the first extensions: little has run that could listen.
-    runtime.first_start = keep_microphone_closed_until_asked(core)
     language = core.config.identity.ui_language
 
     async def _saved() -> bool:

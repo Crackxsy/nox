@@ -30,9 +30,12 @@ from typing import Any, Protocol
 import typer
 
 from nox.ai.config import AiConfig, load_ai_config
+from nox.core.config import DATA_SUBDIRECTORIES
 from nox.core.config.speech import system_language
+from nox.core.config.types import expand_path
 from nox.core.events import HealthStatus
 from nox.paths import DEFAULTS_PATH, nox_home
+from nox.security.privacy import PRIVACY_STATE_FILE, kept_microphone
 
 # The user-layer reader and writer live in `nox.settings.layers`, so this wizard and the
 # dashboard's `config.set` write the very same file the very same way. Re-exported below, because
@@ -488,6 +491,22 @@ def _ask_twitch(t: dict[str, str], answers: OnboardingAnswers) -> None:
     )
 
 
+def _microphone_default(capture: dict[str, Any], paths: dict[str, Any]) -> bool:
+    """What Enter answers: never yes where the microphone is not already open."""
+    if "microphone" in capture:
+        return bool(capture["microphone"])
+    data_dir = expand_path(str(paths.get("data_dir") or nox_home()))
+    kept, awaiting = kept_microphone(data_dir / PRIVACY_STATE_FILE)
+    if kept is not None:
+        return kept
+    database = paths.get("database_dir")
+    folder = (
+        expand_path(str(database)) if database else data_dir / DATA_SUBDIRECTORIES["database_dir"]
+    )
+    # An installation that has run listens as the shipped configuration says.
+    return not awaiting and (folder / "nox.db").exists()
+
+
 def _prompt_answers() -> OnboardingAnswers:
     """Ask every question, in one language, and collect the answers.
 
@@ -531,9 +550,8 @@ def _prompt_answers() -> OnboardingAnswers:
     if typer.confirm(t["telegram_ask"], default=False):
         answers.telegram_bot_token = typer.prompt(t["telegram_value"], hide_input=True)
 
-    # On a new setup only a yes opens the microphone; a re-run keeps what is in force.
-    in_force = existing_capture.get("microphone", bool(existing))
-    answers.microphone_enabled = typer.confirm(t["microphone"], default=bool(in_force))
+    default = _microphone_default(existing_capture, existing_paths)
+    answers.microphone_enabled = typer.confirm(t["microphone"], default=default)
     answers.camera_enabled = typer.confirm(t["camera"], default=False)
 
     if typer.confirm(t["probe_ask"], default=True):
