@@ -32,7 +32,7 @@ from nox.core.logging import get_logger
 from nox.core.toolloop import ToolLoop
 from nox.mcp.client_ipc import register_mcp_client_ipc
 from nox.mcp.gate import McpGate
-from nox.mcp.launch import default_launcher
+from nox.mcp.launch import DatedLauncher, ServerLauncher, default_launcher
 from nox.mcp.servers import ApprovalStore, McpServerManager, configured
 from nox.paths import nox_home
 from nox.plugins.manager import worker_environment
@@ -204,17 +204,22 @@ def install_client(core: Any) -> McpClientRuntime | None:
             {**core.config.mcp.model_dump(), "servers": data}
         )
 
-    manager = McpServerManager(
-        config=lambda: core.config.mcp,
-        registry=core.tool_registry,
-        launcher=default_launcher(
+    guard = _sandbox_guard(core.config)
+
+    def build_launcher(accept_weak: bool) -> ServerLauncher:
+        return default_launcher(
             getattr(core, "job", None),
             allow_unsandboxed=core.config.mcp.allow_unsandboxed,
             audit=_egress_audit(core.security.audit),
             prefer_appcontainer=bool(core.config.hands.windows_appcontainer),
-            accept_weak=bool(core.config.hands.accept_weak_sandbox),
-            **_sandbox_guard(core.config),
-        ),
+            accept_weak=accept_weak,
+            **guard,
+        )
+
+    manager = McpServerManager(
+        config=lambda: core.config.mcp,
+        registry=core.tool_registry,
+        launcher=DatedLauncher(build_launcher, lambda: core.config.hands.weak_sandbox_accepted()),
         http_client=core.security.egress.client,
         secrets=core.security.secrets,
         approvals=ApprovalStore(nox_home() / "mcp" / "approved.json"),
