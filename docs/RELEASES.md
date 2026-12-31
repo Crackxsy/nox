@@ -227,25 +227,33 @@ nox update v0.7.1 --allow-downgrade       # an older release, deliberately
 
 ### Checking the installer before running it
 
-The first install starts with a downloaded script that cannot vouch for itself. To check it by
-hand, with nothing but `openssl`, `python3` and the public key printed in
-`src/nox/release/trusted_keys.py`. (No published release has these files yet - the latest, 0.5.0,
-has no assets - so the addresses below work only once a release is cut with them.)
+The first install starts with a downloaded script that cannot vouch for itself. This one command,
+also in [RASPBERRY_PI.md](RASPBERRY_PI.md#checked-install-recommended), needs only `curl`,
+`openssl` (3 or later) and `python3` and starts the installer only when the signature and the
+checksum match. (No published release has these files yet - the latest, 0.5.0, has no assets - so
+it works only once a release is cut with them.)
 
+<!-- checked-install -->
 ```bash
-base=https://github.com/Crackxsy/nox/releases/latest/download
-curl -fsSLO "$base/install-linux.sh" -O "$base/release-manifest.json" -O "$base/release-manifest.json.sig"
-# The public key: the public_key value from src/nox/release/trusted_keys.py, between PEM markers.
-printf -- '-----BEGIN PUBLIC KEY-----\n%s\n-----END PUBLIC KEY-----\n' '<public_key value>' > release.pub
-python3 -c 'import base64, json; open("sig.bin", "wb").write(base64.b64decode(json.load(open("release-manifest.json.sig"))["signature"]))'
-openssl pkeyutl -verify -pubin -inkey release.pub -rawin -in release-manifest.json -sigfile sig.bin
-grep -A2 '"install-linux.sh"' release-manifest.json   # size and SHA-256 listed for the script
-sha256sum install-linux.sh                              # must be the same SHA-256
+(
+  set -eu
+  cd "$(mktemp -d)"
+  base=https://github.com/Crackxsy/nox/releases/latest/download
+  curl -fsSLO "$base/install-linux.sh" -O "$base/release-manifest.json" -O "$base/release-manifest.json.sig"
+  printf -- '-----BEGIN PUBLIC KEY-----\n%s\n-----END PUBLIC KEY-----\n' 'MCowBQYDK2VwAyEAU+qRJ6vGP2JUXp8PFHXGKDjtD1yDmPAZj1Y7n7xth+o=' > nox.pub
+  python3 -I -c 'import base64,json; open("sig.bin","wb").write(base64.b64decode(json.load(open("release-manifest.json.sig"))["signature"]))'
+  openssl pkeyutl -verify -pubin -inkey nox.pub -rawin -in release-manifest.json -sigfile sig.bin
+  python3 -I -c 'import hashlib,json; a={x["name"]:x["sha256"] for x in json.load(open("release-manifest.json"))["assets"]}; a.get("install-linux.sh")==hashlib.sha256(open("install-linux.sh","rb").read()).hexdigest() or exit("STOP: install-linux.sh is not the file the release key signed")'
+  sudo bash install-linux.sh
+)
 ```
 
-`Signature Verified Successfully` and an identical SHA-256 mean the script is the one the release
-key signed. Or, on a machine that already runs Nox: `nox release verify release-manifest.json
---file install-linux.sh`.
+The key in the command is the signing key `306d7c114db7e216`, the first entry of
+`src/nox/release/trusted_keys.py`: it comes from the repository, never from the release. A release
+signed with the recovery key (only after a key leak, announced as a security advisory) needs the
+second key from that file instead. When the signing key is rotated, change the command in the
+three manuals that carry it (a test compares them). On a machine that already runs Nox:
+`nox release verify release-manifest.json --file install-linux.sh`.
 
 ## The manifest
 
