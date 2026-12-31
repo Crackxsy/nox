@@ -8,6 +8,85 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 
 ## [Unreleased]
 
+### Changed (check these after an update)
+
+The [release notes](docs/releases/v0.6.0.md) list what else to check.
+
+- **Screenshots are off until you turn them on.** Before, they were allowed from the start.
+  Whatever needs a picture of your screen, such as the Rocket League coach's look at the game or an
+  OBS screenshot, is refused until you switch on *Screen allowed* under Settings › Privacy and security. If your
+  `user.yaml` already says `privacy.capture.screen: true`, it stays on.
+- **A new installation does not listen until you have said yes**, in the first start, in Settings
+  or in `nox onboard`. An installation you already use keeps its microphone setting.
+- **Pictures do not stay.** While it runs, Nox deletes the screen, camera and browser pictures in
+  its captures folder after one hour, including older ones an earlier version left there. Copy what
+  you want to keep.
+- **With a security PIN set**, a recording consent is entered in the dashboard with the PIN (asked
+  in a conversation, Nox declines and says so), and switching on the learning of facts about you
+  asks for it.
+- **Tools of MCP servers and self-built skills are checked more thoroughly by their name**, also in
+  German and when words are written together. A name that points at locks, doors, gates, alarms or
+  valves, or that Nox keeps for itself, is refused, so a tool you had before may be missing.
+
+### Security (screenshots, pictures and window titles)
+
+- **The captures folder is yours alone.** Nox restricts it to your account before each picture;
+  where that fails, the picture is not taken or not kept. A folder that is a symlink or junction is
+  not used, and only files Nox named are removed. With the senses tools on, `captures.list` and
+  `captures.delete` show and remove the pictures.
+- **Protected zones are blanked in screenshots on Windows**, in every visible window of a zone and
+  not only the one in front. This does not cover Linux, pictures from a paired device or
+  screenshots of creative apps; the latter are also not deleted by themselves
+  ([`docs/PRIVACY.md`](docs/PRIVACY.md)).
+- **No window title is kept in private or offline mode**, panic included. Switching to them also
+  removes the titles from the saved state history. A stop removes the current title. Backups made
+  earlier keep titles until they are rotated out.
+
+### Fixed (stop, panic, safety notices and voice)
+
+- **The panic button now switches OBS to your privacy scene before the OBS extension is stopped.**
+  Before, the extension was stopped first and the picture stayed as it was. Nox then leaves that
+  scene alone until you resume. If the switch fails or OBS has no such scene, Nox warns you. Check
+  the picture after a panic all the same.
+- **You are told when a stop did not work**, in German or English and with what to do next. A stop
+  from the tray or a hotkey that fails or stays incomplete also opens a warning that stays until
+  you close it.
+- **Security and data-loss notices stay until you deal with them.** A tool call cannot dismiss
+  them, and they appear, without being spoken, even with proactivity off. Security notices also
+  show at the tray icon.
+- **A crashed voice service is started again**, up to three times in ten minutes and never while
+  Nox is stopped. A notice says when it ends and when Nox gives up, unless proactivity is off;
+  resume starts it again.
+- **Muted stays muted** when you mute while the speech models still load, or when the voice service
+  is started again.
+- Without a desktop shell, the watchdog now prints why it is in safe mode and how to leave it. A
+  desktop shell that keeps ending is noted in its log, and resume gives it new tries.
+
+### Added (first start and memory)
+
+- **The first start asks before Nox listens and says what it remembers**: a yes or no for the
+  microphone, and a step on what is kept, for how long and where to delete it. It comes back after
+  a reload until you finish or skip it. `nox onboard` no longer suggests "yes" for a microphone
+  that is not already on.
+- **The switch *Learn things about me from conversations*** (Settings › About you) takes effect at
+  once. Off, Nox notes nothing new about you on its own and drops what was still waiting;
+  "remember this" still works.
+- Nox can say what it is able to perceive right now (privacy mode and zone, microphone, camera,
+  screen, window titles), and a newly installed local vision model is found at once.
+- **Nox-OS images install Debian's security updates every day** and restart at 04:00 where an
+  update needs it. Kernel and firmware from the Raspberry Pi archive are not covered.
+
+### Fixed (PIN and setup)
+
+- The PIN still counts as set when `security.secret_store` is changed or the keyring is emptied.
+  It cannot be checked then, and Nox names `nox pin reset` as the way out.
+- The 15-minute lockout after too many wrong PINs no longer goes by the computer's date alone.
+- The dashboard's Stream page asks for the PIN where switching to stream mode needs it.
+- `scripts/setup.ps1` stops before installing anything when it finds an ARM64 Python on Windows,
+  and says to install the x86-64 one.
+- [`docs/PRIVACY.md`](docs/PRIVACY.md) now says that deleted things can stay in backups longer than
+  14 days.
+
 ### Fixed (stopping plugin tools)
 
 - A resume waits for a stop that is still running instead of being overtaken by it.
@@ -27,22 +106,18 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 - `installer/README.md` says how to check a downloaded Windows installer against the signed
   release manifest, with the trusted keys named outside the release.
 - `scripts/setup.ps1` stops at Microsoft Store Python instead of saying Nox will run with it.
-### Fixed (captures folder)
-- **Deleting pictures no longer follows links.** With a symlink or junction at the captures folder
-  or one of its parents inside Nox's data, `captures.delete` and the automatic clean-up could
-  remove other PNG files at the target, and the folder's access rights could be changed there.
-  A linked folder is now refused, and only files named by Nox are removed.
+
 ### Fixed (modes and request limits)
 
-- A mode is switched together with its security profile or not at all; if the profile cannot be
-  loaded, Nox says so and keeps the previous mode.
+- A mode is switched together with its security profile or not at all. If the profile cannot be
+  applied, Nox says so, keeps the previous mode and never allows more than before. A switch that was
+  meant to restrict may then fall back to the configured profile or to `offline`.
 - With a PIN set, a mode switch that would allow more than both the current and the configured
   profile (cloud, memory, screenshots, folders, tools, hosts, rules) asks for it; voice and presets
   cannot enter a PIN and are refused. The shipped everyday modes need none on the default setup while the profiles are unedited.
 - A detected Rocket League match follows the same rule: where the game profile would need the PIN,
   only the mode changes. The end of the game restores the profile that was active before it.
-- Only loopback addresses and `localhost` count as this computer, not host names that merely
-  start with `127.`.
+- Only loopback addresses and `localhost` count as this computer.
 - A chat message is limited to 16,000 characters.
 
 ### Fixed
@@ -753,7 +828,8 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   and only `nox transcripts forget-older` (asks first) removes them - every stored turn. It
   refuses while `0` is only the fallback for a broken or invalid settings file.
 - **The database is backed up.** A verified copy before every schema migration and once a day,
-  rotated (`backup:` - 7 copies, none older than 14 days), with deleted rows removed from each copy.
+  rotated (`backup:` - 7 copies, older ones than 14 days removed, the newest kept), with deleted rows
+  removed from each copy.
   Copies and the files of a damaged database are kept owner-only - on Windows through their access
   list - and no copy passes through the system's temporary folder. An update applies all its
   database changes or none. When the backup before an update cannot be made, Nox does not start

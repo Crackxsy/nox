@@ -25,8 +25,12 @@ This page is for the **Windows desktop companion**. You need:
   tools. With Ollama, pull the model Nox expects: `ollama pull qwen3:4b-instruct`. Which model you
   use decides whether Nox can *act* or only talk - see [`docs/LOCAL_MODELS.md`](LOCAL_MODELS.md).
 
+This gets the release **v0.6.0**. As long as that release is not published, its tag does not exist
+and the command stops with `Remote branch v0.6.0 not found`; leave out `--branch v0.6.0` then, which
+gets the development branch.
+
 ```powershell
-git clone https://github.com/Crackxsy/nox.git
+git clone --branch v0.6.0 https://github.com/Crackxsy/nox.git
 cd nox
 powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
 ```
