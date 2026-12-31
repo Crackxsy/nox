@@ -27,7 +27,6 @@ import type { DashboardState } from '../model';
 import { ConfigForm } from '../pages/settings/ConfigForm';
 import { ConsentTile } from '../pages/settings/ConsentTile';
 import { IntegrationsSection } from '../pages/settings/IntegrationsSection';
-import { PersonalityTile } from '../pages/settings/PersonalityTile';
 import { ProfileTile } from '../pages/settings/ProfileTile';
 import { useHomeTest } from '../pages/settings/useHomeTest';
 import { useSecrets } from '../pages/settings/useSecrets';
@@ -69,6 +68,10 @@ const DataTile = lazy(() =>
 // Likewise for the KI page: the local-model setup sits below its providers and settings.
 const LocalAiTile = lazy(() =>
   import('../pages/settings/LocalAiTile').then((m) => ({ default: m.LocalAiTile })),
+);
+// And the personality editor, which only the Nox page shows.
+const PersonalityTile = lazy(() =>
+  import('../pages/settings/PersonalityTile').then((m) => ({ default: m.PersonalityTile })),
 );
 
 const THEME_LABEL: Record<ThemePref, Key> = {
@@ -304,13 +307,15 @@ export default function SettingsArea(props: SettingsAreaProps) {
       body = (
         <>
           {forms}
-          <PersonalityTile
-            t={t}
-            client={client}
-            personality={data.personality}
-            failed={data.personalityFailed}
-            onSaved={data.setPersonality}
-          />
+          <Suspense fallback={null}>
+            <PersonalityTile
+              t={t}
+              client={client}
+              personality={data.personality}
+              failed={data.personalityFailed}
+              onSaved={data.setPersonality}
+            />
+          </Suspense>
         </>
       );
       break;
