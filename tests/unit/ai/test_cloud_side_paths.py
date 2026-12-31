@@ -84,6 +84,7 @@ def _builder(cli: list[str], calls: list[CloudCall], **kw: object) -> ClaudeCode
         **kw,  # type: ignore[arg-type]
     )
     builder._argv = lambda: list(cli)  # type: ignore[method-assign]
+    builder._executable = lambda: cli[0]  # type: ignore[method-assign]  # no real CLI needed
     return builder
 
 
