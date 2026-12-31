@@ -49,8 +49,9 @@ install, `nox doctor`, `nox onboard`, `nox supervisor`.
 
 ## What works today (60-second version)
 
-Nox is **pre-1.0**. Honest state of the `develop` branch (the latest release is 0.5.0; see
-[`CHANGELOG.md`](CHANGELOG.md) for what is only in `develop` so far; releases follow a two-week
+Nox is **pre-1.0**. Honest state of version 0.6.0 (see the
+[releases page](https://github.com/Crackxsy/nox/releases) for what is published and
+[`CHANGELOG.md`](CHANGELOG.md) for what changed; releases follow a two-week
 [release train](docs/RELEASES.md#release-train), and `nox --version` says which build you run):
 
 | Area | State |
@@ -76,7 +77,7 @@ Nox is **pre-1.0**. Honest state of the `develop` branch (the latest release is 
 | Self-extension: Nox proposes a change to its own source on a branch | Mechanism works and is tested; **not proven end to end** - needs the coding profile and a configured workspace |
 | Coding agent (Claude Code orchestration) | Works inside configured workspaces; still rough |
 | Clips, creative-app detection, mobile companion | Early, partly scaffolding |
-| Linux server / Raspberry Pi: installer, update, rollback, snapshots | Built and exercised in CI on Linux runners; not part of a published release yet (the latest, 0.5.0, predates it), so the one-line command in [`docs/RASPBERRY_PI.md`](docs/RASPBERRY_PI.md) only works once a release carries the script |
+| Linux server / Raspberry Pi: installer, update, rollback, snapshots | Built and exercised in CI on Linux runners; part of releases from 0.6.0 on, so the one-line command in [`docs/RASPBERRY_PI.md`](docs/RASPBERRY_PI.md) only works once that release is published |
 | Nodes: Nox's hands on your other computers (Windows, Linux; macOS beta) | Works; see [`docs/NODES.md`](docs/NODES.md) for what a node offers and the known limits |
 | Nox-OS: a flashable Raspberry Pi image | Built and boot-tested in CI; not a release asset yet, and the guided setup after the first claim is not built ([`os/README.md`](os/README.md)) |
 | Windows installer | Builds, and CI installs, upgrades and uninstalls it on a clean runner; **unsigned**, never tried by hand on a clean machine; a download from release 0.6.0 on ([guide](docs/INSTALL_WINDOWS.md)), until that is published run from source |
@@ -92,7 +93,7 @@ What runs where, as shipped today:
 | Platform | Runs | How you get it today | Not available there |
 | --- | --- | --- | --- |
 | **Windows 11** | The full desktop companion: core, pet window, tray, hotkeys, voice, window and program control, privacy zones, Twitch/OBS and the Rocket League coach. Also a node. | From source ([`docs/GETTING_STARTED.md`](docs/GETTING_STARTED.md)); an unsigned installer from release 0.6.0 on ([`docs/INSTALL_WINDOWS.md`](docs/INSTALL_WINDOWS.md)) | - |
-| **Linux server**: Raspberry Pi 4/5 (64-bit Raspberry Pi OS), Debian 12+, Ubuntu 22.04+, ARM64 or x86-64 | The core as a service with the dashboard, for the whole household ([`docs/RASPBERRY_PI.md`](docs/RASPBERRY_PI.md)). Also a headless node. | The installer script, which is in this repository but not yet in a published release (see the table above) | The pet window, hotkeys, window and program control, Twitch/OBS and the Rocket League coach (these belong on the PC); voice on the Pi is planned |
+| **Linux server**: Raspberry Pi 4/5 (64-bit Raspberry Pi OS), Debian 12+, Ubuntu 22.04+, ARM64 or x86-64 | The core as a service with the dashboard, for the whole household ([`docs/RASPBERRY_PI.md`](docs/RASPBERRY_PI.md)). Also a headless node. | The installer script, part of releases from 0.6.0 on (see the table above) | The pet window, hotkeys, window and program control, Twitch/OBS and the Rocket League coach (these belong on the PC); voice on the Pi is planned |
 | **Linux desktop** | A node: Nox's hands on that computer ([`docs/NODES.md`](docs/NODES.md)) | The same installer script, `--node` | The core with the desktop shell |
 | **macOS** | A node, **beta**: tested less than the others, CI lints the installer and runs the node's tests | `scripts/install-macos.sh --node` from a checkout; it does not verify release signatures | The core, the desktop shell, shell commands and media control on the node |
 | **Phone, tablet, any browser in the home network** | The dashboard, once the device is paired ([`docs/NETWORK_ACCESS.md`](docs/NETWORK_ACCESS.md)) | A QR code; no app to install | Changing how Nox is set up |
@@ -120,8 +121,13 @@ tests on Windows, on Linux (x86-64 and ARM64) and, for the node, on macOS.
 
 ## Install (from source)
 
+This gets the release **v0.6.0**. As long as that release is not published, its tag does not exist
+and the command stops with `Remote branch v0.6.0 not found`; leave out `--branch v0.6.0` then, which
+gets the development branch.
+To contribute, work on `develop` instead ([`CONTRIBUTING.md`](CONTRIBUTING.md)).
+
 ```powershell
-git clone https://github.com/Crackxsy/nox.git
+git clone --branch v0.6.0 https://github.com/Crackxsy/nox.git
 cd nox
 
 python -m pip install uv
