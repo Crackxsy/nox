@@ -61,23 +61,23 @@ _TEXTS: dict[str, dict[str, str]] = {
         "aber ich bin da.",
         "identity": "Ich bin Nox, dein lokaler Begleiter. Gerade läuft kein Sprachmodell, deshalb "
         "antworte ich nur mit festen Regeln.",
-        "status": "Status: Ich laufe, aber kein KI-Provider ist erreichbar. Ich antworte gerade "
-        "nur regelbasiert.",
+        "status": "Ich laufe, aber mir fehlt gerade ein KI-Modell, deshalb antworte ich nur mit "
+        "festen Sätzen. Ändern kannst du das in den Einstellungen unter „KI“.",
         "time": "Es ist {time} Uhr, {date}.",
-        "fallback": "Ich bin gerade offline und kann diese Frage nicht beantworten, aber ich kann "
-        "dir die Uhrzeit sagen, meinen Status nennen oder warten, bis wieder ein KI-Modell "
-        "erreichbar ist.",
+        "fallback": "Das kann ich noch nicht beantworten, weil mir gerade ein KI-Modell fehlt. "
+        "Öffne im Dashboard die Einstellungen unter „KI“, dort kannst du eines einrichten. Die "
+        "Uhrzeit kann ich dir trotzdem sagen.",
     },
     "en": {
         "greeting": "Hey. I'm in offline mode and only answering with fixed rules right now, "
         "but I'm here.",
         "identity": "I'm Nox, your local companion. No language model is running right now, so "
         "I only answer with fixed rules.",
-        "status": "Status: I'm running, but no AI provider is reachable. I'm only answering "
-        "rule-based right now.",
+        "status": "I'm running, but I have no AI model right now, so I only answer with fixed "
+        "sentences. You can change that in the Settings under “AI”.",
         "time": "It's {time}, {date}.",
-        "fallback": "I'm offline right now and can't answer that, but I can tell you the time, "
-        "report my status, or wait until an AI model is reachable again.",
+        "fallback": "I can't answer that yet because I have no AI model right now. In the "
+        "dashboard, open the Settings under “AI” to set one up. I can still tell you the time.",
     },
 }
 

@@ -157,7 +157,7 @@ export const en: Record<CoreKey, string> = {
   presets_run_ok: 'Every step ran through',
   presets_run_partial: 'One step did not work',
   presets_run_partial_many: 'Several steps did not work',
-  no_token: 'No session token. Open this page from the Nox shell (tray → dashboard).',
+  no_token: 'Not signed in. Right-click the Nox icon near the clock → “Open dashboard”.',
   unknown: 'unknown',
   status_available: 'available',
   status_limited: 'limited',

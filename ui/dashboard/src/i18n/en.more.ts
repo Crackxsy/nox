@@ -1018,4 +1018,10 @@ export const enMore: Record<MoreKey, string> = {
   ssh_err_passphrase_locked: 'Too many wrong maintenance passphrases. Try again later.',
   ssh_err_passphrase_short: 'A maintenance passphrase has at least 12 characters.',
   ssh_err_passphrase_exists: 'A maintenance passphrase is already set. It can only be changed with the current one.',
+  about_title: 'New version',
+  about_version: 'You have Nox {0}.',
+  about_update_how: 'Nox does not look for new versions by itself. If the download page shows a higher number, get the new setup file and run it. Your data is kept.',
+  about_update_link: 'Open the download page',
+  about_setup_hint: 'Skipped something? You can go through the first start again at any time.',
+  about_setup_again: 'Go through the setup again',
 };

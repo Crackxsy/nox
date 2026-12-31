@@ -8,7 +8,8 @@ failed on `import nox` - silently, because `pythonw` has no console to print the
 This launcher makes neither mistake possible again: it puts its own folder (the one holding
 `nox/`, `config/` and `plugins/`) on `sys.path` itself, and if Nox cannot start it writes the
 reason to `%LOCALAPPDATA%\\Nox\\startup-error.log` and says so in a message box, instead of doing
-nothing at all.
+nothing at all. The same goes for a supervisor that gives up with an exit code ("already running",
+a file it cannot protect): it leaves its sentence in `START_PROBLEM`.
 """
 
 from __future__ import annotations
@@ -28,13 +29,12 @@ def error_log_path() -> Path:
     return Path(base) / "Nox" / "startup-error.log"
 
 
-def report_failure(exc: BaseException) -> Path:
-    """Write the traceback where the user can find it, and tell them once."""
+def _tell(headline: str, detail: str) -> Path:
+    """Write what happened where the user can find it, and tell them once."""
     path = error_log_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    text = "".join(traceback.format_exception(exc))
     path.write_text(
-        f"Nox could not start.\npython: {sys.executable}\napp: {APP_DIR}\n\n{text}",
+        f"Nox could not start.\npython: {sys.executable}\napp: {APP_DIR}\n\n{detail}",
         encoding="utf-8",
     )
     if os.environ.get(NO_DIALOG_ENV) != "1" and sys.platform == "win32":
@@ -42,11 +42,33 @@ def report_failure(exc: BaseException) -> Path:
 
         ctypes.windll.user32.MessageBoxW(  # type: ignore[attr-defined]
             None,
-            f"Nox konnte nicht starten / Nox could not start.\n\n{exc}\n\nDetails: {path}",
+            f"{headline}\n\nDetails: {path}",
             "Nox",
             0x10,  # MB_ICONERROR
         )
     return path
+
+
+def report_failure(exc: BaseException) -> Path:
+    """A start that ended with an exception: the traceback goes into the log."""
+    return _tell(
+        f"Nox konnte nicht starten / Nox could not start.\n\n{exc}",
+        "".join(traceback.format_exception(exc)),
+    )
+
+
+def report_exit_code(code: int) -> int:
+    """A start that ended with a code instead: never silent, `pythonw` shows nothing itself.
+    0 is a normal end and 130 an interrupted one."""
+    if code not in (0, 130):
+        supervisor = sys.modules.get("nox.supervisor.main")
+        why = str(getattr(supervisor, "START_PROBLEM", "") or "") or (
+            f"Nox konnte nicht starten (Fehlercode {code}). Starte den Computer neu und versuche "
+            f"es noch einmal.\nNox could not start (error code {code}). Restart the computer and "
+            "try again."
+        )
+        _tell(why, f"{why}\nexit code: {code}\n")
+    return code
 
 
 def main() -> int:
@@ -55,11 +77,13 @@ def main() -> int:
     try:
         from nox.supervisor.main import main as supervisor_main
 
-        return int(supervisor_main() or 0)
+        return report_exit_code(int(supervisor_main() or 0))
     except KeyboardInterrupt:
         return 130
     except SystemExit as exc:
-        return int(exc.code or 0) if isinstance(exc.code, int) else 1
+        if exc.code is None:
+            return 0
+        return report_exit_code(exc.code if isinstance(exc.code, int) else 1)
     except BaseException as exc:  # noqa: BLE001 - every failure must be reported, not lost
         report_failure(exc)
         return 1

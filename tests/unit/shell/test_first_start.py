@@ -120,3 +120,58 @@ def test_a_worker_that_is_down_counts_only_the_second_time(
     assert shown == []
     app.handle_event(_report(WORKER_DOWN))
     assert len(shown) == 1
+
+
+def test_a_browser_that_did_not_open_is_tried_again(
+    qapp: Any, tmp_path: Path, fake_bridge_factory: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """BEF-erlebnis-E112: the first start is done only once the browser really opened."""
+    runtime = make_runtime(tmp_path)
+    answers = [False, True]
+    opened: list[str] = []
+
+    def open_url(url: str) -> bool:
+        opened.append(url)
+        return answers.pop(0)
+
+    app = ShellApp(
+        runtime_dir=runtime,
+        config=CONFIG,
+        bridge_factory=fake_bridge_factory[0],
+        enable_hotkeys=False,
+        create_pet_window=False,
+        open_url=open_url,
+    )
+    shown: list[str] = []
+    monkeypatch.setattr(app.tray, "notify", lambda _t, text, **_k: shown.append(text))
+
+    app._set_connected(True)
+    assert load_shell_state(runtime).first_start_pending
+    assert len(shown) == 1 and "dashboard" in shown[0].lower()
+
+    app._set_connected(False)
+    app._set_connected(True)
+    assert len(opened) == 2
+    assert not load_shell_state(runtime).first_start_pending
+
+
+def test_a_browser_that_raises_does_not_take_the_shell_down(
+    qapp: Any, tmp_path: Path, fake_bridge_factory: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runtime = make_runtime(tmp_path)
+
+    def open_url(_url: str) -> None:
+        raise OSError("no browser")
+
+    app = ShellApp(
+        runtime_dir=runtime,
+        config=CONFIG,
+        bridge_factory=fake_bridge_factory[0],
+        enable_hotkeys=False,
+        create_pet_window=False,
+        open_url=open_url,
+    )
+    monkeypatch.setattr(app.tray, "notify", lambda *_a, **_k: None)
+
+    app._set_connected(True)
+    assert load_shell_state(runtime).first_start_pending

@@ -952,30 +952,45 @@ def main(argv: list[str] | None = None) -> int:
     except ControlPortBusyError as exc:
         log.warning("supervisor.control_port_busy", error=str(exc))
         return _did_not_start(
+            "Nox läuft schon - sein Symbol findest du unten rechts neben der Uhr. Wenn nicht, "
+            f"benutzt ein anderes Programm den Anschluss {settings.control_port}: Starte den "
+            "Computer neu und versuche es noch einmal.",
             "it is already running - look for its icon near the clock. If it is not, another "
             f"program uses port {settings.control_port}: close it (or restart the computer) and "
-            "start Nox again."
+            "start Nox again.",
         )
     except SecretNotProtectedError:
         log.error("supervisor.token_not_protected")
         return _did_not_start(
+            "Eine wichtige Datei von Nox ließ sich nicht so schützen, dass nur dein Konto sie "
+            "lesen kann. Lege über die Umgebungsvariable NOX_HOME einen Ordner auf einem lokalen "
+            "NTFS-Laufwerk fest und starte Nox noch einmal.",
             "it could not protect its control token file so that only your account can read it. "
             "Set the environment variable NOX_HOME to a folder on a local NTFS drive and start "
-            "Nox again."
+            "Nox again.",
         )
     except SecretFileBlockedError:
         log.error("supervisor.token_file_blocked")
         return _did_not_start(
+            "Eine alte Datei von Nox ist noch in einem anderen Programm geöffnet oder "
+            "schreibgeschützt. Starte den Computer neu und versuche es noch einmal.",
             "its old control token file is held open by another program or is read-only. Close "
-            "that program (or restart the computer) and start Nox again."
+            "that program (or restart the computer) and start Nox again.",
         )
     finally:
         shutdown_logging()
     return 0
 
 
-def _did_not_start(why: str) -> int:
+#: Why the last `main()` gave up, German and English. The installed launcher runs under
+#: `pythonw`, which has no console: it puts this sentence into a message box.
+START_PROBLEM = ""
+
+
+def _did_not_start(warum: str, why: str) -> int:
     """Say why in plain words - no path, no account name - and give the exit code."""
-    if sys.stderr is not None:  # none under pythonw: the log has it
+    global START_PROBLEM  # noqa: PLW0603 - read once by the launcher after `main` returned
+    START_PROBLEM = f"Nox wurde nicht gestartet: {warum}\n\nNox did not start: {why}"
+    if sys.stderr is not None:  # none under pythonw: the launcher shows START_PROBLEM
         sys.stderr.write(f"Nox did not start: {why}\n")
     return 1
