@@ -16,6 +16,7 @@ matches does the sentence continue on its ordinary path. The longest matching ph
 from __future__ import annotations
 
 import asyncio
+import copy
 import re
 import time
 import unicodedata
@@ -34,6 +35,7 @@ from nox.core.config.presets import (
     SayStep,
     SceneStep,
     SwitchStep,
+    ToolStep,
     WaitStep,
 )
 from nox.core.logging import get_logger
@@ -356,8 +358,12 @@ class PresetRunner:
         if isinstance(step, RunStep):
             return await self._perform_run(step, say)
 
-        tool = _HOME_TOOLS[type(step)]
-        arguments = step.model_dump(exclude={"kind"}, exclude_none=True)
+        if isinstance(step, ToolStep):
+            # A copy: what a tool does to its arguments must not reach the configuration.
+            tool, arguments = step.tool, copy.deepcopy(step.arguments)
+        else:
+            tool = _HOME_TOOLS[type(step)]
+            arguments = step.model_dump(exclude={"kind"}, exclude_none=True)
         outcome = await self._call_tool(tool, arguments)
         return "" if outcome.ok else (failure_reason(outcome) or f"{tool} failed")
 

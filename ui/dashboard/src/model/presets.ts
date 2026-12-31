@@ -7,7 +7,16 @@
  * with nothing selected, never a half-built preset that looks editable and is not.
  */
 
-export type StepKind = 'light' | 'switch' | 'scene' | 'climate' | 'mode' | 'run' | 'say' | 'wait';
+export type StepKind =
+  | 'light'
+  | 'switch'
+  | 'scene'
+  | 'climate'
+  | 'mode'
+  | 'run'
+  | 'say'
+  | 'wait'
+  | 'tool';
 
 export const STEP_KINDS: StepKind[] = [
   'light',
@@ -18,6 +27,7 @@ export const STEP_KINDS: StepKind[] = [
   'run',
   'say',
   'wait',
+  'tool',
 ];
 
 /** Every field any step can carry. Which ones apply is decided by `kind`. */
@@ -33,6 +43,8 @@ export interface PresetStep {
   action?: string;
   text?: string;
   seconds?: number;
+  tool?: string;
+  arguments?: Record<string, unknown>;
 }
 
 export interface PresetTriggers {
@@ -60,6 +72,8 @@ export interface PresetAction {
   working_dir: string;
   timeout_s: number;
   report_failure: boolean;
+  /** Unset: the core waits only for scripts. Kept as it is when an action is saved. */
+  wait?: boolean | null;
 }
 
 export interface PresetsPayload {
@@ -158,6 +172,7 @@ export function parsePresets(payload: unknown): PresetsPayload {
         working_dir: typeof item.working_dir === 'string' ? item.working_dir : '',
         timeout_s: typeof item.timeout_s === 'number' ? item.timeout_s : 20,
         report_failure: item.report_failure !== false,
+        ...(typeof item.wait === 'boolean' ? { wait: item.wait } : {}),
       };
     }),
   };
@@ -216,6 +231,8 @@ export function blankStep(kind: StepKind): PresetStep {
       return { kind, text: '' };
     case 'wait':
       return { kind, seconds: 1 };
+    case 'tool':
+      return { kind, tool: '', arguments: {} };
   }
 }
 

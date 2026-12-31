@@ -18,10 +18,18 @@ fresh installation has no presets and no programs, and can therefore run nothing
 | Start a program | runs one program you registered | — |
 | Say | Nox says one sentence | — |
 | Wait | pauses before the next step | — |
+| Tool | calls one of Nox's tools with fixed arguments, e.g. `obs.scene.switch`, `media.control`, `reminder.set`, `app.open` | what the tool needs |
 
 Steps run in order. **A preset is not a transaction:** if the lamp is unplugged, that step is
 reported and the remaining steps still run, so the program still starts. Nox says which step did
 not work rather than claiming the whole preset failed - or, worse, that it worked.
+
+A tool step is checked like every other call: a tool that would ask still asks, and a refusal is
+reported as a failed step. It cannot call the preset tools.
+
+```yaml
+- {kind: tool, tool: obs.scene.switch, arguments: {scene: "Start"}}
+```
 
 ## What can start a preset
 

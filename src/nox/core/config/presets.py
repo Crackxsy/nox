@@ -14,8 +14,9 @@ purpose. The boundary sits under the model rather than in its instructions - the
 
 from __future__ import annotations
 
+import json
 from pathlib import PurePath
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import Field, StrictBool, field_validator, model_validator
 
@@ -34,6 +35,7 @@ __all__ = [
     "SayStep",
     "SceneStep",
     "SwitchStep",
+    "ToolStep",
     "WaitStep",
 ]
 
@@ -42,6 +44,12 @@ __all__ = [
 ID_PATTERN = r"^[a-z0-9][a-z0-9_-]{0,39}$"
 
 WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+
+#: A tool's name, `area.verb` (`obs.scene.switch`).
+TOOL_PATTERN = r"^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)+$"
+
+#: The arguments of one tool step, written as JSON.
+MAX_ARGUMENT_CHARS = 4_000
 
 #: Below this, a phrase would fire on ordinary speech rather than on a deliberate command.
 MIN_PHRASE_LENGTH = 3
@@ -117,8 +125,44 @@ class WaitStep(StrictSection):
     seconds: float = Field(gt=0.0, le=30.0)
 
 
+class ToolStep(StrictSection):
+    """Call one of Nox's tools. It is checked like every call: what would ask still asks."""
+
+    kind: Literal["tool"] = "tool"
+    tool: str = Field(pattern=TOOL_PATTERN, max_length=100)
+    arguments: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("tool")
+    @classmethod
+    def _not_a_preset_tool(cls, value: str) -> str:
+        # `presets.activate` would wait for the run it is part of, and `presets.run_action`
+        # would take any registered program past the check a `run` step gets.
+        if value.lower().startswith("presets."):
+            raise ValueError("a step cannot call the preset tools; use a run step for a program")
+        return value
+
+    @field_validator("arguments")
+    @classmethod
+    def _arguments_are_small(cls, value: dict[str, Any]) -> dict[str, Any]:
+        try:
+            written = json.dumps(value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("the arguments must be plain values") from exc
+        if len(written) > MAX_ARGUMENT_CHARS:
+            raise ValueError(f"the arguments are longer than {MAX_ARGUMENT_CHARS} characters")
+        return value
+
+
 PresetStep = Annotated[
-    LightStep | SwitchStep | SceneStep | ClimateStep | ModeStep | RunStep | SayStep | WaitStep,
+    LightStep
+    | SwitchStep
+    | SceneStep
+    | ClimateStep
+    | ModeStep
+    | RunStep
+    | SayStep
+    | WaitStep
+    | ToolStep,
     Field(discriminator="kind"),
 ]
 
