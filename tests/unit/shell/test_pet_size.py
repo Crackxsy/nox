@@ -51,9 +51,7 @@ def test_a_new_size_keeps_the_figure_standing_where_it_was(qapp: Any) -> None:
 
 def test_a_larger_figure_from_the_default_corner_stays_on_its_screen(qapp: Any) -> None:
     moved: list[tuple[int, int]] = []
-    window = PetWindow(
-        ShellState(), on_moved=lambda x, y: moved.append((x, y)), monitors=screens
-    )
+    window = PetWindow(ShellState(), on_moved=lambda x, y: moved.append((x, y)), monitors=screens)
     window.set_size("large")
     assert window.x() + window.width() == SCREEN.area.right
     assert window.y() + window.height() <= SCREEN.area.bottom
