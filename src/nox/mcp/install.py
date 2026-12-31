@@ -27,7 +27,9 @@ from typing import Any
 import nox
 from nox.ai.providers.claude_code import ClaudeCodeProvider
 from nox.core.config.hands import McpConfig, McpServerConfig
-from nox.core.events import E, Event
+from nox.core.events import E, Event, HealthStatus
+from nox.core.health import Check
+from nox.core.health_reasons import DETAIL_IN_LOG, note_detail
 from nox.core.logging import get_logger
 from nox.core.toolloop import ToolLoop
 from nox.mcp.client_ipc import register_mcp_client_ipc
@@ -206,6 +208,20 @@ def _egress_audit(audit: Any) -> Callable[[Any], None] | None:
     return record
 
 
+def _report_unsandboxed(core: Any) -> None:
+    """Keep on the health page that foreign programs run without a sandbox."""
+    health = getattr(core, "health", None)
+    if health is None:
+        return
+
+    async def probe() -> tuple[HealthStatus, str]:
+        detail = "MCP servers run without a sandbox (mcp.allow_unsandboxed in user.yaml)"
+        return HealthStatus.LIMITED, note_detail("mcp.sandbox", DETAIL_IN_LOG, detail)
+
+    with contextlib.suppress(ValueError):  # installed twice on the same core (tests)
+        health.add_check(Check("mcp.sandbox", probe))
+
+
 def install_client(core: Any) -> McpClientRuntime | None:
     if core.tool_registry is None:
         return None
@@ -250,6 +266,8 @@ def install_client(core: Any) -> McpClientRuntime | None:
         client_version=nox.__version__,
         revoke_grants=lambda prefix: core.security.engine.revoke_scope(prefix, by="mcp"),
     )
+    if manager.unsandboxed:
+        _report_unsandboxed(core)
     if core.registry is not None:
         register_mcp_client_ipc(core.registry, manager)
     runtime = McpClientRuntime(manager)

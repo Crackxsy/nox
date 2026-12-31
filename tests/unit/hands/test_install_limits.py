@@ -221,3 +221,15 @@ def test_local_vision_leaves_the_graphics_memory_to_a_running_game(
 
     vision = cast("Any", senses.local_vision).__self__
     assert vision._gpu_allowed() is not game_running  # noqa: SLF001
+
+
+@pytest.mark.parametrize(("left", "says"), [(0, "available"), (2, "limited")])
+async def test_left_behind_work_folders_show_on_the_health_page(
+    lookup: list[str], monkeypatch: pytest.MonkeyPatch, left: int, says: str
+) -> None:
+    monkeypatch.setattr(hands.leftovers, "sweep", lambda: left)
+    _factory_, _built, checks = _factory(monkeypatch, _config())
+
+    status, _reason = await next(c for c in checks if c.name == "sandbox.leftovers").probe()
+
+    assert status.value == says

@@ -103,6 +103,23 @@ async def test_a_file_the_windows_editor_wrote_is_still_readable(root: Path) -> 
     assert answer["ok"] and answer["text"] == "Grüße" and answer["encoding"] == "cp1252"
 
 
+async def test_a_cut_in_the_middle_of_a_character_stays_utf8(root: Path) -> None:
+    (root / "um.txt").write_text("a" * 99 + "ü" + "b" * 20, encoding="utf-8")
+
+    answer = await ops.read_text(str(root / "um.txt"), roots(root), max_bytes=100)
+
+    assert answer["encoding"] == "utf-8" and answer["text"] == "a" * 99
+    assert answer["truncated"] is True
+
+
+async def test_a_long_windows_editor_file_cut_after_an_umlaut_stays_cp1252(root: Path) -> None:
+    (root / "alt-lang.txt").write_bytes(("a" * 99 + "ä" + "b" * 20).encode("cp1252"))
+
+    answer = await ops.read_text(str(root / "alt-lang.txt"), roots(root), max_bytes=100)
+
+    assert answer["encoding"] == "cp1252" and answer["text"] == "a" * 99 + "ä"
+
+
 # ---- changing ---------------------------------------------------------------------------------
 
 

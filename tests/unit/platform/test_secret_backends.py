@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 import threading
 from pathlib import Path
@@ -94,6 +95,43 @@ def test_a_corrupt_file_is_an_error_not_a_crash(tmp_path: Path) -> None:
         os.chmod(tmp_path / "secrets.json", 0o600)
     with pytest.raises(SecretStoreError, match="cannot be read"):
         FileSecretStore(tmp_path).get("nox/home/access_token")
+
+
+def _grant_everyone(path: Path) -> None:
+    subprocess.run(  # noqa: S603 - fixed argv on a file of this test
+        [r"C:\Windows\System32\icacls.exe", str(path), "/grant", "*S-1-1-0:R"],
+        check=True,
+        capture_output=True,
+    )
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows ACLs")
+def test_a_secrets_file_others_may_read_is_refused(tmp_path: Path) -> None:
+    store = FileSecretStore(tmp_path)
+    value = "-".join(["made", "up", "value"])
+    store.set("nox/test/key", value)
+    assert store.get("nox/test/key") == value
+
+    _grant_everyone(tmp_path / "secrets.json")
+
+    with pytest.raises(SecretStoreError, match="icacls"):
+        store.get("nox/test/key")
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows ACLs")
+def test_a_secrets_file_whose_rights_cannot_be_read_is_refused(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    store = FileSecretStore(tmp_path)
+    store.set("nox/test/key", "made-up")
+
+    def broken(_path: Path) -> list[str]:
+        raise OSError("no access")
+
+    monkeypatch.setattr("nox.security.file_secrets.others_with_access", broken)
+
+    with pytest.raises(SecretStoreError):
+        store.get("nox/test/key")
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX ownership and modes")

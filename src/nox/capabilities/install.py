@@ -42,6 +42,10 @@ log = get_logger(__name__)
 __all__ = ["install"]
 
 DEFAULT_MODE = "companion"
+_STORE_UNREADABLE = (
+    "the secret store cannot be read right now - unlock the keyring or sign in to the desktop, "
+    "then try again; nox doctor names the store"
+)
 
 #: Tool prefix -> (secret name, what to tell the user). The one place where "the tool is there and
 #: has no credential" is written down; the secret *name* is imported from the module that owns it,
@@ -83,12 +87,18 @@ def _mode(core: CoreLike) -> str:
     return str(value) if value else DEFAULT_MODE
 
 
-def _has_secret(core: CoreLike, name: str) -> bool:
-    try:
-        return core.security.secrets.get(name) is not None
-    except Exception as exc:  # noqa: BLE001 - an unavailable keyring is "no secret"
-        log.warning("capabilities.secret_read_failed", error=type(exc).__name__)
-        return False
+def _secret_gap(core: CoreLike, names: tuple[str, ...], missing: str) -> str:
+    """Why none of `names` can be used, or "". A store that cannot be read says so: the token may
+    well be in it, and entering it again would not help."""
+    unreadable = False
+    for name in names:
+        try:
+            if core.security.secrets.get(name) is not None:
+                return ""
+        except Exception as exc:  # noqa: BLE001 - every store raises its own types
+            log.warning("capabilities.secret_read_failed", error=type(exc).__name__)
+            unreadable = True
+    return _STORE_UNREADABLE if unreadable else missing
 
 
 def _plugin_status(core: CoreLike) -> list[Any]:
@@ -132,8 +142,8 @@ def install(core: CoreLike) -> ExtensionRuntime:
             # Not offered while off: the answer is the setting, not a dialog that cannot succeed.
             return CapabilityState.UNAVAILABLE, "off; the user can switch it on in the settings"
         for prefix, secrets, detail in _SECRET_PREREQUISITES:
-            if tool_name.startswith(prefix) and not any(_has_secret(core, s) for s in secrets):
-                return CapabilityState.UNAVAILABLE, detail
+            if tool_name.startswith(prefix) and (gap := _secret_gap(core, secrets, detail)):
+                return CapabilityState.UNAVAILABLE, gap
         return None
 
     def report(*, owner: bool = True) -> CapabilityReport:

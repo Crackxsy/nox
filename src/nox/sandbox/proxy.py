@@ -101,6 +101,8 @@ IDLE_TIMEOUT_S = 300.0
 MAX_BYTES = 2 * 1024 * 1024 * 1024
 #: The whole request line and headers, however slowly they arrive.
 _HEAD_TIMEOUT_S = 10.0
+#: The longest reaching an upstream may take, all its addresses together.
+DIAL_TIMEOUT_S = 10.0
 #: How long a close may wait for what is still buffered before the connection is cut.
 _CLOSE_S = 5.0
 _BUDGET_USED = "the run's byte budget is used up"
@@ -360,7 +362,7 @@ class EgressProxy:
 
     async def _dial(self, host: str, port: int, writer: asyncio.StreamWriter) -> StreamPair | None:
         try:
-            return await asyncio.wait_for(self._open(host, port), timeout=10.0)
+            return await asyncio.wait_for(self._open(host, port), timeout=DIAL_TIMEOUT_S)
         except (OSError, TimeoutError) as exc:
             log.warning("sandbox.proxy_upstream_failed", host=host, port=port, error=str(exc))
             await _respond(writer, 502, "Bad Gateway")
@@ -457,7 +459,14 @@ class EgressProxy:
         # that is dialed, so a rebind between check and connect has nothing to race.
         addresses = await asyncio.to_thread(self._resolver, host, port)
         self._guard.check_addresses(host, addresses)
-        return await asyncio.open_connection(str(addresses[0]), port)
+        # One after the other, each with its share of the time, so a silent one cannot use it all.
+        share = DIAL_TIMEOUT_S / len(addresses)
+        for address in addresses[:-1]:
+            try:
+                return await asyncio.wait_for(asyncio.open_connection(str(address), port), share)
+            except (OSError, TimeoutError) as exc:
+                log.debug("sandbox.proxy_address_failed", host=host, error=type(exc).__name__)
+        return await asyncio.open_connection(str(addresses[-1]), port)
 
 
 async def _read_headers(reader: asyncio.StreamReader) -> list[bytes]:

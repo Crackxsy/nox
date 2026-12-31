@@ -31,6 +31,8 @@ async def test_a_server_started_after_the_date_gets_no_weak_sandbox(
         return SimpleNamespace(sandboxed=True, launch=launch)
 
     class Manager:
+        unsandboxed = False
+
         def __init__(self, **kwargs: Any) -> None:
             captured.update(kwargs)
 
@@ -66,3 +68,44 @@ async def test_a_server_started_after_the_date_gets_no_weak_sandbox(
 
     assert started == [True, False]
     assert launcher.sandboxed is True
+
+
+@pytest.mark.parametrize("unsandboxed", [True, False])
+async def test_programs_without_a_sandbox_show_on_the_health_page(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, unsandboxed: bool
+) -> None:
+    monkeypatch.setattr(install, "nox_home", lambda: tmp_path)
+    checks: list[Any] = []
+
+    class Manager:
+        def __init__(self, **_kwargs: Any) -> None:
+            self.unsandboxed = unsandboxed
+
+        async def start(self) -> None:
+            pass
+
+    monkeypatch.setattr(install, "McpServerManager", Manager)
+    core: Any = SimpleNamespace(
+        tool_registry=object(),
+        config=NoxConfig(),
+        security=SimpleNamespace(
+            audit=None,
+            egress=SimpleNamespace(client=None),
+            secrets=None,
+            privacy=SimpleNamespace(allows_cloud=lambda: True),
+            killswitch=SimpleNamespace(register_stop_hook=lambda _n, _h: lambda: None),
+        ),
+        health=SimpleNamespace(add_check=checks.append),
+        registry=None,
+        bus=SimpleNamespace(subscribe=lambda _n, _h: lambda: None),
+    )
+
+    runtime = install.install_client(core)
+    assert runtime is not None and runtime.start_task is not None
+    await runtime.start_task
+
+    shown = [check for check in checks if check.name == "mcp.sandbox"]
+    assert len(shown) == int(unsandboxed)
+    if shown:
+        status, _reason = await shown[0].probe()
+        assert status.value == "limited"

@@ -136,6 +136,23 @@ def restrict_to_owner(path: Path, *, directory: bool = False, strict: bool = Tru
     return True
 
 
+#: SYSTEM, Administrators and OWNER RIGHTS: they can read any file of this computer anyway, or
+#: stand for the owner, who is checked too.
+_WINDOWS_TRUSTED_SIDS = ("S-1-5-18", "S-1-5-32-544", "S-1-3-4")
+
+
+def others_with_access(path: Path) -> list[str]:
+    """Windows: who besides the current user (and `_WINDOWS_TRUSTED_SIDS`) owns `path` or is let
+    in by its ACL. Raises `OSError` when that cannot be read. Empty on POSIX, where the mode says
+    it."""
+    if sys.platform != "win32":
+        return []
+    from nox.sandbox._win32 import file_principals  # noqa: PLC0415 - Windows only
+
+    trusted = {_current_user_sid(), *_WINDOWS_TRUSTED_SIDS}
+    return sorted(set(file_principals(str(path))) - trusted)
+
+
 def _current_user_sid() -> str:
     """The SID of the user this process runs as - from its token, never from the environment,
     which whoever started the process could have set to name anyone."""

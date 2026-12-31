@@ -6,6 +6,7 @@ Runs off Windows too: the backend here is a fake; the real isolation is proven i
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Mapping
 from typing import Any
 
@@ -236,3 +237,24 @@ def test_the_loopback_probe_reads_only_a_refused_connection_as_blocked() -> None
     assert "catch [System.Net.Sockets.SocketException]" in _PROBE_PS
     error = Result(exit_code=0, stdout="NOXPROBE ERROR\n", stderr="")
     assert probe_verdict(connected=False, result=error) is None
+
+
+def test_two_processes_never_get_the_same_slot(tmp_path) -> None:  # noqa: ANN001
+    """Two tables on one file stand for two processes: they share no in-process lock."""
+    first = ContainerSlots(tmp_path / "slots.json")
+    second = ContainerSlots(tmp_path / "slots.json")
+    taken: list[int] = []
+    other = threading.Thread(target=lambda: taken.append(second.slot_for("mcp:b")))
+    save = first._save
+
+    def slow_save(table: dict[str, int]) -> None:
+        other.start()
+        other.join(timeout=0.5)  # without a shared lock the second one finishes here
+        save(table)
+
+    first._save = slow_save  # type: ignore[method-assign]
+    mine = first.slot_for("mcp:a")
+    other.join(timeout=15)
+
+    assert taken and taken[0] != mine
+    assert first.assigned() == {"mcp:a": mine, "mcp:b": taken[0]}

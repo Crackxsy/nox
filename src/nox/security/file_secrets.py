@@ -32,7 +32,7 @@ import threading
 from collections.abc import Iterator
 from pathlib import Path
 
-from nox.ipc.tokens import restrict_to_owner
+from nox.ipc.tokens import others_with_access, restrict_to_owner
 from nox.security._logging import get_logger
 from nox.security.secret_names import SecretStoreError, validate_name
 
@@ -165,13 +165,28 @@ class FileSecretStore:
         if not stat.S_ISREG(info.st_mode):
             raise SecretStoreError(f"{self._path} is not a regular file (a link?); refusing it")
         if sys.platform == "win32":
-            return  # ownership and access are an ACL there, set by `restrict_to_owner` on write
+            self._check_acl()
+            return
         if info.st_uid != os.getuid():
             raise SecretStoreError(f"{self._path} belongs to another user; refusing it")
         if info.st_mode & 0o077:
             raise SecretStoreError(
                 f"{self._path} is readable by others (mode {stat.S_IMODE(info.st_mode):o}); "
                 "run: chmod 600 on it"
+            )
+
+    def _check_acl(self) -> None:
+        try:
+            others = others_with_access(self._path)
+        except OSError as exc:
+            raise SecretStoreError(
+                f"the access rights of {self._path} cannot be read; refusing it"
+            ) from exc
+        if others:
+            raise SecretStoreError(
+                f"{self._path} is owned by or readable by another account ({', '.join(others)}); "
+                f'run: icacls "{self._path}" /inheritance:r /grant:r "%USERNAME%:F"'
+                " and remove the other entries"
             )
 
     def _write(self, values: dict[str, str]) -> None:

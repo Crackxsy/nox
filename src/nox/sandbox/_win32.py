@@ -74,6 +74,10 @@ LOW_INTEGRITY_SID = "S-1-16-4096"
 #: SDDL for "labelled low, inherited by files and folders": what a low-integrity process may write.
 LOW_LABEL_SDDL = "S:(ML;OICI;NW;;;LW)"
 SE_FILE_OBJECT = 1
+OWNER_SECURITY_INFORMATION = 0x00000001
+DACL_SECURITY_INFORMATION = 0x00000004
+ACCESS_ALLOWED_ACE_TYPE = 0
+ACCESS_DENIED_ACE_TYPE = 1
 LABEL_SECURITY_INFORMATION = 0x00000010
 SDDL_REVISION_1 = 1
 
@@ -196,6 +200,15 @@ def _prototypes() -> None:
     _adv.ConvertStringSidToSidW.restype = BOOL
     _adv.SetTokenInformation.argtypes = [HANDLE, ctypes.c_int, ctypes.c_void_p, DWORD]
     _adv.SetTokenInformation.restype = BOOL
+    _adv.GetNamedSecurityInfoW.argtypes = [
+        wintypes.LPCWSTR,
+        ctypes.c_int,
+        DWORD,
+        *[ctypes.POINTER(ctypes.c_void_p)] * 5,
+    ]
+    _adv.GetNamedSecurityInfoW.restype = DWORD
+    _adv.GetAce.argtypes = [ctypes.c_void_p, DWORD, ctypes.POINTER(ctypes.c_void_p)]
+    _adv.GetAce.restype = BOOL
     _adv.GetLengthSid.argtypes = [ctypes.c_void_p]
     _adv.GetLengthSid.restype = DWORD
     _adv.CreateProcessAsUserW.argtypes = [
@@ -597,6 +610,56 @@ class _AttributeList:
 
 _TOKEN_QUERY = 0x0008
 _TOKEN_USER_CLASS = 1
+
+
+def _sid_text(sid: int) -> str:
+    text = wintypes.LPWSTR()
+    if not _adv.ConvertSidToStringSidW(ctypes.c_void_p(sid), ctypes.byref(text)):
+        raise _fail("ConvertSidToStringSidW")
+    try:
+        return str(text.value)
+    finally:
+        _k32.LocalFree(text)
+
+
+def file_principals(path: str) -> list[str]:
+    """The SIDs with a say over `path`: its owner and everyone its DACL allows anything.
+
+    A missing DACL lets everyone in. An entry of another kind than allow or deny cannot be judged
+    here and raises.
+    """
+    owner, dacl, descriptor = ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_void_p()
+    code = _adv.GetNamedSecurityInfoW(
+        path,
+        SE_FILE_OBJECT,
+        OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+        ctypes.byref(owner),
+        None,
+        ctypes.byref(dacl),
+        None,
+        ctypes.byref(descriptor),
+    )
+    if code:
+        raise SandboxWin32Error(code, f"GetNamedSecurityInfoW failed for {path}")
+    try:
+        found = [_sid_text(owner.value or 0)]
+        if not dacl.value:
+            return [*found, "S-1-1-0"]
+        # ACL: revision, padding, size, then the number of entries.
+        count = wintypes.WORD.from_address(dacl.value + 4).value
+        for index in range(count):
+            ace = ctypes.c_void_p()
+            if not _adv.GetAce(dacl, index, ctypes.byref(ace)) or not ace.value:
+                raise _fail("GetAce")
+            kind = ctypes.c_ubyte.from_address(ace.value).value
+            if kind == ACCESS_DENIED_ACE_TYPE:
+                continue
+            if kind != ACCESS_ALLOWED_ACE_TYPE:
+                raise SandboxWin32Error(0, f"{path} has an access entry of type {kind}")
+            found.append(_sid_text(ace.value + 8))  # behind the header and the access mask
+        return found
+    finally:
+        _k32.LocalFree(descriptor)
 
 
 def current_user_sid() -> str:
