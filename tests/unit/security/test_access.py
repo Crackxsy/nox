@@ -8,8 +8,11 @@ from typing import Any
 
 import pytest
 
-from nox.ipc.dispatch import client_context
+from nox.ipc.dispatch import ROLE_ALLOWLIST, client_context
 from nox.ipc.errors import ERR_PERMISSION, IpcError
+from nox.ipc.roles import NODE_ROLE
+from nox.remote.models import DeviceRow
+from nox.security import access
 from nox.security.access import (
     ALLOW,
     APPROVAL,
@@ -34,7 +37,6 @@ from nox.security.access import (
     conversation_request,
     peer_class_of,
 )
-from nox.security import access
 from nox.security.gate import PinRequiredError
 from nox.security.model import Risk
 
@@ -562,3 +564,11 @@ async def test_the_real_locks_speak_in_a_fixed_order() -> None:
         if not lock_first:
             policy.add_condition(InputLock(lambda: True))
         assert policy.condition_names() == ("input_lock", "node_session")
+
+
+def test_role_names_and_peer_class_names_stay_apart() -> None:
+    """`remote` is a role (the Telegram companion): no network class may be called like a role,
+    or an allow rule reads two ways (#207)."""
+    roles = {*ROLE_ALLOWLIST, NODE_ROLE, DeviceRow.model_fields["role"].default}
+    assert "remote" in roles
+    assert not roles & {peer.value for peer in PeerClass}

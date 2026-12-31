@@ -1066,7 +1066,11 @@ voice satellites included (`nox.home.boundary`).
   Anything a conversation leads to is asked under the rule above. Muting the microphone is always
   free; anything else for `voice.mute` - unmuting, and any value that is not literally `true`
   (the field is a strict boolean) - follows the PIN rule. Which requests count as calm is pinned by a snapshot test
-  (`tests/integration/test_lan.py`), so a state-changing `*.status` cannot slip in. A start needs a browser device linked to that node (`node.link`, else
+  (`nox.security.access.CALM_UI_REQUESTS`, `tests/integration/test_lan.py`): a request is calm only
+  by name, never by how its name ends. Two vocabularies stay apart (a test holds them disjoint): a
+  client's *role* says what kind of program talks to the hub (`shell`, `dashboard`, `pet`,
+  `overlay`, `device`, `worker`, `plugin`, `mcp`, `node`, and `remote` for the Telegram companion),
+  a *peer class* only where its connection comes from (`local`, `lan`, `tailnet`; diagnostic). A start needs a browser device linked to that node (`node.link`, else
   `link_required`) and is refused while the lock holds for it (`session_running`); a start
   without a readable report is followed by `computer.session_end`. Stops, kills and disconnects
   never lift the lock themselves - the node ends its session on `nox/kill` and its next report
