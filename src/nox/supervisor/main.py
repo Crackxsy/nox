@@ -41,15 +41,17 @@ touches the models, the network or the database.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import subprocess
 import sys
+import threading
 import time
 from collections import deque
 from collections.abc import Callable
 from enum import StrEnum
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO
 
 import psutil
 from pydantic import BaseModel, ConfigDict, Field
@@ -190,6 +192,15 @@ class _Child:
 
     def alive(self) -> bool:
         return self.proc.poll() is None
+
+
+_LIFT_SAFE_MODE = "`nox resume` lifts it; supervisor.log and core.log say what happened"
+
+
+def _write_quietly(stream: TextIO, line: str) -> None:
+    with contextlib.suppress(Exception):
+        stream.write(line)
+        stream.flush()
 
 
 async def kill_tree(pid: int, *, grace_s: float = 1.0) -> list[int]:
@@ -359,17 +370,17 @@ class Supervisor:
             stopped = await self._send_kill_and_wait(
                 reason=reason or "kill_switch", mode="safe_mode", by=by
             )
-            if stopped:
-                return True
-            self._log.error("supervisor.kill_not_confirmed")
-            for child in (self._core, self._shell):
-                if child is not None and child.alive():
-                    await kill_tree(child.pid)
-            self._core = None
-            await self._close_core_writer()
-            if self._s.shell_command:
-                self._spawn_shell(safe_mode=True)
-            return False
+            if not stopped:
+                self._log.error("supervisor.kill_not_confirmed")
+                for child in (self._core, self._shell):
+                    if child is not None and child.alive():
+                        await kill_tree(child.pid)
+                self._core = None
+                await self._close_core_writer()
+                if self._s.shell_command:
+                    self._spawn_shell(safe_mode=True)
+            self._say_safe_mode()
+            return stopped
 
     def _keep_stop(self, by: str, reason: str) -> None:
         data_dir = self._s.data_dir
@@ -574,6 +585,7 @@ class Supervisor:
                 await kill_tree(self._shell.pid)
             if self._s.shell_command:
                 self._spawn_shell(safe_mode=True)
+            self._say_safe_mode()
             return
         self._state = SupervisorState.RESTARTING
         self._spawn_core()
@@ -582,11 +594,22 @@ class Supervisor:
     def _enter_safe_mode(self, reason: str) -> None:
         self._state = SupervisorState.SAFE_MODE
         self._safe_mode_reason = reason
-        how = "`nox resume` lifts it; supervisor.log and core.log say what happened"
-        self._log.error("supervisor.safe_mode", reason=reason, how=how)
-        # Without a shell this and the log are all there is to see.
-        if self._s.shell_command is None and sys.stderr is not None:
-            sys.stderr.write(f"Nox is in safe mode: {reason}. {how}.\n")
+        self._log.error("supervisor.safe_mode", reason=reason, how=_LIFT_SAFE_MODE)
+
+    def _say_safe_mode(self) -> None:
+        """Without a shell this and the log are all there is to see. A side note only: called once
+        the stop is carried out, written off the event loop, and whatever stderr does - a closed
+        or a full pipe - keeps nothing running."""
+        if self._s.shell_command is not None or sys.stderr is None:
+            return
+        line = f"Nox is in safe mode: {self._safe_mode_reason}. {_LIFT_SAFE_MODE}.\n"
+        with contextlib.suppress(RuntimeError):  # no new thread: the log has it
+            threading.Thread(
+                target=_write_quietly,
+                args=(sys.stderr, line),
+                name="nox-supervisor-say",
+                daemon=True,
+            ).start()
 
     # ---- control channel ---------------------------------------------------------------------
 
