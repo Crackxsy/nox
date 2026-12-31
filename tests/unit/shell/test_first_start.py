@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 
+from nox.ipc.tokens import role_token
 from nox.shell.app import ShellApp
 from nox.shell.logic import WORKER_DOWN, tray_tooltip, voice_problem, voice_problem_text
 from nox.shell.runtime import load_shell_state
@@ -37,7 +38,10 @@ def test_the_dashboard_opens_once_with_the_token(
     app._set_connected(True)
 
     assert len(opened) == 1
-    assert "/dashboard/#token=" in opened[0]
+    session = (runtime / "session.token").read_text(encoding="utf-8").strip()
+    # The browser gets the dashboard's own token, never the one that is good for the shell.
+    assert opened[0].endswith(f"/dashboard/#token={role_token(session, 'dashboard')}")
+    assert session not in opened[0]
 
     again = _app(runtime, factory, opened)
     again._set_connected(True)

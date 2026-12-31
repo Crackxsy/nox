@@ -14,11 +14,14 @@
   a device in the home network can never pose as the shell, the pet or a worker.
 - Overlay credentials (role `overlay`) are persistent and read-only; they live in
   `nox.ipc.overlay_tokens` and are checked here when a store for them is attached.
+- The pet and dashboard pages are never given the session token but their own (`role_token`),
+  which is good for that role only.
 - Every comparison is constant-time.
 """
 
 from __future__ import annotations
 
+import base64
 import hmac
 import os
 import secrets
@@ -73,6 +76,13 @@ _CREATE_NO_WINDOW = 0x08000000
 def generate_token() -> str:
     """256 bits of randomness, URL-safe (fits in a query string and an env var)."""
     return secrets.token_urlsafe(32)
+
+
+def role_token(session: str, role: str) -> str:
+    """The token a page of `role` is opened with: derived from the session token, not reversible
+    to it, and accepted for that role alone. What a browser holds cannot act as the shell."""
+    digest = hmac.new(session.encode("utf-8"), f"nox-role:{role}".encode(), "sha256").digest()
+    return base64.urlsafe_b64encode(digest).decode("ascii").rstrip("=")
 
 
 def constant_time_equals(a: str, b: str) -> bool:
@@ -367,7 +377,10 @@ class TokenStore:
         if role == DEVICE_ROLE:
             return AuthDecision(ok=False, reason="a device connects over the network listener only")
         if role in SESSION_ROLES:
-            if constant_time_equals(token, self._session):
+            # The session token (the owner-only file the shell reads) is good for all of them; a
+            # page's own token for that page and nothing else. `shell` takes the session token only.
+            own = role != "shell" and constant_time_equals(token, role_token(self._session, role))
+            if constant_time_equals(token, self._session) or own:
                 return AuthDecision(ok=True, kind="session")
             return AuthDecision(ok=False, reason="invalid token")
         if role in WORKER_ROLES:
