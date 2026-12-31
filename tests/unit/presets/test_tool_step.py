@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any
 
@@ -100,9 +101,9 @@ def test_arguments_are_bounded() -> None:
         config({**SCENE, "arguments": {"text": "x" * 20_000}})
 
 
-def test_no_shipped_profile_lets_a_preset_run_more_than_before_without_asking() -> None:
-    """A tool step runs under the agent `presets`: only program starts and the home are allowed
-    to it, so every other tool keeps the answer its risk gets."""
+def test_no_shipped_profile_allows_a_tool_step_anything_of_its_own() -> None:
+    """A tool step runs under its own agent name, so that no allowance written for the preset
+    steps (a program start, the home) reaches a call that may name any tool."""
     profiles = Path(__file__).resolve().parents[3] / "config" / "profiles"
     found = list(profiles.glob("*.yaml"))
     assert found
@@ -110,9 +111,7 @@ def test_no_shipped_profile_lets_a_preset_run_more_than_before_without_asking() 
     for path in found:
         rules = yaml.safe_load(path.read_text(encoding="utf-8"))["permissions"].get("rules") or []
         for rule in rules:
-            if rule.get("agent") != "presets" or rule.get("decision") != "allow":
+            agent = rule.get("agent", "*")
+            if agent == "*" or rule.get("decision") != "allow":
                 continue
-            allowed = (rule.get("tool"), rule.get("action", "*"))
-            assert allowed == ("presets", "run_action") or str(rule["tool"]).startswith("home"), (
-                f"{path.name}: {rule['id']}"
-            )
+            assert not fnmatchcase("presets.tool", agent), f"{path.name}: {rule['id']}"

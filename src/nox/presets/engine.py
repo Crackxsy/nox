@@ -21,6 +21,7 @@ import re
 import time
 import unicodedata
 from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -134,6 +135,10 @@ _QUESTION_OPENERS = frozenset(
 
 #: Which tool each home step calls. The step field names match the tool input models exactly, so
 #: the arguments are the step itself minus its discriminator.
+#: Set while a `tool` step runs. Such a step may name any tool, so it gets none of what a profile
+#: lets the other preset steps do without asking.
+IN_TOOL_STEP: ContextVar[bool] = ContextVar("nox_preset_tool_step", default=False)
+
 _HOME_TOOLS: dict[type, str] = {
     LightStep: "home.light",
     SwitchStep: "home.switch",
@@ -364,7 +369,11 @@ class PresetRunner:
         else:
             tool = _HOME_TOOLS[type(step)]
             arguments = step.model_dump(exclude={"kind"}, exclude_none=True)
-        outcome = await self._call_tool(tool, arguments)
+        marked = IN_TOOL_STEP.set(isinstance(step, ToolStep))
+        try:
+            outcome = await self._call_tool(tool, arguments)
+        finally:
+            IN_TOOL_STEP.reset(marked)
         return "" if outcome.ok else (failure_reason(outcome) or f"{tool} failed")
 
     async def _perform_run(self, step: RunStep, say: Announcer) -> str:

@@ -143,7 +143,8 @@ async def _open(action: PresetActionConfig) -> ActionResult:
 
     watch_until = time.monotonic() + min(action.timeout_s, _OPEN_SETTLE_S)
     try:
-        while process.poll() is None and time.monotonic() < watch_until:
+        # Polled: a Popen cannot be awaited, and a thread waiting for it would ignore a stop.
+        while process.poll() is None and time.monotonic() < watch_until:  # noqa: ASYNC110
             await asyncio.sleep(_OPEN_POLL_S)
     except asyncio.CancelledError:
         if process.poll() is None:

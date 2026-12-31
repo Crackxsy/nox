@@ -25,7 +25,8 @@ reported and the remaining steps still run, so the program still starts. Nox say
 not work rather than claiming the whole preset failed - or, worse, that it worked.
 
 A tool step is checked like every other call: a tool that would ask still asks, and a refusal is
-reported as a failed step. It cannot call the preset tools.
+reported as a failed step. What a profile lets the other steps do without asking (home things,
+program starts) does not reach it. It cannot call the preset tools.
 
 ```yaml
 - {kind: tool, tool: obs.scene.switch, arguments: {scene: "Start"}}

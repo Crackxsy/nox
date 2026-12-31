@@ -19,7 +19,7 @@ from nox.core.config import NoxConfig
 from nox.core.logging import get_logger
 from nox.core.modes import guard_for, switch_mode
 from nox.core.state import Mode
-from nox.presets.engine import PresetRunner
+from nox.presets.engine import IN_TOOL_STEP, PresetRunner
 from nox.presets.gate import FROM_SATELLITE, SATELLITE_AGENT, VoicePresetGate
 from nox.presets.ipc import register_preset_ipc
 from nox.presets.tools import register_preset_tools
@@ -37,6 +37,8 @@ __all__ = ["PresetsRuntime", "install"]
 #: a preset, triggered by their own phrase, schedule or button. A language model asking for the
 #: same tool directly arrives as `companion` and gets the ordinary treatment for its risk level.
 _AGENT = "presets"
+#: A `tool` step: no profile rule names it, so each call is decided as its risk says.
+_TOOL_STEP_AGENT = "presets.tool"
 
 DEFAULT_MODE = Mode.COMPANION.value
 
@@ -84,7 +86,8 @@ def install(core: CoreLike) -> PresetsRuntime:
         """Every step that touches the outside world goes through the permission check."""
         # From a voice satellite: another agent, so a profile's allowance for `presets`
         # does not carry over, and the call sits in the node's (tainted) conversation.
-        agent = SATELLITE_AGENT if FROM_SATELLITE.get() else _AGENT
+        own = _TOOL_STEP_AGENT if IN_TOOL_STEP.get() else _AGENT
+        agent = SATELLITE_AGENT if FROM_SATELLITE.get() else own
         return await core.tool_executor.call(
             agent=agent, name=name, arguments=arguments, mode=_mode(core)
         )
