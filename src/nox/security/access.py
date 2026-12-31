@@ -82,12 +82,27 @@ APPROVAL = "security.permission.reply"
 
 # ---- which requests are calm ---------------------------------------------------------------------
 
-#: What a UI client may still do while Nox controls mouse and keyboard: look, stop, mute.
+#: What a UI client may still do while Nox controls mouse and keyboard: look, stop, mute. Every
+#: request is named here or it waits - a name's ending says nothing about what a request does.
+#: Add one only when it changes nothing (or only stops) and shows nothing that asks for a PIN.
 CALM_UI_REQUESTS: frozenset[str] = frozenset(
-    {"state.get", "health.get", "health.history", "config.effective", "config.get",
-     "security.kill", "security.panic", "security.pin.status", "voice.mute", "plugin.status",
-     "secrets.status", "security.permission.reply", "security.permission.pending",
-     "personality.get", "day.today"}
+    {
+        # stop, mute, answer a prompt
+        "security.kill", "security.panic", "voice.mute",
+        "security.permission.reply", "security.permission.pending",
+        # the connection itself
+        "ipc.ping", "ipc.subscribe",
+        # reading only
+        "ai.providers", "ai.setup.status", "clip.list", "config.effective", "config.get",
+        "consent.list", "data.status", "day.today", "desktop.computer.status", "extend.list",
+        "health.get", "health.history", "home.list", "home.status", "lan.devices.list",
+        "lan.status", "mcp.servers.list", "mcp.tools.list", "memory.profile.list",
+        "node.computer.status", "node.list", "noxos.claim.status", "noxos.ssh.status",
+        "personality.get", "plans.list", "plugin.status", "presets.list", "remote.devices.list",
+        "secrets.status", "security.pin.status", "skills.list", "state.get", "stream.funken.top",
+        "stream.overlay.status", "stream.session.status", "twitch.auth.status", "views.list",
+        "voice.hearing.status", "voice.model.status", "watch.list",
+    }
 )  # fmt: skip
 #: Talking to Nox: while Nox controls mouse and keyboard on a paired PC these need no PIN - from
 #: anywhere but the browser on that very PC, so Nox cannot type instructions to itself
@@ -97,9 +112,7 @@ CONVERSATION_UI_REQUESTS: frozenset[str] = frozenset({"chat.send", "voice.ptt"})
 
 def calm_ui_request(name: str) -> bool:
     """A request that only reads or stops - allowed while synthetic input is in play."""
-    return (
-        name in CALM_UI_REQUESTS or name.startswith("ipc.") or name.endswith((".list", ".status"))
-    )
+    return name in CALM_UI_REQUESTS
 
 
 def conversation_request(name: str) -> bool:
