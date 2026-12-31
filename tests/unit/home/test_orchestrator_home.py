@@ -1,5 +1,5 @@
 """Where the orchestrator asks the home gate: the owner's own words, never a satellite's, a
-follow-up's or words of unknown origin."""
+follow-up's, words of unknown origin or words the recogniser hardly trusts."""
 
 from __future__ import annotations
 
@@ -50,9 +50,10 @@ async def test_what_the_gate_leaves_goes_to_the_model() -> None:
         {"channel": "voice:node:kitchen"},
         {"channel": VOICE_CHANNEL, "follow_up": True},
         {"channel": "chat:dashboard:1", "untrusted": True},
+        {"channel": VOICE_CHANNEL, "unsure": True},
     ],
 )
-async def test_words_that_may_not_be_the_owners_never_reach_it(kw: dict[str, Any]) -> None:
+async def test_words_that_may_not_be_the_owners_or_were_heard_unsurely_never_reach_it(kw: dict[str, Any]) -> None:
     orch, _bus, router, _speaker, _turns = make()
     orch.home_gate = gate = Gate()
     await orch.start()

@@ -443,7 +443,7 @@ class Orchestrator:
     #: the settings gate.
     music_gate: MarkingGate | None = None
     #: Set by `nox.home.install`: short home commands without a model (`nox.home.gate`). Asked
-    #: after the music gate, and only for words that are the owner's.
+    #: after the music gate, and only for words that are the owner's and were heard surely.
     home_gate: HomeCommands | None = None
     #: Filled by `nox.memory.install` ("vergiss, dass ...") and `nox.day.install` (snooze).
     #: Asked after the settings gate; only words that are the user's own reach them.
@@ -1135,7 +1135,7 @@ class Orchestrator:
                     started=started,
                 )
 
-        if self.home_gate is not None and not (satellite or follow_up or untrusted):
+        if self.home_gate is not None and not (satellite or follow_up or untrusted or unsure):
             spoken = await self.home_gate.handle(text, language, turn.conversation)
             if spoken is not None:
                 turn.fast_path = "home"
