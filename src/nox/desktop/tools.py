@@ -25,7 +25,7 @@ from nox.core.logging import get_logger
 from nox.desktop import processes
 from nox.desktop.boundary import BoundaryError, check_process
 from nox.desktop.keyboard import TypingError, TypingInterruptedError, type_text
-from nox.desktop.win32 import WindowInfo, WindowProbe
+from nox.desktop.win32 import WindowInfo, WindowProbe, names_nox
 from nox.security.model import Risk
 from nox.security.privacy import BUILTIN_ZONES, PrivacyService
 from nox.tools.registry import ToolRegistry, ToolSpec
@@ -108,7 +108,7 @@ class _TitleGuard:
         press_enter: bool = False,
     ) -> str | None:
         del pid, handle, in_front, press_enter
-        if "nox" in title.lower():
+        if names_nox(title):
             return "that is a Nox window; Nox does not type into itself"
         return None
 

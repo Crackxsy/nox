@@ -15,6 +15,7 @@ actually ended up in front rather than whether the call returned.
 from __future__ import annotations
 
 import ctypes
+import re
 import sys
 from ctypes import wintypes
 from typing import Any, NamedTuple, Protocol
@@ -23,7 +24,24 @@ from nox.core.logging import get_logger
 
 log = get_logger(__name__)
 
-__all__ = ["FRAME_HOST", "RealWindowProbe", "WindowInfo", "WindowProbe", "hosted_pid"]
+__all__ = [
+    "FRAME_HOST",
+    "RealWindowProbe",
+    "WindowInfo",
+    "WindowProbe",
+    "hosted_pid",
+    "names_nox",
+]
+
+#: `nox` or `noxos` between anything but letters and digits: not the middle of "Equinox".
+_NOX_WORD = re.compile(r"(?<![^\W_])nox(?:os)?(?![^\W_])", re.IGNORECASE)
+
+
+def names_nox(title: str) -> bool:
+    """Whether a window title says Nox. A word, so that another program's window is not taken for
+    one of Nox's because the letters occur in it."""
+    return _NOX_WORD.search(title) is not None
+
 
 #: Owns the outer window of every store app, whichever app it is.
 FRAME_HOST = "applicationframehost.exe"

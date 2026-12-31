@@ -85,7 +85,7 @@ from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
 from nox.core.logging import get_logger
-from nox.desktop.win32 import FRAME_HOST, hosted_pid
+from nox.desktop.win32 import FRAME_HOST, hosted_pid, names_nox
 from nox.security.privacy import BUILTIN_ZONES, ZoneSpec, zone_matches
 
 log = get_logger(__name__)
@@ -929,7 +929,7 @@ class ComputerUse:
                     return True
             except Exception:  # noqa: BLE001 - cannot tell: Nox's (fail closed)
                 return True
-        if "nox" in title.lower():
+        if names_nox(title):
             return True  # Nox's dialogs, and the dashboard while it is the browser's active tab
         # A Qt window whose process could not be read is treated as Nox's shell.
         return klass.startswith("Qt") and not pid
