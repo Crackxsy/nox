@@ -17,7 +17,7 @@ from typing import Protocol
 from nox.core.events import E, Event, EventBus
 from nox.core.logging import get_logger
 from nox.data.repos import MemoryItemRepository, MemoryItemRow
-from nox.memory.embeddings import EmbeddingService
+from nox.memory.embeddings import EmbeddingService, fts_query
 from nox.memory.importance import MemoryType, score_importance
 from nox.security.model import SecretStore
 from nox.security.secrets import InMemorySecretStore
@@ -190,7 +190,8 @@ class MemoryService:
 
     async def _ranked(self, query: str, limit: int) -> list[MemoryItemRow]:
         if self.embeddings is None:
-            return self.repo.search_fts(query, limit)
+            match = fts_query(query)
+            return self.repo.search_fts(match, limit) if match else []
         hits = await self.embeddings.search(query, k=limit, kind="memory_item")
         rows = self.repo.list_by_ids([h.ref_id for h in hits])
         order = {h.ref_id: i for i, h in enumerate(hits)}

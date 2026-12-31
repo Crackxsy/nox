@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
@@ -48,6 +49,9 @@ _ADAPTER_MARKER = "_nox_memory_prompt_adapter"
 
 #: How often expired memory items and old note versions are purged.
 RETENTION_INTERVAL_S = 3600.0
+
+#: How often entries without a vector are looked for, so they get one once Ollama is back.
+BACKFILL_INTERVAL_S = 60.0
 
 #: How long one answer of the embedding model counts for the health view, and how long to wait.
 _PROBE_TTL_S = 300.0
@@ -151,6 +155,7 @@ class MemoryRuntime:
     scan_error: str = ""
     prompt_adapter: _PromptAdapter | None = field(default=None, repr=False)
     retention_task: asyncio.Task[None] | None = field(default=None, repr=False)
+    backfill_task: asyncio.Task[None] | None = field(default=None, repr=False)
     _probe: tuple[float, bool] | None = field(default=None, init=False, repr=False)
 
     async def stop(self) -> None:
@@ -160,9 +165,10 @@ class MemoryRuntime:
         if self.scan_task is not None and not self.scan_task.done():
             self.scan_task.cancel()
             await asyncio.gather(self.scan_task, return_exceptions=True)
-        if self.retention_task is not None:
-            self.retention_task.cancel()
-            await asyncio.gather(self.retention_task, return_exceptions=True)
+        for task in (self.retention_task, self.backfill_task):
+            if task is not None:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
         if self.prompt_adapter is not None:
             self.prompt_adapter.uninstall()
             self.prompt_adapter = None
@@ -200,6 +206,27 @@ async def keep_forgetting(job: RetentionJob, *, interval_s: float = RETENTION_IN
             await job.run()
         except Exception as exc:  # noqa: BLE001 - the next run tries again
             log.warning("memory.retention_failed", error=f"{type(exc).__name__}: {exc}")
+        await asyncio.sleep(interval_s)
+
+
+async def keep_embeddings(
+    embeddings: EmbeddingService,
+    *,
+    interval_s: float = BACKFILL_INTERVAL_S,
+    skip_path: Callable[[str], bool] | None = None,
+    after: asyncio.Task[Any] | None = None,
+) -> None:
+    """Give entries without a vector one, now and then every `interval_s`, until cancelled.
+    `after` is the first vault scan, which embeds its notes itself."""
+    if after is not None:
+        await asyncio.wait({after})
+    while True:
+        try:
+            if embeddings.has_unembedded() and await embeddings.available():
+                stored = await embeddings.backfill(skip_path=skip_path)
+                log.info("memory.embeddings_caught_up", count=stored)
+        except Exception as exc:  # noqa: BLE001 - the next round tries again
+            log.warning("memory.backfill_failed", error=type(exc).__name__)
         await asyncio.sleep(interval_s)
 
 
@@ -328,10 +355,22 @@ def install(core: _Core) -> MemoryRuntime:
             runtime.scan_task.add_done_callback(lambda task: _note_scan_result(runtime, task))
         runtime.watcher.start()
 
+    if provider is not None:
+
+        def zoned(rel: str) -> bool:
+            names = (rel, str(vault_dir / rel))
+            return any(privacy.path_zone(name) is not None for name in names)
+
+        runtime.backfill_task = asyncio.get_running_loop().create_task(
+            keep_embeddings(embeddings, skip_path=zoned, after=runtime.scan_task),
+            name="nox-memory-backfill",
+        )
+
     async def _on_stopping(_event: Event) -> None:
         runtime.watcher.stop()
-        if runtime.retention_task is not None:
-            runtime.retention_task.cancel()
+        for task in (runtime.retention_task, runtime.backfill_task):
+            if task is not None:
+                task.cancel()
 
     core.bus.subscribe(E.SYSTEM_STOPPING, _on_stopping)
     _register_health_check(core, runtime)
