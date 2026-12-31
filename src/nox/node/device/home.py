@@ -22,9 +22,13 @@ from cryptography import x509
 from cryptography.hazmat.primitives import serialization
 from pydantic import BaseModel, ConfigDict, Field
 
+from nox.core.logging import get_logger
+
 __all__ = ["HOME_ENV", "NodeHome", "NodeIdentity", "default_home"]
 
 HOME_ENV = "NOX_NODE_HOME"
+
+log = get_logger(__name__)
 
 
 def restrict_dir_to_owner(path: Path) -> bool:
@@ -45,6 +49,7 @@ def restrict_dir_to_owner(path: Path) -> bool:
             timeout=60.0,  # the node's folder may hold files by now
         )
     except subprocess.TimeoutExpired:
+        log.warning("node.icacls_timeout")
         return False
     return result.returncode == 0
 

@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import structlog
 
 from nox.ipc import tokens
 from nox.node.device import home
@@ -40,5 +41,21 @@ def test_a_hanging_icacls_on_a_node_too(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, limits: list[float]
 ) -> None:
     monkeypatch.setenv("USERNAME", "mira")
-    assert home.restrict_dir_to_owner(tmp_path) is False
+    with structlog.testing.capture_logs() as captured:
+        assert home.restrict_dir_to_owner(tmp_path) is False
     assert len(limits) == 1 and 0 < limits[0] <= 60
+    assert [entry["event"] for entry in captured] == ["node.icacls_timeout"]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the Windows ACL")
+def test_a_node_start_says_that_its_folder_stayed_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from nox.node.device.cli import runtime as cli_runtime
+
+    monkeypatch.setattr(cli_runtime, "restrict_dir_to_owner", lambda p: False)
+    node = home.NodeHome(tmp_path / "h")
+    node.path.mkdir()
+    with structlog.testing.capture_logs() as captured:
+        cli_runtime.build(node, sandbox=lambda: None).audit._conn.close()  # type: ignore[attr-defined]
+    assert "node.folder_not_restricted" in [entry["event"] for entry in captured]
