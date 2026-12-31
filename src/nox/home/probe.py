@@ -11,6 +11,8 @@ four things went wrong in words the Settings page can act on:
 * `unauthorized` - the host answered, and rejected the token,
 * `unreachable` - nothing answered at that address.
 
+Whenever the token went to another computer over plain `http`, the result carries a warning.
+
 `ok` also carries the Home Assistant version, which is the one piece of evidence that the thing
 answering really is Home Assistant and not some other service on that port.
 """
@@ -25,11 +27,12 @@ import httpx
 
 from nox.core.config import HomeConfig
 from nox.core.logging import get_logger
+from nox.core.netloc import is_loopback
 from nox.security.egress import EgressDenied
 
 log = get_logger(__name__)
 
-__all__ = ["ProbeResult", "probe_home_assistant"]
+__all__ = ["ProbeResult", "cleartext_warning", "probe_home_assistant"]
 
 #: A connection test a person is waiting for. Longer than this and "unreachable" is the answer.
 PROBE_TIMEOUT_S = 5.0
@@ -43,6 +46,7 @@ class ProbeResult:
     code: str
     detail: str = ""
     ha_version: str = ""
+    warning: str = ""
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -50,7 +54,18 @@ class ProbeResult:
             "code": self.code,
             "detail": self.detail,
             "ha_version": self.ha_version,
+            "warning": self.warning,
         }
+
+
+def cleartext_warning(settings: HomeConfig) -> str:
+    """What to tell the user when the access token crosses the network unencrypted, else `""`."""
+    if settings.tls or is_loopback(settings.host):
+        return ""
+    return (
+        f"the access token and every command go unencrypted (http) to {settings.host}: others "
+        "on that network can read them. Serve Home Assistant over TLS and set home.tls"
+    )
 
 
 def _base_url(settings: HomeConfig) -> str:
@@ -68,6 +83,7 @@ async def probe_home_assistant(
     if not token:
         return ProbeResult(ok=False, code="no_token")
     url = f"{_base_url(settings)}/api/"
+    warning = cleartext_warning(settings)
     try:
         async with client_factory(timeout=PROBE_TIMEOUT_S) as client:
             response = await client.get(url, headers={"Authorization": f"Bearer {token}"})
@@ -75,13 +91,15 @@ async def probe_home_assistant(
         log.info("home.probe_blocked", host=settings.host, port=settings.port, rule=exc.rule_id)
         return ProbeResult(ok=False, code="blocked", detail=exc.reason)
     except httpx.HTTPError as exc:
-        return ProbeResult(ok=False, code="unreachable", detail=type(exc).__name__)
+        detail = type(exc).__name__
+        return ProbeResult(ok=False, code="unreachable", detail=detail, warning=warning)
     if response.status_code in (401, 403):
-        return ProbeResult(ok=False, code="unauthorized")
+        return ProbeResult(ok=False, code="unauthorized", warning=warning)
     if response.status_code != httpx.codes.OK:
-        return ProbeResult(ok=False, code="http_error", detail=str(response.status_code))
+        status = str(response.status_code)
+        return ProbeResult(ok=False, code="http_error", detail=status, warning=warning)
     version = await _version(client_factory, settings, token)
-    return ProbeResult(ok=True, code="ok", ha_version=version)
+    return ProbeResult(ok=True, code="ok", detail=warning, ha_version=version, warning=warning)
 
 
 async def _version(
