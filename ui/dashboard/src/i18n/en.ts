@@ -352,6 +352,8 @@ export const en: Record<CoreKey, string> = {
   pair_no_storage: 'This browser stores nothing (private mode?). The pairing lasts only while this tab is open.',
   perm_lang: 'en',
   setting_privacy_zones: 'What Nox must never see',
+  settings_file_broken:
+    'user.yaml cannot be read at line {0}; nothing was changed. Correct the line or put back a copy from config-backups.',
   perm_title: 'May Nox do this?',
   perm_sentence: 'Nox wants to {0}: {1}',
   perm_sentence_no_target: 'Nox wants to {0}.',

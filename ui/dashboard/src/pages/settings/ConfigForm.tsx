@@ -14,12 +14,13 @@ import { Suspense, lazy, useMemo, useState } from "react";
 import { errorText } from "../../../../shared/errors";
 import {
   type T,
+  fill,
   groupLabel,
   optionLabel,
   settingLabel,
   settingNullLabel,
 } from "../../i18n";
-import { type IpcClient, api } from "../../ipc";
+import { type IpcClient, IpcError, api } from "../../ipc";
 import {
   type ConfigSetResult,
   type EditableConfig,
@@ -170,7 +171,11 @@ export function ConfigForm({
         return next;
       });
     } catch (e) {
-      if (!(e instanceof PinCancelled)) setError(errorText(t("error_prefix"), e));
+      if (e instanceof IpcError && e.code === "config.unreadable") {
+        setError(fill(t("settings_file_broken"), String(e.details?.line ?? "?")));
+      } else if (!(e instanceof PinCancelled)) {
+        setError(errorText(t("error_prefix"), e));
+      }
     } finally {
       setSaving(false);
     }

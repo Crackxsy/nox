@@ -369,6 +369,8 @@ export const de = {
   pair_no_storage: 'Dieser Browser speichert nichts (privater Modus?). Die Kopplung gilt nur, solange dieser Tab offen ist.',
   perm_lang: 'de',
   setting_privacy_zones: 'Das soll Nox nie sehen',
+  settings_file_broken:
+    'user.yaml ist in Zeile {0} nicht lesbar, nichts wurde geändert. Zeile korrigieren oder eine Kopie aus config-backups zurücklegen.',
   perm_title: 'Darf Nox das?',
   perm_sentence: 'Nox möchte {0}: {1}',
   perm_sentence_no_target: 'Nox möchte {0}.',
