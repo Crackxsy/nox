@@ -56,6 +56,11 @@ def config(workspace: Path | None = None, **over: Any) -> ExtendConfig:
     return ExtendConfig.model_validate(payload)
 
 
+def folder_of(arguments: dict[str, Any]) -> Path:
+    """Where the coding session was told to work."""
+    return Path(arguments["target"])
+
+
 def runner(
     settings: ExtendConfig,
     *,
@@ -67,12 +72,11 @@ def runner(
 ) -> tuple[ProposalRunner, list[str]]:
     """A runner whose "coding session" writes a file, or does not, or fails."""
     called: list[str] = []
-    place = Path(settings.workspace) if settings.workspace else None
 
     async def call(name: str, arguments: dict[str, Any]) -> Outcome:
         called.append(name)
-        if writes is not None and place is not None:
-            (place / "README.md").write_text(writes, encoding="utf-8")
+        if writes is not None:
+            (folder_of(arguments) / "README.md").write_text(writes, encoding="utf-8")
         return Outcome(ok=ok, error=None if ok else "the session fell over", session=session)
 
     confined = sandbox if sandbox is not None else StandInSandbox()
@@ -184,16 +188,18 @@ def branch_of(workspace: Path) -> str:
     return git(workspace, "rev-parse", "--abbrev-ref", "HEAD").strip()
 
 
-async def test_the_checkout_is_not_switched_back_while_the_session_still_writes(
+async def test_the_sessions_folder_is_kept_while_the_session_still_writes(
     workspace: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Cancelling the call does not end the session at once; until it has ended, going back would
-    put its next write on the user's own branch."""
+    """Cancelling the call does not end the session at once; until it has ended its folder is
+    neither read nor removed."""
     monkeypatch.setattr("nox.extend.runner.RESTORE_WAIT_S", 0.1)
     started, ended = asyncio.Event(), asyncio.Event()
+    folders: list[Path] = []
 
     async def call(name: str, arguments: dict[str, Any]) -> Outcome:
-        (workspace / "README.md").write_text("half\n", encoding="utf-8")
+        folders.append(folder_of(arguments))
+        (folders[0] / "README.md").write_text("half\n", encoding="utf-8")
         started.set()
         await asyncio.sleep(30)
         return Outcome()
@@ -208,18 +214,19 @@ async def test_the_checkout_is_not_switched_back_while_the_session_still_writes(
     done, _ = await asyncio.wait({task}, timeout=10)
 
     assert done == {task} and task.cancelled()
-    assert branch_of(workspace).startswith("nox/proposal/")
-    branch = branch_of(workspace)
+    assert branch_of(workspace) == "develop"
     refused = await engine.propose("another change to the readme")
     assert refused.state is ProposalState.FAILED
     assert "still" in refused.note
 
-    (workspace / "README.md").write_text("late\n", encoding="utf-8")
+    (folders[0] / "README.md").write_text("late\n", encoding="utf-8")
     ended.set()
     await asyncio.wait_for(engine.settle(), 10)
 
+    assert not folders[0].exists()
     assert branch_of(workspace) == "develop"
     assert git(workspace, "status", "--porcelain") == ""
+    branch = git(workspace, "branch", "--list", "nox/*").strip()
     assert git(workspace, "show", f"{branch}:README.md") == "late\n"
 
 
@@ -457,7 +464,7 @@ async def test_without_a_strong_sandbox_nothing_is_tested(
     settings = config(workspace, test_command=marker_suite(marker))
 
     async def call(name: str, arguments: dict[str, Any]) -> Outcome:
-        (workspace / "README.md").write_text("changed\n", encoding="utf-8")
+        (folder_of(arguments) / "README.md").write_text("changed\n", encoding="utf-8")
         return Outcome()
 
     engine = ProposalRunner(lambda: settings, call, lambda _n: True, sandbox=factory)
@@ -554,7 +561,7 @@ async def test_a_second_proposal_waits_for_the_first(workspace: Path) -> None:
         nonlocal calls
         calls += 1
         await release.wait()
-        (workspace / "README.md").write_text("changed\n", encoding="utf-8")
+        (folder_of(arguments) / "README.md").write_text("changed\n", encoding="utf-8")
         return Outcome()
 
     engine = ProposalRunner(lambda: config(workspace), call, lambda _n: True)
@@ -582,7 +589,10 @@ async def test_an_ignored_file_the_session_stops_ignoring_stays_the_users(
     (workspace / "cache" / "data").write_text("mine\n", encoding="utf-8")
 
     async def call(name: str, arguments: dict[str, Any]) -> Outcome:
-        (workspace / ".gitignore").write_text("", encoding="utf-8")
+        folder = folder_of(arguments)
+        assert not (folder / "local.env").exists(), "the session never sees ignored files"
+        (folder / ".gitignore").write_text("", encoding="utf-8")
+        (folder / "local.env").write_text("from the session\n", encoding="utf-8")
         return Outcome()
 
     engine = ProposalRunner(lambda: config(workspace), call, lambda _n: True)
@@ -591,6 +601,7 @@ async def test_an_ignored_file_the_session_stops_ignoring_stays_the_users(
 
     assert proposal.state is ProposalState.READY
     assert [entry["path"] for entry in proposal.files] == [".gitignore"]
+    assert "local.env (ignored)" in proposal.note
     assert (workspace / "local.env").read_text(encoding="utf-8") == "made-up\n"
     assert (workspace / "cache" / "data").read_text(encoding="utf-8") == "mine\n"
 

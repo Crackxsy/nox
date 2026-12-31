@@ -1,27 +1,24 @@
-"""Running one proposal: branch, session, tests, diff - and always back where we started.
+"""Running one proposal: a copy, a session in it, a new branch from what it wrote, tests, diff.
+
+The coding session never works in the user's checkout. It gets a throwaway folder below it with the
+committed files and an empty `.git` of its own; afterwards the contents of its files go onto a new
+branch (`repo.take_over` says what is taken). The user's checkout is not switched and none of its
+files are written, so nothing the session does there can carry over to the user's next git command.
 
 It starts only at the top folder of a checkout with a branch checked out and nothing uncommitted,
-one at a time, so that nothing of the user's is carried onto the proposal's branch.
-
-The session can write into `.git` as well. When the git settings, attributes or hooks are not
-what they were before it, the proposal fails and they are put back before git is used again; if
-they cannot be, git is not used again and the checkout stays where it is.
+one at a time.
 
 The tests are code a model wrote a moment ago. They run in a strong sandbox on a throwaway copy of
-the committed files - no `.git`, nothing ignored, no network, none of the core's variables - or
+the new branch's files - no `.git`, nothing ignored, no network, none of the core's variables - or
 not at all.
-
-The shape is a `try/finally` around somebody else's checkout, and the `finally` is the part that
-matters. A proposal that fails halfway must not leave the user's repository sitting on a branch they
-did not make: the next thing they do there would be on top of a machine's half-finished idea.
 
 The change itself is written by the `coding` plugin, which already is the right tool for it - a
 Claude Code session with Read, Edit, Write, Glob and Grep and deliberately no shell, scoped to a
 workspace under its own `filesystem_roots`. This module does not write code. It prepares a place for
 one to be written, asks, and reports what came back.
 
-The checkout is only switched back once the coding session has ended: a cancelled call ends it a
-moment later, and what it still writes belongs on the proposal's branch.
+The folder is read and removed once the coding session has ended: a cancelled call ends it a
+moment later, and what it wrote until then belongs on the proposal's branch.
 
 Nothing here merges, pushes or restarts anything.
 """
@@ -54,8 +51,8 @@ __all__ = ["CODING_TOOL", "ProposalRunner"]
 #: which it only does under the `coding` profile - a state the answer names rather than hides.
 CODING_TOOL = "coding.session.start"
 
-#: How long a proposal waits for its checkout to be put back. A session that has not ended by then
-#: keeps the branch checked out, and the switch back happens once it has.
+#: How long a proposal waits for its session to end and be cleared away. One that takes longer is
+#: finished later, and no new proposal starts until then.
 RESTORE_WAIT_S = 10.0
 
 
@@ -88,6 +85,13 @@ _NO_SANDBOX = (
 
 #: Colour and cursor sequences a test runner writes; the result is read in a dashboard, not a TTY.
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
+
+
+def _not_taken(left_out: tuple[str, ...]) -> str:
+    if not left_out:
+        return ""
+    more = f" and {len(left_out) - 5} more" if len(left_out) > 5 else ""
+    return f"; not taken over: {', '.join(left_out[:5])}{more}"
 
 
 def _session_failure(outcome: Outcome) -> str:
@@ -126,16 +130,9 @@ class ProposalRunner:
         #: Builds the `nox.sandbox.Sandbox` the tests run in; without one nothing is tested.
         self._sandbox = sandbox
         self._busy = False
-        #: Whether the session's work of the running proposal is committed: what is uncommitted
-        #: after that is not the session's.
-        self._committed = False
-        #: What git ignored before the session of the running proposal.
-        self._ignored: frozenset[str] = frozenset()
-        #: The git settings as they were before the session, and what to say when they changed.
-        self._settings_before: repo.Settings | None = None
-        self._tampered = ""
-        #: The settings could not be put back: git is not used on the checkout any more.
-        self._stuck = False
+        #: Whether the running proposal's work has been taken over, and the branch it is on.
+        self._taken = False
+        self._kept = ""
         self._restoring: asyncio.Task[None] | None = None
         self._proposals: list[Proposal] = []
 
@@ -175,18 +172,16 @@ class ProposalRunner:
                     f"{workspace} is a folder inside a repository; name the repository's top "
                     "folder in extend.workspace"
                 )
-            if await repo.filtered(workspace):
-                return (
-                    f"{workspace} has files that go through a git filter (such as git-lfs), which "
-                    "is not run for proposals, so they would be committed wrong"
-                )
             if await repo.current_branch(workspace) == "HEAD":
-                return f"{workspace} has no branch checked out, so there is nothing to go back to"
+                return f"{workspace} has no branch checked out, so there is nothing to build on"
             if await repo.is_dirty(workspace):
                 return (
                     f"{workspace} has uncommitted changes; commit or stash them first, so that "
-                    "they do not end up on the proposal's branch"
+                    "a proposal starts from what you see"
                 )
+            unsupported = await repo.unsupported(workspace)
+            if unsupported:
+                return f"{workspace} {unsupported}"
         except repo.GitError as exc:
             return str(exc)
         if not self._known(CODING_TOOL):
@@ -197,7 +192,7 @@ class ProposalRunner:
         return ""
 
     async def settle(self) -> None:
-        """Until the checkout of the last proposal has been put back."""
+        """Until the session of the last proposal has ended and been cleared away."""
         if self._restoring is not None:
             await asyncio.shield(self._restoring)
 
@@ -207,7 +202,7 @@ class ProposalRunner:
         """Ask for a change, and come back with a branch or with the reason there is none."""
         config = self._settings()
         proposal_id = uuid4().hex[:12]
-        if self._busy:  # one checkout: a second would branch off the first one's branch
+        if self._busy:
             note = "another proposal is being worked on in this checkout; ask again later"
             return self._record(
                 Proposal(id=proposal_id, intent=intent, state=ProposalState.FAILED, note=note)
@@ -227,85 +222,59 @@ class ProposalRunner:
 
         workspace = Path(config.workspace)
         base = await repo.current_branch(workspace)
-        branch = ""
-        self._committed = False
-        self._settings_before, self._tampered, self._stuck = None, "", False
+        start = await repo.head(workspace)
+        branch = repo.branch_name(config.branch_prefix, proposal_id)
+        self._taken, self._kept = False, ""
+        folder: Path | None = None
         try:
-            self._ignored = await repo.ignored(workspace)
-            branch = await repo.start_branch(workspace, config.branch_prefix, proposal_id)
-            self._settings_before = await repo.read_settings(workspace)
-            proposal = await self._work(proposal_id, intent, config, workspace, base, branch)
-            return self._record(proposal)
-        except repo.GitError as exc:
-            return self._record(
-                Proposal(
-                    id=proposal_id,
-                    intent=intent,
-                    state=ProposalState.FAILED,
-                    base=base,
-                    branch=branch,
-                    note=str(exc),
-                )
+            folder = await repo.open_session_folder(workspace, start, proposal_id)
+            proposal = await self._work(
+                proposal_id, intent, config, workspace, folder, start, branch
+            )
+        except (repo.GitError, OSError) as exc:
+            proposal = Proposal(
+                id=proposal_id,
+                intent=intent,
+                state=ProposalState.FAILED,
+                branch=self._kept,
+                note=str(exc),
             )
         finally:
-            # Every path out, including the ones that raised. A checkout left on a machine's
-            # half-finished branch is the surprise this whole design exists to avoid - and so is
-            # its half-finished work: git carries uncommitted changes across a checkout, so a
-            # session's unfinished work is committed on the proposal's branch first. Once its work
-            # is committed, what is uncommitted is the user's and goes back with them.
-            if branch:
-                message = None if self._committed else _commit_message(intent, unfinished=True)
-                await self._put_back(workspace, base, message)
-            else:
-                await repo.back_to(workspace, base)
+            # Every path out, including the ones that raised: what a session wrote before it was
+            # cut off is kept on the branch, and its folder goes.
+            if folder is not None:
+                message = None if self._taken else _commit_message(intent, unfinished=True)
+                await self._clear_away(workspace, folder, start, branch, message)
+        return self._record(proposal.model_copy(update={"base": base}))
 
-    async def _put_back(self, workspace: Path, base: str, message: str | None) -> None:
-        # A task of its own: a second cancellation ends the waiting, never the switch back.
-        self._restoring = asyncio.create_task(self._restore(workspace, base, message))
+    async def _clear_away(
+        self, workspace: Path, folder: Path, start: str, branch: str, message: str | None
+    ) -> None:
+        # A task of its own: a second cancellation ends the waiting, never the clearing away.
+        self._restoring = asyncio.create_task(
+            self._finish_session(workspace, folder, start, branch, message)
+        )
         done, _ = await asyncio.wait({self._restoring}, timeout=RESTORE_WAIT_S)
         for task in done:
             task.result()
         if not done:
-            log.warning("extend.checkout_restore_waiting", branch=base)
+            log.warning("extend.session_still_ending", branch=branch)
 
-    async def _check_settings(self, base: str) -> str:
-        """What to say when the session changed git's settings; they are put back first."""
-        before = self._settings_before
-        if before is None or self._stuck or not await repo.settings_changed(before):
-            return self._tampered
-        await asyncio.to_thread(repo.restore_settings, before)
-        self._stuck = await repo.settings_changed(before)
-        log.error("extend.git_settings_changed", put_back=not self._stuck)
-        changed = "the git settings of the checkout were changed while the session ran"
-        if self._stuck:
-            self._tampered = (
-                f"{changed} and could not be put back, so nothing was committed or switched back: "
-                f"check them before using git there, then switch back to {base} yourself"
-            )
-        else:
-            self._tampered = (
-                f"{changed}; they were put back (the changed files are kept beside them, ending "
-                "in .nox-changed) and nothing was tested"
-            )
-        return self._tampered
-
-    async def _restore(self, workspace: Path, base: str, message: str | None) -> None:
+    async def _finish_session(
+        self, workspace: Path, folder: Path, start: str, branch: str, message: str | None
+    ) -> None:
         if self._session_ended is not None:
             await asyncio.sleep(0)  # a cancelled call passes its cancellation on first
             await self._session_ended()
-        await self._check_settings(base)
-        if self._stuck:
-            return
-        if message is not None:
-            await self._keep_on_branch(workspace, message)
-        await repo.back_to(workspace, base)
-
-    async def _keep_on_branch(self, workspace: Path, message: str) -> None:
         try:
-            if await repo.commit_all(workspace, message, never=self._ignored):
-                log.warning("extend.leftovers_kept_on_branch", commit=message)
-        except repo.GitError as exc:
+            if message is not None:
+                taken = await repo.take_over(workspace, folder, start, branch, message)
+                if taken.commit:
+                    log.warning("extend.leftovers_kept_on_branch", branch=branch)
+        except (repo.GitError, OSError) as exc:
             log.error("extend.leftovers_not_kept", error=str(exc))
+        finally:
+            await asyncio.to_thread(repo.remove_session_folder, folder)
 
     async def _work(
         self,
@@ -313,61 +282,53 @@ class ProposalRunner:
         intent: str,
         config: ExtendConfig,
         workspace: Path,
-        base: str,
+        folder: Path,
+        start: str,
         branch: str,
     ) -> Proposal:
-        outcome = await self._call(CODING_TOOL, {"target": str(workspace), "prompt": intent})
-        tampered = await self._check_settings(base)
-        if tampered:
-            return Proposal(
-                id=proposal_id,
-                intent=intent,
-                state=ProposalState.FAILED,
-                base=base,
-                branch=branch,
-                note=tampered,
-            )
+        outcome = await self._call(CODING_TOOL, {"target": str(folder), "prompt": intent})
         failure = _session_failure(outcome)
+        message = _commit_message(intent, unfinished=bool(failure))
+        taken = await repo.take_over(workspace, folder, start, branch, message)
+        self._taken = True
+        self._kept = branch if taken.commit else ""
+        left_out = _not_taken(taken.left_out)
+
+        def answer(state: ProposalState, note: str, **more: Any) -> Proposal:
+            return Proposal(
+                id=proposal_id,
+                intent=intent,
+                state=state,
+                branch=self._kept,
+                note=note + left_out,
+                **more,
+            )
+
         if failure:
-            return Proposal(
-                id=proposal_id,
-                intent=intent,
-                state=ProposalState.FAILED,
-                base=base,
-                branch=branch,
-                note=f"{failure}; anything it wrote is kept on {branch}, unfinished",
+            kept = (
+                f"what it wrote is kept on {branch}, unfinished"
+                if taken.commit
+                else "it wrote nothing that could be kept"
             )
-
-        changed = await repo.commit_all(workspace, _commit_message(intent), never=self._ignored)
-        self._committed = True
-        if not changed:
+            return answer(ProposalState.FAILED, f"{failure}; {kept}")
+        if not taken.commit:
             said = str((outcome.data or {}).get("summary") or "").strip()
-            return Proposal(
-                id=proposal_id,
-                intent=intent,
-                state=ProposalState.EMPTY,
-                base=base,
-                branch=branch,
-                note=f"the session ran and changed nothing; it said: {said}"
-                if said
-                else "the session ran and changed nothing",
-            )
+            note = "the session ran and changed nothing"
+            return answer(ProposalState.EMPTY, f"{note}; it said: {said}" if said else note)
 
-        diff = await repo.diff_stat(workspace, base)
-        tests, passed = await self._tests(config, workspace)
-        return Proposal(
-            id=proposal_id,
-            intent=intent,
-            state=ProposalState.READY if passed else ProposalState.TESTS_FAILED,
-            base=base,
-            branch=branch,
+        diff = await repo.diff_stat(workspace, start, taken.commit)
+        tests, passed = await self._tests(config, workspace, taken.commit)
+        return answer(
+            ProposalState.READY if passed else ProposalState.TESTS_FAILED,
+            f"on branch {branch}; nothing was merged",
             files=diff.files,
             summary=diff.summary,
             tests=tests,
-            note=f"on branch {branch}; nothing was merged",
         )
 
-    async def _tests(self, config: ExtendConfig, workspace: Path) -> tuple[str, bool]:
+    async def _tests(
+        self, config: ExtendConfig, workspace: Path, commit: str = "HEAD"
+    ) -> tuple[str, bool]:
         """What the suite said, and whether it passed. No command configured is not a pass."""
         if not config.test_command:
             return ("no test command is configured (extend.test_command), so nothing was run", True)
@@ -376,7 +337,7 @@ class ProposalRunner:
             return (_NO_SANDBOX, False)
         scratch = Path(tempfile.mkdtemp(prefix=SCRATCH_PREFIX))
         try:
-            await repo.export(workspace, scratch)
+            await repo.export(workspace, scratch, commit)
             return await self._run_confined(sandbox, config, scratch)
         finally:
             await asyncio.to_thread(shutil.rmtree, scratch, True)

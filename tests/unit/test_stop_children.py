@@ -183,7 +183,9 @@ def _runner(config: Any) -> Any:
 def _checkout(folder: Path) -> Path:
     place = folder / "checkout"
     place.mkdir()
+    git = ["git", "-C", str(place), "-c", "user.name=Test", "-c", "user.email=t@example.invalid"]
     subprocess.run(["git", "init", "-q", str(place)], check=True, capture_output=True)
+    subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "start"], check=True)
     return place
 
 

@@ -131,6 +131,10 @@ async def test_a_proposal_ends_on_its_own_branch_tested_and_unmerged(
     assert proposal["files"] == [{"change": "M", "path": "notes.txt"}]
     assert proposal["branch"].startswith("nox/proposal/")
 
+    # The session worked in a folder of its own inside the checkout, which is gone again.
+    assert not (checkout / ".nox-proposals").exists()
+    assert _git(checkout, "status", "--porcelain") == ""
+
     # The user's checkout is exactly where it was: same branch, file untouched, nothing merged.
     assert _git(checkout, "branch", "--show-current") == "main"
     assert (checkout / "notes.txt").read_text(encoding="utf-8") == "line one\n"

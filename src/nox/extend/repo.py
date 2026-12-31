@@ -1,67 +1,64 @@
-"""The git operations a proposal needs, and the ones it is never given.
+"""The git half of a proposal, and nothing else.
 
-A few verbs: read the current branch and whether anything is uncommitted, start a new branch,
-commit, copy the committed files out, describe what changed, and go back - and read the
-repository's git settings, to see whether they changed and to put them back. That is
-the whole surface, and the absences are the point - there is no merge here, no push, no reset
---hard, no branch deletion and no tag. Nox writes a branch and stops; what happens to that branch is
-a decision a person makes with their own git.
+The coding session never works in the user's checkout. It gets a throwaway folder below it, holding
+the committed files and an empty `.git` of its own, and afterwards only the *contents* of files are
+taken from there into a new branch: no `.git`, no links, no submodules, nothing the user's checkout
+ignores, nothing below a configured hooks folder. The commit is put together with git's low-level
+commands, so the user's checkout - its files, its index and the branch it is on - is never touched,
+and nothing the session wrote can configure a git command that Nox runs.
 
-Every call names the repository explicitly (`-C`) rather than relying on a working directory, and
-nothing here is ever handed a string a model wrote: the branch name is built from an identifier the
-core generated, and the only free text is the commit message, which is passed as an argument rather
-than through a shell. There is no shell at all - `create_subprocess_exec`, never `_shell`.
+That is the whole surface: there is deliberately no checkout, no merge, no push, no reset and no
+branch deletion. Everything destructive is left to the person who reads the diff, because the point
+of proposing on a branch is that nothing is lost if the proposal is bad.
 
-The coding session writes into the checkout, `.git` included, so what is in there is not trusted:
-no hook, no filter, no signing program and no diff driver is run, whatever the settings name, and
-files are copied out as the blobs git holds. `read_settings` and `restore_settings` take back what
-a session changed in the settings, so that the user's own git does not run it later either.
+Arguments go to the subprocess as a list, never through a shell. No hook is run, and no signing
+program. Files are copied out as the blobs git holds, so no filter runs.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import os
 import re
+import shutil
+import tempfile
+from collections.abc import Iterable
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 
-from nox.core.logging import get_logger
 from nox.util.proc import end_process
 
-log = get_logger(__name__)
-
 __all__ = [
+    "SESSION_DIR",
     "Diff",
     "GitError",
-    "Settings",
-    "back_to",
+    "Taken",
     "branch_name",
-    "commit_all",
     "current_branch",
     "diff_stat",
     "export",
-    "filtered",
     "folder_within",
-    "ignored",
+    "head",
     "is_dirty",
     "is_repository",
-    "read_settings",
-    "restore_settings",
+    "open_session_folder",
+    "remove_session_folder",
     "run_git",
-    "settings_changed",
-    "start_branch",
+    "take_over",
+    "unsupported",
 ]
 
-#: What a proposal identifier may look like once it is part of a ref. Belt and braces: the id is
-#: generated, but a ref is not a place to find out that an assumption was wrong.
-SAFE_ID = re.compile(r"^[a-z0-9]{6,32}$")
-
+#: A branch name git will accept and a human can read. Anything else becomes a hyphen.
+_UNSAFE = re.compile(r"[^a-z0-9/_-]+")
 GIT_TIMEOUT_S = 60.0
 
-#: Set on every command: nothing the repository's configuration could start runs on its own, and
-#: nothing is looked at inside a submodule, which has settings of its own.
+#: Where the throwaway folders of the coding sessions are, below the checkout: the coding plugin
+#: only works inside its configured roots. It ignores itself, so git never shows it.
+SESSION_DIR = ".nox-proposals"
+
+#: Set on every command: nothing the repository's configuration could start runs on its own.
 _SAFE = tuple(
     argument
     for setting in (
@@ -70,14 +67,15 @@ _SAFE = tuple(
         "commit.gpgSign=false",
         "gc.auto=0",
         "maintenance.auto=false",
-        "submodule.recurse=false",
-        "diff.ignoreSubmodules=dirty",
     )
     for argument in ("-c", setting)
 )
-#: Paths or objects handed to one command at once.
-_PATHS_PER_CALL = 50
+#: Objects handed to one command at once.
 _BLOBS_PER_CALL = 100
+_LINK, _GITLINK = "120000", "160000"
+#: Names git itself refuses inside a tree: `.git`, also the way NTFS and HFS would read it.
+_GIT_NAMES = frozenset({".git", "git~1"})
+_LEFT_OUT_NAMES = frozenset({".gitmodules"})
 
 
 class GitError(Exception):
@@ -85,13 +83,18 @@ class GitError(Exception):
 
 
 async def _execute(
-    command: list[str], *, timeout_s: float, stdin: bytes | None = None
+    command: list[str],
+    *,
+    timeout_s: float,
+    stdin: bytes | None = None,
+    env: dict[str, str] | None = None,
 ) -> tuple[int, bytes, bytes]:
     process = await asyncio.create_subprocess_exec(
         *command,
         stdin=asyncio.subprocess.DEVNULL if stdin is None else asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
+        env=env,
     )
     try:
         out, err = await asyncio.wait_for(process.communicate(stdin), timeout=timeout_s)
@@ -107,40 +110,21 @@ def _failed(verb: str, code: int, err: bytes) -> GitError:
     return GitError(f"git {verb}: {message}")
 
 
-async def _filter_names(repository: Path, timeout_s: float) -> list[str]:
-    """The filter drivers the settings define. Reading them runs nothing."""
-    code, out, err = await _execute(
-        ["git", *_SAFE, "-C", str(repository), "config", "--null", "--name-only"]
-        + ["--get-regexp", r"^filter\."],
-        timeout_s=timeout_s,
-    )
-    if code == 1:  # none
-        return []
-    if code != 0:
-        raise _failed("config", code, err)
-    keys = out.decode("utf-8", errors="replace").split("\0")
-    names = sorted({key[len("filter.") : key.rfind(".")] for key in keys if key.count(".") >= 2})
-    if any("=" in name or "\n" in name for name in names):
-        raise GitError("a git filter has a name that cannot be switched off")
-    return names
-
-
 async def _git_bytes(
     repository: Path,
     *arguments: str,
     timeout_s: float = GIT_TIMEOUT_S,
     stdin: bytes | None = None,
+    env: dict[str, str] | None = None,
+    also_ok: int = 0,
 ) -> bytes:
-    off: list[str] = []
-    for name in await _filter_names(repository, timeout_s):
-        for setting in ("clean=", "smudge=", "process=", "required=false"):
-            off += ["-c", f"filter.{name}.{setting}"]
     code, out, err = await _execute(
-        ["git", *_SAFE, *off, "-C", str(repository), *arguments],
+        ["git", *_SAFE, "-C", str(repository), *arguments],
         timeout_s=timeout_s,
         stdin=stdin,
+        env=env,
     )
-    if code != 0:
+    if code not in (0, also_ok):
         raise _failed(arguments[0], code, err)
     return out
 
@@ -151,9 +135,11 @@ async def run_git(repository: Path, *arguments: str, timeout_s: float = GIT_TIME
     return out.decode("utf-8", errors="replace")
 
 
-async def is_repository(repository: Path) -> bool:
+async def is_repository(path: Path) -> bool:
+    if not await asyncio.to_thread(path.is_dir):
+        return False
     try:
-        return (await run_git(repository, "rev-parse", "--is-inside-work-tree")).strip() == "true"
+        return (await run_git(path, "rev-parse", "--is-inside-work-tree")).strip() == "true"
     except (GitError, OSError):
         return False
 
@@ -162,18 +148,9 @@ async def current_branch(repository: Path) -> str:
     return (await run_git(repository, "rev-parse", "--abbrev-ref", "HEAD")).strip()
 
 
-async def is_dirty(repository: Path) -> bool:
-    """Whether anything is changed, staged or new and not ignored."""
-    status = await run_git(repository, "status", "--porcelain", "--untracked-files=normal")
-    return bool(status.strip())
-
-
-async def ignored(repository: Path) -> frozenset[str]:
-    """What git ignores now; a folder as one entry ending in "/"."""
-    listed = await run_git(
-        repository, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"
-    )
-    return frozenset(path for path in listed.split("\0") if path)
+async def head(repository: Path) -> str:
+    """The commit that is checked out."""
+    return (await run_git(repository, "rev-parse", "--verify", "HEAD")).strip()
 
 
 async def folder_within(repository: Path) -> str:
@@ -181,40 +158,53 @@ async def folder_within(repository: Path) -> str:
     return (await run_git(repository, "rev-parse", "--show-prefix")).strip()
 
 
-async def filtered(repository: Path) -> list[str]:
-    """Committed files that go through a filter. Without it (it is never run) they would be
-    committed and checked out wrong, so such a checkout is not for proposals."""
-    names = set(await _filter_names(repository, GIT_TIMEOUT_S))
-    if not names:
-        return []
-    listed = await _git_bytes(repository, "ls-files", "-z")
-    if not listed:
-        return []
-    out = await _git_bytes(repository, "check-attr", "-z", "--stdin", "filter", stdin=listed)
-    fields = out.decode("utf-8", errors="replace").split("\0")
-    return [path for path, value in zip(fields[::3], fields[2::3], strict=False) if value in names]
+async def is_dirty(repository: Path) -> bool:
+    """Whether the checkout holds work git has not committed: changed, staged or new files."""
+    out = await run_git(repository, "status", "--porcelain", "--untracked-files=normal")
+    return bool(out.strip())
 
 
-async def export(repository: Path, target: Path) -> None:
-    """The committed files as they are in the index, without `.git` and without anything
-    untracked or ignored, written below `target`.
+async def _tree(repository: Path, commit: str) -> list[tuple[str, str, str]]:
+    """`(mode, object, path)` of every entry of `commit`."""
+    listing = await run_git(repository, "ls-tree", "-r", "-z", "--full-tree", commit)
+    entries = []
+    for line in listing.split("\0"):
+        meta, tab, path = line.partition("\t")
+        if tab:
+            mode, _kind, sha = meta.split(" ")
+            entries.append((mode, sha, path))
+    return entries
+
+
+async def unsupported(repository: Path) -> str:
+    """Why this repository cannot take proposals, or an empty string."""
+    entries = await _tree(repository, "HEAD")
+    if any(mode == _GITLINK for mode, _sha, _path in entries):
+        return "has submodules, which proposals do not support"
+    if any(path.split("/")[0] == SESSION_DIR for _mode, _sha, path in entries):
+        return f"has committed files in {SESSION_DIR}, which proposals need for themselves"
+    return ""
+
+
+# ---- the copy --------------------------------------------------------------------------------
+
+
+def _git_name(name: str) -> bool:
+    return name.casefold().rstrip(". ") in _GIT_NAMES
+
+
+async def export(repository: Path, target: Path, commit: str = "HEAD") -> None:
+    """The files of `commit`, without `.git` and without anything untracked or ignored, written
+    below `target`.
 
     Each is the blob git holds: no filter and no conversion runs, a link becomes a plain file
     with its target as text, and a submodule is left out.
     """
-    listing = await run_git(repository, "ls-files", "--stage", "-z")
-    entries: list[tuple[str, str, str]] = []
-    for line in listing.split("\0"):
-        meta, tab, path = line.partition("\t")
-        if not tab:
-            continue
-        mode, sha, _stage = meta.split(" ")
-        if mode == "160000":
-            continue
+    entries = [entry for entry in await _tree(repository, commit) if entry[0] != _GITLINK]
+    for _mode, _sha, path in entries:
         parts = PurePosixPath(path).parts
-        if PurePosixPath(path).is_absolute() or {"..", ".git"} & {p.lower() for p in parts}:
+        if PurePosixPath(path).is_absolute() or ".." in parts or any(map(_git_name, parts)):
             raise GitError(f"a committed path cannot be copied: {path!r}")
-        entries.append((mode, sha, path))
     for start in range(0, len(entries), _BLOBS_PER_CALL):
         chunk = entries[start : start + _BLOBS_PER_CALL]
         wanted = "".join(f"{sha}\n" for _mode, sha, _path in chunk).encode("ascii")
@@ -235,183 +225,235 @@ def _write_blobs(target: Path, entries: list[tuple[str, str, str]], batch: bytes
         if not file.resolve().is_relative_to(target.resolve()):
             raise GitError(f"a committed path cannot be copied: {path!r}")
         file.parent.mkdir(parents=True, exist_ok=True)
-        file.write_bytes(batch[end + 1 : end + 1 + size])
+        try:
+            with file.open("xb") as handle:  # two names this file system takes for one
+                handle.write(batch[end + 1 : end + 1 + size])
+        except FileExistsError as exc:
+            raise GitError(f"two committed paths are one file here: {path!r}") from exc
         if mode == "100755":
             file.chmod(0o755)
         at = end + 1 + size + 1
 
 
-class Settings(NamedTuple):
-    """A repository's git settings at one moment."""
-
-    repository: Path
-    #: Every effective setting with where it comes from, includes followed.
-    effective: tuple[str, ...]
-    #: The settings files and hooks of the repository itself; None where there is none.
-    files: dict[Path, bytes | None]
-    hooks: Path
+def _is_link(path: Path) -> bool:
+    return os.path.islink(path) or os.path.isjunction(path)
 
 
-async def _effective(repository: Path) -> tuple[str, ...]:
+async def open_session_folder(repository: Path, commit: str, name: str) -> Path:
+    """A new folder for one coding session: the files of `commit` and an empty `.git`, so that the
+    session's tools take it, and not the checkout around it, for their project."""
+    home = repository / SESSION_DIR
+    if _is_link(home):
+        raise GitError(f"{home} is a link; remove it")
+    folder = home / name
+    try:
+        folder.mkdir(parents=True)
+        (home / ".gitignore").write_text("*\n", encoding="utf-8")
+        await _git_bytes(repository, "init", "--quiet", "--template=", str(folder))
+        await export(repository, folder, commit)
+    except BaseException:
+        remove_session_folder(folder)
+        raise
+    return folder
+
+
+def remove_session_folder(folder: Path) -> None:
+    """Delete one session's folder, and the folder around them once no other is left."""
+    shutil.rmtree(folder, ignore_errors=True)
+    home = folder.parent
+    with contextlib.suppress(OSError):
+        if [entry.name for entry in home.iterdir()] == [".gitignore"]:
+            (home / ".gitignore").unlink()
+            home.rmdir()
+
+
+# ---- taking the session's work over ------------------------------------------------------------
+
+
+class Taken(NamedTuple):
+    """What came of a session's folder."""
+
+    #: The new commit on the new branch; None when there was nothing to take.
+    commit: str | None
+    #: Paths that were changed or made in the folder and are not on the branch, with the reason.
+    left_out: tuple[str, ...]
+
+
+def _session_files(folder: Path) -> tuple[dict[str, Path], list[str]]:
+    """The plain files of a session's folder by their path, and the links in it (not followed)."""
+    if _is_link(folder) or not folder.is_dir():
+        raise GitError("the folder the session worked in is gone")
+    files: dict[str, Path] = {}
+    links: list[str] = []
+    for root, folders, names in os.walk(folder, followlinks=False):
+        here = Path(root)
+        for name in [*folders, *names]:
+            path = here / name
+            if _git_name(name):
+                pass
+            elif _is_link(path):
+                links.append(path.relative_to(folder).as_posix())
+            elif name in names and path.is_file():
+                files[path.relative_to(folder).as_posix()] = path
+        folders[:] = [n for n in folders if not _git_name(n) and not _is_link(here / n)]
+    return files, links
+
+
+def _blob_id(data: bytes, like: str) -> str:
+    kind = hashlib.sha1 if len(like) == 40 else hashlib.sha256
+    return kind(b"blob %d\0" % len(data) + data, usedforsecurity=False).hexdigest()
+
+
+def _compare(
+    folder: Path, tree: dict[str, tuple[str, str]], commit: str
+) -> tuple[dict[str, bytes], list[str], list[str]]:
+    """What the folder holds that `tree` does not: new bytes by path, removed paths, links."""
+    files, links = _session_files(folder)
+    changed = {}
+    for path, file in files.items():
+        data = file.read_bytes()
+        if path not in tree or _blob_id(data, commit) != tree[path][1]:
+            changed[path] = data
+    under_link = tuple(f"{link}/" for link in links)
+    removed = [
+        path
+        for path in tree
+        if path not in files and path not in links and not path.startswith(under_link)
+    ]
+    return changed, removed, links
+
+
+async def _hooks_folder(repository: Path) -> str:
+    """The user's `core.hooksPath` as a prefix of committed paths, if it lies in the checkout."""
     code, out, err = await _execute(
-        ["git", *_SAFE, "-C", str(repository), "config", "--list", "--show-origin", "--null"],
+        ["git", "-C", str(repository), "config", "--path", "--get", "core.hooksPath"],
         timeout_s=GIT_TIMEOUT_S,
     )
+    if code == 1:  # not set
+        return ""
     if code != 0:
         raise _failed("config", code, err)
-    fields = out.decode("utf-8", errors="replace").split("\0")
-    # `branch.*` is left out: editors write notes there while a branch is checked out, and no
-    # command here runs anything named by it.
-    return tuple(
-        f"{origin}\0{setting}"
-        for origin, setting in zip(fields[::2], fields[1::2], strict=False)
-        if not setting.startswith("branch.")
+    return _prefix_within(repository, out.decode("utf-8", errors="replace").strip())
+
+
+def _prefix_within(repository: Path, configured: str) -> str:
+    top = repository.resolve()
+    folder = (top / configured).resolve()
+    if not folder.is_relative_to(top) or folder == top:
+        return ""
+    return f"{folder.relative_to(top).as_posix()}/".casefold()
+
+
+async def _filtered(repository: Path, paths: Iterable[str]) -> set[str]:
+    """Those of `paths` that the checkout's attributes send through a configured filter."""
+    out = await _git_bytes(
+        repository, "config", "--null", "--name-only", "--get-regexp", r"^filter\.", also_ok=1
     )
+    keys = out.decode("utf-8", errors="replace").split("\0")
+    names = {key[len("filter.") : key.rfind(".")] for key in keys if key.count(".") >= 2}
+    wanted = "".join(f"{path}\0" for path in paths).encode("utf-8")
+    if not names or not wanted:
+        return set()
+    out = await _git_bytes(repository, "check-attr", "-z", "--stdin", "filter", stdin=wanted)
+    fields = out.decode("utf-8", errors="replace").split("\0")
+    return {path for path, value in zip(fields[::3], fields[2::3], strict=False) if value in names}
 
 
-def _read(path: Path) -> bytes | None:
-    try:
-        return path.read_bytes()
-    except (FileNotFoundError, NotADirectoryError):
+async def _ignored(repository: Path, paths: list[str]) -> set[str]:
+    """Those of `paths` that the checkout's ignore rules cover."""
+    if not paths:
+        return set()
+    wanted = "".join(f"{path}\0" for path in paths).encode("utf-8")
+    out = await _git_bytes(
+        repository, "check-ignore", "--no-index", "-z", "--stdin", stdin=wanted, also_ok=1
+    )
+    return set(out.decode("utf-8", errors="replace").split("\0")) - {""}
+
+
+async def take_over(repository: Path, folder: Path, base: str, branch: str, message: str) -> Taken:
+    """Put what differs between `folder` and commit `base` on a new branch `branch`, as one commit
+    on top of `base`. Reads the folder and writes objects and one new ref; nothing else.
+    """
+    tree = {path: (mode, sha) for mode, sha, path in await _tree(repository, base)}
+    changed, removed, links = await asyncio.to_thread(_compare, folder, tree, base)
+
+    why: dict[str, str] = dict.fromkeys(links, "a link")
+    hooks = await _hooks_folder(repository)
+    for path in [*changed, *removed]:
+        if path in tree and tree[path][0] == _LINK and path in changed:
+            why[path] = "a link"
+        elif PurePosixPath(path).name.casefold() in _LEFT_OUT_NAMES:
+            why[path] = "submodules"
+        elif hooks and path.casefold().startswith(hooks):
+            why[path] = "git hooks"
+    new = [path for path in changed if path not in tree and path not in why]
+    why.update(dict.fromkeys(await _ignored(repository, new), "ignored"))
+    why.update(dict.fromkeys(await _filtered(repository, changed), "goes through a git filter"))
+
+    zero = "0" * len(base)
+    index = [f"0 {zero}\t{path}" for path in removed if path not in why]
+    for path, data in changed.items():
+        if path in why:
+            continue
+        # `--path`: line endings as the checkout's own attributes want them.
+        stored = await _git_bytes(
+            repository, "hash-object", "-w", f"--path={path}", "--stdin", stdin=data
+        )
+        sha = stored.decode("ascii").strip()
+        mode, old = tree.get(path, ("", ""))
+        if sha != old:
+            index.append(f"{mode or _mode_of(folder / path)} {sha}\t{path}")
+
+    left_out = tuple(f"{path} ({reason})" for path, reason in sorted(why.items()))
+    if not index:
+        return Taken(None, left_out)
+    commit = await _commit(repository, base, index, message)
+    if commit is not None:
+        # The empty old value: only ever a new branch, never a move of one that is there.
+        await _git_bytes(repository, "update-ref", f"refs/heads/{branch}", commit, "")
+    return Taken(commit, left_out)
+
+
+def _mode_of(file: Path) -> str:
+    return "100755" if os.name != "nt" and file.stat().st_mode & 0o111 else "100644"
+
+
+async def _commit(repository: Path, base: str, index: list[str], message: str) -> str | None:
+    """A commit of `base`'s tree with the `index` lines applied, made in an index of its own."""
+    lines = "".join(f"{line}\0" for line in index).encode("utf-8")
+    with tempfile.TemporaryDirectory(prefix="nox-index-") as scratch:
+        env = {**os.environ, "GIT_INDEX_FILE": str(Path(scratch) / "index")}
+        await _git_bytes(repository, "read-tree", base, env=env)
+        await _git_bytes(repository, "update-index", "-z", "--index-info", env=env, stdin=lines)
+        tree = (await _git_bytes(repository, "write-tree", env=env)).decode("ascii").strip()
+    if tree == (await run_git(repository, "rev-parse", f"{base}^{{tree}}")).strip():
         return None
-
-
-def _hook_files(hooks: Path) -> list[Path]:
-    if not hooks.is_dir():
-        return []
-    return [p for p in hooks.iterdir() if p.is_file() and not p.name.endswith(_ASIDE)]
-
-
-#: A changed settings file is not thrown away but kept beside the original under this ending.
-_ASIDE = ".nox-changed"
-
-
-async def read_settings(repository: Path) -> Settings:
-    """What to compare against after somebody else wrote into the checkout."""
-    answer = await run_git(repository, "rev-parse", "--git-dir", "--git-common-dir")
-    own, common = (repository / line for line in answer.splitlines()[:2])
-    hooks = common / "hooks"
-    paths = [
-        common / "config",
-        own / "config.worktree",
-        common / "info" / "attributes",
-        own / "commondir",
-        *_hook_files(hooks),
-    ]
-    if (repository / ".git").is_file():
-        paths.append(repository / ".git")
-    files = {path: _read(path) for path in paths}
-    return Settings(repository, await _effective(repository), files, hooks)
-
-
-def _differing(before: Settings) -> list[Path]:
-    paths = {*before.files, *_hook_files(before.hooks)}
-    found = []
-    for path in sorted(paths):
-        try:
-            same = _read(path) == before.files.get(path)
-        except OSError:
-            same = False
-        if not same:
-            found.append(path)
-    return found
-
-
-async def settings_changed(before: Settings) -> bool:
-    """Whether any setting, attribute file or hook is not what it was. Unreadable counts."""
-    try:
-        if await _effective(before.repository) != before.effective:
-            return True
-    except (GitError, OSError):
-        return True
-    # `config` is judged by what it means (above); its bytes may differ in `branch.*` alone.
-    return any(path.name != "config" for path in _differing(before))
-
-
-def restore_settings(before: Settings) -> None:
-    """Put the repository's own settings files and hooks back; what was there is kept beside."""
-    for path in _differing(before):
-        original = before.files.get(path)
-        with contextlib.suppress(OSError):
-            if path.exists():
-                path.replace(path.with_name(f"{path.name}{_ASIDE}"))
-            if original is not None:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_bytes(original)
+    made = await _git_bytes(
+        repository, "commit-tree", tree, "-p", base, "-F", "-", stdin=message.encode("utf-8")
+    )
+    return made.decode("ascii").strip()
 
 
 def branch_name(prefix: str, proposal_id: str) -> str:
-    if not SAFE_ID.match(proposal_id):
-        raise GitError(f"{proposal_id!r} is not a usable proposal id")
-    return f"{prefix}{proposal_id}"
-
-
-async def start_branch(repository: Path, prefix: str, proposal_id: str) -> str:
-    """A new branch at the current HEAD, checked out. Never force, never over an existing one."""
-    name = branch_name(prefix, proposal_id)
-    await run_git(repository, "checkout", "-b", name)
-    log.info("extend.branch_started", branch=name)
-    return name
-
-
-async def commit_all(
-    repository: Path, message: str, *, never: frozenset[str] = frozenset()
-) -> bool:
-    """Commit whatever the session wrote. False when it wrote nothing, which is not an error.
-
-    `never` names what was ignored before the session (`ignored`): it is the user's, and stays
-    uncommitted even when the session changed what is ignored.
-    """
-    await run_git(repository, "add", "-A")
-    if never:
-        await _unstage(repository, never)
-    staged = await run_git(repository, "diff", "--cached", "--name-only", "--no-renames")
-    if not staged.strip():
-        return False
-    await run_git(repository, "commit", "--no-verify", "--no-gpg-sign", "-m", message)
-    return True
-
-
-async def _unstage(repository: Path, never: frozenset[str]) -> None:
-    folders = tuple(path for path in never if path.endswith("/"))
-    # Without rename detection: a file taken for a renamed one would not be listed as new.
-    staged = await run_git(repository, "diff", "--cached", "--name-only", "--no-renames", "-z")
-    theirs = [
-        path
-        for path in staged.split("\0")
-        if path and (path in never or (folders and path.startswith(folders)))
-    ]
-    for start in range(0, len(theirs), _PATHS_PER_CALL):
-        chunk = theirs[start : start + _PATHS_PER_CALL]
-        await run_git(repository, "--literal-pathspecs", "rm", "--cached", "--quiet", "--", *chunk)
+    cleaned = _UNSAFE.sub("-", f"{prefix}{proposal_id}".lower()).strip("-/")
+    return cleaned or f"nox/proposal/{proposal_id}"
 
 
 class Diff(NamedTuple):
-    """What a branch changed, as data rather than a wall of text."""
+    """What a proposal actually changed, small enough to read in a dashboard."""
 
     files: list[dict[str, str]]
-    #: git's own one-line count: "3 files changed, 41 insertions(+), 2 deletions(-)".
     summary: str
 
 
-async def diff_stat(repository: Path, against: str) -> Diff:
-    """What this branch changed relative to where it started, as data rather than a wall of text."""
+async def diff_stat(repository: Path, base: str, commit: str) -> Diff:
+    """Name-status plus the short stat line between `base` and `commit`."""
     plain = ("diff", "--no-ext-diff", "--no-textconv")
-    names = await run_git(repository, *plain, "--name-status", f"{against}...HEAD")
-    stat = await run_git(repository, *plain, "--shortstat", f"{against}...HEAD")
-    files: list[dict[str, str]] = []
+    names = await run_git(repository, *plain, "--name-status", base, commit)
+    stat = await run_git(repository, *plain, "--shortstat", base, commit)
+    files = []
     for line in names.splitlines():
-        parts = line.split("\t")
-        if len(parts) >= 2:
-            files.append({"change": parts[0].strip(), "path": parts[-1].strip()})
+        status, _, path = line.partition("\t")
+        if path:
+            files.append({"change": status, "path": path})
     return Diff(files=files, summary=stat.strip())
-
-
-async def back_to(repository: Path, branch: str) -> None:
-    """Return to where we started. Used on every path out, including the failures."""
-    try:
-        await run_git(repository, "checkout", branch)
-    except GitError as exc:
-        # Leaving the user's checkout on a proposal branch would be a surprise with consequences,
-        # so this is loud even though there is nothing left to do about it here.
-        log.error("extend.checkout_not_restored", branch=branch, error=str(exc))

@@ -52,6 +52,7 @@ def _checkout(folder: Path, script: str) -> Path:
     (place / "README.md").write_text("from the checkout\n", encoding="utf-8")
     (place / "run.cmd").write_text(script, encoding="utf-8")
     git("add", "-A")
+    git("-c", "user.name=Test", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "one")
     return place
 
 
