@@ -10,6 +10,7 @@ import pytest
 
 from nox.ai.fastpath import FastPath
 from nox.core.config import NoxConfig
+from nox.core.events import E
 from nox.core.orchestrator import NEEDS_NAME_REPLY, VOICE_CHANNEL
 from nox.core.state import PrivacyMode
 from nox.media.intent import MusicGate, match_music_intent
@@ -209,7 +210,6 @@ COMMANDS = [
     "wie spät ist es",
     "Musik stopp",
     "Stopp jetzt",
-    "Nox, stopp",
     "leiser",
     "Pause",
     "Rollladen runter",
@@ -452,3 +452,24 @@ async def test_going_live_while_a_question_stands_lets_no_answer_through() -> No
     orch.set_live_source("obs", True)
     await orch.handle_text("ja", **spoken)
     assert world.tightened == 0 and world.written == []
+
+
+@pytest.mark.parametrize("phrase", ["Nox, stopp", "stop", "sei still"])
+async def test_a_stop_phrase_ends_the_question(phrase: str) -> None:
+    world = World()
+    await world.say("richte dich ein")
+    assert await world.say(phrase) is None  # the stop itself goes its ordinary way
+    assert await world.say("ich heiße Kim") is None
+
+
+@pytest.mark.parametrize("event", [E.VOICE_STOP_PHRASE, E.SECURITY_KILL_SWITCH])
+async def test_the_workers_stop_and_the_kill_switch_end_the_question(event: str) -> None:
+    orch, bus, _, _, _ = make_orchestrator()
+    world = World()
+    orch.command_gates.append(world.gate)
+    await orch.start()
+    await orch.handle_text("richte dich ein", language="de", speak=False, channel=VOICE_CHANNEL)
+    await bus.fire(event, {})
+    conversation = orch.conversation_for(VOICE_CHANNEL)
+    assert await world.gate.handle("ich heiße Kim", "de", conversation, on_air=False) is None
+    await orch.stop()
