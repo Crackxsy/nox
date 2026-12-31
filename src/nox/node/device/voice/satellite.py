@@ -276,9 +276,10 @@ class VoiceSatellite:
                     await pipeline.stop()
                 self.engines = None
                 await engines.unload()
-                if isinstance(exc, Exception):
-                    self._start_failed(settings, exc)
-                raise
+                if not isinstance(exc, Exception):
+                    raise
+                self._start_failed(settings, exc)
+                return
             self._retry_wait, self._failed_with = 0.0, None
             self.pipeline = pipeline
             self._queue = asyncio.Queue()

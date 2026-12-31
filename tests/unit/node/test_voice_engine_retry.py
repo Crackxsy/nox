@@ -105,8 +105,7 @@ async def test_a_pipeline_that_does_not_start_frees_the_models(
 
     monkeypatch.setattr(engines.audio_in, "start", no_device)
     satellite.connection(True)
-    with pytest.raises(OSError):
-        await satellite.refresh()
+    await satellite.refresh()
     await _run_for(satellite, clock, 30)
     assert seen["loads"] == 1 and engines.tts.unloaded
     assert satellite.engines is None and satellite.pipeline is None
