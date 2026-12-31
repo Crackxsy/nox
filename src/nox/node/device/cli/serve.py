@@ -7,6 +7,7 @@ import contextlib
 import signal
 
 from nox.core.logging import get_logger
+from nox.desktop.dpi import set_dpi_aware
 from nox.node.device.agent.node_agent import NodeAgent
 from nox.node.device.cli.runtime import NodeRuntime, manifest_source, media_notice_once
 from nox.node.device.cli.updates import keep_updated, node_updater
@@ -37,6 +38,8 @@ def _log_done(task: asyncio.Task[None]) -> None:
 
 
 def run(runtime: NodeRuntime, *, install_signals: bool = True, tray: bool = False) -> str:
+    set_dpi_aware()  # before the first move or screen grab of this process
+
     async def main() -> str:
         stop = asyncio.Event()
         restart = asyncio.Event()

@@ -160,11 +160,12 @@ class CreativeScreenshotService:
         import mss  # local import: optional dependency, only reached once mss_available() is true
         import mss.tools
 
+        from nox.hands.senses import primary_monitor
+
         out_dir = Path(self._core.config.paths.runtime_dir) / "creative" / "screenshots"
         out_dir.mkdir(parents=True, exist_ok=True)
         out_path = out_dir / f"{app or 'window'}-{int(time.time())}.png"
         with mss.mss() as sct:
-            monitor = sct.monitors[1] if len(sct.monitors) > 1 else sct.monitors[0]
-            shot = sct.grab(monitor)
+            shot = sct.grab(dict(primary_monitor(sct.monitors)))
             mss.tools.to_png(shot.rgb, shot.size, output=str(out_path))
         return str(out_path)

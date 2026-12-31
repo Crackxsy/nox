@@ -8,6 +8,12 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 
 ## [Unreleased]
 
+### Changed (screen control)
+
+- Screen control and screenshots stay on the primary monitor, every step is checked for a visible
+  effect, and after a click, key or text that showed nothing nothing more is set off until the
+  screen was looked at again.
+
 ### Added (work mode)
 
 - A work mode, chosen in the dashboard or by voice: only the local model, nothing is stored.

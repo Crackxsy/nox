@@ -8,15 +8,20 @@ list the game sensor watches. Reading the config rather than the sensor's state 
 answer is then current even if the sensor is off, and the boundary that keeps Nox's hands off the
 game must not depend on another component being alive.
 
+The pictures that check whether a step of screen control had an effect are taken here
+(`screen_look`), under the rules of `screen.capture` and never written down or sent anywhere.
+
 Off Windows the tools are not registered at all. A window tool that always answers "nothing found"
 would be worse than an honest gap, and the capability catalogue already has a word for that.
 """
 
 from __future__ import annotations
 
+import asyncio
 import os
 import sys
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
@@ -34,6 +39,7 @@ from nox.desktop.computer_use import (
     hotkey_down,
     stop_hotkey_vks,
 )
+from nox.desktop.effect import Frame, Look, Looks, LookUnavailable, StepCheck, Steps
 from nox.desktop.game_guard import GameGuard
 from nox.desktop.process_probe import is_nox_process, nox_pids
 from nox.desktop.tools import register_desktop_tools
@@ -42,12 +48,13 @@ from nox.ipc.dispatch import EmptyPayload, RequestContext
 from nox.ipc.roles import LOCAL_UI_ROLES
 from nox.security._events import publish_nowait
 from nox.security.access import InputLock
-from nox.security.model import Risk, TemporaryGrant
+from nox.security.model import Decision, Risk, TemporaryGrant
 from nox.tools.registry import ToolRegistry
+from nox.tools.requests import build_request
 
 log = get_logger(__name__)
 
-__all__ = ["ANTI_CHEAT_PROCESSES", "install"]
+__all__ = ["ANTI_CHEAT_PROCESSES", "install", "notice_visible", "screen_look", "screen_looks"]
 
 
 class CoreLike(Protocol):
@@ -80,7 +87,107 @@ DRY_RUN_ENV = "NOX_COMPUTER_USE_DRY_RUN"
 #: Anti-cheat processes, services and drivers live in `nox.desktop.anticheat`.
 
 
-def _install_computer_use(core: CoreLike) -> ComputerUse:
+def _is_nox_on_screen(title: str, process: str) -> bool:
+    """Nox's own windows - the figure moves and the notice appears, which is no step's effect."""
+    return title.strip() == "Nox" or process.lower().startswith("nox")
+
+
+def _capture_refusal(core: CoreLike) -> str | None:
+    """Why `screen.capture` could not take a picture now, or None."""
+    from nox.hands.senses import screen_refusal  # noqa: PLC0415
+
+    privacy = getattr(core.security, "privacy", None)
+    if privacy is None:
+        return "without the privacy service no picture is taken"
+    refusal = screen_refusal(privacy)
+    if refusal is not None:
+        return refusal
+    spec = core.tool_registry.get("screen.capture")
+    if spec is None:
+        return "screen capture is not set up here"
+    state = getattr(core, "state", None)
+    mode = "" if state is None else str(state.get("assistant.mode"))
+    request = build_request(spec, {}, agent="companion", mode=mode, target="screen")
+    if core.security.engine.preview(request).decision is Decision.DENY:
+        return "the active profile does not allow screen captures"
+    return None
+
+
+def screen_look(core: CoreLike) -> Look:
+    """A picture of the primary monitor for checking a step, in memory only. The rules are those
+    of `screen.capture`, asked again for every picture, and none is taken while a game runs or
+    owns the screen; privacy zones and Nox's own windows are blanked, and the capture indicator
+    shows that a picture is taken."""
+    guard = GameGuard(watched=lambda: core.config.sensors.game.process_names)
+
+    async def indicate(active: bool) -> None:
+        if core.bus is None:
+            return
+        from nox.core.events import E, Event  # noqa: PLC0415
+        from nox.hands.install import capture_indicator_state  # noqa: PLC0415
+
+        shown = capture_indicator_state(core.security.privacy, "screen", active)
+        await core.bus.publish(Event(name=E.PRIVACY_CAPTURE_CHANGED, payload=shown.model_dump()))
+
+    async def look() -> Frame:
+        from nox.hands import senses  # noqa: PLC0415
+
+        refusal = _capture_refusal(core)
+        if guard.running() or guard.in_front():
+            refusal = "a game is running or something owns the screen"
+        if refusal is not None:
+            raise LookUnavailable(refusal)
+        privacy = core.security.privacy
+
+        def hidden(title: str, process: str) -> str | None:
+            if _is_nox_on_screen(title, process):
+                return "nox"
+            zone: str | None = privacy.match_zone(title, process)
+            return zone
+
+        await indicate(True)
+        try:
+            rgb, size, share = await asyncio.to_thread(senses.grab_primary, hidden)
+        except senses.CaptureUnavailable as exc:
+            raise LookUnavailable(str(exc)) from exc
+        finally:
+            await indicate(False)
+        return Frame(rgb, size[0], size[1], share)
+
+    return look
+
+
+def notice_visible(core: CoreLike) -> bool:
+    """Whether the shell, which draws the control notice, is there to draw it."""
+    if os.environ.get(DRY_RUN_ENV):
+        return True  # nothing is sent, so there is nothing to announce
+    missing = object()
+    hub: Any = getattr(core, "hub", missing)
+    if hub is missing:
+        return True  # a stand-in without any IPC server
+    return hub is not None and any(client.role == "shell" for client in hub.clients())
+
+
+def _step_check(core: CoreLike) -> StepCheck | None:
+    # A dry run sends nothing and so must not look at the real screen either.
+    return None if os.environ.get(DRY_RUN_ENV) else StepCheck(screen_look(core))
+
+
+def screen_looks(core: CoreLike) -> Looks:
+    """ "Looked again" means: the senses described a newer screen picture for the model. Asked
+    for late, since the extensions are listed only after all of them are installed."""
+
+    def mark() -> Callable[[], bool]:
+        hands = getattr(core, "extensions", {}).get("hands")
+        senses = getattr(hands, "senses", None)
+        return senses.look_mark() if senses is not None else lambda: False
+
+    return mark
+
+
+def _install_computer_use(
+    core: CoreLike, check: StepCheck | None = None, steps: Steps | None = None
+) -> ComputerUse:
     """The second input-synthesis module (`nox.desktop.computer_use`); off until enabled."""
     settings = core.config.desktop.computer_use
     engine = core.security.engine
@@ -161,6 +268,9 @@ def _install_computer_use(core: CoreLike) -> ComputerUse:
         grant=grant,
         revoke=engine.revoke,
         unremember=lambda: engine.revoke_scope("session:computer/session_start"),
+        check=check or _step_check(core),
+        notice_visible=lambda: notice_visible(core),
+        steps=steps,
     )
 
     async def on_kill() -> None:
@@ -185,7 +295,10 @@ def install(core: CoreLike) -> ExtensionRuntime:
         return None
 
     # Computer use first: typing shares its self-approval lock (`InputGuard`).
-    computer = _install_computer_use(core)
+    check = _step_check(core)
+    # One count of useless steps for computer use and typing.
+    steps = Steps(looks=screen_looks(core))
+    computer = _install_computer_use(core, check, steps)
     privacy = getattr(core.security, "privacy", None)
     register_desktop_tools(
         core.tool_registry,
@@ -194,6 +307,8 @@ def install(core: CoreLike) -> ExtensionRuntime:
         input_guard=computer,
         # The zones the user configured; the shipped ones without a privacy service.
         zone_of=privacy.match_zone if privacy is not None else None,
+        check=check,
+        steps=steps,
     )
     log.info("desktop.installed")
     return None

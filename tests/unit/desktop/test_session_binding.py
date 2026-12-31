@@ -298,7 +298,7 @@ def test_a_store_app_counts_as_its_own_process(
 def test_typing_judges_a_store_app_by_its_own_process(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("ctypes.windll", SimpleNamespace(user32=FrameUser32(2)))
     names = {FRAME_HOST: "ApplicationFrameHost.exe", CALCULATOR: "whatsapp.exe"}
-    computer = make(Recorder(), window_class=lambda _h: "ApplicationFrameWindow")
+    computer = make(Recorder(), window_class=lambda _h: "ApplicationFrameWindow", on_primary=bool)
     computer._process_name = lambda pid: names[pid]
 
     assert "privacy zone" in (computer.typing_refusal(FRAME_HOST, "Rechner", 1) or "")
@@ -335,7 +335,7 @@ def test_nothing_is_typed_into_a_front_frame_whose_app_cannot_be_told(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr("ctypes.windll", SimpleNamespace(user32=FrameUser32(0)))
-    computer = make(Recorder(), window_class=lambda _h: "ApplicationFrameWindow")
+    computer = make(Recorder(), window_class=lambda _h: "ApplicationFrameWindow", on_primary=bool)
     computer._process_name = lambda _pid: "ApplicationFrameHost.exe"
 
     refusal = computer.typing_refusal(FRAME_HOST, "Rechner", 1, in_front=True)
