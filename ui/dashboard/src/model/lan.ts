@@ -26,6 +26,8 @@ export interface LanStatus {
   paused: boolean;
   /** While paused: confirming would cover more than one network. */
   several: boolean;
+  /** While `several`: what to send along when the person confirms exactly these. */
+  networks: string;
   pinSet: boolean;
 }
 
@@ -97,6 +99,7 @@ export function parseLanStatus(payload: unknown): LanStatus | null {
     pinSet: p.pin_set === true,
     paused: p.paused === true,
     several: p.several === true,
+    networks: str(p.networks) ? p.networks : '',
   };
 }
 

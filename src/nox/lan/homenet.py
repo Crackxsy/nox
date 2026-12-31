@@ -2,12 +2,11 @@
 
 A network is known by the hardware addresses of its default gateways - an address range alone says
 little, most routers hand out the same ones. Every router of every default route counts, also one
-behind a bridge or a virtual switch: all must be readable and known, or this is not home. A route
-through a tunnel or VPN adapter (it brings its router along to every network) or an unnamed one,
-and a route without a hardware address, count as unreadable. Only where there is no router to ask
-(macOS) the
-private address range of the physical adapter holding the default route stands in. Only SHA-256 is
-kept, owner-only, in `lan_home.json` next to Nox's data.
+behind a bridge or a Hyper-V switch: all must be readable and known, or this is not home. A route
+through any other virtual, tunnel or VPN adapter (it may bring its router along to every network)
+or an unnamed one, and a route without a hardware address, count as unreadable. Only where there is
+no router to ask (macOS) the private address range of the physical adapter holding the default
+route stands in. Only SHA-256 is kept, owner-only, in `lan_home.json` next to Nox's data.
 
 A network becomes home when its owner pairs a device in it at this computer, never by itself
 (`nox.lan.install`, which also says what holds until one is remembered). A file that cannot be read
@@ -40,11 +39,8 @@ __all__ = ["HOME_FILE", "HomeNetworkError", "HomeNetworks", "Network", "current_
 HOME_FILE = "lan_home.json"
 #: How many networks are kept; the oldest goes first.
 MAX_REMEMBERED = 16
-#: Adapters whose router comes along to every network.
-_TUNNEL = re.compile(
-    r"^(tun|tap|wg|ppp|utun|ipsec|zt)|vpn|wireguard|wintun|tap-windows|tailscale|zerotier",
-    re.IGNORECASE,
-)
+#: Of those, the bridges and virtual switches: the router behind them is the network's own.
+_SWITCH = re.compile(r"^br-|^vethernet|hyper-v", re.IGNORECASE)
 #: Adapters whose address range says nothing about the network: tunnels, VPNs, virtual switches,
 #: containers.
 _VIRTUAL = re.compile(
@@ -61,9 +57,11 @@ class HomeNetworkError(RuntimeError):
     """The network could not be remembered. The message is for the person pairing; `reason` is
     the stable word the dashboard and `nox pair` translate."""
 
-    def __init__(self, message: str, *, reason: str = "home_network") -> None:
+    def __init__(self, message: str, *, reason: str = "home_network", networks: str = "") -> None:
         super().__init__(message)
         self.reason = reason
+        #: For `several_networks`: what to confirm with (`HomeNetworks.networks`).
+        self.networks = networks
 
 
 @dataclass(frozen=True)
@@ -104,8 +102,10 @@ def _is_physical(labels: Sequence[str]) -> bool:
 
 
 def _may_be_a_tunnel(labels: Sequence[str]) -> bool:
-    """A tunnel by what it is called; one that cannot be named may be one."""
-    return not labels or any(_TUNNEL.search(label) for label in labels)
+    """Anything called virtual that is not a bridge or switch; one that cannot be named, too."""
+    return not labels or any(
+        _VIRTUAL.search(label) and not _SWITCH.search(label) for label in labels
+    )
 
 
 def _adapter_labels() -> dict[str, list[str]]:
@@ -296,8 +296,14 @@ class HomeNetworks:
     ) -> None:
         self._path = path
         self._current = current
-        #: Whether more than one router was connected when last looked.
+        #: Whether more than one router was connected when last looked, and then what stands
+        #: for exactly these: a person confirms this set and no other.
         self.several = False
+        self.networks = ""
+
+    def _look(self, now: Network) -> None:
+        self.several = len(now.gateways) > 1
+        self.networks = _hashed(repr(_entries(now))) if self.several else ""
 
     def _load(self) -> list[tuple[str, str]] | None:
         """The remembered (kind, hash) pairs; [] when there are none yet, None when the file is
@@ -324,7 +330,7 @@ class HomeNetworks:
         except _UNREADABLE as exc:
             log.warning("lan.network_unreadable", error=type(exc).__name__)
             return remembered == []
-        self.several = len(now.gateways) > 1
+        self._look(now)
         if remembered == []:
             return True
         if remembered is None:
@@ -333,19 +339,20 @@ class HomeNetworks:
         # Every one of them: a router nobody confirmed must not come in beside a known one.
         return bool(entries) and all(entry in remembered for entry in entries)
 
-    def remember(self, *, all_networks: bool = False) -> None:
+    def remember(self, *, confirmed: str = "") -> None:
         """The network this machine is in is home: by its router, or by the address range where
-        there is none to be told. More than one network is only saved with `all_networks`: the
-        person was told. Raises `HomeNetworkError` when nothing could be kept."""
+        there is none to be told. More than one network is only saved when `confirmed` names
+        exactly these (`networks`): the person was told. Raises `HomeNetworkError` when nothing
+        was kept."""
         try:
             now = self._current()
         except _UNREADABLE as exc:
             raise HomeNetworkError("this computer's network could not be read") from exc
-        self.several = len(now.gateways) > 1
+        self._look(now)
         if now.gateway_unread:
             raise HomeNetworkError(
-                "a connection of this computer has no router that can be identified (a VPN, a "
-                "direct dial-up/PPPoE or mobile connection, or a router that does not answer): "
+                "a connection of this computer has no router that can be identified (a VPN or "
+                "virtual adapter, direct dial-up/PPPoE, mobile data or a silent router): "
                 "disconnect it, connect through your home router and pair again",
                 reason="router_unknown",
             )
@@ -357,11 +364,12 @@ class HomeNetworks:
             )
         before = self._load() or []
         # Judged on the very networks that get written below.
-        if self.several and not all_networks and any(n not in before for n in found):
+        if self.several and confirmed != self.networks and any(n not in before for n in found):
             raise HomeNetworkError(
                 "more than one network is connected, and all of them would be saved as home; "
                 "confirm that, or disconnect the others",
                 reason="several_networks",
+                networks=self.networks,
             )
         kept = [n for n in before if n not in found] + found
         entries = [{"kind": kind, "id": value} for kind, value in kept[-MAX_REMEMBERED:]]

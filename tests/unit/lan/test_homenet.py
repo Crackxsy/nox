@@ -261,7 +261,7 @@ def test_every_router_of_every_physical_default_route_counts(tmp_path: Path) -> 
     store.remember()
     now[0] = Network(gateways=HOME.gateways | CAFE.gateways)
     assert not store.at_home() and store.several
-    store.remember(all_networks=True)  # asked for by a person: every one of them
+    store.remember(confirmed=store.networks)  # asked for by a person: every one of them
     assert store.at_home()
     now[0] = CAFE
     assert store.at_home() and not store.several
@@ -346,7 +346,23 @@ def test_the_range_sorts_adapters_like_the_routers(monkeypatch: pytest.MonkeyPat
 
 
 @pytest.mark.parametrize(
-    "tunnel", ["tap0", "tun0", "wg0", "ppp0", "utun3", "ipsec0", "tailscale0", "ztabc", "nordvpn"]
+    "tunnel",
+    [
+        "tap0",
+        "tun0",
+        "wg0",
+        "ppp0",
+        "utun3",
+        "ipsec0",
+        "tailscale0",
+        "ztabc",
+        "nordvpn",
+        "veth0",
+        "docker0",
+        "virbr0",
+        "vmnet8",
+        "vboxnet0",
+    ],
 )
 def test_a_default_route_through_a_tunnel_is_unread_whatever_answers(tunnel: str) -> None:
     """A VPN that replaces the default route brings the same router to every network."""
@@ -367,8 +383,26 @@ def test_a_default_route_through_a_tunnel_is_unread_whatever_answers(tunnel: str
         ["Ethernet 5", "Example SSL VPN Virtual Ethernet Adapter"],
         ["Tailscale", "Tailscale Tunnel"],
         ["ZeroTier One", "ZeroTier Virtual Port"],
+        ["Ethernet 6", "Cisco AnyConnect Virtual Miniport Adapter"],
+        ["Ethernet 7", "PANGP Virtual Ethernet Adapter"],
+        ["Ethernet 8", "Example Tunnel Adapter"],
+        ["Ethernet 9", "VirtualBox Host-Only Ethernet Adapter"],
+        ["vEthernet (External)", "TAP-Windows Adapter V9"],  # a tunnel renamed to look like one
     ],
-    ids=["unnamed", "tap", "wintun", "wireguard", "vpn", "tailscale", "zerotier"],
+    ids=[
+        "unnamed",
+        "tap",
+        "wintun",
+        "wireguard",
+        "vpn",
+        "tailscale",
+        "zerotier",
+        "anyconnect",
+        "pangp",
+        "tunnel",
+        "virtualbox",
+        "renamed",
+    ],
 )
 def test_windows_counts_a_tunnel_as_unread_whatever_answers(labels: list[str]) -> None:
     table = _windows_table(_windows_row(9, 1, "198.51.100.1"))
@@ -380,14 +414,35 @@ def test_windows_counts_a_tunnel_as_unread_whatever_answers(labels: list[str]) -
     assert found == (set(), True)
 
 
-def test_more_than_one_network_is_only_saved_once_it_was_said(tmp_path: Path) -> None:
-    now = [Network(gateways=HOME.gateways | CAFE.gateways)]
+def test_more_than_one_network_is_only_saved_once_exactly_these_were_shown(tmp_path: Path) -> None:
+    two = Network(gateways=HOME.gateways | CAFE.gateways)
+    now = [two]
     store = _store(tmp_path, now)
     with pytest.raises(HomeNetworkError) as refused:
         store.remember()
     assert refused.value.reason == "several_networks" and store.several
+    shown = refused.value.networks
+    assert shown and shown == store.networks
     assert not store.known()  # nothing was written
 
-    store.remember(all_networks=True)
-    assert store.at_home()
+    now[0] = Network(gateways=two.gateways | {"gw-other"})  # another one joined meanwhile
+    with pytest.raises(HomeNetworkError) as again:
+        store.remember(confirmed=shown)
+    assert again.value.networks != shown and not store.known()
+
+    now[0] = two
+    store.remember(confirmed=shown)
+    assert store.at_home() and store.networks == shown
     store.remember()  # nothing new to save: nothing to say
+    now[0] = HOME
+    assert store.at_home() and store.networks == ""
+
+
+def test_a_hyper_v_guest_adapter_still_has_a_router() -> None:
+    table = _windows_table(_windows_row(5, 1, "192.0.2.1"))
+    found = homenet._windows_routers(
+        homenet._windows_default_routes(table),
+        lambda _i: ["Ethernet", "Microsoft Hyper-V Network Adapter"],
+        lambda _i, _h: "02:00:00:00:00:05",
+    )
+    assert found == ({"02:00:00:00:00:05"}, False)

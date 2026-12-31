@@ -52,6 +52,7 @@ describe('parseLanStatus', () => {
         pin_set: true,
         paused: true,
         several: true,
+        networks: 'set-1',
       }),
     ).toEqual({
       enabled: true,
@@ -66,6 +67,7 @@ describe('parseLanStatus', () => {
       pinSet: true,
       paused: true,
       several: true,
+      networks: 'set-1',
     });
   });
 

@@ -316,6 +316,7 @@ class Home:
         self.remembered = known
         self.adopted = 0
         self.several = False
+        self.networks = ""
 
     def known(self) -> bool:
         return self.remembered
@@ -323,9 +324,11 @@ class Home:
     def at_home(self) -> bool:
         return self.here or not self.remembered
 
-    def remember(self, *, all_networks: bool = False) -> None:
-        if self.several and not all_networks:
-            raise HomeNetworkError("more than one network", reason="several_networks")
+    def remember(self, *, confirmed: str = "") -> None:
+        if self.several and confirmed != self.networks:
+            raise HomeNetworkError(
+                "more than one network", reason="several_networks", networks=self.networks
+            )
         self.adopted += 1
         self.remembered = self.here = True
 
@@ -673,20 +676,23 @@ async def test_more_than_one_network_is_told_without_a_pause_and_confirmed_befor
 ) -> None:
     built: list[FakeServer] = []
     home = Home()
-    home.several = True
+    home.several, home.networks = True, "set-1"
     runtime.listener = homed(runtime, home, built)
     await runtime.listener.start()
     handlers = _asked(runtime)
 
     status = await handlers["lan.status"](_HERE, EmptyRequest())
     assert status["several"] is True and status["paused"] is False
+    assert status["networks"] == "set-1"
 
     with pytest.raises(IpcError) as refused:
         await handlers["lan.pair.start"](_HERE, PairStartRequest())
-    assert refused.value.details == {"reason": "several_networks"}
+    assert refused.value.details == {"reason": "several_networks", "networks": "set-1"}
+    with pytest.raises(IpcError):  # confirmed for another set of networks
+        await handlers["lan.pair.start"](_HERE, PairStartRequest(confirmed_networks="set-0"))
     assert home.adopted == 0
 
-    paired = await handlers["lan.pair.start"](_HERE, PairStartRequest(all_networks=True))
+    paired = await handlers["lan.pair.start"](_HERE, PairStartRequest(confirmed_networks="set-1"))
     assert home.adopted == 1 and paired["code"]
 
 
@@ -697,7 +703,7 @@ async def test_a_refusal_for_several_networks_shows_them_in_the_status_at_once(
     runtime.listener = homed(runtime, home, [])
     await runtime.listener.start()
     handlers = _asked(runtime)
-    home.several = True  # a second network since the last look
+    home.several, home.networks = True, "set-2"  # a second network since the last look
 
     with pytest.raises(IpcError):
         await handlers["lan.pair.start"](_HERE, PairStartRequest())

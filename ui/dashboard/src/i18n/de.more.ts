@@ -532,7 +532,7 @@ export const deMore = {
   reason_several_networks: 'Gerade sind mehrere Netze verbunden, und alle würden als Zuhause gespeichert. Wenn das so sein soll, noch einmal koppeln, sonst die anderen Netze trennen.',
   reason_paused: 'Der Netzwerkzugriff ist pausiert: Dieses Netz ist noch nicht als Heimnetz bestätigt. Unter Geräte ein Gerät neu koppeln, dann noch einmal versuchen.',
   reason_home_network: 'Das Heimnetz ließ sich nicht bestätigen. Ist der Rechner mit dem Router zu Hause verbunden? Dann noch einmal koppeln.',
-  reason_router_unknown: 'Eine Verbindung dieses Rechners hat keinen erkennbaren Router, deshalb lässt sich das Heimnetz nicht bestätigen. Das passiert mit VPN, direkter Einwahl (PPPoE) oder Mobilfunk, oder wenn ein Router nicht antwortet. Diese Verbindung trennen, über den Router zu Hause verbinden und noch einmal koppeln.',
+  reason_router_unknown: 'Eine Verbindung dieses Rechners hat keinen erkennbaren Router, deshalb lässt sich das Heimnetz nicht bestätigen. Das passiert mit VPN oder virtuellen Netzwerkadaptern, direkter Einwahl (PPPoE), Mobilfunk oder stummem Router. Diese Verbindung trennen, über den Router zu Hause verbinden und noch einmal koppeln.',
   lan_technical: 'Technische Angaben',
   lan_pair_title: 'Neues Gerät koppeln',
   lan_pair_lede: 'Das neue Gerät scannt den Code mit der Kamera oder öffnet den Link. Ein Code gilt fünf Minuten und nur einmal.',

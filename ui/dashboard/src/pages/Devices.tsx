@@ -219,7 +219,7 @@ export function DevicesSection({
     return run('pair', async (c) => {
       let payload: Record<string, unknown>;
       try {
-        payload = await api.lanPairStart(c, name, pin.trim(), view.kind === 'ready' && view.status.several);
+        payload = await api.lanPairStart(c, name, pin.trim(), view.kind === 'ready' ? view.status.networks : '');
       } catch (e) {
         // Refused: perhaps a PIN was set since this page last looked. Look again, so the field
         // for it is there when the person reads why it did not work.

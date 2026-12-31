@@ -495,14 +495,14 @@ describe('paused outside a confirmed home network', () => {
     ['paused', { ...PAUSED, several: true }],
     ['running', { ...RUNNING, several: true }],
   ])('says before pairing that every connected network becomes home (%s)', async (_state, status) => {
-    const { calls } = await show({ answers: { 'lan.status': status }, open: false });
+    const { calls } = await show({ answers: { 'lan.status': { ...status, networks: 'set-1' } }, open: false });
     expect(screen.getByText(t('lan_several')).closest('details')).toBeNull();
     fireEvent.click(pairButton()!);
     const sheet = screen.getByRole('dialog');
     expect(within(sheet).getByText(t('lan_several'))).toBeTruthy();
     fireEvent.click(within(sheet).getByRole('button', { name: t('lan_pair_button') }));
     await waitFor(() => expect(calls.some((c) => c.name === 'lan.pair.start')).toBe(true));
-    expect(calls.find((c) => c.name === 'lan.pair.start')?.payload).toEqual({ name: '', all_networks: true });
+    expect(calls.find((c) => c.name === 'lan.pair.start')?.payload).toEqual({ name: '', confirmed_networks: 'set-1' });
   });
 
   it('shows the warning after a refusal for a network that joined meanwhile', async () => {
@@ -511,7 +511,7 @@ describe('paused outside a confirmed home network', () => {
     const sent: unknown[] = [];
     await show({
       answers: {
-        'lan.status': () => Promise.resolve({ ...RUNNING, several }),
+        'lan.status': () => Promise.resolve({ ...RUNNING, several, networks: several ? 'set-2' : '' }),
         'lan.pair.start': (payload: unknown) => {
           sent.push(payload);
           asked += 1;
@@ -527,7 +527,7 @@ describe('paused outside a confirmed home network', () => {
     expect(within(sheet).getByRole('alert').textContent).toContain(t('reason_several_networks'));
     fireEvent.click(within(sheet).getByRole('button', { name: t('lan_pair_button') }));
     await waitFor(() => expect(sent).toHaveLength(2));
-    expect(sent).toEqual([{ name: '' }, { name: '', all_networks: true }]);
+    expect(sent).toEqual([{ name: '' }, { name: '', confirmed_networks: 'set-2' }]);
   });
 
   it.each(['router_unknown', 'home_network'] as const)('says in words why confirming was refused (%s)', async (reason) => {

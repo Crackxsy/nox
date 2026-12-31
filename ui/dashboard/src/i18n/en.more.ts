@@ -518,7 +518,7 @@ export const enMore: Record<MoreKey, string> = {
   reason_several_networks: 'More than one network is connected, and all of them would be saved as home. If that is what you want, pair again; otherwise disconnect the others.',
   reason_paused: 'Network access is paused: this network is not confirmed as your home network yet. Pair a device again under Devices, then try once more.',
   reason_home_network: 'The home network could not be confirmed. Is the computer connected to your router at home? Then pair again.',
-  reason_router_unknown: 'A connection of this computer has no router that can be identified, so the home network cannot be confirmed. That happens with a VPN, direct dial-up (PPPoE) or mobile data, or when a router does not answer. Disconnect it, connect through your router at home and pair again.',
+  reason_router_unknown: 'A connection of this computer has no router that can be identified, so the home network cannot be confirmed. That happens with a VPN or virtual network adapter, direct dial-up (PPPoE), mobile data or a silent router. Disconnect it, connect through your router at home and pair again.',
   lan_technical: 'Technical details',
   lan_pair_title: 'Pair a new device',
   lan_pair_lede: 'The new device scans the code with its camera or opens the link. A code works once, for five minutes.',
