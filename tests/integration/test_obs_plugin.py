@@ -20,6 +20,7 @@ import yaml
 from nox.app import DEFAULTS_PATH, PROFILES_DIR, REPO_ROOT, NoxCore
 from nox.core.config import load_config
 from nox.core.events import E
+from nox.plugins import manager as plugin_manager
 from nox.plugins.manager import PANIC_REPEAT_S, PluginState
 from tests._ports import free_port_base
 from tests.unit.plugins.obs.fake_obs_server import FakeObsServer, default_scene_list
@@ -134,8 +135,10 @@ def _profiles_dir_with_test_port(tmp_path: Path, *, port: int) -> Path:
 
 
 @pytest.fixture
-async def core(tmp_path: Path, obs_server: FakeObsServer):
+async def core(tmp_path: Path, obs_server: FakeObsServer, monkeypatch: pytest.MonkeyPatch):
     plugins_dir = _obs_plugin_dir(tmp_path, port=obs_server.port)
+    # The copy stands in for the shipped folder: only the shipped OBS plugin may act on a panic.
+    monkeypatch.setattr(plugin_manager, "PLUGINS_DIR", plugins_dir)
     profiles_dir = _profiles_dir_with_test_port(tmp_path, port=obs_server.port)
     cfg = _config(tmp_path, plugins_dir=plugins_dir)
     core = NoxCore(cfg, voice=False, profiles_dir=profiles_dir)

@@ -31,6 +31,9 @@ from nox.security.secrets import SECRET_NAME_RE
 SUPPORTED_API_VERSIONS: frozenset[int] = frozenset({1})
 API_VERSION = 1
 MANIFEST_FILE = "manifest.yaml"
+#: Set by the core for a worker whose plugin may still act when a panic stops it
+#: (`before_panic_stop`). Every other worker ends at the kill event, as at any other stop.
+PANIC_ACTION_ENV = "NOX_PLUGIN_PANIC_ACTION"
 
 _ID_RE = re.compile(r"^[a-z][a-z0-9_]{1,31}$")
 #: Dotted lowercase names (tools, events): at least two segments, e.g. `echo.ping`.

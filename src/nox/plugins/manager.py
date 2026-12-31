@@ -48,6 +48,7 @@ from nox.ipc.errors import (
 )
 from nox.paths import PLUGINS_DIR
 from nox.plugins.manifest import (
+    PANIC_ACTION_ENV,
     ManifestError,
     PluginManifest,
     check_egress,
@@ -403,6 +404,8 @@ START_WAIT_S = 1.0
 #: A panic pressed again this soon after a worker answered one counts as the same press: that
 #: worker is gone or going by then and cannot be asked twice.
 PANIC_REPEAT_S = 2.0
+#: The plugins Nox ships that may act on a panic before they end; OBS switches the scene.
+PANIC_ACTION_PLUGINS = frozenset({"obs"})
 _LIVE_STATES = frozenset(
     {PluginState.SPAWNED, PluginState.REGISTERED, PluginState.RUNNING, PluginState.STOPPING}
 )
@@ -1012,6 +1015,10 @@ class PluginManager:
         )
         return cast(ProcessLike, proc)
 
+    def _is_shipped(self, rec: PluginRecord) -> bool:
+        """Whether this is Nox's own code: told by where it is installed, not by its manifest."""
+        return rec.path.parent.resolve() == self.shipped_dir.resolve()
+
     async def _spawn(self, rec: PluginRecord) -> None:
         manifest = rec.manifest
         if manifest is None:
@@ -1028,6 +1035,8 @@ class PluginManager:
         env.update(self._tokens.worker_env(client_id))
         env["NOX_HUB_URL"] = self._hub.url
         env["NOX_PLUGINS_DIR"] = str(rec.path.parent)
+        if rec.plugin_id in PANIC_ACTION_PLUGINS and self._is_shipped(rec):
+            env[PANIC_ACTION_ENV] = "1"
         command = [*self._worker_command, "--plugin", rec.plugin_id]
         rec.stopping = False
         rec.panic_answer = None
@@ -1334,7 +1343,7 @@ class PluginManager:
                 description = untrusted(description, f"skill:{rec.plugin_id}")
             # Core's knowledge by name (effects, per-call risk) is about Nox's own code. Where the
             # plugin is installed says whose code it is; nothing in its manifest does.
-            shipped = rec.path.parent.resolve() == self.shipped_dir.resolve()
+            shipped = self._is_shipped(rec)
             row = TOOL_EFFECTS.get(declaration.name)
             network: bool | None = None
             persists: bool | None = None
