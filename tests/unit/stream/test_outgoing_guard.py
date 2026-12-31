@@ -460,3 +460,39 @@ def test_ordinary_multi_line_css_with_escapes_passes() -> None:
     css = 'h1::before {\n  content: "\\201C";\n}\n.i::after {\r\n  content: "\\f005\n";\r\n}\n'
 
     assert Setup().guard.tool_refusal("obs.request", _set_settings({"css": css})) is None
+
+
+# -- the voice drops markup after the guard: it is read the way it will be heard -----------------
+
+_DRESSED_UP = [
+    "Er heisst **Erika** **Mustermann**.",
+    "Ruf 01`71` 2345678 an.",
+    "Hier [Erika](u) [Mustermann](u).",
+    "Mail an erika@**example**.org",
+]
+
+
+@pytest.mark.parametrize("text", _DRESSED_UP)
+def test_markup_does_not_hide_anything_from_the_guard(text: str) -> None:
+    said = Setup().guard.spoken(text, "de")
+
+    assert said is None or "ausgeblendet" in said
+    assert said is None or not any(part in said for part in ("Mustermann", "2345678", "example"))
+
+
+@pytest.mark.parametrize("text", _DRESSED_UP)
+def test_a_chat_line_with_markup_is_read_without_it_too(text: str) -> None:
+    assert Setup().guard.tool_refusal("twitch.twitch.chat.send", {"text": text})
+
+
+def test_a_caption_with_markup_is_read_without_it_too() -> None:
+    request = _set_settings({"text": "**Erika** **Mustermann** ist da"})
+
+    assert Setup().guard.tool_refusal("obs.request", request)
+
+
+def test_harmless_markup_is_still_said_and_sent() -> None:
+    guard = Setup().guard
+
+    assert guard.spoken("Das ist **wirklich** gut.", "de") == "Das ist wirklich gut."
+    assert guard.tool_refusal("twitch.twitch.chat.send", {"text": "**GG** an alle!"}) is None

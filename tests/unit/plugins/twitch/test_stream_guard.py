@@ -39,6 +39,7 @@ async def _joined(plugin) -> None:  # type: ignore[no-untyped-def]
         "Ruf 0171 2345678 an",
         "Er wohnt Musterstraße 12",
         f"Hier spricht {NAME}",
+        "Hier spricht **Erika** **Mustermann**",
         "null eins sieben eins zwei drei vier fünf",
     ],
 )

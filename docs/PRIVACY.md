@@ -255,6 +255,9 @@ stream:
     private_names: ["Erika Mustermann", "Beispielmann"]
 ```
 
+Speech and chat are also read without their markup, because the voice drops it and viewers read
+past it.
+
 A link is not a secret because it is long. Held are a link with a secret parameter (`token=`,
 `key=`, ...), a password, a known key format (Discord webhooks, Streamlabs and StreamElements
 widget addresses, Twitch stream keys), a mail address, phone number, address, IP address or name.
@@ -281,9 +284,10 @@ the first half has been said by the time the second is held back. It does not de
 or base64, does not see what a script or style builds on a page, and does not read files or web
 pages a source loads. It does not look at pictures or sound: what your screen, camera and microphone
 send to OBS is not touched, and a text you put into OBS yourself, or one set before the stream
-began, stays as it is. Steps of a preset you wrote are run as they are. The Twitch plugin's own
-second check knows only the names in your configuration. A reminder or notice of Nox's own is said
-on air unless it holds one of the things above.
+began, stays as it is. Steps of a preset you wrote are run as they are, and what Nox types on your
+computer or in its browser is not checked. The Twitch plugin's own second check knows only the
+names in your configuration. A reminder or notice of Nox's own is said on air unless it holds one
+of the things above.
 
 **How Nox knows that you are live.** The Twitch plugin asks the core for every chat line and takes
 no answer for yes. After a start the Twitch channel counts as live until Twitch has answered, for

@@ -29,7 +29,7 @@ from typing import Any
 from urllib.parse import unquote, unquote_plus
 
 from nox.core.logging import get_logger
-from nox.stream.guard import StreamGuard, full_names, names_in_facts, screen
+from nox.stream.guard import StreamGuard, as_read, full_names, names_in_facts, screen
 from nox.voice.base import TtsRequest
 
 log = get_logger(__name__)
@@ -327,8 +327,10 @@ class OutgoingGuard:
         """`text` as it may be said now; None: not at all."""
         if not self.live():
             return text
-        mark = _MARK.get((language or self._language())[:2], _MARK["en"])
-        result = self._speech.check(text, mark=mark)
+        short = (language or self._language())[:2]
+        mark = _MARK.get(short, _MARK["en"])
+        # The voice drops markup after this check, so it is read without it here.
+        result = self._speech.check(as_read(text, short), mark=mark)
         if result.kinds:
             self._held("speech", result.kinds)
         return result.text
@@ -347,7 +349,7 @@ class OutgoingGuard:
         if name.endswith("twitch.chat.send"):
             text = str(arguments.get("text", ""))
             only = None if self.live() else _SECRETS_ONLY
-            kinds = self._chat.check(text, whole=True, only=only).kinds if text else ()
+            kinds = self._chat.check_line(text, only=only) if text else ()
             return self._refuse("chat", kinds) if kinds else None
         if not name.endswith("obs.request") or not self.live():
             return None
@@ -369,6 +371,13 @@ class OutgoingGuard:
             found = screen(text, names=names).kinds
             if found:
                 return found
+        for (_source, setting), texts in request.content.items():
+            # A caption with signs between the letters is still read by those who watch.
+            joined = "\n".join(texts)
+            if setting.lower().endswith("text") and (plain := as_read(joined)) != joined:
+                found = screen(plain, names=names).kinds
+                if found:
+                    return found
         # A request has one source, so no two settings of it fall on the same memory.
         slots: dict[str, str] = {}
         for (source, setting), texts in request.content.items():

@@ -33,6 +33,7 @@ from urllib.parse import unquote
 
 from nox.core.logging import get_logger
 from nox.core.redact import account_names, mask_personal, mask_secrets
+from nox.voice.tts.normalize import strip_markup
 
 log = get_logger(__name__)
 
@@ -41,6 +42,7 @@ __all__ = [
     "MAX_CHARS",
     "Screened",
     "StreamGuard",
+    "as_read",
     "full_names",
     "names_in_facts",
     "screen",
@@ -627,6 +629,19 @@ def screen(text: str, *, names: Iterable[str] = (), mark: str = "[hidden]") -> S
     return Screened(text)
 
 
+def as_read(text: str, language: str = "de") -> str:
+    """`text` without markup: the way the voice says it and a viewer reads it. Signs between the
+    letters must not hide what they spell."""
+    if len(text) > MAX_CHARS:
+        return text  # held as too long anyway
+    for _ in range(3):
+        plain = strip_markup(text, language)
+        if plain == text:
+            break
+        text = plain
+    return text
+
+
 class StreamGuard:
     """`screen` with memory: each piece is also read together with what just went out, so a value
     cut in two (a sentence each) is still seen when its second half arrives."""
@@ -643,6 +658,16 @@ class StreamGuard:
         self._tail = ""
         self._last = ""
         self._at = 0.0
+
+    def check_line(self, line: str, *, only: frozenset[str] | None = None) -> tuple[str, ...]:
+        """For a line that goes out as it is or not at all: what keeps it back, read as written
+        and without its markup."""
+        plain = as_read(line)
+        if plain != line:
+            kinds = self.check(line, whole=True, keep=False, only=only).kinds
+            if kinds:
+                return kinds
+        return self.check(plain, whole=True, only=only).kinds
 
     def check(
         self,
