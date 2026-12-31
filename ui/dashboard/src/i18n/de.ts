@@ -219,7 +219,7 @@ export const de = {
   capture_microphone: 'Mikrofon',
   capture_camera: 'Kamera',
   capture_screen: 'Bildschirm',
-  capture_cloud: 'Cloud-Anfrage',
+  capture_cloud: 'Cloud',
 
   // -- mode / mute --------------------------------------------------------------------------------
   mode_title: 'Modus',
@@ -512,7 +512,7 @@ export const de = {
   ux_privacy_full_confirm: 'Alles erlaubt heißt: Nox darf Cloud-Dienste und das Internet ohne Einschränkung nutzen. Willst du das?',
   ux_privacy_full_yes: 'Ja, alles erlauben',
   ux_privacy_now: 'Jetzt: {0}.',
-  ux_capture_active: 'Gerade aktiv: {0}.',
+  ux_capture_active: 'Nox darf gerade nutzen: {0}.',
   ux_capture_none: 'Gerade nimmt Nox nichts auf.',
   ux_capture_unknown: 'Ob Nox gerade etwas aufnimmt, ist nicht bekannt.',
   ux_waiting_one: '1 Sache wartet auf dich',
@@ -534,7 +534,9 @@ export const de = {
   ux_privacy_short_full: 'Offen',
   ux_privacy_short_balanced: 'Standard',
   private_chip: 'Privatmodus',
-  private_desc: 'Nichts wird gespeichert, nur lokale Modelle, keine Cloud. Gilt, bis du ihn ausschaltest oder Nox neu startet.',
+  privacy_unreadable: 'Deine gespeicherte Privatsphäre-Wahl war nicht lesbar. Nox ist offline, im Privatmodus und ohne Mikrofon, Kamera und Bildschirm. Wähle die Stufe Standard und schalte dann jedes Gerät, das du nutzen willst, einmal aus und wieder ein.',
+  privacy_unreadable_open: 'Privatsphäre-Einstellungen öffnen',
+  private_desc: 'Nichts wird gespeichert, nur lokale Modelle, keine Cloud. Gilt, bis du ihn ausschaltest, auch nach einem Neustart.',
   private_turn_on: 'Privatmodus einschalten',
   private_turn_off: 'Privatmodus ausschalten',
   ux_privacy_short_private: 'Lokal',
@@ -604,9 +606,16 @@ export const de = {
   ux_health_ok: 'Alles läuft.',
   ux_health_one: '1 Teil von Nox geht gerade nicht.',
   ux_health_many: '{0} Teile von Nox gehen gerade nicht.',
+  ux_health_limited: 'Nox läuft, aber manches geht nur eingeschränkt.',
   ux_health_unknown: 'Zustand noch nicht bekannt.',
   ux_health_details: 'Zustand',
   ux_today_empty_title: 'Nox ist eingerichtet.',
+  ux_today_quiet_title: 'Noch nichts für heute.',
+  ux_open_think: 'Es ist noch kein Sprachmodell bereit.',
+  ux_open_voice: 'Sprechen und Hören sind noch nicht bereit.',
+  ux_open_setup: 'Einrichten',
+  profile_forget_refused: 'Nicht gelöscht: Nox hat die Anfrage abgelehnt.',
+  profile_confirm_refused: 'Nicht bestätigt: Nox hat die Anfrage abgelehnt.',
   ux_today_empty_body: 'Hier steht bald, was heute ansteht und was Nox von dir braucht. Probier einen Satz:',
   ux_today_example_1: 'Erinnere mich um 18 Uhr ans Training',
   ux_today_example_2: 'Was steht morgen an?',
@@ -629,4 +638,6 @@ export type NodeKey = keyof typeof import('./de.nodes').deNodes;
 export type HealthKey = keyof typeof import('./de.health').deHealth;
 /** What only the first start says: fetched with it (`de.first.ts`). */
 export type FirstKey = keyof typeof import('./de.first').deFirst;
-export type Key = CoreKey | MoreKey | NodeKey | HealthKey | FirstKey;
+/** The PIN dialog: fetched when a change first needs it (`de.pin.ts`). */
+export type PinKey = keyof typeof import('./de.pin').dePin;
+export type Key = CoreKey | MoreKey | NodeKey | HealthKey | FirstKey | PinKey;

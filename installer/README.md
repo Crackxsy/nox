@@ -46,6 +46,9 @@ needed; ends up at `%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe`).
 "%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe" installer\nox.iss
 ```
 
+A published release builds it the same way and attaches it with its SHA-256
+(`.github/workflows/release-assets.yml`); users follow `docs/INSTALL_WINDOWS.md`.
+
 Output: `installer/out/Nox-Setup-<version>.exe` (git-ignored, like `installer/build/` - see
 `.gitignore`; `build/` at the repo root, where `build.py` actually writes, was already ignored).
 

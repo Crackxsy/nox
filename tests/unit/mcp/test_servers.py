@@ -13,7 +13,9 @@ import pytest
 
 from nox.core.config.hands import McpConfig, McpServerConfig
 from nox.core.state import PrivacyMode
+from nox.ipc.dispatch import RequestRegistry
 from nox.mcp.client import HttpTransport, McpClient, RemoteTool
+from nox.mcp.client_ipc import ServerAdd, register_mcp_client_ipc
 from nox.mcp.launch import ProcessLauncher, RefusingLauncher, ServerLauncher
 from nox.mcp.policy import fingerprint
 from nox.mcp.servers import (
@@ -559,3 +561,49 @@ def test_the_prefix_reaches_one_server_only(engine: DefaultPermissionEngine) -> 
         )
     assert engine.revoke_scope("session:mcp/weather.") == 1  # weather_x keeps its grant
     assert engine.revoke_scope("session:mcp/weather_x.") == 1
+
+
+class _Sandboxed(ProcessLauncher):
+    sandboxed = True
+
+
+@pytest.mark.parametrize(
+    ("hosts", "note"),
+    [
+        ([], "no connection: no host is listed"),
+        (["*"], "no connection: none of the listed hosts is valid (*)"),
+        (["api.example.org", "*.org"], "not opened, not a valid host: *.org"),
+        (["api.example.org"], ""),
+    ],
+)
+async def test_a_server_says_what_its_host_list_does_not_open(
+    tmp_path: Path, registry: ToolRegistry, hosts: list[str], note: str
+) -> None:
+    cfg = server(hosts=hosts).model_copy(update={"network": True})
+    mgr = manager(tmp_path, registry, Holder([cfg]), launcher=_Sandboxed())
+    await mgr.start()
+    try:
+        status = mgr.status()[0]
+        assert status["state"] == "running"
+        assert status["reason"] == note
+    finally:
+        await mgr.stop()
+    waiting = manager(
+        tmp_path / "new", registry, Holder([cfg]), approve=False, launcher=_Sandboxed()
+    )
+    await waiting.start()
+    assert waiting.status()[0]["reason"].endswith(note or "needs your approval")
+
+
+async def test_the_dashboard_request_takes_the_hosts(
+    tmp_path: Path, registry: ToolRegistry
+) -> None:
+    holder = Holder([])
+    mgr = manager(tmp_path, registry, holder)
+    requests = RequestRegistry()
+    register_mcp_client_ipc(requests, mgr)
+    model = ServerAdd.model_validate(
+        {"id": "fake", "command": ["tool"], "hosts": ["api.example.org"]}
+    )
+
+    assert model.hosts == ["api.example.org"]

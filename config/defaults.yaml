@@ -37,7 +37,11 @@ backup:
   interval_hours: 24
   keep_count: 7
   max_age_days: 14               # older copies are deleted (the newest always stays), so what you
-                                 # delete leaves the backups within this many days
+                                 # delete leaves the backups within this many days. One exception:
+                                 # the last complete notes/settings zip stays longer while no newer
+                                 # zip holds the vault at all
+  include_files: true            # also the vault, user.yaml and your own profiles
+  files_max_mb: 500              # per backup; what does not fit is left out and reported
 
 security:
   # companion | coding | stream | research | work | offline | rocket_league
@@ -323,7 +327,7 @@ stream:                          # the stream bot. Every rate below is a conserv
   auto_session:                  # start the stream session when OBS or the channel goes live
     enabled: true
     from_modes: [companion, idle]   # modes Nox leaves for stream mode by itself; never a game
-    twitch_live_poll_s: 60.0     # ask Twitch while not streaming; 0 = only OBS starts it
+    twitch_live_poll_s: 60.0     # ask Twitch whether the channel is live; 0 = only OBS tells
   ai_voice_disclosure:           # say on stream that Nox's voice is AI-generated (the Supertonic
     enabled: true                # model license, OpenRAIL-M, requires it); once per stream session
     chat_text: ""                # chat line; empty = built-in sentence in the identity's language
@@ -613,7 +617,9 @@ mcp:                             # other people's MCP servers, as tools named mc
                                  # first; a server's first start is approved in the dashboard.
   enabled: true
   servers: []                    # e.g. {id: weather, command: ["npx", "-y", "pkg@1.2.3"],
-                                 #       version: "1.2.3", env: {API_KEY: "secret:nox/mcp/weather/key"}}
+                                 #       version: "1.2.3", env: {API_KEY: "secret:nox/mcp/weather/key"},
+                                 #       hosts: ["registry.npmjs.org", "api.example.org"]}
+                                 # hosts: all it may reach (npx: the registry too); none, no network
   start_timeout_s: 30.0
   call_timeout_s: 60.0
   max_tools_per_server: 64

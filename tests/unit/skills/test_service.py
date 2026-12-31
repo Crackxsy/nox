@@ -176,7 +176,7 @@ async def test_a_new_host_needs_the_pin_and_is_approved_once(tmp_path: Path) -> 
     assert plugins.allowed == ["api.example.org:443"]
 
 
-async def test_a_host_on_the_allow_list_needs_no_pin(tmp_path: Path) -> None:
+async def test_with_a_pin_set_every_activation_needs_it(tmp_path: Path) -> None:
     gate = Gate()
     svc, *_ = service(
         tmp_path,
@@ -186,7 +186,9 @@ async def test_a_host_on_the_allow_list_needs_no_pin(tmp_path: Path) -> None:
     )
     await svc.learn("Wuerfeln online", capability="dice", by="companion")
     await svc.wait()
-    assert (await svc.activate("dice", pin=None, by="dashboard"))["ok"] and gate.asked == []
+    refused = await svc.activate("dice", pin=None, by="dashboard")
+    assert refused["ok"] is False and refused["needs_pin"]
+    assert (await svc.activate("dice", pin="1234", by="dashboard"))["ok"]
 
 
 async def test_files_changed_after_the_check_are_never_activated(tmp_path: Path) -> None:

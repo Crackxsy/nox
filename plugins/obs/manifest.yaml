@@ -24,6 +24,7 @@ permissions:
     risk: read
   - tool: obs.scene.switch            # risk: medium - confirm in the `stream` profile; target must
     risk: medium                      # be a name from `config.scene_set`
+    target: target
   - tool: obs.privacy_scene.activate  # risk: medium - manual, confirmable trigger of the privacy
     risk: medium                      # scene (the security.panic path below bypasses confirm)
   - tool: obs.preflight.check         # risk: read - draft pre-flight, honest "unknown" for

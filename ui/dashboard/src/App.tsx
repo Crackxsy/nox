@@ -439,8 +439,8 @@ export function App({ auth, lang, theme: initialTheme, onDeviceGone, notice }: A
 
   const ask = useCallback(
     (text: string) => {
+      if (!navigate({ area: 'nox', tab: 'talk' })) return;
       setOutbox((o) => ({ text, seq: (o?.seq ?? 0) + 1 }));
-      navigate({ area: 'nox', tab: 'talk' });
     },
     [navigate],
   );
@@ -628,6 +628,8 @@ export function App({ auth, lang, theme: initialTheme, onDeviceGone, notice }: A
           offline={offline}
           lanOff={lanOff}
           onReconnect={() => setAttempt((n) => n + 1)}
+          privacyUnreadable={state.privacyUnreadable}
+          onOpenPrivacy={() => navigate({ area: 'settings', page: 'privacy' })}
           onResumed={() => {
             stoppedRef.current = false;
             setState((s) => ({ ...s, systemLevel: 'running', stoppedAt: null }));

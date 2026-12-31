@@ -62,8 +62,10 @@ MESSAGES: dict[str, dict[str, str]] = {
         "proceed": "Dann trotzdem fortfahren. Ohne Warnung und als App geht es, wenn das Gerät\n"
         "  das Nox-Zertifikat installiert; das Dashboard zeigt nach dem Koppeln, wie.",
         "others": "Andere Adressen dieses Rechners:",
-        "off": "Der Netzwerkzugriff ist aus. In user.yaml unter ipc: lan: enabled: true setzen,\n"
-        "dann Nox neu starten (auf dem Pi: sudo systemctl restart nox).",
+        "off": "Der Netzwerkzugriff ist aus. Am Rechner im Dashboard einschalten: Einstellungen >\n"
+        "Privatsphäre und Sicherheit > Mehr Optionen > Andere Geräte im Heimnetz dürfen Nox\n"
+        "öffnen. Ohne Bildschirm: in user.yaml unter ipc: lan: enabled: true setzen.\n"
+        "Danach Nox neu starten (auf dem Pi: sudo systemctl restart nox).",
         "starting": "Der Netzwerkzugriff startet gerade. Gleich noch einmal versuchen.",
         "bad_pin": "Die PIN stimmt nicht.",
         "failed": "Koppeln geht gerade nicht: {error}",
@@ -93,7 +95,7 @@ MESSAGES: dict[str, dict[str, str]] = {
         "pin_short": "Die PIN braucht mindestens 6 Zeichen. Nichts geändert.",
         "pin_locked": "Zu viele falsche Versuche. In ein paar Minuten noch einmal.",
         "pin_saved": "Die PIN ist gesetzt.",
-        "pin_removed": "Die PIN ist entfernt.",
+        "pin_removed": "Die PIN ist entfernt. Netzwerkzugriff und Computersteuerung sind aus.",
         "pin_missing": "Es ist keine PIN gesetzt.",
         "pin_failed": "Die PIN lässt sich gerade nicht ändern: {error}",
         "resume_no_terminal": "nox resume braucht ein Terminal, in dem du selbst tippst "
@@ -119,8 +121,10 @@ MESSAGES: dict[str, dict[str, str]] = {
         "proceed": "Then continue anyway. No warning, and installing it as an app, works once the\n"
         "  device installs the Nox certificate; the dashboard shows how after pairing.",
         "others": "Other addresses of this machine:",
-        "off": "Network access is off. Set ipc: lan: enabled: true in user.yaml, then restart Nox\n"
-        "(on the Pi: sudo systemctl restart nox).",
+        "off": "Network access is off. Switch it on in the dashboard on the computer: Settings >\n"
+        "Privacy and security > More options > Other devices in the home network may open Nox.\n"
+        "Without a screen: set ipc: lan: enabled: true in user.yaml.\n"
+        "Then restart Nox (on the Pi: sudo systemctl restart nox).",
         "starting": "Network access is starting. Try again in a few seconds.",
         "bad_pin": "That PIN is not right.",
         "failed": "Pairing is not possible right now: {error}",
@@ -150,7 +154,7 @@ MESSAGES: dict[str, dict[str, str]] = {
         "pin_short": "The PIN needs at least 6 characters. Nothing changed.",
         "pin_locked": "Too many wrong attempts. Try again in a few minutes.",
         "pin_saved": "The PIN is set.",
-        "pin_removed": "The PIN is removed.",
+        "pin_removed": "The PIN is removed. Network access and computer control are now off.",
         "pin_missing": "No PIN is set.",
         "pin_failed": "The PIN cannot be changed right now: {error}",
         "resume_no_terminal": "nox resume needs a terminal you type into yourself "

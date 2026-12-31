@@ -13,6 +13,7 @@ import { useIpcAction } from '../../hooks';
 import { type T, fill } from '../../i18n';
 import { type IpcClient, api } from '../../ipc';
 import { type McpServerList, parseActionResult, parseMcpServers } from '../../model';
+import { usePinGate } from '../../shell/pinGate';
 import { Tile } from '../../ui';
 import { McpAddForm } from './McpAddForm';
 import { McpServerCard } from './McpServerCard';
@@ -32,6 +33,7 @@ export function McpSection({ t, client, revision, pinConfigured }: McpSectionPro
   const [refusal, setRefusal] = useState('');
   const [notice, setNotice] = useState('');
   const action = useIpcAction(client, t);
+  const pinGate = usePinGate(t);
 
   const load = useCallback(
     async (c: IpcClient, cancelled: () => boolean = () => false) => {
@@ -63,6 +65,7 @@ export function McpSection({ t, client, revision, pinConfigured }: McpSectionPro
 
   return (
     <section className="caps-section" aria-labelledby="h-caps-mcp">
+      {pinGate.dialog}
       <div className="rail-head">
         <div>
           <h3 id="h-caps-mcp" className="rail-title">
@@ -108,8 +111,8 @@ export function McpSection({ t, client, revision, pinConfigured }: McpSectionPro
             server={server}
             busy={action.busy}
             connected={client !== null}
-            onApprove={(id) => write(`approve:${id}`, (c) => api.mcpServerApprove(c, id))}
-            onEnable={(id, enabled) => write(`enable:${id}`, (c) => api.mcpServerEnable(c, id, enabled))}
+            onApprove={(id) => write(`approve:${id}`, (c) => pinGate.withPin((pin) => api.mcpServerApprove(c, id, pin)))}
+            onEnable={(id, enabled) => write(`enable:${id}`, (c) => pinGate.withPin((pin) => api.mcpServerEnable(c, id, enabled, pin)))}
             onRemove={(id) => write(`remove:${id}`, (c) => api.mcpServerRemove(c, id))}
           />
         ))}

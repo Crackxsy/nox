@@ -340,7 +340,7 @@ export const deMore = {
   remote_col_paired: 'Gekoppelt',
   remote_col_last_seen: 'Zuletzt gesehen',
   remote_col_state: 'Status',
-  remote_state_active: 'aktiv',
+  remote_state_active: 'gekoppelt',
   remote_state_revoked: 'widerrufen',
   remote_revoke: 'Widerrufen',
   remote_empty: 'Kein Gerät gekoppelt.',
@@ -472,6 +472,8 @@ export const deMore = {
   providers_failed: 'Anbieterliste konnte nicht geladen werden.',
   providers_retry: 'Erneut versuchen',
   chat_clear: 'Verlauf leeren',
+  chat_clear_confirm: 'Den angezeigten Verlauf leeren? Er lässt sich hier nicht zurückholen.',
+  settings_leave_confirm: 'Die Änderungen sind noch nicht gespeichert. Seite verlassen und verwerfen?',
   audit_reset: 'Filter zurücksetzen',
   jump_kill: 'Zum Stopp',
   jump_privacy: 'Zur Privatsphäre-Szene',
@@ -558,7 +560,7 @@ export const deMore = {
   lan_pair_open_more: 'Weiteres Gerät koppeln',
   lan_this_device: 'dieses Gerät',
   lan_device_idle: 'Seit {0} Tagen nicht gesehen. Wird es nicht mehr genutzt, entferne es.',
-  lan_state_active: 'aktiv',
+  lan_state_active: 'gekoppelt',
   lan_state_removed: 'entfernt',
   lan_remove: 'Entfernen',
   lan_remove_armed: 'Wirklich entfernen',
@@ -640,6 +642,8 @@ export const deMore = {
   caps_mcp_network: 'Internet',
   caps_mcp_network_yes: 'braucht Internet',
   caps_mcp_network_no: 'ohne Internet',
+  caps_mcp_hosts: 'Erlaubte Adressen',
+  caps_mcp_hosts_none: 'keine, also keine Verbindung',
   caps_mcp_secrets: 'Geheimnisse',
   caps_mcp_approve_lede:
     'Vor dem ersten Start: Prüfe genau, was gestartet wird. Erst danach darf Nox die Werkzeuge benutzen.',
@@ -677,6 +681,9 @@ export const deMore = {
   caps_add_network: 'Braucht Internet',
   caps_add_network_hint:
     'Ein Server, der Internet braucht, bleibt in den Privatsphäre-Modi „Privat“ und „Offline“ aus.',
+  caps_add_hosts: 'Erlaubte Adressen',
+  caps_add_hosts_hint:
+    'Eine pro Zeile, z. B. api.example.org (Port 443) oder host:port. Ohne Liste gibt es keine Verbindung. Ein Start über npx braucht auch registry.npmjs.org.',
   caps_add_env: 'Umgebungsvariablen',
   caps_add_headers: 'HTTP-Header',
   caps_add_secret_hint:

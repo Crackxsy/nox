@@ -13,7 +13,7 @@ stop). Only audio is gated by `SpeechPolicy.may_speak("urgent")`, and that call 
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Protocol
 from uuid import uuid4
 
@@ -35,6 +35,9 @@ from nox.proactive.store import NotificationStore
 from nox.proactive.timing import TimingLearner
 
 log = get_logger(__name__)
+
+#: How often old notices are deleted while the core keeps running.
+PURGE_INTERVAL = timedelta(hours=24)
 
 
 class StateReader(Protocol):
@@ -85,6 +88,7 @@ class ProactiveService:
         self._store = (
             store if store is not None else NotificationStore(limit=pcfg.notification_store_limit)
         )
+        self._purged_at: datetime | None = None
 
     # ---- public API -----------------------------------------------------------------------
 
@@ -100,6 +104,21 @@ class ProactiveService:
     def store(self) -> NotificationStore:
         return self._store
 
+    def purge_expired(self) -> None:
+        """Apply the configured notification retention. A failure is logged, never raised: it
+        must not get in the way of the notice or status request that triggered it."""
+        self._purged_at = self._clock()
+        try:
+            self._store.purge_expired(
+                retention_days=self._config.proactive.notifications_retention_days
+            )
+        except Exception as exc:  # noqa: BLE001 - retried at the next interval
+            log.warning("proactive.purge_failed", error=type(exc).__name__)
+
+    def _purge_if_due(self) -> None:
+        if self._purged_at is None or self._clock() - self._purged_at >= PURGE_INTERVAL:
+            self.purge_expired()
+
     async def dismiss(self, notification_id: str) -> bool:
         """`proactive.notification.dismiss`. Publishes `proactive.notification.dismissed`
         only on an actual state change (unknown id / already-dismissed id -> no event, matching
@@ -110,6 +129,7 @@ class ProactiveService:
         return dismissed
 
     def status(self) -> ProactiveStatus:
+        self._purge_if_due()
         mode = str(self._state.get("assistant.mode"))
         quiet = in_quiet_hours(self._config.attention.quiet_hours, self._clock().time())
         return ProactiveStatus(
@@ -134,6 +154,7 @@ class ProactiveService:
         """`speak=False` keeps a notice off the speakers whatever the gates say: for text that
         must not be heard on stream, a login code for instance. Only the lesser-urgent
         categories take it; the others decide about speech themselves."""
+        self._purge_if_due()
         if not self._config.proactive.enabled:
             return await self._suppress(kind, priority, "proactive_disabled")
         if kind == "urgent":
@@ -152,11 +173,11 @@ class ProactiveService:
     ) -> AttentionDecision:
         speak_allowed, _reason = self._speech_policy.may_speak("urgent")
         spoken = False
-        if speak_allowed and self._speaker is not None:
+        failure = ""
+        if speak_allowed:
             # exemption: URGENT itself is not announced first - it IS the time-critical
             # callout the announce rule exists to make way for.
-            await self._speaker.say(text)
-            spoken = True
+            spoken, _announced, failure = await self._speak(text, announce=False)
         channel: Channel = "speech+toast" if spoken else "toast"
         record = self._record(
             kind="urgent",
@@ -165,6 +186,7 @@ class ProactiveService:
             channel=channel,
             spoken=spoken,
             announced=False,
+            suppressed_reason=failure,
         )
         await self._touch_pet_expression(urgent=True)
         await self._publish_notification(record)
@@ -181,16 +203,9 @@ class ProactiveService:
         spoken = False
         announced = False
         suppressed = "" if speak_allowed else reason
-        if speak_allowed and self._speaker is not None:
-            # The reminder is already marked fired; if the voice fails (worker timeout, device
-            # gone) the toast below is how it still reaches the user, so speech never aborts it.
-            try:
-                announced = await self._announce()
-                await self._speaker.say(text)
-                spoken = True
-            except Exception as exc:  # noqa: BLE001 - fall back to the toast, never lose it
-                log.warning("proactive.reminder_unspoken", error=type(exc).__name__)
-                suppressed = f"speech failed: {type(exc).__name__}"
+        if speak_allowed:
+            spoken, announced, failure = await self._speak(text)
+            suppressed = failure or suppressed
         channel: Channel = "speech+toast" if spoken else "toast"
         record = self._record(
             kind="urgent",
@@ -215,11 +230,11 @@ class ProactiveService:
             allow_speech, reason = False, "toast_only"
         spoken = False
         announced = False
-        if allow_speech and self._speaker is not None:
-            announced = await self._announce()
-            await self._speaker.say(text)
-            spoken = True
-            self._budget.record()
+        failure = ""
+        if allow_speech:
+            spoken, announced, failure = await self._speak(text)
+            if spoken:
+                self._budget.record()
         channel: Channel = "speech+toast" if spoken else "toast"
         record = self._record(
             kind="urgent",
@@ -228,7 +243,7 @@ class ProactiveService:
             channel=channel,
             spoken=spoken,
             announced=announced,
-            suppressed_reason="" if allow_speech else reason,
+            suppressed_reason=failure if allow_speech else reason,
         )
         await self._touch_pet_expression(urgent=False)
         await self._publish_notification(record)
@@ -251,12 +266,8 @@ class ProactiveService:
                 return await self._suppress(
                     "proactive", priority, "timing_learner", context_key=context_key
                 )
-        announced = False
-        spoken = False
-        if self._speaker is not None:
-            announced = await self._announce()
-            await self._speaker.say(text)
-            spoken = True
+        spoken, announced, failure = await self._speak(text)
+        if spoken:
             self._budget.record()
         channel: Channel = "speech+toast" if spoken else "toast"
         record = self._record(
@@ -266,6 +277,7 @@ class ProactiveService:
             channel=channel,
             spoken=spoken,
             announced=announced,
+            suppressed_reason=failure,
         )
         await self._touch_pet_expression(urgent=False)
         await self._publish_notification(record)
@@ -294,6 +306,21 @@ class ProactiveService:
             if weight < 1.0 and (hash((context_key, self._clock().minute)) % 100) / 100 >= weight:
                 return density, False, "feedback_weight"
         return density, True, "ok"
+
+    async def _speak(self, text: str, *, announce: bool = True) -> tuple[bool, bool, str]:
+        """`(spoken, announced, failure)`. A voice that fails (worker timeout, device gone)
+        never aborts the notice: it is still recorded and published afterwards."""
+        if self._speaker is None:
+            return False, False, ""
+        announced = False
+        try:
+            if announce:
+                announced = await self._announce()
+            await self._speaker.say(text)
+        except Exception as exc:  # noqa: BLE001 - fall back to the toast, never lose it
+            log.warning("proactive.unspoken", error=type(exc).__name__)
+            return False, announced, f"speech failed: {type(exc).__name__}"
+        return True, announced, ""
 
     async def _announce(self) -> bool:
         if not self._config.proactive.announce_before_speaking or self._speaker is None:

@@ -46,6 +46,7 @@ from nox.core.logging import get_logger
 from nox.core.state import PrivacyMode
 from nox.security.model import Risk
 from nox.tools.registry import ToolRegistry, ToolSpec
+from nox.util.proc import end_process
 
 log = get_logger(__name__)
 
@@ -312,9 +313,7 @@ class ClaudeVision:
                 proc.communicate((json.dumps(message) + "\n").encode("utf-8")), self._timeout
             )
         finally:
-            if proc.returncode is None:
-                with contextlib.suppress(ProcessLookupError):
-                    proc.kill()
+            await end_process(proc)
         for raw in reversed(out.decode("utf-8", "replace").splitlines()):
             with contextlib.suppress(ValueError):
                 item = json.loads(raw)

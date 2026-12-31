@@ -110,7 +110,7 @@ ADMINISTRATION = (
     "secrets.delete",
     "privacy.set",
     "privacy.private_session",
-    "security.pin.set",  # `nox pin`, on the computer only
+    "security.pin.set",  # `nox pin` and the dashboard, on the computer only
     "security.resume",
     "personality.set",
     "twitch.auth.start",
@@ -302,7 +302,6 @@ async def test_administration_is_refused_to_a_device(core: NoxCore, name: str) -
         "voice.ptt",
         "pet.interact",
         "worker.register",
-        "security.pin.set",  # the shell only (`nox pin`)
     }
 
 
@@ -635,6 +634,19 @@ async def test_the_pc_removes_a_lost_phone_without_the_pin(core: NoxCore) -> Non
     paired = await _pair(core)
     removed = await _local(core, "dashboard", "lan.unpair", {"device_id": paired["device_id"]})
     assert removed["ok"] is True
+
+
+async def test_removing_an_already_revoked_device_still_closes_its_sessions(
+    core: NoxCore,
+) -> None:
+    paired = await _pair(core)
+    async with await _connect(core) as ws:
+        await _auth(ws, token=paired["token"], role="device", client_id=paired["client_id"])
+        assert await _lan(core).devices.revoke(paired["device_id"])
+        await _local(core, "dashboard", "lan.unpair", {"device_id": paired["device_id"]})
+        with pytest.raises(ConnectionClosed):
+            while True:
+                await asyncio.wait_for(ws.recv(), 5)
 
 
 async def test_three_wrong_pins_remove_the_device(core: NoxCore) -> None:

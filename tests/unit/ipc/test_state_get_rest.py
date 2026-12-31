@@ -3,6 +3,7 @@ reloads is right at once and not at the core's next mood tick."""
 
 from __future__ import annotations
 
+from datetime import datetime
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -30,6 +31,7 @@ def _handlers(*, mic: bool = True, pet: bool = True) -> CoreHandlers:
             state,
             tick_seconds=1000,
             quiet_hours=QuietHoursConfig(start="00:00", end="23:59"),
+            clock=lambda: datetime(2026, 1, 15, 12, 0).astimezone(),
             microphone_allowed=lambda: mic,
         )
         if pet

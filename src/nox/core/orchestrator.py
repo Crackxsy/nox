@@ -15,7 +15,8 @@ import re
 import time
 import uuid
 from collections import deque
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import NamedTuple, Protocol
@@ -39,7 +40,7 @@ from nox.core.events import E, Event, EventBus
 from nox.core.feedback import Failed, Feedback, Receipt
 from nox.core.hooks import NamedHooks
 from nox.core.logging import get_logger
-from nox.core.state import StateManager
+from nox.core.state import Mode, StateManager
 from nox.core.toolloop import ActiveTurn, ToolEvent, ToolLoop
 from nox.security.taint import FOLLOW_UP_CONVERSATION, UNTRUSTED_CONVERSATIONS
 from nox.voice.barge_in import is_stop_phrase
@@ -144,6 +145,8 @@ class TurnContext:
     block: str = ""
     relevance: float = 0.0
     items: int = 0
+    #: Whether `block` carries text of the user's notes (`ToolLoop.mark_note_text`).
+    notes: bool = False
 
 
 #: Awaited once per turn, before the system message is built. Returning an empty
@@ -193,6 +196,13 @@ class Turn:
     recorded: bool = False
     #: The conversation the turn belongs to (`Orchestrator.conversation_for`).
     conversation: str = ""
+    #: Whether Nox was on air when that conversation was resolved; holds for the whole turn.
+    on_stream: bool = False
+    #: A call of this turn that can start the stream succeeded, so a stream that starts now may
+    #: be its own doing. `obs_starting` counts such calls still running: OBS may report the
+    #: stream before the call returns.
+    used_obs: bool = False
+    obs_starting: int = 0
 
 
 #: The channel of a turn whose caller named none: the local chat.
@@ -211,6 +221,10 @@ NEW_CONVERSATION_REPLY: dict[str, str] = {
     "de": "Okay, neues Gespräch.",
     "en": "Okay, new conversation.",
 }
+
+
+#: The `obs.request` types that can start the stream output.
+_STARTS_STREAM = frozenset({"StartStream", "ToggleStream", "StartOutput", "ToggleOutput"})
 
 
 #: What a typed stop is answered with. Nothing is said aloud: silence is what was asked for.
@@ -250,15 +264,28 @@ class _Conversation:
     last_used: float
     #: A follow-up ran in it, so tool results may sit under its follow-up key as well.
     followed_up: bool = False
+    #: Held on air: kept apart from what was said off air.
+    on_stream: bool = False
 
 
 #: The turns `_cancel_once` has cancelled. Not `Task.cancelling()`: that also counts a time limit
 #: inside the turn that is just expiring, and a stop in that moment would be lost.
 _cancelled_turns: WeakSet[asyncio.Task[Turn]] = WeakSet()
 
-#: A newer input takes the turn's place: these cancel it only once. Every other reason says stop,
-#: and cancels again a turn that is still running after an earlier cancellation.
-_REPLACE_REASONS = frozenset({"new_input", "barge_in"})
+#: A newer input takes the turn's place, or Nox went on air: these cancel it only once. Every
+#: other reason says stop, and cancels again a turn that is still running after an earlier
+#: cancellation.
+_REPLACE_REASONS = frozenset({"new_input", "barge_in", "went_on_air"})
+
+#: The request id of the turn on whose behalf the current task runs, so that a switch a turn makes
+#: itself does not end that turn.
+_ACTING_TURN: ContextVar[str] = ContextVar("nox_acting_turn", default="")
+
+#: Said when Nox went on air between a tool call and the model's answer to it.
+WENT_ON_AIR_REPLY = {
+    "de": "Ich bin jetzt auf Sendung und höre hier auf.",
+    "en": "I am on air now, so I stop here.",
+}
 
 
 def _cancel_once(task: asyncio.Task[Turn]) -> None:
@@ -405,8 +432,14 @@ class Orchestrator:
     #: Cancellations started by a barge-in event, held so they are not collected mid-run.
     _barge_cancels: set[asyncio.Task[None]] = field(default_factory=set)
     _safe_mode: bool = False
+    #: Shutdown has begun: nothing that still waits for its turn may start.
+    _stopping: bool = False
     #: The live conversation of each channel (`conversation_for`).
-    _conversations: dict[str, _Conversation] = field(default_factory=dict)
+    _conversations: dict[tuple[str, bool], _Conversation] = field(default_factory=dict)
+    #: What currently reports a running stream, whatever the mode (`set_live_source`).
+    _live_sources: set[str] = field(default_factory=set)
+    #: The turn that has its conversation and may still be running.
+    _running: Turn | None = None
     #: The one turn that may run (`handle_text`), and how many barge-ins wait to take it.
     _slot: asyncio.Lock = field(default_factory=asyncio.Lock)
     _barge_pending: int = 0
@@ -424,6 +457,7 @@ class Orchestrator:
         self._fact_sources.add(name, source)
 
     async def start(self) -> None:
+        self._stopping = False
         self._unsubs = [
             self.bus.subscribe(E.VOICE_TRANSCRIPT_READY, self._on_transcript),
             self.bus.subscribe(E.VOICE_STOP_PHRASE, self._on_stop_phrase),
@@ -431,12 +465,16 @@ class Orchestrator:
             self.bus.subscribe(E.SECURITY_KILL_SWITCH, self._on_kill),
             self.bus.subscribe(E.SYSTEM_STARTED, self._on_started),
             self.bus.subscribe(E.SYSTEM_STOPPING, self._on_stopping),
+            self.bus.subscribe(E.STATE_CHANGED, self._on_state_changed),
+            self.bus.subscribe(E.STREAM_STARTED, self._on_stream_started),
+            self.bus.subscribe(E.STREAM_ENDED, self._on_stream_ended),
         ]
         await self.bus.publish(
             Event(name=E.SESSION_STARTED, payload={"session_id": self.session_id})
         )
 
     async def stop(self) -> None:
+        self._stopping = True
         for u in self._unsubs:
             u()
         self._unsubs.clear()
@@ -461,6 +499,7 @@ class Orchestrator:
         barge_in: bool = True,
         context_note: str = "",
         follow_up: bool = False,
+        untrusted: bool = False,
     ) -> Turn:
         """Process a user utterance. Cancels an in-flight turn (barge-in semantics).
 
@@ -474,6 +513,8 @@ class Orchestrator:
         `follow_up`: spoken right after an answer, without the wake word or a key, so possibly by
         somebody else. It switches nothing, may only use tools that read, and is not counted as
         the user's words.
+        `untrusted`: the words may not be the user's own, so the conversation they land in counts
+        as holding content Nox cannot read.
 
         A bare stop phrase ("Nox, stopp") is not a turn: it ends the one that runs, whether it is
         still thinking, using a tool or speaking, and reaches no model.
@@ -506,6 +547,8 @@ class Orchestrator:
         try:
             if self._safe_mode:
                 raise RuntimeError("safe mode: AI requests are disabled until resume")
+            if self._stopping:
+                raise RuntimeError("shutting down: no new requests")
             request_id = uuid.uuid4().hex
             task = asyncio.create_task(
                 self._run(
@@ -517,6 +560,7 @@ class Orchestrator:
                     note=context_note,
                     request_id=request_id,
                     follow_up=follow_up,
+                    untrusted=untrusted,
                 )
             )
             self._active = task
@@ -527,6 +571,7 @@ class Orchestrator:
                 if self._active is task:
                     self._active = None
                     self._active_request_id = None
+                    self._running = None
         finally:
             self._slot.release()
 
@@ -601,34 +646,71 @@ class Orchestrator:
                 log.warning("orchestrator.interrupt_failed", error=str(exc))
 
     # -- conversations -----------------------------------------------------------------------------
-    def conversation_for(self, channel: str) -> str:
-        """The id of `channel`'s live conversation; a fresh one after the idle timeout."""
+    def conversation_for(self, channel: str, *, on_stream: bool | None = None) -> str:
+        """The id of `channel`'s live conversation; a fresh one after the idle timeout. On air a
+        channel has a conversation of its own, so neither the history nor a warm model session
+        carries over from off air."""
         now = self.clock()
-        live = self._conversations.get(channel)
+        key = (channel, self.on_air() if on_stream is None else on_stream)
+        live = self._conversations.get(key)
         idle = self.config.conversation_idle_s
         if live is not None and idle > 0 and now - live.last_used > idle:
             log.info("orchestrator.conversation_expired", channel=channel)
             self._discard(live)
             live = None
         if live is None:
-            live = _Conversation(channel, f"{channel}#{uuid.uuid4().hex[:12]}", now)
-            self._conversations[channel] = live
+            identifier = f"{channel}#{uuid.uuid4().hex[:12]}"
+            live = _Conversation(channel, identifier, now, on_stream=key[1])
+            self._conversations[key] = live
         live.last_used = now
         return live.id
 
+    def on_air(self) -> bool:
+        """Whether others may be watching: a live source reports a stream, or the mode is
+        `stream`, whatever else the mode says. A recording alone does not count."""
+        return (
+            bool(self._live_sources) or str(self.state.get("assistant.mode")) == Mode.STREAM.value
+        )
+
+    def set_live_source(self, source: str, live: bool) -> None:
+        """`source` (OBS, the Twitch channel) says whether the stream runs. Each source only ends
+        what it reported itself: on air lasts until the last one has ended."""
+        if not live:
+            self._live_sources.discard(source)
+        elif source not in self._live_sources:
+            self._live_sources.add(source)
+            self._end_off_air_turn(by_obs=True)
+
+    def _overtaken(self, turn: Turn) -> bool:
+        """Nox went on air after `turn` began off air: nothing more of it may be released."""
+        return not turn.on_stream and self.on_air()
+
+    def _bind(self, turn: Turn, channel: str, *, untrusted: bool) -> None:
+        """Give `turn` its conversation, for on air or off air as it is right now."""
+        turn.on_stream = self.on_air()
+        turn.conversation = self.conversation_for(channel, on_stream=turn.on_stream)
+        self._running = turn
+        if turn.follow_up:
+            self._conversations[channel, turn.on_stream].followed_up = True
+        # Before anything can look at the conversation, a tool call above all.
+        if untrusted and self.tool_loop is not None and self.tool_loop.taint is not None:
+            self.tool_loop.taint(turn.conversation, None)
+
     def new_conversation(self, channel: str) -> None:
         """Start `channel` over: the next turn has no history, a new model context, no taint."""
-        live = self._conversations.pop(channel, None)
-        if live is not None:
-            self._discard(live)
+        for on_stream in (False, True):
+            live = self._conversations.pop((channel, on_stream), None)
+            if live is not None:
+                self._discard(live)
 
     def _discard(self, conversation: _Conversation) -> None:
         """The conversation's context is gone for good: its history is no longer replayed (the
         next one has another id), the warm model session is replaced on the next turn (it belongs
         to another conversation), so whatever untrusted content it held is gone - and only now
         does its taint go too. The remembered grants end with it (`on_conversation_end`)."""
-        if self._conversations.get(conversation.channel) is conversation:
-            del self._conversations[conversation.channel]
+        key = (conversation.channel, conversation.on_stream)
+        if self._conversations.get(key) is conversation:
+            del self._conversations[key]
         kept = [item for item in self._private_history if item[0] != conversation.id]
         self._private_history.clear()
         self._private_history.extend(kept)
@@ -652,7 +734,7 @@ class Orchestrator:
         if self._active is not None and self._active is not asyncio.current_task():
             await self.cancel(reason="private_mode_off")
         self._private_history.clear()
-        for channel in list(self._conversations):
+        for channel, _ in list(self._conversations):
             self.new_conversation(channel)
 
     # -- handlers ----------------------------------------------------------------------------------
@@ -687,8 +769,8 @@ class Orchestrator:
         except Exception as exc:  # noqa: BLE001 - a failed turn is logged, never fatal
             log.warning("orchestrator.turn_failed", error=str(exc))
             if not self._safe_mode:  # after the kill switch silence is what the user asked for
-                # Only a provider's own error is told as the model's; a broken speaker or store
-                # is not "the model does not answer".
+                # Only a provider's own error is told as the model's; a broken store is not
+                # "the model does not answer".
                 cause = (
                     NoProviderCause.FAILED
                     if isinstance(exc, ProviderError)
@@ -758,6 +840,32 @@ class Orchestrator:
         if self._active is turn:
             await self.cancel(reason=reason)
 
+    async def _on_state_changed(self, ev: Event) -> None:
+        payload = ev.payload
+        if payload.get("path") == "assistant.mode" and payload.get("new") == Mode.STREAM.value:
+            self._end_off_air_turn(by_obs=False)
+
+    async def _on_stream_started(self, _: Event) -> None:
+        self.set_live_source("obs", True)
+
+    async def _on_stream_ended(self, _: Event) -> None:
+        self.set_live_source("obs", False)
+
+    def _end_off_air_turn(self, *, by_obs: bool) -> None:
+        """Nox went on air: a turn that began off air ends, unless it made the switch itself. In
+        a task of its own, like a barge-in (`_on_tts_interrupted`)."""
+        task, turn = self._active, self._running
+        if task is None or task.done() or turn is None or turn.on_stream:
+            return
+        obs_own = turn.used_obs or turn.obs_starting > 0
+        if _ACTING_TURN.get() == turn.request_id or (by_obs and obs_own):
+            return
+        cancel = asyncio.create_task(
+            self._cancel_turn(task, "went_on_air"), name="nox-on-air-cancel"
+        )
+        self._barge_cancels.add(cancel)
+        cancel.add_done_callback(self._barge_cancels.discard)
+
     async def _on_kill(self, _: Event) -> None:
         self._safe_mode = True
         await self.cancel(reason="kill_switch", end_tools=True)
@@ -766,6 +874,7 @@ class Orchestrator:
         self._safe_mode = False
 
     async def _on_stopping(self, _: Event) -> None:
+        self._stopping = True
         await self.cancel(reason="stopping")
 
     # -- core flow ---------------------------------------------------------------------------------
@@ -780,9 +889,11 @@ class Orchestrator:
         note: str = "",
         request_id: str | None = None,
         follow_up: bool = False,
+        untrusted: bool = False,
     ) -> Turn:
         started = time.perf_counter()
         request_id = request_id or uuid.uuid4().hex
+        _ACTING_TURN.set(request_id)
         if channel == VOICE_CHANNEL:
             self._voice_request_id = request_id
         speak_enabled = self.config.speak if speak is None else speak
@@ -797,7 +908,7 @@ class Orchestrator:
             spoken = await self.private_command(text, language, not follow_up)
             if spoken is not None:
                 turn = Turn(request_id=request_id, text=text, fast_path="private_mode")
-                turn.conversation = self.conversation_for(channel)
+                self._bind(turn, channel, untrusted=untrusted)
                 turn.unrecordable = True  # the command itself is not kept either way
                 return await self._deliver_fast_path(
                     turn,
@@ -810,20 +921,17 @@ class Orchestrator:
         if is_new_conversation_request(text) and not satellite and not follow_up:
             self.new_conversation(channel)
             turn = Turn(request_id=request_id, text=text, fast_path="new_conversation")
-            turn.conversation = self.conversation_for(channel)
+            self._bind(turn, channel, untrusted=untrusted)
             reply = NEW_CONVERSATION_REPLY.get(language[:2], NEW_CONVERSATION_REPLY["en"])
             return await self._deliver_fast_path(
                 turn, reply, language, speak=speak_enabled, on_chunk=on_chunk, started=started
             )
-        turn = Turn(request_id=request_id, text=text, conversation=self.conversation_for(channel))
-        turn.follow_up = follow_up
-        if follow_up:
-            self._conversations[channel].followed_up = True
+        turn = Turn(request_id=request_id, text=text, follow_up=follow_up)
+        self._bind(turn, channel, untrusted=untrusted)
         #: Where this turn's tool calls are judged: a follow-up's count as untrusted, without
         #: marking the conversation itself (which would outlast the turn).
-        judged_in = (
-            f"{FOLLOW_UP_CONVERSATION}{turn.conversation}" if follow_up else turn.conversation
-        )
+        judged = FOLLOW_UP_CONVERSATION if follow_up else ""
+        judged_in = judged + turn.conversation
         # Before the first await: words said in private mode stay unrecordable even when the
         # mode is switched off while the turn is still being prepared.
         self._note_privacy(turn)
@@ -913,20 +1021,38 @@ class Orchestrator:
 
         context = await self._retrieve_context(text, turn.timings)
         build_started = time.perf_counter()
+        history = await self._history(turn.conversation, follow_up=follow_up)
+        # Nox may have gone on or off air while this turn was being prepared.
+        while turn.on_stream != self.on_air():
+            self._bind(turn, channel, untrusted=untrusted)
+            history = await self._history(turn.conversation, follow_up=follow_up)
+        judged_in = judged + turn.conversation
+        # A note can carry words someone else wrote: saving asks from here on. On air the
+        # block is left out of the prompt (`_turn_context`), so nothing is marked.
+        if context.notes and context.block and not turn.on_stream and self.tool_loop is not None:
+            self.tool_loop.mark_note_text(turn.conversation)
+            if follow_up:
+                self.tool_loop.mark_note_text(judged_in)
         tools = (
             self.tool_loop.begin(
-                request_id, conversation=judged_in, user_text=text, follow_up=follow_up
+                request_id,
+                conversation=judged_in,
+                user_text=text,
+                follow_up=follow_up,
+                on_air=lambda: turn.on_stream or self.on_air(),
             )
             if self.tool_loop is not None
             else None
         )
         messages = [Message(role="system", content=self.system_prompt())]
-        for past in await self._history(turn.conversation, follow_up=follow_up):
+        for past in history:
             messages.append(Message(role=past.role, content=past.text, private=past.private))
         messages.append(Message(role="user", content=text))
         if follow_up:
             note = "\n".join(part for part in (note, FOLLOW_UP_NOTE) if part)
-        turn_context = self._turn_context(context, with_caveats=tools is not None, note=note)
+        turn_context = self._turn_context(
+            context, with_caveats=tools is not None, note=note, on_stream=turn.on_stream
+        )
         decision = self.escalation.decide(text, relevance=context.relevance)
         turn.escalated = decision.reason
         turn.timings.prompt_build_ms = (time.perf_counter() - build_started) * 1000
@@ -980,7 +1106,8 @@ class Orchestrator:
             # A failure notice is Nox's, not an answer: the question is kept in the history, the
             # notice is not, so the next turn's model never reads it as something it said.
             await self._record_turn(turn, answer=not failed)
-            if not failed and not turn.unrecordable and not follow_up:
+            withheld = turn.private or turn.on_stream or self.on_air()
+            if not (failed or follow_up or turn.unrecordable or withheld):
                 self._notify_turn_complete(text, turn.response)
             return turn
         finally:
@@ -1041,6 +1168,10 @@ class Orchestrator:
         offered = tools.definitions() if tools is not None else []
         max_steps = (tools.budget.max_calls + 2) if tools is not None else 1
         for _step in range(max_steps):
+            if self._overtaken(turn):
+                # What was gathered off air does not go to a model whose answer is heard on air.
+                await self._deliver_went_on_air(turn, language, speech, on_chunk)
+                return
             request = self._request(
                 turn.request_id,
                 role,
@@ -1055,7 +1186,12 @@ class Orchestrator:
                 conversation=turn.conversation,
                 follow_up=turn.follow_up,
             )
-            produced, calls = await self._stream(request, turn, language, speech, on_chunk, started)
+            produced, calls, cut = await self._stream(
+                request, turn, language, speech, on_chunk, started
+            )
+            if cut:
+                await self._deliver_went_on_air(turn, language, speech, on_chunk)
+                return
             if not calls:
                 return
             if tools is None or self.tool_loop is None:
@@ -1085,6 +1221,23 @@ class Orchestrator:
                 speak=speech.speak,
                 on_chunk=on_chunk,
             )
+
+    async def _deliver_went_on_air(
+        self,
+        turn: Turn,
+        language: str,
+        speech: _TurnSpeech,
+        on_chunk: Callable[[str], Awaitable[None] | None] | None,
+    ) -> None:
+        """Replace the answer of an overtaken turn with the fixed one."""
+        speech.cancel_filler()
+        await self._deliver_plain(
+            turn,
+            WENT_ON_AIR_REPLY.get(language[:2], WENT_ON_AIR_REPLY["en"]),
+            language,
+            speak=speech.speak,
+            on_chunk=on_chunk,
+        )
 
     async def _announce_failure(
         self,
@@ -1125,16 +1278,12 @@ class Orchestrator:
     async def _say_failure(self, text: str, language: str, request_id: str) -> None:
         """Say the failure notice aloud, as the reply to a spoken turn - never as a proactive hint,
         so it is not held back by privacy mode or quiet hours, nor repeated away: only what
-        `failure_may_speak` forbids (mute, a running game) keeps it quiet. A speaker that fails
-        too is logged; there is nothing left to say it with."""
+        `failure_may_speak` forbids (mute, a running game) keeps it quiet."""
         if self.speaker is None:
             return
         if not self.failure_may_speak():
             return
-        try:
-            await self._speak(text, language, request_id)
-        except Exception as exc:  # noqa: BLE001 - the notice is the last resort, not a new failure
-            log.warning("orchestrator.failure_not_spoken", error=f"{type(exc).__name__}: {exc}")
+        await self._speak(text, language, request_id)
 
     async def _publish_turn_failed(
         self,
@@ -1229,8 +1378,10 @@ class Orchestrator:
         speech: _TurnSpeech,
         on_chunk: Callable[[str], Awaitable[None] | None] | None,
         started: float,
-    ) -> tuple[str, list[ToolCallRequest]]:
-        """Stream one model step; returns its text and the tool calls it asked Nox to run.
+    ) -> tuple[str, list[ToolCallRequest], bool]:
+        """Stream one model step; returns its text, the tool calls it asked Nox to run, and
+        whether it was cut off because Nox went on air (`_overtaken`): then the provider is
+        closed, nothing more is released and no call of the step is run.
 
         Text is released as it arrives - there is no protocol line to hide any more: native tool
         calls arrive as data, and the sentinel fallback is parsed inside the provider. Speech
@@ -1239,46 +1390,72 @@ class Orchestrator:
         produced = ""
         buffer = ""
         calls: list[ToolCallRequest] = []
-        async for chunk in self.router.stream(request):
-            turn.chunks += 1
-            self._note_privacy(turn)
-            if chunk.tool_activity:
-                self._on_provider_tools(chunk.tool_activity, speech, language, turn)
-            calls.extend(chunk.tool_calls)
-            if not chunk.delta and not chunk.done:
-                continue
-            if chunk.delta and turn.timings.first_token_ms == 0.0:
-                turn.timings.first_token_ms = (time.perf_counter() - started) * 1000
-            produced += chunk.delta
-            turn.response += chunk.delta
-            buffer += chunk.delta
-            if chunk.delta:
-                speech.text_arrived()
-            if on_chunk is not None and chunk.delta:
-                result = on_chunk(chunk.delta)
-                if result is not None:
-                    await result
-            if speech.speak:
-                sentences, buffer = self._split(buffer, final=chunk.done, first=not speech.spoken)
-                for sentence in sentences:
+        stream = self.router.stream(request)
+        try:
+            async for chunk in stream:
+                turn.chunks += 1
+                self._note_privacy(turn)
+                if chunk.tool_activity:
+                    self._on_provider_tools(chunk.tool_activity, speech, language, turn)
+                calls.extend(chunk.tool_calls)
+                if self._overtaken(turn):
+                    break
+                if not chunk.delta and not chunk.done:
+                    continue
+                if chunk.delta and turn.timings.first_token_ms == 0.0:
+                    turn.timings.first_token_ms = (time.perf_counter() - started) * 1000
+                produced += chunk.delta
+                turn.response += chunk.delta
+                buffer += chunk.delta
+                if chunk.delta:
+                    speech.text_arrived()
+                if on_chunk is not None and chunk.delta:
+                    result = on_chunk(chunk.delta)
+                    if result is not None:
+                        await result
+                if speech.speak:
+                    sentences, buffer = self._split(
+                        buffer, final=chunk.done, first=not speech.spoken
+                    )
+                    for sentence in sentences:
+                        if self._overtaken(turn):
+                            break
+                        self._note_first_sentence(turn, started)
+                        speech.spoken = True
+                        await self._speak(sentence, language, turn.request_id)
+                elif turn.timings.first_sentence_ms == 0.0 and _SENTENCE_END.search(buffer):
+                    # Not speaking, but the number still matters: it is when speech *could* start.
                     self._note_first_sentence(turn, started)
-                    speech.spoken = True
-                    await self._speak(sentence, language, turn.request_id)
-            elif turn.timings.first_sentence_ms == 0.0 and _SENTENCE_END.search(buffer):
-                # Not speaking, but the number still matters: it is when speech *could* start.
-                self._note_first_sentence(turn, started)
+                if self._overtaken(turn):
+                    break
+        finally:
+            # A stop can arrive while a sentence is being spoken, with the stream suspended:
+            # close it here, so the provider lets go of its request now.
+            if isinstance(stream, AsyncGenerator):
+                await stream.aclose()
+        if self._overtaken(turn):
+            return produced, [], True
         if speech.speak and buffer.strip():
             self._note_first_sentence(turn, started)
             speech.spoken = True
             await self._speak(buffer.strip(), language, turn.request_id)
-        return produced, calls
+        return produced, calls, False
 
     # -- tool activity and the "let me check" filler -------------------------------------------
 
     def _on_tool_event(
         self, event: ToolEvent, speech: _TurnSpeech, language: str, turn: Turn
     ) -> None:
+        starts_stream = (
+            event.name == "obs.request" and event.arguments.get("request_type") in _STARTS_STREAM
+        )
+        if starts_stream and event.kind == "finished":
+            turn.obs_starting -= 1
+            turn.used_obs = turn.used_obs or event.ok
         if event.kind == "started":
+            # A tool call may come in from outside the turn's task (the MCP bridge).
+            _ACTING_TURN.set(turn.request_id)
+            turn.obs_starting += starts_stream
             self._arm_filler(speech, language, turn)
 
     def _on_provider_tools(
@@ -1338,7 +1515,9 @@ class Orchestrator:
         finally:
             timings.context_ms = (time.perf_counter() - started) * 1000
 
-    def _turn_context(self, context: TurnContext, *, with_caveats: bool, note: str = "") -> str:
+    def _turn_context(
+        self, context: TurnContext, *, with_caveats: bool, note: str, on_stream: bool
+    ) -> str:
         """Per-turn context: current facts, what Nox knows about the user, memory, and what is
         not available right now (only when tools are on offer - a model told about caveats of a
         protocol it cannot use will eventually try to use it anyway).
@@ -1348,7 +1527,9 @@ class Orchestrator:
         """
         facts = self._facts()
         caveats = self.tool_loop.caveats() if with_caveats and self.tool_loop is not None else ""
-        parts = [facts, note, self._profile(), context.block, caveats]
+        # On air the answer is public: nothing about the user goes into the prompt.
+        personal = () if on_stream else (self._profile(), context.block)
+        parts = [facts, note, *personal, caveats]
         return "\n\n".join(part for part in parts if part)
 
     def _facts(self) -> str:
@@ -1392,6 +1573,10 @@ class Orchestrator:
         see that no language model was involved.
         """
         self._note_privacy(turn)
+        # No tools are opened here, but the words stay in the history: pasted text must still
+        # count against the conversation's trust.
+        if not turn.follow_up and self.tool_loop is not None:
+            self.tool_loop.note_shortcut_words(turn.conversation, turn.text)
         turn.response = text
         turn.chunks = 1
         turn.provider = FAST_PATH_PROVIDER
@@ -1410,16 +1595,23 @@ class Orchestrator:
         return turn
 
     async def _speak(self, sentence: str, language: str, request_id: str) -> None:
+        """Say one sentence. A voice that fails costs the sound, never the answer."""
         assert self.speaker is not None
-        await self.speaker.say(
-            TtsRequest(
-                utterance_id=f"{request_id}:{uuid.uuid4().hex[:8]}",
-                text=sentence,
-                language=language,
-                channel=self.config.channel,
-                reply_window=request_id == self._voice_request_id,
+        try:
+            await self.speaker.say(
+                TtsRequest(
+                    utterance_id=f"{request_id}:{uuid.uuid4().hex[:8]}",
+                    text=sentence,
+                    language=language,
+                    channel=self.config.channel,
+                    reply_window=request_id == self._voice_request_id,
+                )
             )
-        )
+        except Exception as exc:  # noqa: BLE001 - the text still reaches the chat and history
+            # A speaker may report the cancellation of a stop as an error of its own.
+            if asyncio.current_task() in _cancelled_turns:
+                raise asyncio.CancelledError from exc
+            log.warning("orchestrator.speech_failed", error=f"{type(exc).__name__}: {exc}")
 
     def _note_privacy(self, turn: Turn) -> None:
         """Sticky privacy of the turn: private if cloud models were not allowed at any point, and

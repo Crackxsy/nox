@@ -58,3 +58,24 @@ async def test_a_panic_still_takes_privacy_offline() -> None:
 
     assert await run_and_lose_the_caller(service, "panic") == ["first", "slow"]
     assert privacy.calls == ["mode=offline", "panic=True"]
+
+
+async def test_a_hook_that_hangs_while_cleaning_up_does_not_hold_the_stop() -> None:
+    privacy = Privacy()
+    service = KillSwitchService(privacy=privacy, hook_timeout_s=0.1)  # type: ignore[arg-type]
+    release = asyncio.Event()
+
+    async def hangs_twice() -> None:
+        try:
+            await release.wait()
+        finally:
+            await release.wait()  # the clean-up after the cancellation hangs as well
+
+    service.register_stop_hook("stuck", hangs_twice)
+    try:
+        report = await asyncio.wait_for(service.panic(by="telegram"), 3.0)
+    finally:
+        release.set()
+
+    assert report.hooks["stuck"] == "timeout"
+    assert privacy.calls == ["mode=offline", "panic=True"]

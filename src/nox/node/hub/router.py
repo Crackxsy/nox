@@ -319,6 +319,15 @@ def _max_risk(a: Risk, b: str) -> Risk:
     return a if order.index(a.value) >= order.index(other.value) else other
 
 
+def _core_scope(core: ToolSpec, payload: dict[str, Any], device_name: str) -> CallScope:
+    """The core tool's own scope. A routed spec has no `targets` of its own, so a scope that
+    names none takes the core tool's: the rules must see what the call touches."""
+    assert core.scope is not None
+    own = core.scope(payload)
+    target = own.target or (core.targets(payload) if core.targets is not None else "")
+    return dataclasses.replace(own, target=target, device_name=device_name)
+
+
 def routed_spec(
     *,
     name: str,
@@ -337,6 +346,7 @@ def routed_spec(
     precheck: Callable[[dict[str, Any]], str | None] | None = None,
     around: NodeAround | None = None,
     node_action: Callable[[dict[str, Any]], str] | None = None,
+    private_content: bool = False,
 ) -> ToolSpec:
     """One routable tool: the core's own spec (if the core has the tool) plus every node that
     offers it. `input_model` describes the arguments when the core has no spec of its own.
@@ -389,8 +399,7 @@ def routed_spec(
         if resolution.device == CORE:
             assert core is not None
             if core.scope is not None:
-                own_scope = core.scope(inner(payload))
-                return dataclasses.replace(own_scope, device_name=core_where(registry))
+                return _core_scope(core, inner(payload), core_where(registry))
             target = core.targets(inner(payload)) if core.targets is not None else ""
             return CallScope(
                 action=action, risk=core.risk, target=target, device_name=core_where(registry)
@@ -501,6 +510,23 @@ def routed_spec(
                 payload[ROUTE_PRECHECK_KEY] = await off_loop(precheck, inner(payload)) or ""
             except TimeoutError:
                 payload[ROUTE_PRECHECK_KEY] = "check_timeout"
+        if core is not None and core.prepare is not None and runs_here(payload):
+            # What the core tool finds out before the question (the page a click is for, a
+            # path as it resolves) is found out for its routed form too. It adds to the
+            # payload itself.
+            await core.prepare(payload)
+
+    def runs_here(payload: dict[str, Any]) -> bool:
+        resolution = resolve(
+            name,
+            payload.get(DEVICE_KEY),
+            entries=registry.entries(),
+            core_has=True,
+            side_effects=side_effects,
+            default=defaults().get(name),
+            origin=origin_device(),
+        )
+        return resolution.error is None and resolution.device == CORE
 
     return dataclasses.replace(
         template,
@@ -510,6 +536,7 @@ def routed_spec(
         risk=risk if core is None else core.risk,
         side_effects=side_effects,
         rememberable=rememberable and template.rememberable,
+        private_content=private_content or template.private_content,
         targets=None,
         scope=scope,
         prepare=prepare,
@@ -570,7 +597,7 @@ def core_only_spec(core: ToolSpec, registry: NodeRegistry) -> ToolSpec:
             }
             return CallScope(action=action, risk=Risk.READ, target="device:none")
         if core.scope is not None:
-            return dataclasses.replace(core.scope(inner(payload)), device_name=core_where(registry))
+            return _core_scope(core, inner(payload), core_where(registry))
         target = core.targets(inner(payload)) if core.targets is not None else ""
         return CallScope(
             action=action, risk=core.risk, target=target, device_name=core_where(registry)

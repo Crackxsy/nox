@@ -14,7 +14,8 @@
  * computers section (`Nodes`) also fetches its own copy (`de.nodes` / `en.nodes`): the larger is
  * added to that section. The views that show health reasons (`HealthParts`, `HealthHistoryTable`)
  * fetch the health copy (`de.health` / `en.health`): the larger is added to each of them. The first
- * start fetches its own copy (`de.first` / `en.first`), added to `FirstRun`.
+ * start fetches its own copy (`de.first` / `en.first`), added to `FirstRun`; the PIN dialog
+ * (`PinDialog`) and the PIN settings (`PinManage`) their own (`de.pin` / `en.pin`).
  * Exits non-zero over budget; prints the table either way, so CI logs show the trend.
  *
  * Usage: node scripts/bundle-budget.mjs [distDir]
@@ -55,12 +56,14 @@ const AREA_COPY = ['de.more', 'en.more'];
 const NODE_COPY = ['de.nodes', 'en.nodes'];
 const HEALTH_COPY = ['de.health', 'en.health'];
 const FIRST_COPY = ['de.first', 'en.first'];
+const PIN_COPY = ['de.pin', 'en.pin'];
 const HEALTH_VIEWS = new Set(['HealthParts', 'HealthHistoryTable']);
 const startDict = largest(DICTS);
 const areaCopy = largest(AREA_COPY);
 const nodeCopy = largest(NODE_COPY);
 const healthCopy = largest(HEALTH_COPY);
 const firstCopy = largest(FIRST_COPY);
+const pinCopy = largest(PIN_COPY);
 const startJs = [...start].reduce((sum, k) => sum + gzipped(manifest[k].file), 0) + startDict;
 
 const css = new Set();
@@ -71,7 +74,9 @@ const lazyKeys = new Set();
 for (const k of Object.keys(manifest)) for (const d of manifest[k].dynamicImports ?? []) lazyKeys.add(d);
 const lazy = [...lazyKeys]
   .filter(
-    (k) => ![...DICTS, ...AREA_COPY, ...NODE_COPY, ...HEALTH_COPY, ...FIRST_COPY].includes(manifest[k].name),
+    (k) => ![...DICTS, ...AREA_COPY, ...NODE_COPY, ...HEALTH_COPY, ...FIRST_COPY, ...PIN_COPY].includes(
+      manifest[k].name,
+    ),
   )
   .map((k) => {
     const own = [...staticClosure(k)].filter((c) => !start.has(c));
@@ -80,7 +85,8 @@ const lazy = [...lazyKeys]
     const extra =
       (name === 'Nodes' ? nodeCopy : 0) +
       (HEALTH_VIEWS.has(name) ? healthCopy : 0) +
-      (name === 'FirstRun' ? firstCopy : 0);
+      (name === 'FirstRun' ? firstCopy : 0) +
+      (name === 'PinDialog' || name === 'PinManage' ? pinCopy : 0);
     return { name, size: size + areaCopy + extra };
   })
   .sort((a, b) => b.size - a.size);

@@ -34,6 +34,9 @@ log = get_logger(__name__)
 
 __all__ = ["register_preset_tools"]
 
+#: Time the executor allows beyond an action's own limit.
+_REPORT_MARGIN_S = 10.0
+
 Settings = Callable[[], PresetsConfig]
 
 
@@ -116,6 +119,13 @@ def _build_run_action(settings: Settings) -> ToolSpec:
         result = await run_action(action)
         return result.as_dict()
 
+    def time_limit(payload: dict[str, Any]) -> float | None:
+        """The action's own limit plus room to report it: the executor ends the program when
+        its limit passes, so it must not pass first."""
+        wanted = str(payload.get("action"))
+        action = next((a for a in settings().actions if a.id == wanted), None)
+        return None if action is None else action.timeout_s + _REPORT_MARGIN_S
+
     return ToolSpec(
         name="presets.run_action",
         description=(
@@ -127,6 +137,7 @@ def _build_run_action(settings: Settings) -> ToolSpec:
         side_effects=True,
         local=True,
         handler=handler,
+        call_timeout_s=time_limit,
         targets=lambda payload: str(payload.get("action") or ""),
     )
 

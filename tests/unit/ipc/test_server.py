@@ -602,3 +602,240 @@ async def test_only_clients_that_may_answer_get_the_whole_call(
     assert got["dashboard"]["detail"] == "command: marker-7"
     assert got["shell"]["detail"] == "command: marker-7"
     assert got["worker"] == {"request_id": "q1", "tool": "shell"}
+
+
+# ---- host, origin and limits -------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("origin", ["http://nox.example", "null", "http://127.0.0.1.nox.example"])
+async def test_foreign_origin_is_refused_at_upgrade(hub: IpcHub, origin: str) -> None:
+    with pytest.raises(InvalidStatus) as err:
+        async with connect(hub.url, additional_headers={"Origin": origin}):
+            pass
+    assert err.value.response.status_code == 403
+
+
+@pytest.mark.parametrize("origin", ["http://127.0.0.1:47801", "http://localhost:5173"])
+async def test_loopback_origin_may_upgrade(hub: IpcHub, origin: str) -> None:
+    async with connect(hub.url, additional_headers={"Origin": origin}):
+        pass
+
+
+async def test_foreign_host_is_refused_at_upgrade(hub: IpcHub) -> None:
+    with socket.create_connection(("127.0.0.1", hub.port)) as probe:
+        probe.setblocking(False)
+        loop = asyncio.get_running_loop()
+        await loop.sock_sendall(
+            probe,
+            b"GET /ws HTTP/1.1\r\nHost: nox.example\r\nUpgrade: websocket\r\n"
+            b"Connection: Upgrade\r\nSec-WebSocket-Version: 13\r\n"
+            b"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n",
+        )
+        answer = await asyncio.wait_for(loop.sock_recv(probe, 200), 3)
+    assert answer.startswith(b"HTTP/1.1 403")
+
+
+async def test_unauthenticated_connections_are_capped(
+    hub_factory: HubFactory, raw: RawFactory, tokens: TokenStore
+) -> None:
+    hub = await hub_factory(max_pending_auth=3, auth_timeout_s=30.0)
+    idle = [await raw(url=hub.url) for _ in range(5)]
+    # the oldest ones give way, so a real client still gets in
+    assert await idle[0].wait_closed() is not None
+    assert await idle[1].wait_closed() is not None
+    real = await raw(url=hub.url)
+    assert (await real.auth(tokens.session_token)).kind is Kind.RESPONSE
+
+
+async def test_failed_logins_do_not_flood_the_log(
+    hub: IpcHub, raw: RawFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lines: list[str] = []
+
+    class Spy:
+        def __getattr__(self, _level: str) -> Callable[..., None]:
+            return lambda event, **_kw: lines.append(event)
+
+    monkeypatch.setattr("nox.ipc.server.log", Spy())
+    for _ in range(40):
+        c = await raw()
+        await c.auth("x" * 40)
+        await c.wait_closed()
+    assert 0 < lines.count("ipc_auth_denied") <= 12
+
+
+async def test_requests_in_flight_are_capped_per_client(
+    hub_factory: HubFactory,
+    raw: RawFactory,
+    tokens: TokenStore,
+    registry: RequestRegistry,
+) -> None:
+    release = asyncio.Event()
+
+    async def slow(ctx: Any, p: EmptyPayload) -> dict[str, Any]:
+        await release.wait()
+        return {"ok": True}
+
+    registry.register("test.slow", EmptyPayload, slow, roles=("shell",))
+    hub = await hub_factory(max_inflight_requests=4)
+    c = await raw(url=hub.url)
+    assert (await c.auth(tokens.session_token)).kind is Kind.RESPONSE
+    for _ in range(10):
+        await c.send(Kind.REQUEST, "test.slow")
+    for _ in range(6):
+        refused = await c.recv()
+        assert refused.kind is Kind.ERROR
+        assert refused.payload["code"] == ERR_RATE_LIMITED
+        assert refused.payload["retryable"] is True
+    assert len(next(iter(hub._clients.values())).tasks) == 4
+    # the stop switch is never refused for being busy
+    reply = await c.request("security.kill")
+    assert reply.kind is Kind.RESPONSE
+    release.set()
+
+
+async def test_answers_do_not_use_up_the_rate_budget(
+    hub_factory: HubFactory, raw: RawFactory, tokens: TokenStore
+) -> None:
+    hub = await hub_factory(rate_per_s=0.001, rate_burst=3)
+    w = await _worker(raw, tokens, hub)
+    assert (await w.request(NAME_PING)).name == NAME_PONG  # registered with the hub now
+    for _ in range(6):
+        pending = asyncio.create_task(hub.request("worker:stt", "stt.transcribe", {}))
+        asked = await w.recv()
+        await w.send(Kind.RESPONSE, "stt.transcribe", {"ok": True}, corr=asked.id)
+        assert (await pending) == {"ok": True}
+    assert (await w.request(NAME_PING)).name == NAME_PONG
+
+
+async def test_worker_event_burst_is_dropped_not_disconnected(
+    hub_factory: HubFactory, raw: RawFactory, tokens: TokenStore, bus: SimpleBus
+) -> None:
+    hub = await hub_factory(event_rate_per_s=0.001, event_rate_burst=20)
+    w = await _worker(raw, tokens, hub)
+    await w.request("worker.register", {"service": "stt", "services": ["stt"]})
+    for _ in range(40):
+        await w.send(Kind.EVENT, "stt.partial", {})
+    assert (await w.request(NAME_PING)).name == NAME_PONG
+    for _ in range(100):
+        if bus.names().count("stt.partial") >= 20:
+            break
+        await asyncio.sleep(0.01)
+    assert bus.names().count("stt.partial") == 20
+
+
+async def test_endless_event_flood_still_disconnects(
+    hub_factory: HubFactory, raw: RawFactory, tokens: TokenStore
+) -> None:
+    hub = await hub_factory(event_rate_per_s=0.001, event_rate_burst=5)
+    w = await _worker(raw, tokens, hub)
+    await w.request("worker.register", {"service": "stt", "services": ["stt"]})
+    with pytest.raises(ConnectionClosed):
+        for _ in range(500):
+            await w.send(Kind.EVENT, "stt.partial", {})
+        await asyncio.sleep(0.5)
+        await w.send(Kind.EVENT, "stt.partial", {})
+    assert await w.wait_closed() == 1008
+
+
+async def _worker(raw: RawFactory, tokens: TokenStore, hub: IpcHub) -> RawClient:
+    token = tokens.issue_worker_token("worker:stt")
+    client = await raw("worker", "worker:stt", url=hub.url)
+    assert (await client.auth(token)).kind is Kind.RESPONSE
+    return client
+
+
+@pytest.mark.parametrize("name", [E.VOICE_KILL_PHRASE, E.VOICE_STOP_PHRASE])
+async def test_stop_phrases_are_never_dropped_or_queued_behind_a_flood(
+    hub_factory: HubFactory, raw: RawFactory, tokens: TokenStore, bus: SimpleBus, name: str
+) -> None:
+    release = asyncio.Event()
+
+    async def stuck(_: Event) -> None:
+        await release.wait()
+
+    bus.subscribe("voice.level", stuck)
+    hub = await hub_factory(event_rate_per_s=0.001, event_rate_burst=3)
+    w = await _worker(raw, tokens, hub)
+    await w.request("worker.register", {"service": "stt", "services": ["voice"]})
+    for _ in range(10):
+        await w.send(Kind.EVENT, "voice.level", {})
+    await w.send(Kind.EVENT, name, {})
+    try:
+        for _ in range(100):
+            if name in bus.names():
+                break
+            await asyncio.sleep(0.01)
+        assert name in bus.names()
+    finally:
+        release.set()
+
+
+async def _voice_worker(
+    raw: RawFactory, tokens: TokenStore, hub: IpcHub, services: list[str]
+) -> RawClient:
+    w = await _worker(raw, tokens, hub)
+    await w.request("worker.register", {"service": "stt", "services": services})
+    return w
+
+
+async def _until(condition: Callable[[], bool]) -> None:
+    for _ in range(100):
+        if condition():
+            return
+        await asyncio.sleep(0.01)
+
+
+@pytest.mark.parametrize(("cap", "while_stuck", "at_the_end"), [(4, 3, 3), (2, 2, 3)])
+async def test_a_repeated_stop_takes_effect_while_the_first_still_runs(
+    hub_factory: HubFactory,
+    raw: RawFactory,
+    tokens: TokenStore,
+    bus: SimpleBus,
+    cap: int,
+    while_stuck: int,
+    at_the_end: int,
+) -> None:
+    release = asyncio.Event()
+
+    async def stuck(_: Event) -> None:
+        await release.wait()
+
+    bus.subscribe(E.VOICE_KILL_PHRASE, stuck)
+    hub = await hub_factory(max_urgent_inflight=cap)
+    w = await _voice_worker(raw, tokens, hub, ["voice"])
+    for _ in range(3):
+        await w.send(Kind.EVENT, E.VOICE_KILL_PHRASE, {})
+    await w.request(NAME_PING)
+    try:
+        await _until(lambda: bus.names().count(E.VOICE_KILL_PHRASE) >= while_stuck)
+        assert bus.names().count(E.VOICE_KILL_PHRASE) == while_stuck
+    finally:
+        release.set()
+    await _until(lambda: bus.names().count(E.VOICE_KILL_PHRASE) >= at_the_end)
+    assert bus.names().count(E.VOICE_KILL_PHRASE) == at_the_end
+
+
+@pytest.mark.parametrize(
+    ("services", "limits"),
+    [
+        (["voice"], {"urgent_rate_per_s": 0.001, "urgent_rate_burst": 5}),
+        # a worker that does not own the namespace gets no exception at all
+        (["stt"], {"event_rate_per_s": 0.001, "event_rate_burst": 5}),
+    ],
+)
+async def test_endless_stop_phrases_disconnect(
+    hub_factory: HubFactory,
+    raw: RawFactory,
+    tokens: TokenStore,
+    services: list[str],
+    limits: dict[str, float],
+) -> None:
+    hub = await hub_factory(**limits)
+    w = await _voice_worker(raw, tokens, hub, services)
+    with pytest.raises(ConnectionClosed):
+        for _ in range(200):
+            await w.send(Kind.EVENT, E.VOICE_STOP_PHRASE, {})
+        await asyncio.sleep(0.5)
+        await w.send(Kind.EVENT, E.VOICE_STOP_PHRASE, {})
+    assert await w.wait_closed() == 1008

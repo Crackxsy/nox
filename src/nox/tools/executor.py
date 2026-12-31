@@ -38,6 +38,8 @@ from nox.security.model import (
 from nox.security.reserved import untrusted_text
 from nox.security.taint import current_conversation
 from nox.tools.registry import ToolRegistry, ToolSpec
+from nox.tools.requests import build_request
+from nox.tools.requests import split_tool_action as split_tool_action
 
 log = get_logger(__name__)
 
@@ -56,6 +58,10 @@ ERR_CONFIRM_REQUIRED = "permission.confirm_required"
 ERR_TIMEOUT = "tool.timeout"
 ERR_CANCELLED = "tool.cancelled"
 ERR_FAILED = "tool.error"
+
+
+#: Which of two answers about one call wins: the larger number.
+_STRICTNESS = {Decision.ALLOW: 0, Decision.CONFIRM: 1, Decision.DENY: 2}
 
 
 class ConfirmingPermissionEngine(Protocol):
@@ -121,13 +127,6 @@ def failure_reason(result: Any) -> str:
     data = getattr(result, "data", None) or {}
     said = data.get("error") or data.get("reason") or result.error
     return untrusted_text(said, MAX_REASON_CHARS)
-
-
-def split_tool_action(name: str) -> tuple[str, str]:
-    """Dotted tool name -> (tool, action) the way `PermissionRequest` expects it: `obs.scene.switch`
-    -> ("obs", "scene.switch"); `time.now` -> ("time", "now"); a bare name has no action."""
-    tool, _, action = name.partition(".")
-    return tool, action
 
 
 class ToolExecutor:
@@ -214,7 +213,7 @@ class ToolExecutor:
         device = ""
         device_name = ""
         delegated = False
-        rememberable = spec.rememberable
+        rememberable = True
         if spec.scope is not None:
             try:
                 scope = spec.scope(payload)
@@ -235,15 +234,16 @@ class ToolExecutor:
             action, risk, device = scope.action, scope.risk, scope.device
             device_name = scope.device_name
             delegated = scope.confirm_on_device and bool(scope.device)
-            rememberable = rememberable and scope.rememberable
+            rememberable = scope.rememberable
         target = spec.targets(payload) if spec.targets is not None else ""
         if spec.scope is not None and scope.target:
             target = scope.target
         if not target and target_argument:
             target = str(payload.get(target_argument, ""))
-        request = PermissionRequest(
+        request = build_request(
+            spec,
+            payload,
             agent=agent,
-            tool=tool,
             action=action,
             mode=mode,
             risk=risk,
@@ -251,7 +251,6 @@ class ToolExecutor:
             task_id=task_id,
             origin=origin,
             rememberable=rememberable,
-            network=spec.network(payload) if callable(spec.network) else spec.network,
             conversation=current_conversation(),
             lookup=spec.lookup(payload) if spec.lookup is not None else "",
             device=device,
@@ -259,7 +258,21 @@ class ToolExecutor:
             binding=argument_binding(name, payload),
         )
 
-        result = self._permission_engine.check(request)
+        others = scope.other_targets if spec.scope is not None else ()
+        checked: tuple[str, ...] = ()
+        if others:
+            checked = others if scope.each_target else (target, *others)
+            # What is checked one by one is also remembered one by one.
+            request = request.model_copy(update={"checked_targets": checked})
+        asked = [request.model_copy(update={"target": item}) for item in checked]
+        first, *rest = asked or [request]
+        result = self._permission_engine.check(first)
+        for other in rest:
+            second = self._permission_engine.check(other)
+            stricter = _STRICTNESS[second.decision] - _STRICTNESS[result.decision]
+            # On a tie, an answer resting on a grant wins: what cannot ask may not use it.
+            if stricter > 0 or (stricter == 0 and second.grant_id and not result.grant_id):
+                result = second
         decision = result.decision
         decided_by = "grant" if result.grant_id else "profile"
         if not interactive and (decision is Decision.CONFIRM or result.grant_id):
@@ -287,7 +300,8 @@ class ToolExecutor:
             shown = spec.preview(payload) if spec.preview is not None else payload
             detail = confirmation_detail(shown)
             # A preview that shows another value than the one that runs hides it as well.
-            replaced = any(value != payload.get(key) for key, value in shown.items())
+            # A preview may add to the arguments, which hides nothing.
+            replaced = any(key in payload and value != payload[key] for key, value in shown.items())
             request = request.model_copy(
                 update={
                     "detail": detail.text,

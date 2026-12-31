@@ -209,6 +209,8 @@ async def test_a_paired_devices_message_during_a_session_counts_as_untrusted() -
 
         async def handle_text(self, text: str, **kw: Any) -> Any:
             turns.append(text)
+            if kw.get("untrusted"):  # what the orchestrator does with the flag
+                tainted.append((f"{kw['channel']}#1", None))
             return SimpleNamespace(
                 request_id="r", response="ok", provider="x", degraded=False, tools_used=[]
             )

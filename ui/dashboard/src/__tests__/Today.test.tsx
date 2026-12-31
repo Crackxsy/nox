@@ -112,7 +112,7 @@ describe('Heute', () => {
   it('when nothing is connected yet, says what appears here and offers sentences and connections', async () => {
     const { client } = fake({ 'day.today': { configured: false, events: [], reminders: [], later: [], calendars: [] } });
     const { navigate, onAsk } = await renderToday(INITIAL_STATE, data(), client);
-    expect(await screen.findByText(t('ux_today_empty_title'))).toBeTruthy();
+    expect(await screen.findByText(t('ux_today_quiet_title'))).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: t('ux_today_example_2') }));
     expect(onAsk).toHaveBeenCalledWith(t('ux_today_example_2'));
     fireEvent.click(screen.getByRole('button', { name: t('ux_connect_home') }));
@@ -127,7 +127,7 @@ describe('Heute', () => {
 });
 
 describe('the first run', () => {
-  it('walks four skippable steps and writes only what was answered', async () => {
+  it('walks the steps and writes only what was answered', async () => {
     window.localStorage.removeItem(FIRST_RUN_KEY);
     const { client, calls } = fake({
       'config.get': {
@@ -158,6 +158,11 @@ describe('the first run', () => {
     expect((screen.getByRole('radio', { name: /^Standard/ }) as HTMLInputElement).checked).toBe(true);
     await act(async () => screen.getByRole('button', { name: t('ux_first_next') }).click());
     expect(calls.some((c) => c.name === 'privacy.set')).toBe(false);
+    // The PIN is voluntary: skipping it sets none.
+    expect(screen.getByRole('heading', { name: t('first_pin_title') })).toBeTruthy();
+    expect(await screen.findByLabelText(t('pinmanage_new'))).toBeTruthy();
+    await act(async () => screen.getByRole('button', { name: t('ux_first_skip') }).click());
+    expect(calls.some((c) => c.name === 'security.pin.set')).toBe(false);
     await act(async () => screen.getByRole('button', { name: t('ux_first_done') }).click());
     expect(done).toHaveBeenCalled();
     expect(firstRunDone()).toBe(true);

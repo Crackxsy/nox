@@ -46,3 +46,8 @@ export function parseProfileFacts(payload: unknown): ProfileFact[] {
   return facts;
 }
 
+
+/** A `memory.profile.*` change the core answered with `ok: false`: nothing was changed. */
+export function refused(reply: unknown): boolean {
+  return typeof reply === 'object' && reply !== null && (reply as { ok?: unknown }).ok === false;
+}

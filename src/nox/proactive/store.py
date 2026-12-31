@@ -9,7 +9,7 @@ construct a store without a database - every existing unit test that builds a ba
 from __future__ import annotations
 
 from collections import deque
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from nox.data.db import Database
 from nox.data.repos import DEFAULT_NOTIFICATIONS_RETENTION_DAYS, NotificationRepository
@@ -31,6 +31,7 @@ class NotificationStore:
         if limit < 1:
             raise ValueError("limit must be >= 1")
         self._limit = limit
+        self._db = db
         self._repo = NotificationRepository(db) if db is not None else None
         # Always kept (even when `_repo` is set) as a zero-cost fallback path; only actually read
         # from when `_repo` is None.
@@ -97,12 +98,17 @@ class NotificationStore:
     def purge_expired(
         self, *, now: datetime | None = None, retention_days: int = DEFAULT_RETENTION_DAYS
     ) -> int:
-        """Nightly-retention-job hook (Data Model convention, mirrors every other
-        `*Repository.purge_expired`). A no-op for the in-memory fallback: the bounded `deque`
-        already self-prunes by `limit`."""
-        if self._repo is not None:
-            return self._repo.purge_expired(now=now, retention_days=retention_days)
-        return 0
+        """Delete notices older than `retention_days`, dismissed or not, plus expired ones. A
+        no-op for the in-memory fallback: the bounded `deque` already self-prunes by `limit`."""
+        if self._repo is None or self._db is None:
+            return 0
+        ts = now or _now()
+        removed = self._repo.purge_expired(now=ts, retention_days=retention_days)
+        cutoff = (ts - timedelta(days=retention_days)).astimezone(UTC).isoformat()
+        cur = self._db.execute(
+            "DELETE FROM proactive_notifications WHERE created_at < ?", (cutoff,)
+        )
+        return removed + int(cur.rowcount)
 
     def __len__(self) -> int:
         if self._repo is not None:

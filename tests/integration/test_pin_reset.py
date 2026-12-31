@@ -6,6 +6,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+import yaml
 
 from nox.app import DEFAULTS_PATH
 from nox.core.config import NoxConfig, load_config
@@ -93,6 +94,34 @@ def test_the_reset_refuses(tmp_path: Path, kwargs: dict[str, object], message: s
 
     with pytest.raises(PinResetError, match=message):
         _reset(_config(tmp_path), secrets, **kwargs)  # type: ignore[arg-type]
+
+    assert PinManager(secrets, prefer_argon2=False).is_set()
+
+
+def test_a_reset_switches_off_the_network_and_computer_control(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    user = tmp_path / "user.yaml"
+    user.write_text("ipc:\n  lan:\n    enabled: true\n", encoding="utf-8")
+    monkeypatch.setenv("NOX_USER_CONFIG", str(user))
+
+    _reset(_config(tmp_path), _with_pin())
+
+    written = yaml.safe_load(user.read_text(encoding="utf-8"))
+    assert written["ipc"]["lan"] == {"enabled": False, "allow_public_clients": False}
+    assert written["desktop"]["computer_use"] == {"enabled": False}
+
+
+def test_the_pin_stays_when_the_switches_cannot_be_saved(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    user = tmp_path / "user.yaml"
+    user.write_text("a: [unclosed", encoding="utf-8")
+    monkeypatch.setenv("NOX_USER_CONFIG", str(user))
+    secrets = _with_pin()
+
+    with pytest.raises(PinResetError, match="Nothing changed"):
+        _reset(_config(tmp_path), secrets)
 
     assert PinManager(secrets, prefer_argon2=False).is_set()
 

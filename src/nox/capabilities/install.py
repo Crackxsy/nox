@@ -31,6 +31,7 @@ from nox.core.toolloop import ToolLoop
 from nox.day.install import CALENDAR_SECRETS
 from nox.home.install import ACCESS_TOKEN_SECRET as HOME_TOKEN_SECRET
 from nox.ipc.dispatch import RequestRegistry
+from nox.memory.capture import note_conversation_words
 from nox.plugins.manager import PluginState
 from nox.security.model import Decision, Risk
 from nox.tools.executor import ToolExecutor
@@ -196,6 +197,8 @@ def install(core: CoreLike) -> ExtensionRuntime:
                 read_only=capability.risk is Risk.READ
                 and not capability.side_effects
                 and capability.local,
+                private_content=(spec := core.tool_registry.get(capability.name)) is not None
+                and spec.private_content,
             )
             for capability in snapshot.capabilities
             if capability.state is CapabilityState.AVAILABLE
@@ -268,6 +271,7 @@ def install(core: CoreLike) -> ExtensionRuntime:
             marker(conversation, content)
 
     def user_message(conversation: str, text: str) -> None:
+        note_conversation_words(conversation, text)
         note = getattr(engine, "note_user_message", None)
         if note is not None:
             note(conversation, text)
@@ -276,6 +280,11 @@ def install(core: CoreLike) -> ExtensionRuntime:
         clear = getattr(engine, "clear_taint", None)
         if clear is not None:
             clear(conversation)
+
+    def note_text(conversation: str) -> None:
+        marker = getattr(engine, "mark_note_text", None)
+        if marker is not None:
+            marker(conversation)
 
     orchestrator = getattr(core, "orchestrator", None)
     if orchestrator is not None:
@@ -286,6 +295,8 @@ def install(core: CoreLike) -> ExtensionRuntime:
             taint=set_tainted,
             user_message=user_message,
             clear_taint=clear_taint,
+            note_text=note_text,
+            heard=note_conversation_words,
         )
     else:
         log.warning("capabilities.no_orchestrator", detail="conversations will have no tools")

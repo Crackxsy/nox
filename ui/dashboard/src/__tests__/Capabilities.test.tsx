@@ -286,6 +286,30 @@ describe("MCP servers", () => {
   });
 });
 
+describe("the hosts of a server", () => {
+  it("are shown before the start is approved", async () => {
+    renderPage({
+      "mcp.servers.list": {
+        sandboxed: true,
+        servers: [
+          {
+            ...SERVER_RUNNING,
+            state: "needs_approval",
+            network: true,
+            hosts: ["registry.npmjs.org", "api.example.org"],
+          },
+        ],
+      },
+    });
+    const group = await screen.findByRole("group", {
+      name: t("caps_mcp_approve_lede"),
+    });
+    expect(group.textContent).toContain(
+      "registry.npmjs.org, api.example.org",
+    );
+  });
+});
+
 describe("adding an MCP server", () => {
   async function openForm(handlers: Record<string, Handler | unknown> = {}) {
     const fake = renderPage(handlers);
@@ -309,6 +333,7 @@ describe("adding an MCP server", () => {
     fill(t("caps_add_id"), "github");
     fill(t("caps_add_command"), "npx -y @mcp/github@0.6.2");
     fill(t("caps_add_version"), "0.6.2");
+    fill(t("caps_add_hosts"), "registry.npmjs.org\n api.github.com \n");
     fireEvent.click(
       screen.getByRole("button", { name: t("caps_add_row_add") }),
     );
@@ -336,9 +361,12 @@ describe("adding an MCP server", () => {
       command: ["npx", "-y", "@mcp/github@0.6.2"],
       version: "0.6.2",
       env: { GITHUB_TOKEN: "secret:nox/mcp/github/github_token" },
+      hosts: ["registry.npmjs.org", "api.github.com"],
     });
     expect(JSON.stringify(add)).not.toContain("ghp_supersecret");
-    expect(JSON.stringify(add)).not.toContain("4711");
+    // The PIN typed once also authorises the add itself; it is in no other field of it.
+    expect(add?.pin).toBe("4711");
+    expect(JSON.stringify({ ...add, pin: undefined })).not.toContain("4711");
     await waitFor(() =>
       expect(screen.getByText("„github“ ist eingetragen.")).toBeTruthy(),
     );

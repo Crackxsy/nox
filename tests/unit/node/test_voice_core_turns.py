@@ -265,6 +265,8 @@ async def test_voice_during_a_session_is_marked_like_paired_device_chat(
     pi = (await pair_node(pairing, tmp_path, name="Living room Pi")).node_id
 
     async def handle_text(text: str, **kw: Any) -> Any:
+        if kw["untrusted"]:  # what the orchestrator does with the flag
+            marked.append((f"{kw['channel']}#c0ffee", None))
         return SimpleNamespace(response="")
 
     engine = SimpleNamespace(

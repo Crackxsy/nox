@@ -329,7 +329,7 @@ export const enMore: Record<MoreKey, string> = {
   remote_col_paired: 'Paired',
   remote_col_last_seen: 'Last seen',
   remote_col_state: 'State',
-  remote_state_active: 'active',
+  remote_state_active: 'paired',
   remote_state_revoked: 'revoked',
   remote_revoke: 'Revoke',
   remote_empty: 'No device paired.',
@@ -459,6 +459,8 @@ export const enMore: Record<MoreKey, string> = {
   providers_failed: 'The provider list could not be loaded.',
   providers_retry: 'Try again',
   chat_clear: 'Clear transcript',
+  chat_clear_confirm: 'Clear the transcript shown here? It cannot be brought back here.',
+  settings_leave_confirm: 'Your changes are not saved yet. Leave the page and discard them?',
   audit_reset: 'Reset filters',
   jump_kill: 'To Stop',
   jump_privacy: 'To the privacy scene',
@@ -544,7 +546,7 @@ export const enMore: Record<MoreKey, string> = {
   lan_pair_open_more: 'Pair another device',
   lan_this_device: 'this device',
   lan_device_idle: 'Not seen for {0} days. If it is no longer in use, remove it.',
-  lan_state_active: 'active',
+  lan_state_active: 'paired',
   lan_state_removed: 'removed',
   lan_remove: 'Remove',
   lan_remove_armed: 'Really remove',
@@ -626,6 +628,8 @@ export const enMore: Record<MoreKey, string> = {
   caps_mcp_network: 'Internet',
   caps_mcp_network_yes: 'needs the internet',
   caps_mcp_network_no: 'no internet',
+  caps_mcp_hosts: 'Allowed hosts',
+  caps_mcp_hosts_none: 'none, so no connection',
   caps_mcp_secrets: 'Secrets',
   caps_mcp_approve_lede:
     'Before the first start: check exactly what will be started. Only then may Nox use its tools.',
@@ -662,6 +666,9 @@ export const enMore: Record<MoreKey, string> = {
   caps_add_network: 'Needs the internet',
   caps_add_network_hint:
     'A server that needs the internet stays off in the privacy modes “Private” and “Offline”.',
+  caps_add_hosts: 'Allowed hosts',
+  caps_add_hosts_hint:
+    'One per line, e.g. api.example.org (port 443) or host:port. Without a list there is no connection. A start through npx needs registry.npmjs.org too.',
   caps_add_env: 'Environment variables',
   caps_add_headers: 'HTTP headers',
   caps_add_secret_hint:

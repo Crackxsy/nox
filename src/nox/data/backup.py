@@ -15,8 +15,11 @@ Every copy is the current account's alone - file mode 0600 on POSIX, an access l
 this account on Windows (`nox.ipc.tokens.restrict_to_owner`) - and so is a backup folder Nox
 creates. A copy that cannot be restricted is not made.
 
-Only files named by `BACKUP_NAME` are ever listed or deleted - nothing else in the folder is
-touched.
+Next to a copy there may be a zip of the notes and settings (`nox.data.backup_files`). It shares
+the copy's name, rotates with it and is purged with it.
+
+Only files named by `BACKUP_NAME` and `ARCHIVE_NAME` are ever listed or deleted - nothing else in
+the folder is touched.
 """
 
 from __future__ import annotations
@@ -37,6 +40,7 @@ from nox.core.logging import get_logger
 from nox.ipc.tokens import restrict_to_owner
 
 __all__ = [
+    "ARCHIVE_NAME",
     "BACKUP_NAME",
     "SIDE_FILES",
     "BackupError",
@@ -46,11 +50,14 @@ __all__ = [
     "DbCheck",
     "PreMigrationBackupError",
     "PRIVATE_DIR_MODE",
+    "archive_created",
+    "archive_of",
     "check_database_file",
     "copy_database",
     "create_backup",
     "database_in_use",
     "is_valid_backup",
+    "list_archives",
     "list_backups",
     "private_dir",
     "prune_backups",
@@ -63,6 +70,7 @@ DbStatus = Literal["ok", "missing", "empty", "corrupt", "unreadable"]
 
 _STAMP = "%Y%m%dT%H%M%S%fZ"
 BACKUP_NAME = re.compile(r"^nox-(\d{8}T\d{12}Z)-(auto|manual|pre-migration|pre-restore)\.db$")
+ARCHIVE_NAME = re.compile(r"^(nox-(\d{8}T\d{12}Z)-[a-z-]+)\.files\.zip(\.partial)?$")
 _PARTIAL_SUFFIX = ".partial"
 #: The page copy that is cleaned before it becomes the partial copy.
 _RAW_SUFFIX = ".raw"
@@ -323,6 +331,48 @@ def _partials(backups_dir: Path) -> Iterator[Path]:
                 yield file
 
 
+def archive_of(backup: Path) -> Path:
+    """Where the notes and settings that belong to the database copy `backup` are."""
+    return backup.with_name(f"{backup.stem}.files.zip")
+
+
+def _archives(backups_dir: Path) -> Iterator[tuple[Path, re.Match[str]]]:
+    if backups_dir.is_dir():
+        for file in backups_dir.iterdir():
+            match = ARCHIVE_NAME.match(file.name)
+            if match is not None and file.is_file() and not file.is_symlink():
+                yield file, match
+
+
+def archive_created(archive: Path) -> datetime:
+    """When the database copy a zip belongs to was made, from its name."""
+    match = ARCHIVE_NAME.match(archive.name)
+    if match is None:
+        raise ValueError(f"{archive.name} is not the name of a zip of a backup")
+    created = _stamp_time(match.group(2))
+    if created is None:
+        raise ValueError(f"{archive.name} names a time that does not exist")
+    return created
+
+
+def _stamp_time(stamp: str) -> datetime | None:
+    try:
+        return datetime.strptime(stamp, _STAMP).replace(tzinfo=UTC)
+    except ValueError:
+        return None
+
+
+def list_archives(backups_dir: Path) -> list[Path]:
+    """The finished zips, newest first - also one whose database copy has rotated away. Like
+    `list_backups` it passes over a name whose time does not exist."""
+    found = [
+        (match.group(2), file)
+        for file, match in _archives(backups_dir)
+        if not match.group(3) and _stamp_time(match.group(2)) is not None
+    ]
+    return [file for _, file in sorted(found, reverse=True)]
+
+
 def create_backup(
     db_path: Path, backups_dir: Path, kind: BackupKind, *, now: datetime | None = None
 ) -> BackupInfo:
@@ -395,12 +445,18 @@ def prune_backups(
     max_age: timedelta,
     now: datetime | None = None,
     protect: Collection[Path] = (),
+    keep_archive: Path | None = None,
+    keep_expired: bool = False,
 ) -> list[Path]:
     """Delete backups beyond `keep_count` or older than `max_age`. Returns what was deleted.
 
     The newest backup always stays. A path in `protect` is exempt from the count, never from the
     age: how long a copy of deleted data may live does not depend on anything else. Half-written
     copies older than an hour go too.
+
+    `keep_archive`, the last complete zip of notes and settings, is exempt from the count even
+    when its database copy goes. From the age it is exempt only with `keep_expired`, which the
+    caller sets while no newer zip holds the vault at all.
     """
     moment = now or datetime.now(UTC)
     removed: list[Path] = []
@@ -410,12 +466,26 @@ def prune_backups(
         too_old = moment - info.created_at > max_age
         too_many = index >= keep_count and info.path not in protect
         if too_old or too_many:
+            if archive_of(info.path) != keep_archive or (too_old and not keep_expired):
+                archive_of(info.path).unlink(missing_ok=True)
             info.path.unlink()
             removed.append(info.path)
     for partial in _partials(backups_dir):
         with contextlib.suppress(FileNotFoundError):
             if moment.timestamp() - partial.stat().st_mtime > 3600:
                 partial.unlink()
+    for archive, match in list(_archives(backups_dir)):
+        # Half-written after an hour; without its database copy, as long as a copy may live.
+        if match.group(3):
+            if moment.timestamp() - archive.stat().st_mtime > 3600:
+                archive.unlink(missing_ok=True)
+        elif (
+            _stamp_time(match.group(2)) is not None
+            and not (backups_dir / f"{match.group(1)}.db").exists()
+        ):
+            kept = archive == keep_archive and keep_expired
+            if not kept and moment - archive_created(archive) > max_age:
+                archive.unlink(missing_ok=True)
     return removed
 
 
@@ -423,6 +493,7 @@ def purge_backups(backups_dir: Path) -> int:
     """Delete every backup, half-written ones included. Returns how many files went."""
     files = [info.path for info in list_backups(backups_dir)]
     files.extend(_partials(backups_dir))
+    files.extend(archive for archive, _ in _archives(backups_dir))
     for file in files:
         file.unlink(missing_ok=True)
     return len(files)

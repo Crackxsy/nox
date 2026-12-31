@@ -18,7 +18,7 @@ from typing import Any, Protocol
 from nox.core.config import NoxConfig
 from nox.core.logging import get_logger
 from nox.extend.ipc import register_extend_ipc
-from nox.extend.runner import ProposalRunner
+from nox.extend.runner import CODING_TOOL, ProposalRunner
 from nox.extend.tools import register_extend_tools
 from nox.ipc.dispatch import RequestRegistry
 from nox.tools.executor import ToolExecutor
@@ -66,10 +66,16 @@ def install(core: CoreLike) -> ExtendRuntime:
             agent=_AGENT, name=name, arguments=arguments, mode=_mode(core)
         )
 
+    async def session_ended() -> None:
+        plugins = getattr(core, "plugins", None)
+        if plugins is not None:
+            await plugins.wait_calls_ended(CODING_TOOL.partition(".")[0])
+
     runner = ProposalRunner(
         settings=lambda: core.config.extend,
         call_tool=call_tool,
         tool_known=lambda name: name in core.tool_registry,
+        session_ended=session_ended,
     )
     register_extend_tools(core.tool_registry, runner)
     register_extend_ipc(core.registry, runner)

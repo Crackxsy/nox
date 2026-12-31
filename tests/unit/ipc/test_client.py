@@ -13,7 +13,8 @@ import pytest
 from nox.core.events import Event
 from nox.core.logging import configure_logging, shutdown_logging
 from nox.ipc.client import IpcClient, IpcClientThread
-from nox.ipc.errors import ERR_AUTH_DENIED, ERR_INTERNAL, ERR_UNAVAILABLE, IpcError
+from nox.ipc.dispatch import EmptyPayload, RequestRegistry
+from nox.ipc.errors import ERR_AUTH_DENIED, ERR_INTERNAL, ERR_TIMEOUT, ERR_UNAVAILABLE, IpcError
 from nox.ipc.protocol import Envelope
 from nox.ipc.server import HubSettings, IpcHub
 from nox.ipc.tokens import TokenStore
@@ -276,3 +277,29 @@ def test_client_thread_tells_about_a_reconnect_but_not_the_first_connect(
         asyncio.run_coroutine_threadsafe(hub.stop(), loop).result(5)
         loop.call_soon_threadsafe(loop.stop)
         thread.join(5)
+
+
+async def test_timed_out_requests_leave_nothing_behind(
+    hub: IpcHub, tokens: TokenStore, registry: RequestRegistry
+) -> None:
+    release = asyncio.Event()
+
+    async def slow(ctx: Any, p: EmptyPayload) -> dict[str, Any]:
+        await release.wait()
+        return {}
+
+    registry.register("test.slow", EmptyPayload, slow, roles=("shell",))
+    client = IpcClient(hub.url, tokens.session_token, "shell", "shell:1")
+    await client.connect()
+    try:
+        for _ in range(5):
+            with pytest.raises(IpcError) as exc:
+                await client.request("test.slow", timeout=0.05)
+            assert exc.value.code == ERR_TIMEOUT
+        stream = await client.request_stream("test.slow", timeout=0.05)
+        assert [frame async for frame in stream] == []
+        await asyncio.sleep(0)
+        assert client._pending == {}
+    finally:
+        release.set()
+        await client.close()

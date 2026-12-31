@@ -5,6 +5,10 @@ never written to `vault_index`, `vault_chunks`, or `memory_vec` - checked before
 the file, not filtered out afterward. The vault is the source of truth; `full_scan` is always safe
 to re-run and converges the index to exactly what full_scan would produce from scratch ("drift"
 contract).
+
+A note whose `nox.source` is marked unconfirmed is listed but gets no chunks, so neither search nor
+the prompt sees its words. The file stays in the vault; taking the mark out of its frontmatter
+confirms it.
 """
 
 from __future__ import annotations
@@ -20,7 +24,8 @@ from nox.core.logging import get_logger
 from nox.data.db import Database
 from nox.memory.chunking import Chunk, chunk_text
 from nox.memory.embeddings import EmbeddingService
-from nox.memory.frontmatter import is_ignored, parse_note
+from nox.memory.frontmatter import FrontmatterError, VaultNote, is_ignored, parse_note
+from nox.memory.items import is_unconfirmed
 
 log = get_logger(__name__)
 
@@ -40,6 +45,7 @@ class ScanStats:
     unchanged: int = 0
     zoned_skipped: int = 0
     removed: int = 0
+    errors: int = 0
 
 
 @dataclass
@@ -92,17 +98,27 @@ class VaultIndexer:
             return IndexOutcome(path, "zoned")
 
         try:
-            text = path.read_text(encoding="utf-8")  # noqa: ASYNC240
+            note = parse_note(path, path.read_text(encoding="utf-8"))  # noqa: ASYNC240
         except OSError as exc:
             return IndexOutcome(path, "error", str(exc))
-        note = parse_note(path, text)
+        except (UnicodeDecodeError, FrontmatterError) as exc:
+            # It may say `nox: ignore` by now: what cannot be read does not stay indexed.
+            await self.remove_path(path)
+            log.warning("memory.note_unreadable", error=type(exc).__name__)
+            log.debug("memory.note_unreadable_path", path=rel)
+            return IndexOutcome(path, "error", type(exc).__name__)
         if is_ignored(note):
             await self.remove_path(path)
             return IndexOutcome(path, "zoned", "nox: ignore")
 
         mtime = path.stat().st_mtime  # noqa: ASYNC240
         existing = self._db.fetch_one("SELECT * FROM vault_index WHERE path = ?", (rel,))
-        if existing is not None and existing["hash"] == note.raw_hash:
+        withheld = _is_unconfirmed_note(note)
+        if (
+            existing is not None
+            and existing["hash"] == note.raw_hash
+            and not (withheld and self._has_chunks(rel))
+        ):
             return IndexOutcome(path, "unchanged")
 
         title = str(note.frontmatter.get("title") or _guess_title(note.body) or path.stem)
@@ -135,7 +151,7 @@ class VaultIndexer:
                     "SELECT id, ord, hash FROM vault_chunks WHERE path = ?", (rel,)
                 )
             }
-        new_chunks = chunk_text(note.body)
+        new_chunks = [] if withheld else chunk_text(note.body)
         keep_ords = set()
         changed: list[Chunk] = []
         for chunk in new_chunks:
@@ -160,6 +176,12 @@ class VaultIndexer:
         if self._on_index_updated is not None:
             await self._on_index_updated(rel, len(new_chunks))
         return IndexOutcome(path, "indexed")
+
+    def _has_chunks(self, rel: str) -> bool:
+        return (
+            self._db.fetch_one("SELECT 1 FROM vault_chunks WHERE path = ? LIMIT 1", (rel,))
+            is not None
+        )
 
     def _store_chunks(self, rel: str, chunks: list[Chunk]) -> list[tuple[int, str]]:
         """Upsert a note's changed chunks in one transaction and return `(chunk_id, text)` for
@@ -220,7 +242,12 @@ class VaultIndexer:
             rel = self._rel(path)
             if rel is not None:
                 seen.add(rel)
-            outcome = await self.index_path(path)
+            try:
+                outcome = await self.index_path(path)
+            except Exception as exc:  # noqa: BLE001 - one note must not end the scan of all
+                log.warning("memory.note_index_failed", error=type(exc).__name__)
+                log.debug("memory.note_index_failed_path", path=rel, detail=str(exc))
+                outcome = IndexOutcome(path, "error", type(exc).__name__)
             await asyncio.sleep(self._scan_yield_s)
             if outcome.action == "indexed":
                 stats.indexed += 1
@@ -228,6 +255,8 @@ class VaultIndexer:
                 stats.unchanged += 1
             elif outcome.action == "zoned":
                 stats.zoned_skipped += 1
+            elif outcome.action == "error":
+                stats.errors += 1
         for stale in known_before - seen:
             await self.remove_path(self._vault_dir / stale)
             stats.removed += 1
@@ -248,6 +277,11 @@ class VaultIndexer:
             self._zones.path_zone(_posix(path)) is not None
             or self._zones.path_zone(rel) is not None
         )
+
+
+def _is_unconfirmed_note(note: VaultNote) -> bool:
+    nox = note.frontmatter.get("nox")
+    return isinstance(nox, dict) and is_unconfirmed(str(nox.get("source") or ""))
 
 
 def _guess_title(body: str) -> str | None:

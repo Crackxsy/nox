@@ -345,6 +345,14 @@ def _release_forwarder(fwd: Spawned, identity: tuple[int, float] | None = None) 
     _close_fds(fwd)
 
 
+def _release_unclaimed(
+    starting: asyncio.Future[tuple[Spawned, int, tuple[int, float], range]],
+) -> None:
+    if not starting.cancelled() and starting.exception() is None:
+        forwarder, _port, identity, _ports = starting.result()
+        _release_forwarder(forwarder, identity)
+
+
 def forwarder_port_problem(port: int, own: tuple[int, float] | None, ports: range) -> str | None:
     """`None` when `port` is held by the forwarder `own` (pid, creation time) and every other
     listener on its container's `ports` is one of Nox's own live forwarders; otherwise why not.
@@ -1066,8 +1074,8 @@ class WindowsSandbox:
             port: int | None = None
             ports = range(0)
             if egress.wants_network and proxy_socket:
-                forwarder, port, identity, ports = await asyncio.to_thread(
-                    self._start_forwarder, work, proxy_socket, limits, sid
+                forwarder, port, identity, ports = await self._forwarder(
+                    work, proxy_socket, limits, sid
                 )
             env = self._child_env(work, port, extra_env, proxy_auth)
             try:
@@ -1150,8 +1158,8 @@ class WindowsSandbox:
             port: int | None = None
             ports = range(0)
             if egress.wants_network and proxy_socket:
-                forwarder, port, identity, ports = await asyncio.to_thread(
-                    self._start_forwarder, work, proxy_socket, limits, sid
+                forwarder, port, identity, ports = await self._forwarder(
+                    work, proxy_socket, limits, sid
                 )
             env = self._child_env(work, port, extra_env, proxy_auth)
             spawned = self._w.spawn(
@@ -1228,6 +1236,20 @@ class WindowsSandbox:
             kill=spawned.kill,
             cleanup=cleanup,
         )
+
+    async def _forwarder(
+        self, work: Path, pipe_path: str, limits: Limits, sid: str | None
+    ) -> tuple[Spawned, int, tuple[int, float], range]:
+        """`_start_forwarder` in a thread. A thread cannot be cancelled: when the caller is, the
+        forwarder it still brings up is released as soon as it is there."""
+        starting = asyncio.ensure_future(
+            asyncio.to_thread(self._start_forwarder, work, pipe_path, limits, sid)
+        )
+        try:
+            return await asyncio.shield(starting)
+        except asyncio.CancelledError:
+            starting.add_done_callback(_release_unclaimed)
+            raise
 
     def _start_forwarder(
         self, work: Path, pipe_path: str, limits: Limits, sid: str | None

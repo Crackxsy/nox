@@ -11,6 +11,7 @@ health check surfaces) is redacted for the same reason.
 from __future__ import annotations
 
 import asyncio
+import time
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -49,6 +50,7 @@ class TelegramBotClient:
         request_timeout_s: float = 35.0,
         min_backoff_s: float = 1.0,
         max_backoff_s: float = 30.0,
+        max_message_age_s: float = 300.0,
     ) -> None:
         self._api_base = api_base.rstrip("/")
         self._token_provider = token_provider
@@ -60,6 +62,9 @@ class TelegramBotClient:
         self._request_timeout_s = request_timeout_s
         self._min_backoff_s = min_backoff_s
         self._max_backoff_s = max_backoff_s
+        self._max_message_age_s = max_message_age_s
+        #: Messages not forwarded because they were sent long before they were fetched.
+        self.stale_dropped = 0
 
         self.connected = False
         self.last_error = ""
@@ -177,6 +182,12 @@ class TelegramBotClient:
         sender_id = str(sender.get("id", ""))
         chat_id = str(chat.get("id", ""))
         if not sender_id or not chat_id:
+            return
+        # Telegram keeps messages for a day: "lights off" from this morning is not for now.
+        sent_at = message.get("date")
+        if isinstance(sent_at, int) and time.time() - sent_at > self._max_message_age_s:
+            self.stale_dropped += 1
+            log.warning("telegram.stale_message_dropped", age_s=int(time.time() - sent_at))
             return
         await self._on_message(update_id, sender_id, chat_id, text)
 

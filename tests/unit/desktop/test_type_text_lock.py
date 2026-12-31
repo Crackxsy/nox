@@ -82,6 +82,10 @@ def setup(
         audit=lambda *_a: None,
         clock=lambda: world.now,
         confirmation_pending=lambda: world.pending,
+        process_name=lambda _pid: "editor.exe",
+        window_class=lambda _handle: "Notepad",
+        focused_button=lambda: None,
+        default_button=lambda: None,
     )
     registry = ToolRegistry()
     probe = Probe([window])
@@ -137,3 +141,39 @@ async def test_without_computer_use_a_window_naming_nox_still_gets_nothing(
     assert spec is not None
     answer = await spec.handler({"handle": DASHBOARD_TAB.handle, "text": "x"})
     assert answer["ok"] is False and typed == []
+
+
+@pytest.mark.parametrize(
+    ("arguments", "typed_anything"),
+    [
+        ({"text": "hallo"}, False),
+        ({"text": "hallo welt"}, False),
+        ({"text": "x", "press_enter": True}, False),
+    ],
+)
+async def test_nothing_is_typed_into_a_focused_button(
+    monkeypatch: pytest.MonkeyPatch, arguments: dict[str, Any], typed_anything: bool
+) -> None:
+    handler, computer, _probe, typed = setup(monkeypatch, EDITOR, World())
+    computer._focused_button = lambda: "&Senden"
+
+    answer = await handler({"handle": EDITOR.handle, **arguments})
+
+    assert answer["ok"] is typed_anything
+    assert bool(typed) is typed_anything
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [{"text": "x", "press_enter": True}, {"text": "x\n"}, {"text": "x\ry"}],
+)
+async def test_an_enter_does_not_press_the_default_button(
+    monkeypatch: pytest.MonkeyPatch, arguments: dict[str, Any]
+) -> None:
+    handler, computer, _probe, typed = setup(monkeypatch, EDITOR, World())
+    computer._default_button = lambda: "&Senden"
+
+    answer = await handler({"handle": EDITOR.handle, **arguments})
+
+    assert answer["ok"] is False and "yourself" in answer["error"]
+    assert typed == []

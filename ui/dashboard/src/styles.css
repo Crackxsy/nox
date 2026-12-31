@@ -1530,6 +1530,10 @@ details > summary:hover {
   background: var(--ok);
 }
 
+.dot--unknown {
+  background: var(--ctl);
+}
+
 .dot--warn {
   background: var(--danger);
 }

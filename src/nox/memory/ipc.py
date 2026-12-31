@@ -9,15 +9,16 @@ model.
 
 from __future__ import annotations
 
-from typing import Annotated, Any
+from typing import Annotated, Any, Protocol
 
 from pydantic import BaseModel, StringConstraints
 
 from nox.core.logging import get_logger
+from nox.data.repos import MemoryItemRow
 from nox.ipc.dispatch import EmptyPayload, RequestContext, RequestRegistry
 from nox.ipc.errors import ERR_PERMISSION, IpcError
 from nox.ipc.roles import LOCAL_UI_ROLES, UI_ROLES
-from nox.memory.capture import PROFILE_TYPES, UserProfile, confirmed_source, is_unconfirmed
+from nox.memory.capture import PROFILE_TYPES, UserProfile, is_unconfirmed
 from nox.memory.importance import MemoryType
 from nox.memory.items import MemoryService, MemoryWriteRefusedError
 
@@ -28,6 +29,12 @@ __all__ = ["register_memory_ipc"]
 #: The two user-facing clients, never a plugin, a worker or a phone.
 
 _PROFILE_TYPE_NAMES = frozenset(t.value for t in PROFILE_TYPES)
+
+
+class AuditSink(Protocol):
+    def append(
+        self, *, actor: str, tool: str, action: str, target: str, decision: str, result: str
+    ) -> int: ...
 
 
 class ProfileAdd(BaseModel):
@@ -44,8 +51,28 @@ class ProfileConfirm(BaseModel):
 
 
 def register_memory_ipc(
-    registry: RequestRegistry, profile: UserProfile, memory: MemoryService
+    registry: RequestRegistry,
+    profile: UserProfile,
+    memory: MemoryService,
+    *,
+    audit: AuditSink | None = None,
 ) -> None:
+    def record(actor: str, action: str, item_id: int) -> None:
+        """One audit line per change: which fact, never what it says."""
+        if audit is not None:
+            audit.append(
+                actor=actor,
+                tool="memory",
+                action=action,
+                target=str(item_id),
+                decision="allow",
+                result="ok",
+            )
+
+    def fact(item_id: int) -> MemoryItemRow | None:
+        row = memory.repo.get(item_id)
+        return row if row is not None and row.type in _PROFILE_TYPE_NAMES else None
+
     async def p_list(_ctx: RequestContext, _payload: EmptyPayload) -> dict[str, Any]:
         return {
             "items": [
@@ -68,26 +95,34 @@ def register_memory_ipc(
         try:
             # Typed in by the user: as important as "merk dir", which is what it is.
             row = await memory.create(
-                payload.text.strip(), type=kind, source=f"user:{ctx.role}", explicit=True
+                payload.text.strip(),
+                type=kind,
+                source=f"user:{ctx.role}",
+                explicit=True,
+                lifts_block=True,
             )
         except MemoryWriteRefusedError as exc:
             raise IpcError(ERR_PERMISSION, str(exc)) from exc
+        record(ctx.role, "add", row.id)
         log.info("memory.profile_added", id=row.id, by=ctx.role)
         return {"ok": True, "id": row.id}
 
     async def p_forget(ctx: RequestContext, payload: ProfileForget) -> dict[str, Any]:
-        known = {row.id for row in profile.items()}
-        if payload.id not in known:
+        if fact(payload.id) is None:
             return {"ok": False, "reason": "not a fact about the user"}
         ok = await memory.delete(payload.id, reason=f"forgotten by {ctx.role}")
+        if ok:
+            record(ctx.role, "forget", payload.id)
         log.info("memory.profile_forgotten", id=payload.id, by=ctx.role, ok=ok)
         return {"ok": ok}
 
     async def p_confirm(ctx: RequestContext, payload: ProfileConfirm) -> dict[str, Any]:
-        row = next((r for r in profile.items() if r.id == payload.id), None)
+        row = fact(payload.id)
         if row is None or not is_unconfirmed(row.source):
             return {"ok": False, "reason": "not an unconfirmed fact"}
-        ok = memory.repo.set_source(row.id, confirmed_source(row.source))
+        ok = memory.confirm(row)
+        if ok:
+            record(ctx.role, "confirm", row.id)
         log.info("memory.profile_confirmed", id=row.id, by=ctx.role, ok=ok)
         return {"ok": ok}
 

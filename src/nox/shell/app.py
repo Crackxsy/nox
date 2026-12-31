@@ -116,6 +116,7 @@ class _Signals(QObject):
     event_received = Signal(object)  # envelope dict, emitted from the bridge thread
     hotkey = Signal(object, bool)  # (HotkeyAction, pressed), emitted from pynput thread
     ping = Signal(bool)
+    kill_unanswered = Signal()  # the core did not take a stop, from the bridge thread
     reconnected = Signal()  # the client came back on its own, emitted from the bridge thread
     observed = Signal(object)  # an `Observed`, emitted from the observer thread
 
@@ -168,6 +169,7 @@ class ShellApp:
         self._signals.reconnected.connect(self._ask_again)
         self._signals.hotkey.connect(self._on_hotkey_main)
         self._signals.ping.connect(self._on_ping_result)
+        self._signals.kill_unanswered.connect(self._kill_via_supervisor)
         self._signals.observed.connect(self._on_observed)
         # The pet steps aside and slows down around games (`pet_quiet`). `_quiet_hidden` is only
         # the automatic part: the user's own show/hide choice stays in `model.pet_visible`.
@@ -591,7 +593,7 @@ class ShellApp:
         self._request(
             "privacy.set",
             {"mode": mode.value},
-            failure_text="Privatsphäre-Modus nicht geändert",
+            failure_text="Privatsphäre-Modus nicht bestätigt",
         )
 
     def toggle_mute(self) -> None:
@@ -667,15 +669,28 @@ class ShellApp:
         self.tray.refresh(self.model)
 
     def kill_switch(self, origin: str) -> str:
-        """Kill via core when connected, else via supervisor. Returns the path used."""
+        """Kill via core when connected, else via supervisor. Returns the path used.
+
+        A core that looks connected and does not answer is stopped by the supervisor."""
         path = kill_path(self.model)
         if path == "core":
-            self._request(
+            fut = self._request(
                 "security.kill",
                 {"reason": "user", "origin": origin},
                 failure_text="Stopp nicht ausgelöst",
             )
+            if fut is None:
+                return self._kill_via_supervisor()
+            fut.add_done_callback(self._after_core_kill)
             return path
+        return self._kill_via_supervisor()
+
+    def _after_core_kill(self, fut: Future[Any]) -> None:
+        """Bridge thread, like `_on_status`."""
+        if fut.cancelled() or fut.exception() is not None:
+            self._signals.kill_unanswered.emit()
+
+    def _kill_via_supervisor(self) -> str:
         sup_token = read_supervisor_token(self.runtime_dir)
         host = self.endpoints.host if self.endpoints else "127.0.0.1"
         port = (
@@ -703,7 +718,7 @@ class ShellApp:
         self.model.own_control = False
         self._sync_control_banner()
         self.tray.refresh(self.model)
-        return path
+        return "supervisor"
 
     def _kill_from_tray(self) -> None:
         self.kill_switch("tray")

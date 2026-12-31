@@ -21,6 +21,7 @@ from nox.security.model import (
 from nox.security.permissions import DefaultPermissionEngine, PrivacySnapshot
 from nox.security.privacy import PrivacyService
 from nox.security.profiles import PROFILE_IDS
+from nox.tools.executor import split_tool_action
 from tests.unit.fakes import FakeBus
 
 from .conftest import MutableClock, req
@@ -363,3 +364,23 @@ def test_request_model_is_frozen() -> None:
     r = PermissionRequest(agent="a", tool="t", action="x", mode="m", risk=Risk.LOW)
     with pytest.raises(Exception):  # noqa: B017 - pydantic frozen raises ValidationError
         r.tool = "other"  # type: ignore[misc]
+
+
+@pytest.mark.parametrize(
+    "name", ["memory.write", "vault.append_inbox", "reminder.set", "clip.tag", "pm.story.create"]
+)
+def test_a_tainted_conversation_confirms_what_would_be_kept(
+    engine: DefaultPermissionEngine, name: str
+) -> None:
+    tool, action = split_tool_action(name)  # as the executor builds it
+    risk = Risk.MEDIUM if tool in ("memory", "vault") else Risk.LOW
+    request = req(tool, action, risk, conversation="c1")
+    before = engine.check(request)
+    engine.mark_tainted("c1", "text from a web page")
+
+    after = engine.check(request)
+
+    assert before.decision is Decision.ALLOW
+    assert (after.decision, after.rule_id) == (Decision.CONFIRM, "taint.memory_write")
+    search = req("memory", "search", Risk.READ, conversation="c1")
+    assert engine.check(search).decision is Decision.ALLOW

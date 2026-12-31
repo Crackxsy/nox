@@ -95,8 +95,8 @@ and the history, all reviewed test fixtures or placeholder literals documented i
 defect, so it does not consume review time as if it were one. Both commands also run in the CI job
 "Release hygiene".
 
-There is no dependency vulnerability scan in CI yet (`docs/RELEASE_CHECKLIST.md`, item 14); say so
-in the package rather than implying one.
+Known vulnerabilities in the pinned dependencies are checked by the "Dependency audit" CI jobs
+(`.github/workflows/dependency-audit.yml`, `docs/RELEASE_CHECKLIST.md` item 14).
 
 ## 6. What the reviewer should attack
 

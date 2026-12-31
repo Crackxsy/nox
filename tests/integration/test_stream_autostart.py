@@ -27,6 +27,7 @@ from nox.app import DEFAULTS_PATH, PROFILES_DIR, REPO_ROOT, NoxCore
 from nox.core.boot.extensions import install_extensions
 from nox.core.config import load_config
 from nox.core.events import E, Event
+from nox.plugins import manager as plugin_manager
 from nox.plugins.manager import PluginState
 from nox.security import service as security_service
 from nox.security.model import Decision
@@ -146,7 +147,13 @@ async def servers() -> Any:
 
 
 @pytest.fixture
-async def core(tmp_path: Path, servers: Any, monkeypatch: pytest.MonkeyPatch) -> Any:
+def shipped() -> bool:
+    """Whether the copied plugin folder stands for the one that ships with Nox."""
+    return True
+
+
+@pytest.fixture
+async def core(tmp_path: Path, servers: Any, shipped: bool, monkeypatch: pytest.MonkeyPatch) -> Any:
     obs, irc = servers
     monkeypatch.setattr(
         security_service,
@@ -155,6 +162,10 @@ async def core(tmp_path: Path, servers: Any, monkeypatch: pytest.MonkeyPatch) ->
     )
     plugins = _plugins_dir(tmp_path, obs_port=obs.port, irc_port=irc.port)
     profiles = _profiles_dir(tmp_path, obs.port, irc.port)
+    if shipped:
+        # Core knows a tool by name (effects, per-call risk) only in the shipped plugin folder; the
+        # copies here differ from it in ports alone.
+        monkeypatch.setattr(plugin_manager, "PLUGINS_DIR", plugins)
     core = NoxCore(_config(tmp_path, plugins), voice=False, profiles_dir=profiles, extensions=False)
     await asyncio.wait_for(core.start(), timeout=90)
     # Only what this flow needs: no settings extension, so no Twitch token check reaches out.
@@ -259,3 +270,21 @@ async def test_generic_obs_requests_through_the_real_core(core: NoxCore, servers
     )
     assert not stop.ok and len(asked) == 1  # refused without a question
     assert "StopStream" not in [t for t, _ in obs.requests]
+
+
+@pytest.mark.parametrize("shipped", [False])
+async def test_an_obs_plugin_from_another_folder_asks_before_a_read(
+    core: NoxCore, servers: Any
+) -> None:
+    obs, _irc = servers
+    await _until(lambda: obs.identify_count >= 1, "obs plugin connected")
+    asked: list[dict[str, Any]] = []
+    await _answer_permissions(core, False, asked)
+
+    read = await core.tool_executor.call(
+        "nox.chat", "obs.request", {"request_type": "GetRecordDirectory"}, mode="companion"
+    )
+    assert not read.ok
+    # The manifest's one action and risk, not the core's per-request classification.
+    assert [(a["action"], a["risk"]) for a in asked] == [("request", "high")]
+    assert "GetRecordDirectory" not in [t for t, _ in obs.requests]

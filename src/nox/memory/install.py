@@ -14,6 +14,7 @@ unguarded.
 from __future__ import annotations
 
 import asyncio
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
@@ -28,7 +29,7 @@ from nox.core.health_reasons import OK, note_detail
 from nox.core.logging import get_logger
 from nox.core.orchestrator import TurnContext
 from nox.data.repos import MemoryItemRepository
-from nox.memory.capture import FactCapture, UserProfile
+from nox.memory.capture import FactCapture, UserProfile, note_turn_text
 from nox.memory.embeddings import EmbeddingService
 from nox.memory.ipc import register_memory_ipc
 from nox.memory.items import MemoryService
@@ -44,6 +45,13 @@ log = get_logger(__name__)
 #: Marker set on an orchestrator whose prompt this module already wrapped, so a second install
 #: cannot stack two adapters on top of each other.
 _ADAPTER_MARKER = "_nox_memory_prompt_adapter"
+
+#: How often expired memory items and old note versions are purged.
+RETENTION_INTERVAL_S = 3600.0
+
+#: How long one answer of the embedding model counts for the health view, and how long to wait.
+_PROBE_TTL_S = 300.0
+_PROBE_TIMEOUT_S = 5.0
 
 
 class _Core(Protocol):
@@ -91,6 +99,7 @@ class _PromptAdapter:
         setattr(self._orchestrator, _ADAPTER_MARKER, None)
 
     async def __call__(self, query: str) -> TurnContext:
+        note_turn_text(query)  # before the first await: in the turn's own context
         try:
             result = await asyncio.wait_for(
                 self._retrieval.retrieve(query, k=self._k), timeout=self._timeout_s
@@ -107,6 +116,7 @@ class _PromptAdapter:
             block=f"## Memory context (retrieved)\n{_CONTEXT_NOTE}\n{block}" if block else "",
             relevance=result.relevance,
             items=len(result.items),
+            notes=any(item.kind == "vault_chunk" for item in result.items),
         )
 
 
@@ -140,6 +150,8 @@ class MemoryRuntime:
     scan_task: asyncio.Task[Any] | None = field(default=None, repr=False)
     scan_error: str = ""
     prompt_adapter: _PromptAdapter | None = field(default=None, repr=False)
+    retention_task: asyncio.Task[None] | None = field(default=None, repr=False)
+    _probe: tuple[float, bool] | None = field(default=None, init=False, repr=False)
 
     async def stop(self) -> None:
         if self.capture is not None:
@@ -148,6 +160,9 @@ class MemoryRuntime:
         if self.scan_task is not None and not self.scan_task.done():
             self.scan_task.cancel()
             await asyncio.gather(self.scan_task, return_exceptions=True)
+        if self.retention_task is not None:
+            self.retention_task.cancel()
+            await asyncio.gather(self.retention_task, return_exceptions=True)
         if self.prompt_adapter is not None:
             self.prompt_adapter.uninstall()
             self.prompt_adapter = None
@@ -161,7 +176,31 @@ class MemoryRuntime:
             )
         if self.scan_error:
             return HealthStatus.LIMITED, note_detail(name, "vault_scan_failed", self.scan_error)
+        if not await self._embeddings_answer():
+            return HealthStatus.LIMITED, note_detail(
+                name, "embeddings_unavailable", "no embeddings; search is by keyword only"
+            )
         return HealthStatus.AVAILABLE, OK
+
+    async def _embeddings_answer(self) -> bool:
+        now = time.monotonic()
+        if self._probe is None or now - self._probe[0] >= _PROBE_TTL_S:
+            try:
+                up = await asyncio.wait_for(self.embeddings.available(), _PROBE_TIMEOUT_S)
+            except TimeoutError:
+                up = False
+            self._probe = (now, up)
+        return self._probe[1]
+
+
+async def keep_forgetting(job: RetentionJob, *, interval_s: float = RETENTION_INTERVAL_S) -> None:
+    """`job.run` now and then every `interval_s`, until cancelled. A failed run is retried."""
+    while True:
+        try:
+            await job.run()
+        except Exception as exc:  # noqa: BLE001 - the next run tries again
+            log.warning("memory.retention_failed", error=f"{type(exc).__name__}: {exc}")
+        await asyncio.sleep(interval_s)
 
 
 def _build_embed_provider(core: _Core, embed_model: str) -> tuple[OllamaProvider | None, str]:
@@ -206,6 +245,8 @@ def install(core: _Core) -> MemoryRuntime:
         embeddings,
         max_tokens=cfg.retrieval_max_tokens,
         min_score=cfg.retrieval_min_score,
+        zones=privacy,
+        vault_dir=vault_dir,
     )
 
     async def on_index_updated(path: str, chunk_count: int) -> None:
@@ -225,7 +266,13 @@ def install(core: _Core) -> MemoryRuntime:
         indexer=indexer,
         watcher=VaultWatcher(indexer, vault_dir, debounce_s=cfg.vault_watch_debounce_s),
         writer=VaultWriter(core.db, vault_dir, zones=privacy),
-        memory=MemoryService(memory_repo, privacy, embeddings=embeddings, bus=core.bus),
+        memory=MemoryService(
+            memory_repo,
+            privacy,
+            embeddings=embeddings,
+            bus=core.bus,
+            secrets=core.security.secrets,
+        ),
         retrieval=retrieval,
         retention=RetentionJob(
             memory_repo,
@@ -267,7 +314,10 @@ def install(core: _Core) -> MemoryRuntime:
             batch_turns=cfg.capture_batch_turns,
         )
         core.orchestrator.on_turn_complete = runtime.capture.observe
-    register_memory_ipc(core.registry, runtime.profile, runtime.memory)
+    register_memory_ipc(core.registry, runtime.profile, runtime.memory, audit=core.security.audit)
+    runtime.retention_task = asyncio.get_running_loop().create_task(
+        keep_forgetting(runtime.retention), name="nox-memory-retention"
+    )
 
     if vault_present:
         if cfg.full_scan_on_boot:
@@ -279,6 +329,8 @@ def install(core: _Core) -> MemoryRuntime:
 
     async def _on_stopping(_event: Event) -> None:
         runtime.watcher.stop()
+        if runtime.retention_task is not None:
+            runtime.retention_task.cancel()
 
     core.bus.subscribe(E.SYSTEM_STOPPING, _on_stopping)
     _register_health_check(core, runtime)
@@ -328,4 +380,4 @@ def _register_health_check(core: _Core, runtime: MemoryRuntime) -> None:
         log.debug("memory.health_check_already_registered")
 
 
-__all__ = ["MemoryRuntime", "install"]
+__all__ = ["MemoryRuntime", "install", "keep_forgetting"]

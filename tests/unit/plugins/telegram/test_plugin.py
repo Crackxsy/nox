@@ -118,12 +118,10 @@ async def test_send_is_rate_limited(telegram: FakeTelegram, plugin):
     assert telegram.sent == [("42", "eins")]  # the refused send never reached the API
 
 
-async def test_long_text_is_truncated_not_dropped(telegram: FakeTelegram, plugin):
+async def test_a_long_text_without_a_break_is_split_not_cut(telegram: FakeTelegram, plugin):
     await plugin.send(TelegramSendInput(text="x" * 4000, chat_id="42"))
 
-    _, text = telegram.sent[0]
-    assert len(text) <= 3502
-    assert text.endswith(" …")
+    assert [len(text) for _, text in telegram.sent] == [3500, 500]
 
 
 async def test_api_failure_is_reported_as_unavailable(telegram: FakeTelegram, plugin):

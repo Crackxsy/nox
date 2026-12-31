@@ -168,10 +168,11 @@ class SupervisorClient:
                 await self._handle(envelope, writer)
         finally:
             heartbeat.cancel()
-            try:
-                await heartbeat
-            except asyncio.CancelledError:
-                pass
+            # Not `await heartbeat` under `except CancelledError`: that would also swallow a
+            # `stop()` arriving here, and the reconnect loop would run on for ever.
+            await asyncio.wait({heartbeat})
+            if not heartbeat.cancelled() and (failure := heartbeat.exception()) is not None:
+                raise failure
 
     async def _authenticate(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
@@ -283,5 +284,5 @@ class SupervisorClient:
         try:
             writer.close()
             await writer.wait_closed()
-        except (OSError, asyncio.CancelledError):
+        except OSError:  # never CancelledError: that is `stop()` asking the client task to end
             pass

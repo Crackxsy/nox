@@ -17,6 +17,8 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import os
+import shutil
 import threading
 import uuid
 from dataclasses import dataclass
@@ -62,6 +64,8 @@ class OverlayTokenStore:
     def __init__(self, path: Path) -> None:
         self._path = path
         self._lock = threading.Lock()
+        #: The file holds something that could not be read; it is kept aside when written over.
+        self._unreadable = False
         self._entries: list[_Stored] = self._load()
 
     @property
@@ -77,9 +81,13 @@ class OverlayTokenStore:
             # A damaged file means no overlay can connect until one is issued again - never that
             # an unknown token is accepted.
             log.warning("overlay_tokens_unreadable", path=str(self._path), error=str(exc))
+            self._unreadable = True
             return []
         entries: list[_Stored] = []
-        for item in raw.get("credentials", []) if isinstance(raw, dict) else []:
+        items = raw.get("credentials", []) if isinstance(raw, dict) else None
+        if not isinstance(items, list):
+            self._unreadable, items = True, []
+        for item in items:
             try:
                 entries.append(
                     _Stored(
@@ -92,15 +100,37 @@ class OverlayTokenStore:
                     )
                 )
             except (KeyError, TypeError):
-                continue
+                self._unreadable = True
         return entries
 
-    def _save(self, entries: list[_Stored] | None = None) -> None:
-        kept = self._entries if entries is None else entries
+    def _save(self, entries: list[_Stored]) -> None:
+        """Write `entries`; the caller takes them over only once this returned."""
         data: dict[str, Any] = {
-            "credentials": [{**e.credential.public(), "sha256": e.digest} for e in kept]
+            "credentials": [{**e.credential.public(), "sha256": e.digest} for e in entries]
         }
-        write_secret_file(self._path, json.dumps(data, indent=2))
+        kept = self._keep_unreadable() if self._unreadable else None
+        try:
+            write_secret_file(self._path, json.dumps(data, indent=2))
+        except BaseException:
+            if kept is not None:
+                kept.unlink(missing_ok=True)  # the original is still where it was
+            raise
+        if kept is not None:
+            log.warning("overlay_tokens_set_aside", path=str(kept))
+        self._unreadable = False
+
+    def _keep_unreadable(self) -> Path | None:
+        """Give what could not be read a second name, without taking the first away: the write
+        replaces the file in one step. Raises rather than lose it."""
+        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%f")
+        kept = self._path.with_name(f"{self._path.name}.unreadable-{stamp}")
+        try:
+            os.link(self._path, kept)
+        except FileNotFoundError:
+            return None
+        except OSError:
+            shutil.copy2(self._path, kept)  # a filesystem without hard links
+        return kept
 
     def issue(self, label: str = OBS_LABEL) -> tuple[OverlayCredential, str]:
         """A new credential for `label`, replacing (revoking) any earlier one with that label.
@@ -156,12 +186,13 @@ class OverlayTokenStore:
                 ),
                 target.digest,
             )
-            self._entries = [
+            entries = [
                 relabelled if e is target else e
                 for e in self._entries
                 if e.credential.credential_id not in doomed
             ]
-            self._save()
+            self._save(entries)
+            self._entries = entries
         return doomed
 
     def revoke(self, credential_id: str) -> bool:
@@ -169,8 +200,8 @@ class OverlayTokenStore:
             kept = [e for e in self._entries if e.credential.credential_id != credential_id]
             if len(kept) == len(self._entries):
                 return False
+            self._save(kept)
             self._entries = kept
-            self._save()
         log.info("overlay_credential_revoked", credential=credential_id)
         return True
 
@@ -182,8 +213,9 @@ class OverlayTokenStore:
             ]
             if not doomed:
                 return []
-            self._entries = [e for e in self._entries if e.credential.label != label]
-            self._save()
+            entries = [e for e in self._entries if e.credential.label != label]
+            self._save(entries)
+            self._entries = entries
         log.info("overlay_credentials_revoked", label=label, count=len(doomed))
         return doomed
 

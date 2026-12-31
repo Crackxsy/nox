@@ -8,6 +8,7 @@ Items that only the maintainer can do are marked **Owner action**.
 **Last reviewed:** 2026-11-21, against `develop` after the node refactor (#223). CI on that commit
 was green: every job of `ci.yml`, the `Docs` workflow, `Installer (Windows)` and `Nox-OS image`. The
 latest published release is 0.5.0; it carries no assets (no installer, no signed manifest).
+Item 23 was updated afterwards, when the installer was added to the release workflow.
 
 Status words: **done** (checked), **partly** (some of the evidence exists, the rest is named),
 **open** (nothing to show yet).
@@ -29,7 +30,7 @@ Status words: **done** (checked), **partly** (some of the evidence exists, the r
 | 11 | External security review delivered, findings triaged | open (owner) |
 | 12 | Security negative-test suite green in CI | partly |
 | 13 | Secrets scan clean on tree and history | done |
-| 14 | Dependency vulnerability scan | open |
+| 14 | Dependency vulnerability scan | done |
 | 15 | CI green, no secret leakage via logs | partly |
 | 16 | `CHANGELOG.md` and versioning | partly |
 | 17 | Support policy published | done |
@@ -38,7 +39,7 @@ Status words: **done** (checked), **partly** (some of the evidence exists, the r
 | 20 | Publication runbook executed | partly (owner) |
 | 21 | Release signing key and the `release-signing` environment | partly (first signed release missing) |
 | 22 | Windows Authenticode signing of the installer | open (owner) |
-| 23 | Windows installer built and attached by the release workflow | open |
+| 23 | Windows installer built and attached by the release workflow | partly (no release yet) |
 | 24 | Software bill of materials (SBOM) for a release | open |
 | 25 | A release that carries the Linux installer | open (owner) |
 | 26 | Decision on encrypting stored data at rest | open (owner) |
@@ -135,15 +136,13 @@ Status words: **done** (checked), **partly** (some of the evidence exists, the r
       protection are enabled on the repository.
       _Evidence: CI job "Release hygiene" (a required check; for a pull request it scans the commits
       it adds, for a push the pushed branch), `docs/scan_policy_secrets.yaml`._
-- [ ] **14. Dependency vulnerability scan: no unaddressed critical or high finding** - **open.**
-      There is no `pip-audit` or `npm audit` step in CI; only the license audit and the secrets scan
-      are gates. What exists: Dependabot version updates for pip and npm
-      (`.github/dependabot.yml`) and Dependabot security updates on the repository. A manual
-      `npm audit` currently reports one high finding in a development-only tool of the dashboard
-      ([#221](https://github.com/Crackxsy/nox/issues/221)); nothing comparable has been run for the
-      Python dependencies. Add a CI step (or document why Dependabot alone is enough) and attach a
-      clean report.
-      _Evidence needed: a scan report from a CI run for both ecosystems._
+- [x] **14. Dependency vulnerability scan: no unaddressed critical or high finding** - CI checks the
+      pinned dependencies on every pull request, after every merge and once a week:
+      `scripts/audit_dependencies.py` runs `pip-audit` over `uv.lock` and the requirement locks (any
+      known vulnerability fails), and `npm audit` covers both UIs (shipped packages: any severity;
+      build and test tools: moderate and above). No advisory is excepted. Dependabot version and
+      security updates stay on.
+      _Evidence: the "Dependency audit" jobs (`.github/workflows/dependency-audit.yml`)._
 - [ ] **15. CI green on the public repository configuration, no secret leakage via logs** -
       **partly.** CI is green on `develop` (all jobs, `Docs`, `Installer (Windows)`, `Nox-OS
       image`), and the license audit is no longer red: the earlier failure over `piper-tts` ended
@@ -167,8 +166,7 @@ Status words: **done** (checked), **partly** (some of the evidence exists, the r
 - [x] **17. Support policy published** - see "Support policy" below and the README's "Support".
       _Evidence: this document, README._
 - [ ] **18. No known critical security vulnerability remains** - **open.** It cannot be checked
-      before the external review (item 11) or a written, accepted deferral of it, and the
-      dependency scan (item 14). Open security findings are tracked as issues with the label
+      before the external review (item 11) or a written, accepted deferral of it. Open security findings are tracked as issues with the label
       `security`.
 - [x] **19. No secrets, personal data or vault contents in the published repository or its
       history** - the public history starts with a squashed snapshot authored with a noreply
@@ -206,11 +204,10 @@ Status words: **done** (checked), **partly** (some of the evidence exists, the r
       ongoing cost and an identity check) and a signing step in the build; the release manifest's
       Ed25519 signature does not replace it, because the installer cannot check that itself.
       _Evidence needed: a signed `Nox-Setup-<version>.exe` whose signature `signtool verify` accepts._
-- [ ] **23. Windows installer built and attached by the release workflow** - **open.** The installer
-      is built and smoke-tested by `installer-windows.yml`, but `release-assets.yml` does not build
-      it, so it is not a release asset and not in the signed manifest
-      ([`RELEASES.md`](RELEASES.md)). Until it is, the only Windows routes are from source or a
-      self-built installer.
+- [ ] **23. Windows installer built and attached by the release workflow** - **partly.**
+      `release-assets.yml` builds `Nox-Setup-<version>.exe`, installs, upgrades and uninstalls it
+      on a throw-away runner, and attaches it with its SHA-256, listed in the manifest
+      ([`RELEASES.md`](RELEASES.md)). No release has been published that way yet.
       _Evidence needed: the installer among a release's assets, listed in its manifest._
 - [ ] **24. Software bill of materials (SBOM) for a release** - **open.** Nothing generates one.
       `docs/THIRD_PARTY_LICENSES.md` lists names, versions and licenses and the lock files pin
@@ -247,7 +244,6 @@ warranty disclaimer of the Apache License 2.0 (§7/§8) - no promise beyond that
   tags for the old changelog entries (16), the release that carries the Linux installer (25) and the
   decision on encryption at rest (26).
 - **Needs a non-development machine** (7, 8, 9): a fresh Windows 11 PC or VM, and a Raspberry Pi.
-- **Needs code:** a dependency scan in CI (14), the SBOM (24), the Windows installer in the release
-  workflow (23), and replacing Piper with a permissively licensed TTS engine so bundled builds can
+- **Needs code:** the SBOM (24), and replacing Piper with a permissively licensed TTS engine so bundled builds can
   ship under Apache-2.0 alone ([#21](https://github.com/Crackxsy/nox/issues/21)) - the GPL notice in
   `NOTICE` is the interim answer, not the end state.

@@ -12,14 +12,14 @@ from __future__ import annotations
 import asyncio
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from nox.core.events import E, Event, EventBus
 from nox.core.state import StateManager
 from nox.pm.focus import FocusService
 from nox.pm.index import PmIndex
 from nox.pm.models import WorkItem
-from nox.pm.vault_repo import PmVaultRepo
+from nox.pm.vault_repo import PmVaultRepo, check_story_title
 from nox.security.model import Risk
 from nox.tools.registry import ToolRegistry, ToolSpec
 
@@ -46,10 +46,15 @@ class _StoryGetInput(BaseModel):
 class _StoryCreateInput(BaseModel):
     id: str = Field(pattern=r"^ST-\d+-\d+$")
     epic_id: str = Field(pattern=r"^EPIC-\d+$")
-    title: str
+    title: str = Field(min_length=1, max_length=150)
     priority: str = "P2"
     estimate: str = "M"
     requirements: list[str] = Field(default_factory=list)
+
+    @field_validator("title")
+    @classmethod
+    def _no_path(cls, value: str) -> str:
+        return check_story_title(value)
 
 
 class _StoryUpdateStatusInput(BaseModel):
@@ -96,6 +101,7 @@ def make_project_list_tool(repo: PmVaultRepo) -> ToolSpec:
         risk=Risk.READ,
         side_effects=False,
         local=True,
+        private_content=True,
         handler=handler,
     )
 
@@ -113,6 +119,7 @@ def make_epic_list_tool(index: PmIndex) -> ToolSpec:
         risk=Risk.READ,
         side_effects=False,
         local=True,
+        private_content=True,
         handler=handler,
         targets=lambda p: str(p.get("status") or ""),
     )
@@ -137,6 +144,7 @@ def make_story_list_tool(index: PmIndex) -> ToolSpec:
         risk=Risk.READ,
         side_effects=False,
         local=True,
+        private_content=True,
         handler=handler,
         targets=lambda p: str(p.get("epic_id") or ""),
     )
@@ -158,6 +166,7 @@ def make_story_get_tool(index: PmIndex, state: StateManager | None) -> ToolSpec:
         risk=Risk.READ,
         side_effects=False,
         local=True,
+        private_content=True,
         handler=handler,
         targets=lambda p: str(p.get("id") or ""),
     )
@@ -233,6 +242,7 @@ def make_focus_today_tool(focus: FocusService) -> ToolSpec:
         risk=Risk.READ,
         side_effects=False,
         local=True,
+        private_content=True,
         handler=handler,
     )
 

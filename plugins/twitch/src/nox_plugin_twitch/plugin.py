@@ -33,7 +33,7 @@ from nox.ipc.errors import ERR_PERMISSION, ERR_RATE_LIMITED, ERR_VALIDATION, Ipc
 from nox.plugins.api import PluginApi
 from nox.security.model import Risk
 
-from .irc_client import TwitchIrcClient, has_line_break
+from .irc_client import TwitchIrcClient, TwitchRejectedError, has_line_break
 from .moderation import ModerationGate
 from .outbound import filter_outbound
 from .protocol import ChatTags, non_negative_int
@@ -425,7 +425,7 @@ class TwitchPlugin:
 
     # -- send path (shared by the tool and every built-in command reply) ------------------------
 
-    async def _send(self, text: str) -> dict[str, Any]:
+    async def _send(self, text: str, *, checked: bool = False) -> dict[str, Any]:
         # `IpcError`, not a plain exception: a plain exception raised inside a tool handler is
         # re-wrapped into a generic "handler failed" message on its way back across the worker's
         # IPC boundary (`nox.ipc.client.IpcClient._answer`'s `except Exception` branch) - only an
@@ -450,14 +450,20 @@ class TwitchPlugin:
             raise IpcError(ERR_RATE_LIMITED, f"rate limited: {rate_reason}")
         # Remembered before it leaves, so it is known however fast it comes back.
         self._sent_lines.append((self._clock(), text))
-        await self.client.send_privmsg(text)
+        if not checked:
+            await self.client.send_privmsg(text)
+        else:
+            try:
+                await self.client.send_checked(text)
+            except TwitchRejectedError as exc:
+                raise IpcError(ERR_PERMISSION, f"Twitch refused the message: {exc}") from exc
         return {"sent": True, "text": text}
 
     # -- tools -------------------------------------------------------------------------------------
 
     async def chat_send(self, data: ChatSendInput) -> dict[str, Any]:
         """`twitch.chat.send`: low risk, rate-limited, moderation-gated."""
-        return await self._send(data.text)
+        return await self._send(data.text, checked=True)
 
     async def chat_status_read(self, _data: EmptyInput) -> dict[str, Any]:
         """`twitch.chat.status.read`: read-only connection status, never fakes "connected"."""

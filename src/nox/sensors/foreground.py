@@ -89,7 +89,13 @@ class ForegroundSensor:
             and (info.process_name == self._last.process_name)
         ):
             return self._last
-        self._last = info
+        # Nothing counts as sampled until it is written down: a sample that fails half way, and
+        # whatever window follows it, is taken in full again.
+        self._last = None
+
+        # First of all: the zone takes effect even if a later step fails. PrivacyService gets the
+        # real title only to match against - it never stores or forwards it.
+        await self._privacy.observe_foreground(info.title, info.process_name)
 
         #: decide what may persist *before* writing anything - `NoxState` is checkpointed to
         # SQLite, so a zoned title must never reach it even for one write. `match_zone` is a pure
@@ -106,9 +112,6 @@ class ForegroundSensor:
                 source="sensors",
             )
         )
-        # PrivacyService owns the zone matcher and publishes `privacy.zone_changed` itself; give
-        # it the real title only to match against - it never stores or forwards it either.
-        await self._privacy.observe_foreground(info.title, info.process_name)
         if self._history is not None:
             self._history.record(
                 "foreground",
@@ -118,4 +121,5 @@ class ForegroundSensor:
                     "zone_active": self._privacy.active_zone is not None,
                 },
             )
+        self._last = info
         return info

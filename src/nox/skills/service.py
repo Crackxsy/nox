@@ -427,8 +427,8 @@ class SkillService:
             self._record(by, "skill.activate", skill_id, "deny", "refused")
             return {"ok": False, "reason": "; ".join(report.problems[:3])}
         new_hosts = self._new_hosts(report.manifest)
-        needs_pin = bool(new_hosts or report.manifest.secrets)
-        if needs_pin and self._gate is not None and self._gate.is_required():
+        # A skill is new code Nox runs: with a PIN set, switching any on takes it.
+        if self._gate is not None and self._gate.is_required():
             try:
                 await self._gate.require(pin, action="skill.activate", by=by)
             except PermissionError as exc:

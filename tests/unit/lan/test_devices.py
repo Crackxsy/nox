@@ -3,13 +3,19 @@ and the network's never mix although they share one table."""
 
 from __future__ import annotations
 
+import asyncio
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
 import pytest
 
+from nox.core.events import E
 from nox.data.db import Database
 from nox.ipc.tokens import TokenStore
 from nox.lan.devices import CHANNEL, LanDevices
 from nox.remote.pairing import PairingService
 from nox.remote.repo import RemoteRepository
+from tests.unit.ipc.conftest import SimpleBus
 
 
 async def test_a_code_yields_a_device_and_its_token(devices: LanDevices) -> None:
@@ -121,3 +127,102 @@ def test_without_network_access_no_device_authenticates() -> None:
     tokens = TokenStore()
     decision = tokens.authenticate("good-token", "device", "device:abc123", via_lan=True)
     assert not decision.ok and "off" in decision.reason
+
+
+# ---- idle devices ----------------------------------------------------------------------------
+
+
+class Audit:
+    def __init__(self) -> None:
+        self.rows: list[dict[str, Any]] = []
+
+    def append(self, **row: Any) -> int:
+        self.rows.append(row)
+        return len(self.rows)
+
+
+@pytest.fixture
+def now() -> list[datetime]:
+    return [datetime(2026, 1, 1, tzinfo=UTC)]
+
+
+@pytest.fixture
+def audit() -> Audit:
+    return Audit()
+
+
+@pytest.fixture
+def timed(repo: RemoteRepository, bus: SimpleBus, audit: Audit, now: list[datetime]) -> LanDevices:
+    return LanDevices(
+        repo,
+        bus=bus,  # type: ignore[arg-type]
+        audit=audit,  # type: ignore[arg-type]
+        max_devices=1,
+        clock=lambda: now[0],
+    )
+
+
+@pytest.fixture
+def closed(timed: LanDevices) -> list[str]:
+    ids: list[str] = []
+
+    async def close(device_id: str) -> None:
+        ids.append(device_id)
+
+    timed.on_expired = close
+    return ids
+
+
+async def _pair(devices: LanDevices) -> str:
+    redeemed = await devices.redeem((await devices.start()).code)
+    assert redeemed.token is not None
+    return redeemed.token
+
+
+async def test_a_device_in_use_never_expires(timed: LanDevices, now: list[datetime]) -> None:
+    token = await _pair(timed)
+    for _ in range(4):
+        now[0] += timedelta(days=89)
+        assert timed.verify(token) is not None
+
+
+async def test_expiry_has_the_consequences_of_a_removal(
+    timed: LanDevices, bus: SimpleBus, audit: Audit, closed: list[str], now: list[datetime]
+) -> None:
+    await _pair(timed)
+    now[0] += timedelta(days=91)
+    await timed.expire_idle()
+    await timed.expire_idle()
+    [device] = timed.devices()
+    assert device.revoked and device.revoked_reason == "expired"
+    assert closed == [device.id]
+    assert [r["action"] for r in audit.rows].count("unpair") == 1
+    [event] = [e for e in bus.published if e.name == E.REMOTE_REVOKED]
+    assert event.payload == {"device_id": device.id, "reason": "expired"}
+
+
+async def test_an_idle_token_is_refused_at_once_and_then_removed(
+    timed: LanDevices, closed: list[str], now: list[datetime]
+) -> None:
+    token = await _pair(timed)
+    now[0] += timedelta(days=91)
+    assert timed.verify(token) is None
+    await asyncio.gather(*timed.expiring)
+    [device] = timed.devices()
+    assert device.revoked_reason == "expired" and closed == [device.id]
+
+
+async def test_a_connected_device_is_in_use(
+    timed: LanDevices, closed: list[str], now: list[datetime]
+) -> None:
+    token = await _pair(timed)
+    timed.is_connected = lambda _device_id: True
+    now[0] += timedelta(days=91)
+    await timed.expire_idle()
+    assert closed == [] and timed.verify(token) is not None
+
+
+async def test_an_expired_device_frees_its_place(timed: LanDevices, now: list[datetime]) -> None:
+    await _pair(timed)
+    now[0] += timedelta(days=91)
+    await _pair(timed)

@@ -16,14 +16,14 @@ desktop companion.
 
 ## 1. Install
 
-**Today the route is from source**, and it is four steps:
+From release 0.6.0 on, the release carries a Windows installer with an embedded Python runtime:
+[`INSTALL_WINDOWS.md`](INSTALL_WINDOWS.md) says step by step how to download, check and run it.
+Until that release is published, the route is from source:
 [`docs/GETTING_STARTED.md`](GETTING_STARTED.md).
 
-There is **no download yet**: no release has an installer attached. The repository contains an Inno
-Setup script that builds a Windows installer with an embedded Python runtime (`installer/`). You
-can build it yourself, and CI builds it and runs a silent install, an install over itself and an
-uninstall on a clean runner. It is **not signed**, and nobody has yet tried it by hand on a clean
-machine (open point: [#30](https://github.com/Crackxsy/nox/issues/30)). What it does:
+CI installs the installer, installs over it and uninstalls it on a clean runner. It is **not
+signed**, and nobody has yet tried it by hand on a clean machine (open point:
+[#30](https://github.com/Crackxsy/nox/issues/30)). What it does:
 
 - installs the program **for your user only**, under `%LOCALAPPDATA%\Programs\Nox`, and needs no
   administrator rights for that,
@@ -98,15 +98,18 @@ time to change these answers.
   The stop stays after a restart of Nox or of the computer, until you press **Resume**
   ("Fortsetzen") in the dashboard or in the menu of the tray icon (shown only while stopped), or
   run `nox resume` in a terminal on that computer. After a kill that needs your PIN, the tray
-  opens the dashboard, where you type it. Forgot the PIN? Quit Nox and run `nox pin reset` in a
-  terminal on that computer.
+  opens the dashboard, where you type it. Forgot the PIN? Quit Nox (tray icon, Quit), open
+  "Nox - reset the PIN" in the Start menu and follow it (or run `nox pin reset` in a terminal on that
+  computer). Network access and computer control are off afterwards.
   The Windows installer puts `nox` on your PATH (open a new terminal after installing). Without the
   PATH entry, write the call out in PowerShell:
   `& "$env:LOCALAPPDATA\Programs\Nox\runtime\python.exe" -I -m nox.cli resume`.
   A kill you triggered yourself resumes with a normal click/hotkey. A kill the security layer
   triggered on its own (tamper detection, a broken audit chain, panic mode) requires your PIN to
-  resume — this is deliberate, not a bug. Set that PIN with `nox pin set` while Nox is running;
-  without one, a click is enough.
+  resume — this is deliberate, not a bug. Set that PIN at the first start, or later in the
+  dashboard under Settings, "Privacy and security" (or with `nox pin set`); without one, a click is
+  enough. You change and remove it in the same place. Removing it also switches off network access
+  and computer control.
 
 ## 4. Privacy modes, zones, and the capture indicator
 
@@ -131,7 +134,7 @@ Nox says the confirmation unless it is muted or a game is running. The pet's cap
 Nox then saves nothing of the conversation, refuses to set reminders or take notes, and uses
 local models only: nothing goes to a cloud model or the web (the same as the privacy mode
 *private*, for this conversation). If no local model is running, Nox says so instead of asking
-the cloud. It is off after a restart. `PRIVACY.md` lists exactly
+the cloud. It stays on across a restart until you end it. `PRIVACY.md` lists exactly
 what is and is not covered.
 
 ## 5. Core features
@@ -365,9 +368,10 @@ All of this is under Settings → *Voice* (in German: *Stimme*), and most of it 
   it. `python -m nox.worker --service voice --selftest` checks devices and a three-second
   recording; the capture indicator shows whether the microphone is really on.
 - **If Windows or your antivirus objects**: the installer is not code-signed, so SmartScreen may
-  say "Windows protected your PC" - *More info → Run anyway* is the way through if you built the
-  installer yourself; do not run an `Nox-Setup` file from anywhere you do not trust, since there
-  is no official download yet. Antivirus products - Microsoft Defender among them - can quarantine
+  say "Windows protected your PC" - *More info → Run anyway* is the way through for a file you
+  built yourself or downloaded from the project's release page and checked against its SHA-256
+  ([`INSTALL_WINDOWS.md`](INSTALL_WINDOWS.md)); do not run a `Nox-Setup` file from anywhere
+  else. Antivirus products - Microsoft Defender among them - can quarantine
   or block a freshly unpacked `python.exe` / `pythonw.exe` (the embedded runtime of an installed
   copy, or `.venv\Scripts\python.exe` of a checkout), because it is an unfamiliar program started
   by another program. Symptoms: Nox never starts, or stops right after the start,
@@ -407,8 +411,14 @@ All of this is under Settings → *Voice* (in German: *Stimme*), and most of it 
 Nox backs up its database (what it knows about you, conversations, reminders, the audit log,
 pairings) by itself: once a day and before an update changes the database format. By default seven
 copies are kept and none longer than 14 days, in the `backups` folder of the data folder (`backup:`
-in `user.yaml` changes this). The vault, your settings files, clips and secrets are **not** in
-these backups - copy the vault and `user.yaml` yourself.
+in `user.yaml` changes this). Next to each copy lies a zip with the vault, `user.yaml` and your own
+profiles (`backup.include_files`), up to 500 MB (`backup.files_max_mb`). The last complete zip is
+not removed by number, and it stays past 14 days while no newer zip holds the vault at all (for
+instance its drive is missing); `nox backup status` names it. Single left-out files do not extend
+the 14 days. Hidden folders
+(`.trash`, `.obsidian`), linked folders, clips and secrets are **not** in it; if something could not
+be copied, the health page says so. The copies are on the same disk - for a broken or lost disk,
+copy the `backups` folder somewhere else now and then.
 
 | Command | What it does |
 | --- | --- |
@@ -417,6 +427,7 @@ these backups - copy the vault and `user.yaml` yourself.
 | `nox backup status` | folder, rules, and what happened at the last recovery |
 | `nox backup restore <name>` (or `latest`) | put a backup back; stop Nox first, it asks before it changes anything |
 | `nox backup acknowledge` | mark the notice about a recovered database as read |
+| `nox backup files <name> --to <folder>` (or `latest`) | unpack notes and settings into a new folder; your own files are not touched |
 | `nox backup purge` | delete all backups (`--damaged` also the set-aside damaged files) |
 
 `nox restore <name>` is the same on Windows; on a Linux server it restores an update snapshot

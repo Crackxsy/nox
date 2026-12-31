@@ -252,7 +252,7 @@ export function ComputersSection({
                     {n.version && <span className="device-meta">{fill(t('node_version'), n.version)}</span>}
                   </p>
                 </div>
-                <StateWord tone={TONE[state]} label={stateWords(t, lang, n)} />
+                <StateWord tone={client ? TONE[state] : 'off'} label={client ? stateWords(t, lang, n) : t('unknown')} />
                 <div className="device-action">
                   <button
                     type="button"

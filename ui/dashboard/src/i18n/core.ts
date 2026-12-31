@@ -29,6 +29,8 @@ const loaded = {
   enHealth: false,
   deFirst: false,
   enFirst: false,
+  dePin: false,
+  enPin: false,
 };
 /** The page's language, as `loadLang` was last asked for it. */
 let active: Lang = 'de';
@@ -95,6 +97,23 @@ export async function loadFirst(lang: Lang): Promise<void> {
     Object.assign(tables.en, (await import('./en.first')).enFirst);
     loaded.enFirst = true;
   }
+}
+
+/** The copy of the PIN dialog, for `lang`. */
+export async function loadPin(lang: Lang): Promise<void> {
+  if (lang === 'de' && !loaded.dePin) {
+    Object.assign(tables.de, (await import('./de.pin')).dePin);
+    loaded.dePin = true;
+  }
+  if (lang === 'en' && !loaded.enPin) {
+    Object.assign(tables.en, (await import('./en.pin')).enPin);
+    loaded.enPin = true;
+  }
+}
+
+/** A lazily loaded module together with the PIN dialog's copy in the page's language. */
+export function withPinCopy<M>(load: () => Promise<M>): Promise<M> {
+  return Promise.all([load(), loadPin(active)]).then(([module]) => module);
 }
 
 async function loadHealthTable(lang: Lang): Promise<void> {

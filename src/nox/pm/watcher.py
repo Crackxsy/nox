@@ -32,8 +32,9 @@ class _Handler(FileSystemEventHandler):
     def _maybe(self, event: FileSystemEvent) -> None:
         if event.is_directory:
             return
-        path = str(event.src_path)
-        if path.endswith(".md"):
+        # A save by rename has the note as the destination, not the source.
+        paths = (str(event.src_path), str(getattr(event, "dest_path", "") or ""))
+        if any(path.endswith(".md") for path in paths):
             self._on_change()
 
     def on_modified(self, event: FileSystemEvent) -> None:
@@ -73,6 +74,9 @@ class PmWatcher:
         self._debounce_handle: asyncio.TimerHandle | None = None
         self._known_hashes: dict[str, str] = {}
         self._reindex_count = 0
+        self._tasks: set[asyncio.Task[list[str]]] = set()
+        #: Why the last reindex failed; empty once one has worked again.
+        self.last_error = ""
 
     @property
     def reindex_count(self) -> int:
@@ -125,7 +129,18 @@ class PmWatcher:
 
     def _fire(self) -> None:
         self._debounce_handle = None
-        asyncio.ensure_future(self.reindex_once())
+        task = asyncio.ensure_future(self.reindex_once())
+        self._tasks.add(task)
+        task.add_done_callback(self._reindexed)
+
+    def _reindexed(self, task: asyncio.Task[list[str]]) -> None:
+        self._tasks.discard(task)
+        if task.cancelled():
+            return
+        exc = task.exception()
+        self.last_error = "" if exc is None else f"{type(exc).__name__}: {exc}"
+        if exc is not None:
+            log.error("pm.reindex_failed", error=self.last_error)
 
     async def reindex_once(self) -> list[str]:
         """Rebuild the index from the vault and emit `pm.item_changed` once per id whose

@@ -1,0 +1,62 @@
+# Known vulnerabilities in the dependencies Nox pins. A workflow of its own because advisories appear
+# without any change here: it also runs once a week (on the default branch). It reads the lock files
+# and asks the advisory databases of PyPI and npm; nothing is installed from the project.
+name: Dependency audit
+
+on:
+  push:
+    branches: [develop, main]
+  pull_request:
+  merge_group:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    name: Dependency audit (Python)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Install uv
+        run: |
+          python -m pip install --require-hashes --no-deps --only-binary :all: -r scripts/uv-requirements.txt
+
+      # Every package in uv.lock and the two requirement locks; any known vulnerability fails.
+      - name: pip-audit
+        run: python scripts/audit_dependencies.py
+
+  npm:
+    name: Dependency audit (npm, ${{ matrix.app }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [pet, dashboard]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      # What ends up in the shipped bundle: nothing known at any severity.
+      - name: npm audit (shipped packages)
+        working-directory: ui/${{ matrix.app }}
+        run: npm audit --package-lock-only --omit=dev --audit-level=low
+
+      # Build and test tools too: moderate and above fails, low findings are listed in the log.
+      - name: npm audit (all packages)
+        if: ${{ !cancelled() }}
+        working-directory: ui/${{ matrix.app }}
+        run: npm audit --package-lock-only --audit-level=moderate

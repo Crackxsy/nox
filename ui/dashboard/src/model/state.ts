@@ -54,6 +54,8 @@ export interface DashboardState {
   privacyMode: string | null;
   /** Private mode: nothing said is saved. */
   privateSession: boolean;
+  /** The saved privacy choice could not be read; Nox stays closed until a new one is saved. */
+  privacyUnreadable: boolean;
   capture: CaptureFlags | null;
   mode: string | null;
   muted: boolean | null;
@@ -92,6 +94,7 @@ export const INITIAL_STATE: DashboardState = {
   voice: null,
   privacyMode: null,
   privateSession: false,
+  privacyUnreadable: false,
   capture: null,
   mode: null,
   muted: null,
@@ -132,6 +135,8 @@ export function setConnected(state: DashboardState, connected: boolean): Dashboa
     ...state,
     connected,
     capture: null,
+    // A health report from before the break says nothing about now: no green while disconnected.
+    health: null,
     stream: { ...state.stream, session: { ...state.stream.session, plugins: INITIAL_PLUGIN_STATUS } },
     // The Home Assistant session belongs to the core, not to this page: while the core is gone we
     // do not know whether it is still connected, and the last entity states are just as stale.

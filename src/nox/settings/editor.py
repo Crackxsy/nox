@@ -29,7 +29,12 @@ from nox.core.config.migrations import migrate_layer
 from nox.core.config.tolerant import repair_layer
 from nox.core.events import E, Event, EventBus
 from nox.core.logging import get_logger
-from nox.security.gate import SECURITY_SETTING_PREFIXES, PinRequiredError, SecurityChangeGate
+from nox.security.gate import (
+    PIN_FIRST_SETTINGS,
+    SECURITY_SETTING_PREFIXES,
+    PinRequiredError,
+    SecurityChangeGate,
+)
 from nox.security.model import AuditLog
 from nox.settings.layers import deep_merge, load_existing_user_layer, write_user_config
 from nox.settings.schema import (
@@ -91,6 +96,7 @@ class ConfigEditor:
         audit: AuditLog | None = None,
         bus: EventBus | None = None,
         gate: SecurityChangeGate | None = None,
+        capture_in_force: Callable[[], Mapping[str, bool]] | None = None,
     ) -> None:
         self._config = config
         self._defaults_path = defaults_path
@@ -99,6 +105,7 @@ class ConfigEditor:
         self._audit = audit
         self._bus = bus
         self._gate = gate
+        self._capture_in_force = capture_in_force
 
     # -- read ------------------------------------------------------------------------------------
 
@@ -107,7 +114,12 @@ class ConfigEditor:
 
     def values(self) -> dict[str, Any]:
         """Current effective value per editable path, read off the live `NoxConfig`."""
-        return {spec.path: read_value(self._config, spec.path) for spec in describe_all()}
+        values = {spec.path: read_value(self._config, spec.path) for spec in describe_all()}
+        if self._capture_in_force is not None:
+            # The kept privacy choice overrides the file, and an unreadable one switches all off.
+            for kind, allowed in self._capture_in_force().items():
+                values[f"privacy.capture.{kind}"] = allowed
+        return values
 
     def snapshot(self) -> dict[str, Any]:
         """The `config.get` response."""
@@ -195,12 +207,17 @@ class ConfigEditor:
 
     async def _authorize(self, values: Mapping[str, Any], *, by: str, pin: str | None) -> None:
         """A security or privacy setting - or any `presets.*` setting - needs the PIN, when one is
-        configured.
+        configured. The switches in `PIN_FIRST_SETTINGS` are not turned on without one.
 
         These are the paths that can weaken what protects the user: the security profile, the
         capture devices. The gate itself decides whether a PIN is required at all; see
         `nox.security.gate`.
         """
+        opening = [path for path in PIN_FIRST_SETTINGS if values.get(path) is True]
+        if opening and (self._gate is None or not self._gate.has_pin()):
+            raise PermissionError(
+                f"set a security PIN first (nox pin set), then switch on: {', '.join(opening)}"
+            )
         if self._gate is None or not self._gate.is_required():
             return
         if not security_paths(values) and not preset_paths(values):

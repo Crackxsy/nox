@@ -108,6 +108,13 @@ Evaluation order, first match wins:
 6. **Default by risk**: `read` → allow, `low` → allow, `medium` → ask for confirmation,
    `high` → ask for confirmation, `critical` → deny.
 
+The privacy rules go by what a call does: whether it uses the network, stores words of the
+conversation, or takes a picture or sound. Nox's own tools and the bundled plugins have a row each in
+`nox.tools.effects`; a plugin cannot state its own. A tool without a row counts as storing unless it
+only reads, and as a network tool - for a plugin, if its manifest lists any `network.egress`. The
+capability report builds its question with the same function as the executor
+(`nox.tools.requests.build_request`).
+
 A remembered answer covers one tool and action on exactly the target it was given for: the file,
 device or recipient, and every argument. Only for Nox's own tools listed in
 `nox.security.model.argument_binding` may a mere value, such as the text to write or a brightness,
@@ -244,6 +251,48 @@ target:
   interrupted combination are not sent into a game that came to the foreground; the session ends
   instead.
 
+  The same two windows (and the target point of a move) are matched against the user's privacy
+  zones and against terminals: nothing is sent into a banking, password-manager, mail or chat
+  window, a console, a terminal or a shell, or a window whose program or class cannot be read
+  (no window, or its program has ended, counts as unreadable). A terminal is recognised by its
+  window class, by a list of terminal programs, or by an interactive shell in the window's process
+  tree (a tree that cannot be read counts as one; code editors and the Explorer are exempt from
+  this last rule, and a shell started for one command does not count).
+  Shift+Delete, Ctrl+Enter and Alt with a character (a button's shortcut) are never pressed. A
+  character without Ctrl (or with AltGr) goes only into a recognised text field with no menu open.
+  A native, Delphi or WinForms button that says send, pay, order or delete is not clicked, nor
+  pressed with Enter or Space while it has the focus (also by typed text). Before Enter - a key
+  combination, `press_enter`, or a line break in typed text - the window's default button is read
+  from the button styles and held to the same rule; a dialog whose default button cannot be read
+  gets no Enter, and a default button without a label counts as unreadable. A self-drawn button
+  (owner-drawn, WinForms, Delphi `TBitBtn`) does not show whether it is the default, so Enter is
+  refused while a visible, enabled one of them says send, pay, order or delete, or has no label
+  and takes the tab focus (an unlabelled one without tab focus, such as a toolbar icon, is not
+  looked at, although a program could make it the default).
+  `desktop.type_text` also types nothing into a dialog (class `#32770`) outside its text fields. On
+  a checkout page or in a delete dialog only Escape and navigation keys work; the user does that
+  step.
+
+  **Covered:** native Windows, Delphi and WinForms buttons with a readable label, and text fields
+  of those toolkits (plus rich edit and Scintilla). **Not covered:**
+
+  - A terminal embedded in a code editor is not recognised: text and Enter typed while it has the
+    focus reach its shell. Refusing Enter in editors would stop writing code, so this gap stays;
+    keep such a terminal out of focus during a session.
+  - Non-native surfaces (web pages, Electron, WPF, Qt and other apps that draw their own
+    controls): their buttons, default actions and focus cannot be read. A checkout or privacy zone
+    there is recognised by its title or program name only.
+  - Menu mnemonics outside dialogs: an open native menu takes no character, but a program that
+    draws its own menu or binds single keys to actions, and `desktop.type_text` outside a dialog,
+    can still trigger them.
+
+**On air.** While a stream is live, a conversation's tool calls that can return the user's notes,
+memory or files are refused: `memory.search`, `vault.read`, `file.list`, `file.read` (all folders,
+not only the vault) and the `pm.*` tools that read the vault. A tool carries this mark itself
+(`private_content`). **Not covered:** other tools that can show private text (window titles,
+calendar and reminders, screen captures, plugin and MCP tools), the item a confirmed `pm.story.*`
+write returns, stored results of plans, and anything already on the screen.
+
 `game.input.send` remains in the immutable hard-prohibition list, which no profile, configuration,
 plugin or model can lift.
 
@@ -295,7 +344,8 @@ for instance by work the tainted conversation set up to run later outside it. Th
 accepted: during a computer-use session on a node, every message from a paired device takes the
 remembered commands with it, and they have to be approved again. In a tainted conversation no
 remembered grant above LOW applies (it asks again), and "remember" is neither offered nor
-honoured: checked when the question is asked and again when it is answered, so a conversation whose taint
+honoured. The same holds above LOW in a clean conversation, whose next content is the result of that
+very call. Taint is checked when the question is asked and again when it is answered, so a conversation whose taint
 was cleared in between ("new conversation", idle timeout) cannot turn a question untrusted content
 prompted into a remembered grant. Any call that sends data off the machine from a tainted
 conversation asks - so injected text cannot exfiltrate silently.
@@ -342,7 +392,15 @@ Append-only, hash-chained (`prev_hash`/`hash`, SHA-256 over the canonical JSON o
 the previous hash) — `verify_chain()` runs at boot and on demand from the dashboard, so tampering
 is detectable, not just discouraged. Logged: every security decision, mode/privacy change,
 kill/panic event, config change, tool execution with side effects, memory deletion, and plugin
-lifecycle event. The audit log itself is designed to never contain secrets or raw private content.
+lifecycle event. The audit log itself is designed to never contain secrets or raw private content:
+a target is stored without URL user info, parameters and anything shaped like a secret.
+
+Retention removes expired entries and records each removed stretch (first and last number, the hash
+before and after), so the chain still verifies and a row missing for any other reason still breaks
+it. Routine entries (a request let through, an allowed read) have the short period
+(`security.audit.retention_days_normal`), everything else the long one
+(`retention_days_security`). The newest entry and the newest kill switch state are never removed.
+The record of a removed stretch is protected like the log itself, not by a key.
 
 A write that fails is not silent: the health entry `security.audit_write` reports it. A tool call of
 medium risk or higher is recorded *before* it runs and is refused when that record cannot be
@@ -355,17 +413,29 @@ Protects: hard-prohibition-adjacent settings, profile rule edits, an audit-log r
 after a *security-path* kill (see "Kill switch" above — a user-initiated kill needs no PIN).
 Stored as an Argon2id hash in the keyring (`nox/security/pin`); 5 failed attempts trigger a 15
 minute lockout, itself audited, and a correct PIN starts the count again. A new PIN has at least
-6 characters. It is set, changed and removed on the computer Nox runs on with `nox pin set` and
-`nox pin remove` while Nox is running (both ask with hidden input; changing and removing need the
-old PIN, and wrong ones count towards the lockout). A shorter one set earlier keeps working; after it is used, the health entry
-`security.pin` suggests a longer one.
+6 characters. It is set, changed and removed on the computer Nox runs on - never from a paired
+device - in the dashboard (the first start offers it; later Settings, "Privacy and security") or with
+`nox pin set` and `nox pin remove` while Nox is running (both ask with hidden input). Changing and
+removing need the old PIN, and wrong ones count towards the lockout. Removing it switches off network
+access (`ipc.lan.enabled`, `ipc.lan.allow_public_clients`) and computer control
+(`desktop.computer_use.enabled`) at once; if that cannot be saved, the PIN stays. The network
+listener and the node listener close, ending the sessions of paired devices, nodes and satellites.
+With a PIN set, switching on a learned skill asks for it. A shorter one set earlier keeps working;
+after it is used, the health entry `security.pin` suggests a longer one.
 
-**Forgotten PIN.** `nox pin reset` removes it without the old one, and only at the computer Nox runs
+**Forgotten PIN.** Quit Nox and open "Nox - reset the PIN" in the Windows Start menu (it runs
+`nox pin reset`; elsewhere run that command yourself). It removes the PIN without the old one,
+switches off the same network access and computer control, and works only at the computer Nox runs
 on: there is no IPC request for it (no dashboard or phone can ask), it asks for a terminal, Nox
 stopped, and a typed confirmation. The audit entry `pin.reset` is written first; if it cannot be
 written, the PIN stays. It lifts no stop. The terminal check is no boundary against a program in
 the same user account: such a program can make a terminal of its own, and it could remove the PIN
 from the secret store by hand anyway. The command makes that way visible in the log.
+
+**In the dashboard.** A change to a security or privacy setting or a preset, and adding, approving
+or switching on an MCP server, go out without a PIN first; if the core refuses for want of one, a
+dialog asks and sends the same request again. The PIN is held only in that field (or the form's own
+PIN field), emptied after each attempt, and never stored or logged by the dashboard.
 
 ## Command sandbox on Linux
 
@@ -578,13 +648,13 @@ results are labelled the same way. A call whose arguments name a lock, alarm, va
 is refused before the server sees it, and a server that uses the network is not called in the
 privacy modes private and offline. The client offers servers nothing - no sampling, no roots, no
 elicitation. Where the sandbox can be built, a local server runs inside it (`Sandbox.start`,
-its own private work folder, no egress unless it declares network, then public hosts only through
-its own proxy, with the same network guard as a shell command - the Home Assistant host and its
+its own private work folder, no egress unless it declares network and lists its targets in
+`hosts` (`host` means port 443, or `host:port`; public hosts only, through its own proxy, with the same network guard as a shell command - the Home Assistant host and its
 addresses refused, every egress decision audited). Where it cannot (no backend, `bwrap` missing
 or not the pinned build, the user-namespace probe failing, any other error), local servers fail
 closed: none is started and its status says why (`blocked`). Only `mcp.allow_unsandboxed: true`,
 set by the user in `user.yaml` (not a dashboard setting, not reachable by any tool), runs them
-without the sandbox - with the plugin workers' environment allow-list, inside the core's job
+without the sandbox and without the `hosts` limit - with the plugin workers' environment allow-list, inside the core's job
 object, without a console window: process hygiene, not isolation; the dashboard says
 `sandboxed: false`. Every tool of a remote server, and of a local server that declares network,
 is a network tool for the permission engine: refused in private and offline, and asked again in a

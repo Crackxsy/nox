@@ -15,7 +15,14 @@ from typing import Any
 
 import yaml
 
-_FRONTMATTER_RE = re.compile(r"\A---\r?\n(?P<fm>.*?)\r?\n---\r?\n?(?P<body>.*)\Z", re.DOTALL)
+# Forgiving about spaces around the two `---` lines: a stray one must not hide `nox: ignore`.
+_OPENING_RE = re.compile(r"\A\s*---(?!-)")
+_BLOCK = r"\A\s*---[^\S\n]*\n(?P<fm>(?:[^\n]*\n)*?){indent}---[^\S\n]*(?:\n|\Z)(?P<body>(?s:.*))"
+# A closing line at the margin wins; an indented one only counts when there is no other.
+_FRONTMATTER_RES = (
+    re.compile(_BLOCK.format(indent="")),
+    re.compile(_BLOCK.format(indent=r"[^\S\n]*")),
+)
 
 
 class FrontmatterError(ValueError):
@@ -37,14 +44,23 @@ def hash_text(text: str) -> str:
 
 def parse_note(path: Path, text: str | None = None) -> VaultNote:
     """Parse `path` (or `text` if given, to avoid a second read). No frontmatter -> empty dict, the
-    whole file is the body (many vault notes, especially non-Nox ones, have none)."""
+    whole file is the body (many vault notes, especially non-Nox ones, have none). A note that
+    opens a block which cannot be read raises `FrontmatterError`."""
     raw = path.read_text(encoding="utf-8") if text is None else text
-    match = _FRONTMATTER_RE.match(raw)
+    content = raw.removeprefix("\ufeff")
+    match = next((m for r in _FRONTMATTER_RES if (m := r.match(content))), None)
     if match is None:
-        return VaultNote(path=path, frontmatter={}, body=raw, raw_hash=hash_text(raw), raw_text=raw)
+        if _OPENING_RE.match(content):
+            raise FrontmatterError(f"{path}: frontmatter block is not readable")
+        return VaultNote(
+            path=path, frontmatter={}, body=content, raw_hash=hash_text(raw), raw_text=raw
+        )
     fm_text = match.group("fm")
     body = match.group("body")
-    loaded = yaml.safe_load(fm_text)
+    try:
+        loaded = yaml.safe_load(fm_text)
+    except (yaml.YAMLError, ValueError, RecursionError) as exc:  # ValueError: an impossible date
+        raise FrontmatterError(f"{path}: frontmatter is not readable") from exc
     if loaded is None:
         loaded = {}
     if not isinstance(loaded, dict):

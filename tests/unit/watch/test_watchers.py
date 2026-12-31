@@ -432,3 +432,51 @@ def test_a_threshold_must_come_from_the_user_or_memory(overrides: dict[str, Any]
 
 def test_changed_needs_no_value() -> None:
     WatchCreateInput.model_validate(create_payload(op="changed", value=None, value_from="none"))
+
+
+async def test_a_report_that_fails_is_tried_again(db: Database, registry: ToolRegistry) -> None:
+    repo, page, clock = WatcherRepository(db), Page(), Clock()
+    page.text = "07:12 XY 77 Nordstadt 5 +12 Min"
+    attempts: list[str] = []
+
+    async def report(watcher: WatcherRow, value: str) -> None:
+        attempts.append(value)
+        if len(attempts) == 1:
+            raise RuntimeError("nobody there")
+
+    watcher = add(repo)
+    sched = WatcherScheduler(
+        repo, call_tool=page.call, lookup=registry.get, report=report, clock=clock
+    )
+    assert await sched.tick() == []
+    row = repo.get(watcher.id)
+    assert row is not None and (row.fired, row.last_fired_at, row.last_fired_hash) == (
+        0,
+        None,
+        None,
+    )
+    clock.advance(5)
+    assert await sched.tick() == [watcher.id] and len(attempts) == 2
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("1.299,00 \u20ac", 1299.0),
+        ("1.299 \u20ac", 1299.0),
+        ("ab 12.345.678,5", 12345678.5),
+        ("12,99 EUR", 12.99),
+        ("12.99", 12.99),
+        ("0.125", 0.125),
+        ("1,799 \u20ac/l", 1.799),
+        ("$1,299.00", 1299.0),
+        ("$1,299", 1299.0),
+        ("1\u00a0299,50", 1299.5),
+        ("1'299.50", 1299.5),
+        ("-3,5 Grad", -3.5),
+        ("07.12.2026", None),
+        ("1.29,9", None),
+    ],
+)
+def test_german_and_english_numbers(text: str, expected: float | None) -> None:
+    assert number(text) == expected

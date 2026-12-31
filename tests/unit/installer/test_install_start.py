@@ -165,5 +165,8 @@ def test_a_full_install_has_the_nox_command() -> None:
     assert '"%~dp0runtime\\python.exe" -I -m nox.cli %*' in command
     script = (REPO / "installer" / "nox.iss").read_text(encoding="utf-8")
     assert any('"nox.cmd"' in line and "IsCoreMode" in line for line in _section(script, "Files"))
+    # The way back for a forgotten PIN needs no typed command: a Start menu entry.
+    reset = [line for line in _section(script, "Icons") if "pin reset" in line]
+    assert len(reset) == 1 and "nox.cmd" in reset[0] and "IsCoreMode" in reset[0]
     path = [line for line in _section(script, "Registry") if 'ValueName: "Path"' in line]
     assert len(path) == 1 and "NeedsUserPath" in path[0] and "IsNodeMode" not in path[0]

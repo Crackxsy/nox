@@ -26,7 +26,7 @@ from nox.private.session import PrivateSession
 from nox.security.model import Decision, PermissionRequest, Risk
 from nox.security.permissions import PRIVATE_SESSION_WRITE_TOOLS
 from nox.security.service import SecurityContext
-from nox.tools.executor import ToolExecutor
+from nox.tools.executor import ToolExecutor, split_tool_action
 from nox.tools.registry import ToolRegistry
 from tests.unit.fakes import FakeBus, FakeRouter, FakeSpeaker, FakeState
 
@@ -148,8 +148,21 @@ async def test_memory_writes_are_refused(world: World) -> None:
 
 @pytest.mark.parametrize("tool", sorted(PRIVATE_SESSION_WRITE_TOOLS))
 async def test_every_tool_that_keeps_words_is_refused(world: World, tool: str) -> None:
+    name, action = split_tool_action(tool)  # as the executor builds it
     request = PermissionRequest(
-        agent="companion", tool=tool, action="write", mode="companion", risk=Risk.LOW
+        agent="companion", tool=name, action=action, mode="companion", risk=Risk.LOW
+    )
+    await world.on()
+    result = world.security.engine.preview(request)
+
+    assert result.decision is Decision.DENY
+    assert result.rule_id == "privacy.private_session.write"
+
+
+async def test_a_spoken_consent_is_not_stored_in_private_mode(world: World) -> None:
+    """The tool keeps who agreed and the wording, verbatim."""
+    request = PermissionRequest(
+        agent="companion", tool="consent", action="grant", mode="companion", risk=Risk.HIGH
     )
     await world.on()
     result = world.security.engine.preview(request)
@@ -219,7 +232,7 @@ async def test_no_log_line_carries_conversation_text(world: World, tmp_path: Pat
     assert "Pflaumenmus" not in written
 
 
-async def test_the_confirmation_says_local_only_and_the_mode_is_off_after_a_start(
+async def test_the_confirmation_says_local_only_and_without_a_kept_choice_the_mode_starts_off(
     world: World, tmp_path: Path
 ) -> None:
     assert world.session.active is False

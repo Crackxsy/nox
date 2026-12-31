@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import json
+import logging
 import os
 import re
 import time
@@ -52,6 +53,7 @@ from nox.ipc.errors import (
     IpcError,
 )
 from nox.ipc.protocol import (
+    CANCELLABLE_REQUESTS,
     NAME_AUTH,
     NAME_ERROR,
     NAME_PING,
@@ -89,6 +91,23 @@ CLOSE_POLICY_VIOLATION = 1008
 #: A paired device signed itself out: its dashboard says "signed out", not "removed".
 CLOSE_SIGNED_OUT = 4001
 CLOSE_GOING_AWAY = 1001
+
+#: Requests the in-flight cap never refuses: stopping, muting and answering a permission prompt
+#: (which is what lets waiting requests finish).
+_NEVER_BUSY: frozenset[str] = frozenset(
+    {
+        NAME_PING,
+        "privacy.set",
+        "security.kill",
+        "security.panic",
+        "security.permission.reply",
+        "voice.mute",
+    }
+)
+#: A worker's "stop" events: never dropped and never queued behind its other events.
+_URGENT_EVENTS: frozenset[str] = frozenset({E.VOICE_KILL_PHRASE, E.VOICE_STOP_PHRASE})
+#: The roles that publish events, and so get an event budget of their own.
+_PUBLISHER_ROLES: frozenset[str] = frozenset({"worker", "plugin"})
 
 #: Outbound event filtering: (pattern, the roles that must NOT receive it).
 #:
@@ -200,6 +219,18 @@ class HubSettings(BaseModel):
     #: queue is: a client inside its rate limit could otherwise grow this without limit.
     event_queue_size: int = 1000
     request_timeout_s: float = 10.0
+    #: Events of a worker or plugin beyond this budget are dropped; only a flood that goes on
+    #: for several bursts ends the connection.
+    event_rate_per_s: float = 200.0
+    event_rate_burst: int = 400
+    max_inflight_requests: int = Field(default=64, ge=1)
+    #: A voice worker's stop events have a budget of their own, and so many run at once; further
+    #: ones are followed up when one has finished.
+    urgent_rate_per_s: float = 2.0
+    urgent_rate_burst: int = 20
+    max_urgent_inflight: int = Field(default=4, ge=1)
+    #: Connections that have not authenticated yet; the oldest gives way to a new one.
+    max_pending_auth: int = Field(default=32, ge=1)
     core_version: str = nox.__version__
 
     @field_validator("host")
@@ -265,6 +296,38 @@ class TokenBucket:
         return False
 
 
+_AUTHORITY_RE = re.compile(r"(\[[0-9a-f:]+\]|[a-z0-9.-]+)(?::([0-9]{1,5}))?")
+
+
+def loopback_authority(value: str) -> tuple[str, int | None] | None:
+    """`host[:port]` naming this machine's loopback -> (host, port); anything else -> None.
+
+    A browser sends the name it was given, so requiring `localhost` or a loopback address turns
+    away a foreign domain that was pointed at this machine.
+    """
+    match = _AUTHORITY_RE.fullmatch(value.strip().lower())
+    if match is None:
+        return None
+    host, port = match.group(1), match.group(2)
+    if host != "localhost":
+        try:
+            if not ipaddress.ip_address(host.strip("[]")).is_loopback:
+                return None
+        except ValueError:
+            return None
+    return host, None if port is None else int(port)
+
+
+def loopback_origin(origin: str) -> bool:
+    """Whether a browser's `Origin` is a page served by this machine."""
+    scheme, separator, authority = origin.partition("://")
+    return (
+        bool(separator)
+        and scheme.lower() in ("http", "https")
+        and loopback_authority(authority) is not None
+    )
+
+
 class FrameError(Exception):
     def __init__(self, code: str, message: str, corr: str | None = None) -> None:
         super().__init__(message)
@@ -294,9 +357,14 @@ def parse_frame(raw: str | bytes) -> Envelope:
 
 
 def error_envelope(
-    code: str, message: str, *, corr: str | None, details: dict[str, Any] | None = None
+    code: str,
+    message: str,
+    *,
+    corr: str | None,
+    details: dict[str, Any] | None = None,
+    retryable: bool = False,
 ) -> Envelope:
-    payload = ErrorPayload(code=code, message=message, details=details or {})
+    payload = ErrorPayload(code=code, message=message, details=details or {}, retryable=retryable)
     return Envelope(
         kind=Kind.ERROR,
         name=NAME_ERROR,
@@ -363,6 +431,12 @@ class ClientSession:
     #: A plugin's events: the exact names its manifest declares.
     emits: set[str] = field(default_factory=set)
     pending: dict[str, asyncio.Future[Envelope]] = field(default_factory=dict)
+    #: Requests the core gave up on that the client has not answered yet: still being worked on.
+    abandoned: dict[str, asyncio.Future[None]] = field(default_factory=dict)
+    urgent_bucket: TokenBucket = field(default_factory=lambda: TokenBucket(2.0, 20))
+    event_bucket: TokenBucket = field(default_factory=lambda: TokenBucket(200.0, 400))
+    #: Charged for every dropped event; empty means the flood does not stop.
+    flood_bucket: TokenBucket = field(default_factory=lambda: TokenBucket(200.0, 2000))
     stream_handlers: dict[str, Callable[[dict[str, Any]], Any]] = field(default_factory=dict)
     inflight: dict[str, str] = field(default_factory=dict)  # request id -> name (for stream frames)
     tasks: set[asyncio.Task[None]] = field(default_factory=set)
@@ -442,6 +516,14 @@ class IpcHub:
         #: mid-flight, and its exception is then never retrieved.
         self._tasks: set[asyncio.Task[None]] = set()
         self._lan_secret = generate_token()
+        #: Connections still to authenticate, oldest first.
+        self._pending_auth: dict[ServerConnection, None] = {}
+        #: Urgent events per (session, name): how many are being published, and the latest one
+        #: that arrived while no more could start.
+        self._urgent_running: dict[tuple[str, str], int] = {}
+        self._urgent_waiting: dict[tuple[str, str], Envelope] = {}
+        #: Per log event: (budget, lines left out since the last one written).
+        self._log_budgets: dict[str, tuple[TokenBucket, int]] = {}
         #: Connections the network listener bridged in -> the device's address. Weak references:
         #: a connection whose handshake died never stays behind, and a recycled `id()` can never
         #: make a later local connection look bridged.
@@ -487,6 +569,9 @@ class IpcHub:
         self._loop = asyncio.get_running_loop()
         s = self._settings
         candidates = [0] if s.port == 0 else list(range(s.port, s.port + s.port_attempts))
+        # The library logs every rejected and every opened connection at INFO.
+        library_log = logging.getLogger(f"{__name__}.websockets")
+        library_log.setLevel(logging.WARNING)
         last_error: OSError | None = None
         for port in candidates:
             try:
@@ -501,6 +586,7 @@ class IpcHub:
                     ping_interval=20,
                     ping_timeout=20,
                     close_timeout=2,
+                    logger=library_log,
                 )
             except OSError as exc:
                 last_error = exc
@@ -607,15 +693,39 @@ class IpcHub:
             self._enqueue(c, env)
             reply = await asyncio.wait_for(fut, timeout or self._settings.request_timeout_s)
         except TimeoutError:
+            self._abandon(c, env, fut)
             raise IpcError(
                 ERR_TIMEOUT, f"{name} to {client_id} timed out", retryable=True
             ) from None
+        except asyncio.CancelledError:
+            self._abandon(c, env, fut)
+            raise
         finally:
             c.pending.pop(env.id, None)
             c.stream_handlers.pop(env.id, None)
         if reply.kind is Kind.ERROR:
             raise IpcError.from_payload(reply.payload)
         return reply.payload
+
+    def _abandon(self, c: ClientSession, env: Envelope, fut: asyncio.Future[Envelope]) -> None:
+        """Nobody waits for `env` any more: tell the client to stop working on it. Never waits
+        for the client, so one that goes on regardless holds nothing up."""
+        answered = env.id not in c.pending or (fut.done() and not fut.cancelled())
+        if env.name not in CANCELLABLE_REQUESTS or answered or c.closing:
+            return
+        c.abandoned[env.id] = asyncio.get_running_loop().create_future()
+        self._enqueue(c, Envelope(kind=Kind.CANCEL, name=env.name, corr=env.id, src=CORE_SOURCE))
+
+    async def wait_abandoned(self, client_id: str) -> None:
+        """Return once `client_id` works on no request the core gave up on: each was answered, or
+        the connection ended. The caller bounds the wait."""
+        while waiting := [
+            ended
+            for c in self._clients.values()
+            if c.client_id == client_id
+            for ended in c.abandoned.values()
+        ]:
+            await asyncio.wait(waiting)
 
     async def disconnect(self, client_id: str, reason: str = "disconnected by core") -> None:
         c = self._find(client_id)
@@ -651,21 +761,49 @@ class IpcHub:
         return max(found, key=lambda c: c.connected_at)
 
     def _process_request(self, conn: ServerConnection, request: Request) -> Response | None:
+        hosts = request.headers.get_all("Host")
+        origins = request.headers.get_all("Origin")
+        if len(hosts) != 1 or loopback_authority(hosts[0]) is None:
+            self._warn_limited("ipc_host_refused", peer=_peer(conn))
+            return conn.respond(HTTPStatus.FORBIDDEN, "forbidden\n")
+        # Programs send no Origin; a browser always does, and only this machine's pages may in.
+        if origins and (len(origins) != 1 or not loopback_origin(origins[0])):
+            self._warn_limited("ipc_origin_refused", peer=_peer(conn))
+            return conn.respond(HTTPStatus.FORBIDDEN, "forbidden\n")
         path = request.path.split("?", 1)[0]
         if path != WS_PATH:
             return conn.respond(HTTPStatus.NOT_FOUND, "not found\n")
         marker = request.headers.get(LAN_BRIDGE_HEADER)
         if marker is not None:
             if not constant_time_equals(marker, self._lan_secret):
-                log.warning("ipc_lan_marker_invalid", peer=_peer(conn))
+                self._warn_limited("ipc_lan_marker_invalid", peer=_peer(conn))
                 return conn.respond(HTTPStatus.FORBIDDEN, "forbidden\n")
             self._lan_peers[conn] = request.headers.get(LAN_PEER_HEADER, "")[:64]
         return None
 
+    def _warn_limited(self, event: str, **fields: Any) -> None:
+        """A warning anyone on this machine can provoke: a few, then one every few seconds."""
+        budget, skipped = self._log_budgets.get(event) or (TokenBucket(0.2, 10, self._clock), 0)
+        if not budget.allow():
+            self._log_budgets[event] = (budget, skipped + 1)
+            return
+        self._log_budgets[event] = (budget, 0)
+        log.warning(event, **fields, **({"suppressed": skipped} if skipped else {}))
+
+    def _admit_pending(self, conn: ServerConnection) -> None:
+        self._pending_auth[conn] = None
+        while len(self._pending_auth) > self._settings.max_pending_auth:
+            oldest = next(iter(self._pending_auth))
+            del self._pending_auth[oldest]
+            self._warn_limited("ipc_auth_evicted")
+            oldest.transport.abort()
+
     async def _serve_connection(self, conn: ServerConnection) -> None:
+        self._admit_pending(conn)
         try:
             client = await self._handshake(conn)
         finally:
+            self._pending_auth.pop(conn, None)
             lan_peer = self._lan_peers.pop(conn, None)
         if client is None:
             return
@@ -702,6 +840,10 @@ class IpcHub:
                         IpcError(ERR_UNAVAILABLE, "client disconnected", retryable=True)
                     )
             client.pending.clear()
+            for ended in client.abandoned.values():
+                if not ended.done():
+                    ended.set_result(None)
+            client.abandoned.clear()
             writer.cancel()
             pump = client.event_pump
             if pump is not None:
@@ -725,7 +867,7 @@ class IpcHub:
         try:
             raw = await asyncio.wait_for(conn.recv(), timeout=s.auth_timeout_s)
         except TimeoutError:
-            log.warning("ipc_auth_timeout", peer=_peer(conn))
+            self._warn_limited("ipc_auth_timeout", peer=_peer(conn))
             await conn.close(CLOSE_POLICY_VIOLATION, "auth timeout")
             return None
         except ConnectionClosed:
@@ -756,7 +898,7 @@ class IpcHub:
         via_lan = conn in self._lan_peers
         decision = self._tokens.authenticate(auth.token, auth.role, auth.id, via_lan=via_lan)
         if not decision.ok:
-            log.warning(
+            self._warn_limited(
                 "ipc_auth_denied",
                 role=auth.role,
                 client=auth.id,
@@ -766,12 +908,16 @@ class IpcHub:
             )
             await self._deny(conn, env.id, decision.reason)
             return None
+        self._pending_auth.pop(conn, None)
         session_id = str(uuid.uuid4())
         client = ClientSession(
             session_id=session_id,
             source=Source(role=auth.role, id=auth.id),
             conn=conn,
             bucket=TokenBucket(s.rate_per_s, s.rate_burst, self._clock),
+            event_bucket=TokenBucket(s.event_rate_per_s, s.event_rate_burst, self._clock),
+            urgent_bucket=TokenBucket(s.urgent_rate_per_s, s.urgent_rate_burst, self._clock),
+            flood_bucket=TokenBucket(s.event_rate_per_s, 5 * s.event_rate_burst, self._clock),
             queue=asyncio.Queue(maxsize=s.send_queue_size),
             events=asyncio.Queue(maxsize=s.event_queue_size),
             via_lan=via_lan,
@@ -793,22 +939,30 @@ class IpcHub:
             pass
         return None
 
+    async def _charge(self, client: ClientSession, bucket: TokenBucket | None = None) -> bool:
+        """Take one frame from a budget of the client; ends the connection when there is none."""
+        if (bucket or client.bucket).allow():
+            return True
+        self._warn_limited("ipc_rate_limited", client=client.client_id, role=client.role)
+        await self._send_now(
+            client, error_envelope(ERR_RATE_LIMITED, "rate limit exceeded", corr=None)
+        )
+        await self._close_client(client, CLOSE_POLICY_VIOLATION, "rate limited")
+        return False
+
     async def _on_frame(self, client: ClientSession, raw: str | bytes) -> bool:
         """Handle one frame after auth. Returns False when the connection must end."""
-        if not client.bucket.allow():
-            log.warning("ipc_rate_limited", client=client.client_id, role=client.role)
-            await self._send_now(
-                client, error_envelope(ERR_RATE_LIMITED, "rate limit exceeded", corr=None)
-            )
-            await self._close_client(client, CLOSE_POLICY_VIOLATION, "rate limited")
-            return False
         try:
             env = parse_frame(raw)
         except FrameError as exc:
+            if not await self._charge(client):
+                return False
             log.debug("ipc_bad_frame", client=client.client_id, reason=exc.message)
             self._enqueue(client, error_envelope(exc.code, exc.message, corr=exc.corr))
             return True
         if env.src != client.source:
+            if not await self._charge(client):
+                return False
             self._enqueue(
                 client,
                 error_envelope(
@@ -816,14 +970,56 @@ class IpcHub:
                 ),
             )
             return True
+        if (
+            env.kind is Kind.EVENT
+            and env.name in _URGENT_EVENTS
+            and client.role == "worker"
+            and name_matches_any(env.name, service_patterns(client.services))
+        ):
+            if not await self._charge(client, client.urgent_bucket):
+                return False
+            self._start_urgent(client, env)
+            return True
+        if _awaited(client, env):
+            pass  # what the core asked for costs the client nothing
+        elif env.kind is Kind.EVENT and client.role in _PUBLISHER_ROLES:
+            if not client.event_bucket.allow():
+                if client.flood_bucket.allow():
+                    self._warn_limited("ipc_event_dropped", client=client.client_id)
+                    return True
+                self._warn_limited("ipc_event_flood", client=client.client_id)
+                await self._close_client(client, CLOSE_POLICY_VIOLATION, "rate limited")
+                return False
+        elif not await self._charge(client):
+            return False
         if env.kind is Kind.REQUEST:
+            if (
+                len(client.tasks) >= self._settings.max_inflight_requests
+                and env.name not in _NEVER_BUSY
+            ):
+                self._enqueue(
+                    client,
+                    error_envelope(
+                        ERR_RATE_LIMITED,
+                        "too many requests in flight",
+                        corr=env.id,
+                        retryable=True,
+                    ),
+                )
+                return True
             task = asyncio.create_task(self._handle_request(client, env))
             client.tasks.add(task)
             task.add_done_callback(client.tasks.discard)
         elif env.kind in (Kind.RESPONSE, Kind.ERROR):
-            fut = client.pending.get(env.corr or "")
+            corr = env.corr or ""
+            ended = client.abandoned.pop(corr, None)
+            if ended is not None and not ended.done():
+                ended.set_result(None)
+            fut = client.pending.get(corr)
             if fut is not None and not fut.done():
                 fut.set_result(env)
+            elif fut is not None and fut.cancelled():
+                client.pending.pop(corr)  # answered before the waiter could give up on it
         elif env.kind is Kind.STREAM:
             handler = client.stream_handlers.get(env.corr or "")
             if handler is not None:
@@ -838,6 +1034,37 @@ class IpcHub:
                 await self._close_client(client, CLOSE_POLICY_VIOLATION, "event backlog")
                 return False
         return True
+
+    def _start_urgent(self, client: ClientSession, env: Envelope) -> None:
+        """Publish now, beside whatever else is running; over the cap, right after the next one."""
+        key = (client.session_id, env.name)
+        running = self._urgent_running.get(key, 0)
+        if running >= self._settings.max_urgent_inflight:
+            self._urgent_waiting[key] = env
+            return
+        self._urgent_running[key] = running + 1
+        self._spawn(self._publish_urgent(client, env, key))
+
+    async def _publish_urgent(
+        self, client: ClientSession, env: Envelope, key: tuple[str, str]
+    ) -> None:
+        following: Envelope | None = env
+        try:
+            while following is not None:
+                try:
+                    await self._handle_inbound_event(client, following)
+                except Exception as exc:  # noqa: BLE001 - reported like any other failed event
+                    log.error(
+                        "ipc_event_failed",
+                        client=client.client_id,
+                        name=following.name,
+                        error=str(exc),
+                    )
+                following = self._urgent_waiting.pop(key, None)
+        finally:
+            self._urgent_running[key] -= 1
+            if not self._urgent_running[key]:
+                del self._urgent_running[key]
 
     async def _event_pump(self, client: ClientSession) -> None:
         while True:
@@ -1103,6 +1330,16 @@ class IpcHub:
             await client.conn.close(code, reason)
         except ConnectionClosed:
             pass
+
+
+def _awaited(client: ClientSession, env: Envelope) -> bool:
+    """Whether this frame answers, or streams for, a request the core sent to this client."""
+    if env.kind in (Kind.RESPONSE, Kind.ERROR):
+        if (env.corr or "") in client.abandoned:
+            return True
+        fut = client.pending.get(env.corr or "")
+        return fut is not None and not fut.done()
+    return env.kind is Kind.STREAM and (env.corr or "") in client.stream_handlers
 
 
 async def _maybe_await(value: Any) -> None:

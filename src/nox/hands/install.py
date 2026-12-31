@@ -6,16 +6,18 @@ policy live. If no sandbox can be built on this machine, the factory returns Non
 tool refuses every call - running a command unconfined is never a fallback.
 
 What gets registered depends on configuration, the same way the file tools do: `shell.run` and the
-package tools only when the user turned them on, `web.*` whenever the web is allowed, `mic` and the
-consent store whenever the database is present, `browser.*` and the senses (`screen.capture`,
-`camera.snapshot`, `vision.describe`) unless switched off. The returned runtime closes the browser
-on shutdown and lets a test or the benchmark swap the capture backends (`runtime.senses`).
+package tools only when the user turned them on, `web.*` whenever the web is allowed, the consent
+store whenever the database is present (`mic` only once a recording backend exists), `browser.*`
+and the senses (`screen.capture`, `camera.snapshot`, `vision.describe`) unless switched off. The
+returned runtime closes the browser on shutdown and lets a test or the benchmark swap the capture
+backends (`runtime.senses`).
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -26,6 +28,7 @@ from nox.core.logging import get_logger
 from nox.hands.browser import BrowserSession, BrowserSettings, register_browser_tools
 from nox.hands.consent_tools import register_consent_ipc, register_consent_tools
 from nox.hands.consents import ConsentRepository
+from nox.hands.mic import Indicator, Transcriber, register_mic_tool
 from nox.hands.packages import register_package_tools
 from nox.hands.senses import ClaudeVision, OllamaVision, Senses, register_sense_tools
 from nox.hands.shell import ShellSettings, register_shell_tools
@@ -39,8 +42,12 @@ from nox.paths import nox_home
 from nox.sandbox import Sandbox, SandboxUnavailable, make_sandbox
 from nox.sandbox.netguard import NetGuard, resolve_all
 from nox.tools.registry import ToolRegistry
+from nox.util.proc import end_process
 
 log = get_logger(__name__)
+
+#: How long a removal or install asked to end may take to do so before Nox stops waiting.
+PACKAGE_END_WAIT_S = 10.0
 
 __all__ = ["install"]
 
@@ -65,8 +72,6 @@ class HandsRuntime:
 
 
 def _shell_program() -> tuple[str, ...]:
-    import sys
-
     if sys.platform == "win32":
         return (
             r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe",
@@ -163,6 +168,9 @@ def install(core: CoreLike) -> ExtensionRuntime:
             guard,
         )
         register_browser_tools(registry, runtime.browser)
+        killswitch = getattr(getattr(core, "security", None), "killswitch", None)
+        if killswitch is not None:  # the next page tool starts it again
+            killswitch.register_stop_hook("hands.browser", runtime.browser.close)
     privacy = getattr(getattr(core, "security", None), "privacy", None)
     if config.hands.senses_enabled and privacy is not None:
         runtime.senses = _build_senses(core, captures, privacy)
@@ -233,8 +241,29 @@ async def _real_package_runner(argv: list[str]) -> tuple[int, str, str]:
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
     )
-    out, err = await proc.communicate()
+    try:
+        out, err = await proc.communicate()
+    finally:
+        await _end_package_command(proc)
     return proc.returncode or 0, out.decode("utf-8", "replace"), err.decode("utf-8", "replace")
+
+
+async def _end_package_command(proc: asyncio.subprocess.Process) -> None:
+    """A cancelled install or removal does not carry on. Windows: the whole tree is killed.
+    Elsewhere the program is `sudo`: it passes a termination request on to apt-get, while killing
+    it would leave apt-get running, so it is only asked to end."""
+    if sys.platform == "win32":
+        await end_process(proc)
+        return
+    if proc.returncode is not None:
+        return
+    with contextlib.suppress(ProcessLookupError):
+        proc.terminate()
+    try:
+        await asyncio.wait_for(proc.wait(), PACKAGE_END_WAIT_S)
+    except TimeoutError:
+        # apt-get may be in the middle of unpacking; killing it would damage the package state.
+        log.warning("hands.package_command_still_running", pid=proc.pid)
 
 
 def capture_indicator_state(privacy: Any, kind: str, active: bool) -> Any:
@@ -252,17 +281,23 @@ def capture_indicator_state(privacy: Any, kind: str, active: bool) -> Any:
 
 
 def _maybe_register_mic(
-    registry: ToolRegistry, consents: ConsentRepository, privacy: Any = None
+    registry: ToolRegistry,
+    consents: ConsentRepository,
+    privacy: Any = None,
+    *,
+    transcribe: Transcriber | None = None,
+    indicator: Indicator | None = None,
 ) -> None:
-    """Register `mic.record_long` with the consent and privacy gates. The recording backend is
-    wired by the voice layer; until it is, the transcriber refuses so the tool never records
-    blindly. Without the privacy service the tool refuses as well (fail closed)."""
-    from nox.hands.mic import register_mic_tool
-
-    async def _unwired(_seconds: int) -> str:
-        raise RuntimeError("no transcription backend is wired yet")
-
+    """Register `mic.record_long` with the consent and privacy gates, once there is something to
+    record with: a transcriber and a recording indicator, both supplied by the voice layer. Until
+    then the tool is not offered. Without the privacy service it refuses (fail closed)."""
+    if transcribe is None or indicator is None:
+        return
     allows_capture = None if privacy is None else (lambda: privacy.allows_capture("microphone"))
     register_mic_tool(
-        registry, consents=consents, transcribe=_unwired, allows_capture=allows_capture
+        registry,
+        consents=consents,
+        transcribe=transcribe,
+        indicator=indicator,
+        allows_capture=allows_capture,
     )

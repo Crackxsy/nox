@@ -76,7 +76,14 @@ cannot be hidden or disabled by configuration.
 Nox copies its database into the `backups` folder of the data folder (`paths.backups_dir`): once a
 day and before an update changes the database format. A backup holds what the database holds -
 conversations, learned facts, reminders, the audit log, pairings, integration data - and is just as
-unencrypted. It does not hold the vault, your settings, clips or secrets. Each copy is readable by
+unencrypted. A zip next to it holds the vault, `user.yaml` and your own profiles
+(`backup.include_files: false` leaves them out); it is rotated and purged together with the
+database copy. Two exceptions for the last complete zip: rotation by number does not delete it,
+and it outlives its 14 days while no newer zip holds the vault at all (the vault's drive is
+missing, or no newer zip could be written); `nox backup status` then names it. When newer zips
+hold the vault and only leave single files out (a link, too large, unreadable), the 14 days apply.
+Hidden folders, clips and secrets are not in it. A folder you unpack it into with
+`nox backup files` is yours to delete. Each copy is readable by
 your account only: on Windows its access list names only your account (inheritance removed), on
 Linux and macOS its file mode is 0600; a backup folder Nox creates gets the same treatment (0700).
 If that cannot be set - a `paths.backups_dir` on a drive without permissions, such as a FAT32 or
@@ -194,6 +201,15 @@ Switching to a *more* private mode (e.g. FULL → PRIVATE) is always immediate, 
 Switching back toward FULL always asks you to confirm first — Nox never silently becomes less
 private.
 
+**Your choice survives a restart.** The mode you picked, a capture device you switched off and
+private mode are kept in `privacy.json` in the data folder. At the next start the stricter of that
+file and your configuration applies, so the file can never open anything the configuration closes.
+A file that cannot be read counts as the strictest state (offline, private mode, nothing captured)
+until you choose again. The dashboard says so, with the way out, until a new choice of yours is saved; Nox also
+speaks it at the start when voice is ready. A choice that cannot
+be written still applies, you are told, and the next start takes the strictest state. Panic switches
+to offline; that too stays, also after Resume and a restart, until you choose another level.
+
 ## Private mode
 
 Private mode is a switch you turn on for one conversation. While it is on, Nox uses **local
@@ -206,8 +222,8 @@ it grants Nox nothing in any mode: permissions, confirmations, kill and panic wo
 **Switching.** Only you can, in two ways: say it to this computer's microphone (the whole sentence,
 for example "Nox, privat" / "Nox, privat aus", or "Nox, private mode" / "Nox, private mode off"),
 or use the privacy menu of the dashboard on this computer. Typed chat, a paired device, the phone
-bridge, stream chat, a room satellite, the model and tools cannot switch it. It is off after every
-start. Choosing the level BALANCED or FULL in the dashboard, or with the hotkey, while it is on
+bridge, stream chat, a room satellite, the model and tools cannot switch it. It stays on across a
+restart until you end it (the conversation itself is forgotten). Choosing the level BALANCED or FULL in the dashboard, or with the hotkey, while it is on
 ends it. A sentence that only mentions it ("what is private mode?") switches nothing; Nox says how
 to switch it and does not ask a model.
 
@@ -263,7 +279,9 @@ window's title/process name) and that detection itself never leaves the machine.
   chose another place at onboarding, the vault is the `vault` folder *inside* the data folder, and
   deleting the data folder deletes it too. Check `nox where`, and copy the vault out first.
 - **What Nox learned about you**: Settings → *Was Nox über dich weiß* lists every fact and lets you
-  forget each one; nothing is learned while the privacy mode forbids memory writes.
+  forget each one; nothing is learned while the privacy mode forbids memory writes. A forgotten fact
+  is not learned again from later conversations: Nox keeps a digest of it, not its text. Entering it
+  yourself, confirming it or asking Nox to remember it brings it back.
 - **Transcripts, logs, cache, database, clips, models**: all under the data folder - the
   `database`, `index`, `logs`, `cache`, `backups`, `data` (clips) and `models` subfolders, with
   `personality.md` and your `user.yaml` next to them. Logs and raw transcripts expire on their own

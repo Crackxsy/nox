@@ -201,7 +201,7 @@ export function RemotePage({ t, lang, client, onOpenSettings, embedded = false }
                       <th scope="row">{device.name || t('unknown')}</th>
                       <td>
                         <StateWord
-                          tone={revoked ? 'off' : 'ok'}
+                          tone="off"
                           label={revoked ? t('remote_state_revoked') : t('remote_state_active')}
                         />
                       </td>

@@ -9,14 +9,16 @@ from typing import Any
 
 import pytest
 
+from nox.hands.browser import register_browser_tools
 from nox.node.hub.registry import MAX_RESULT_CHARS, NodeEntry, NodeRegistry, clean_result
 from nox.node.hub.router import CORE, resolve, routed_spec
 from nox.node.wire.arguments import NotifyArgs
 from nox.security.model import PermissionRequest, Risk, TemporaryGrant
 from nox.security.permissions import grant_matches
 from nox.security.taint import CONVERSATION
-from nox.tools.registry import ToolSpec
+from nox.tools.registry import ToolRegistry, ToolSpec
 from tests.unit.node.support import FakeRegistry, registry_entry
+from tests.unit.tools.test_executor_confirmation import FakePage
 
 LAPTOP = "a" * 32
 
@@ -609,3 +611,33 @@ async def test_an_expired_code_never_reveals_whether_a_name_is_taken(tmp_path: A
         assert (await pairing.redeem(request)).result.reason == "expired"
     finally:
         db.close()
+
+
+@pytest.mark.parametrize("secret", [False, True])
+async def test_a_routed_core_call_runs_the_core_tools_own_prepare(secret: bool) -> None:
+    """With node network on, a call on this core still learns what its own tool finds out first:
+    the page, and whether the field takes a secret."""
+    page = FakePage()
+    page.secret_element = secret
+    tools = ToolRegistry()
+    register_browser_tools(tools, page)  # type: ignore[arg-type]
+    core = tools.get("browser.type")
+    assert core is not None
+    spec = routed_spec(
+        name="browser.type",
+        description="type",
+        risk=Risk.MEDIUM,
+        side_effects=True,
+        registry=FakeRegistry([]),  # type: ignore[arg-type]
+        core=core,
+    )
+    arguments = {"origin": "https://shop.example", "selector": "#f", "text": "hunter22"}
+    payload = spec.input_model.model_validate(arguments).model_dump(mode="json")
+    assert spec.prepare is not None and spec.scope is not None and spec.preview is not None
+
+    await spec.prepare(payload)
+    spec.scope(payload)
+    shown = spec.preview(payload)
+
+    assert shown["page_url"] == page.current_url
+    assert (shown["text"] == "hunter22") is not secret

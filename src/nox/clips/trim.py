@@ -10,6 +10,7 @@ import shutil
 from pathlib import Path
 
 from nox.core.logging import get_logger
+from nox.util.proc import end_process
 
 log = get_logger(__name__)
 
@@ -63,7 +64,10 @@ class TrimBackend:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
-        _out, err = await proc.communicate()
+        try:
+            _out, err = await proc.communicate()
+        finally:
+            await end_process(proc)
         if proc.returncode != 0:
             detail = err.decode(errors="replace")[:400]
             raise TrimError(f"ffmpeg exited {proc.returncode}: {detail}")
