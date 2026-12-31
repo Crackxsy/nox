@@ -457,8 +457,6 @@ class PluginRecord:
     restarts: int = 0
     restart_times: list[float] = field(default_factory=list)
     stopping: bool = False
-    #: What this worker answered about a panic before it was stopped (`plugin.stop`).
-    panic_outcome: str = ""
     monitor: asyncio.Task[None] | None = None
     registered: asyncio.Event = field(default_factory=asyncio.Event)
 
@@ -805,15 +803,21 @@ class PluginManager:
                 rec.monitor = None
 
     async def stop_all(
-        self, reason: str = "kill_switch", *, ack_timeout_s: float | None = None
+        self,
+        reason: str = "kill_switch",
+        *,
+        ack_timeout_s: float | None = None,
+        panic_answers: dict[str, str] | None = None,
     ) -> None:
         """Kill-switch hook: `plugin.stop` to every worker, then terminate what has not stopped.
-        Every plugin is tried; `PluginStopError` when one failed or its process still runs."""
+        Every plugin is tried; `PluginStopError` when one failed or its process still runs.
+        `panic_answers` is filled, also when this call fails or is cancelled, with what each
+        plugin answered about a panic to this call."""
         self._halts += 1
         starting = dict(self._starting)
         live = [rec for rec in self._records.values() if rec.state in _LIVE_STATES or _alive(rec)]
         results = await asyncio.gather(
-            *(self._end(rec, reason, ack_timeout_s) for rec in live),
+            *(self._end(rec, reason, ack_timeout_s, panic_answers) for rec in live),
             return_exceptions=True,
         )
         left = {
@@ -1005,7 +1009,6 @@ class PluginManager:
         env["NOX_PLUGINS_DIR"] = str(rec.path.parent)
         command = [*self._worker_command, "--plugin", rec.plugin_id]
         rec.stopping = False
-        rec.panic_outcome = ""
         rec.registered = asyncio.Event()
         if rec.origin == ORIGIN_SELF_BUILT:
             # Code a model wrote: only ever inside the sandbox, never as a user-rights process.
@@ -1086,10 +1089,16 @@ class PluginManager:
             self._records.setdefault(rec.plugin_id, rec)  # never lose a running process
         self._transition(rec, PluginState.STOPPED, reason)
 
-    async def _end(self, rec: PluginRecord, reason: str, ack_timeout_s: float | None) -> None:
+    async def _end(
+        self,
+        rec: PluginRecord,
+        reason: str,
+        ack_timeout_s: float | None,
+        panic_answers: dict[str, str] | None = None,
+    ) -> None:
         """Stop a live plugin; end a process left behind by one that is not (a failed one)."""
         if rec.state in _LIVE_STATES:
-            await self._stop_plugin(rec, reason, ack_timeout_s)
+            await self._stop_plugin(rec, reason, ack_timeout_s, panic_answers)
         else:
             await self._terminate(rec)
 
@@ -1148,7 +1157,11 @@ class PluginManager:
         await self._spawn(rec)
 
     async def _stop_plugin(
-        self, rec: PluginRecord, reason: str, ack_timeout_s: float | None
+        self,
+        rec: PluginRecord,
+        reason: str,
+        ack_timeout_s: float | None,
+        panic_answers: dict[str, str] | None = None,
     ) -> None:
         rec.stopping = True
         self._transition(rec, PluginState.STOPPING, reason)
@@ -1161,7 +1174,8 @@ class PluginManager:
                     ),
                     timeout=timeout,
                 )
-                rec.panic_outcome = str(answer.get("panic") or "") or rec.panic_outcome
+                if panic_answers is not None:
+                    panic_answers[rec.plugin_id] = str(answer.get("panic") or "")
             except (TimeoutError, IpcError, asyncio.CancelledError, OSError) as exc:
                 log.warning("plugin.stop_not_acked", plugin=rec.plugin_id, error=type(exc).__name__)
         await self._terminate(rec)

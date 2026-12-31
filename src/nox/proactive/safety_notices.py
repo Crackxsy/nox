@@ -93,7 +93,7 @@ class SafetyNoticeRelay:
         name_de, name_en = (f" „{scene}“", f" '{scene}'") if scene else ("", "")
         await self._say(
             f"Panik: OBS wurde NICHT auf die Privacy-Szene{name_de} umgeschaltet. "
-            "Schalte in OBS selbst um oder beende die Übertragung.",
+            "Prüfe die Szene in OBS und schalte selbst um oder beende die Übertragung.",
             f"Panic: OBS was NOT switched to the privacy scene{name_en}. "
-            "Switch the scene in OBS yourself or end the stream.",
+            "Check the scene in OBS, switch it yourself or end the stream.",
         )
