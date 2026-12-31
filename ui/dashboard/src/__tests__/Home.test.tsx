@@ -21,7 +21,8 @@ import {
   parseHomeListing,
   reduceEvent,
 } from '../model';
-import { HomeRooms, useHome } from '../pages/Home';
+import { useHome } from '../pages/Home';
+import { HomeRooms } from '../pages/HomeRooms';
 import type { T } from '../i18n';
 
 const t = translator('de');
