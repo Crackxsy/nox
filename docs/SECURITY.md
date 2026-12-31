@@ -87,7 +87,7 @@ the sentence being said, one event of its own that only the `pet` role may recei
 devices never get it, and `nox.ipc.pet_view` withholds it from the pet while the privacy mode is
 PRIVATE. The core (`nox.pet.subtitles`) sends it only for Nox's own sentences routed to both
 outputs (speech for the headphones alone only with `pet.subtitles_private`, a second opt-in,
-because the pet window is not hidden from a screen capture), with secret values, addresses and user names in paths masked, and not while Nox is muted
+because the pet window is not hidden from a screen capture), with secret values, e-mail addresses and user names in paths masked, and not while Nox is muted
 or stopped, private mode is on (a caption already up is taken down at once), the stream mode or a
 stream is on, or any game runs or a program owns the screen (`nox.desktop.game_guard`, asked fresh
 for every sentence; a check that cannot answer means no caption).
@@ -450,10 +450,6 @@ PIN field), emptied after each attempt, and never stored or logged by the dashbo
 Commands, self-built skills and foreign MCP servers run in `nox.sandbox`; on Linux and the
 Raspberry Pi that is bubblewrap (`bwrap`):
 
-On Linux and Windows a run is ended when its work folder grows past `Limits.disk_bytes`; this is
-measured from outside, so deleted files still held open and alternate data streams are not
-counted, and only a quota of the kernel would close that.
-
 - **Filesystem:** the system read-only, the work directory the only writable place, a private
   `/tmp`, `/dev` and `/proc`, no home directory and nothing of Nox's own folder.
 - **Network:** every run gets its own network namespace with only its own loopback - no route
@@ -487,6 +483,12 @@ counted, and only a quota of the kernel would close that.
   cannot build its namespaces, nothing runs - no command, no skill test, no local MCP server
   (only the user's `mcp.allow_unsandboxed` starts those as plain processes); if only the egress path fails, runs without declared
   egress still work and declared egress is refused.
+
+**Disk and egress, Linux and Windows.** A run is ended when its work folder grows past
+`Limits.disk_bytes` (2 GiB); this is measured from outside, so deleted files still held open and
+alternate data streams are not counted, and only a quota of the kernel would close that. The egress
+proxy of a run serves at most 64 connections at once, closes one on which nothing moved for five
+minutes and passes at most 2 GiB in both directions together.
 
 For this, `nox.service` allows the namespaces bwrap creates and the `@mount` system calls inside
 them, and does not over-mount `/proc` (`ProtectKernelTunables=`/`ProtectKernelLogs=` would make
@@ -586,6 +588,8 @@ falling back to a low-integrity token only where no AppContainer profile can be 
   AppContainer counts as strong and shell commands run without `hands.accept_weak_sandbox`. A
   timeout, a crash, a connection or an unknown listener table counts as reachable (fail closed).
   The rules are never assumed: without them, or if they do not take effect, the probe says so.
+- **The weaker sandbox ends on a date:** `hands.accept_weak_sandbox` only counts together with
+  `hands.accept_weak_sandbox_until`, at most 7 days ahead.
 - **Declared egress:** the run's proxy listens on a named pipe whose DACL names only the run's
   container SID; a forwarder in the same container listens on `127.0.0.1` in that container's port
   block and relays into the pipe. The proxy checks the per-run credentials (random per run, `407`

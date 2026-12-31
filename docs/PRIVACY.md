@@ -43,7 +43,16 @@ cannot be hidden or disabled by configuration.
   configurable) — never uploaded anywhere except as part of a request to whichever AI provider you
   chose, under the rules below.
 - **Logs** — local, JSON-structured, filtered for personally-identifying content and secrets
-  before being written, rotated (14 days by default).
+  before being written, rotated (14 days by default). Masked are secrets, e-mail addresses, IBANs,
+  phone numbers, IP addresses, street addresses and your account name in paths; times, dates,
+  version numbers and this computer's own loopback address stay. The filter works by patterns, so
+  it does not catch everything, a person's name in a sentence for example.
+- **Rocket League data** — match events are kept 180 days and matches 365 days
+  (`rl.retention.events_days`, `rl.retention.matches_days`), on-screen detections 6 hours
+  (`rl.vision.detections_retain_hours`). What has expired is deleted at the start and every hour.
+- **Protocol of the phone bridge** — one line per message and what became of it, kept 30 days and
+  at most 5,000 lines. Of senders that are not paired, 20 messages an hour are written down (at
+  most 500 lines); the rest are only counted.
 - **Facts about you** — short sentences Nox picks up from conversations, kept until you delete
   them (Settings › About you). The learning switch beside them (`memory.capture_enabled`) takes
   effect at once; off, nothing new is noted on its own, while "remember this" still works.
@@ -297,6 +306,10 @@ default. While a zone is the foreground window: no capture, no screenshot, no cl
 no memory write referencing it. Zone detection happens locally (it only looks at the foreground
 window's title/process name) and that detection itself never leaves the machine.
 
+You can add your own programs and words from window titles under Settings › Privacy and security,
+or as entries in `privacy.zones`. Adding needs no PIN; taking a zone away needs it when a PIN is
+set.
+
 ## Screenshots and camera pictures
 
 Both are off until you turn them on (`privacy.capture.screen`, `privacy.capture.camera`). What
@@ -329,6 +342,9 @@ all older snapshots, overwriting them on disk (while another program is reading 
 overwriting is tried again with a later write). A stop (kill switch) empties the current title
 within about a second; older snapshots keep theirs unless the mode is PRIVATE or OFFLINE.
 
+Changing the privacy zones does the same to the current title and the older snapshots, because a
+title taken before may belong to a new zone.
+
 This covers what Nox records on its own. A title that became part of a conversation or of a tool's
 record is stored as described under "What is stored". Backups made before the switch keep the
 titles until they are rotated out (see [Backups](#backups)).
@@ -356,6 +372,8 @@ titles until they are rotated out (see [Backups](#backups)).
   silent uninstall keeps it. Removing deletes what Nox made - settings, memory, backups, logs,
   models and its entries in the Credential Manager - and never the vault, the clips or files Nox
   does not know. Folders you moved outside the data folder lose only the database and backup files.
+- **Removed self-built skills** are moved to `skills/.trash` in the data folder, which keeps the
+  last 20. Delete that folder to be rid of them.
 - **Database backups:** see [Backups](#backups) above. Deleting the data folder removes them,
   unless you moved `paths.backups_dir` elsewhere - then run `nox backup purge --damaged` first.
 - **Update snapshots** (Linux server): `/var/backups/nox` holds a compressed copy of the data folder from
@@ -422,9 +440,20 @@ add its entity id to `home.quick_targets`. A release never covers a door, gate, 
 light whose name or id reads like a gate relay is left out too ("Garagenlicht" is a lamp). For a
 cover that is clearly a blind, "Terrassentür" and "Balkontür" only say where it hangs.
 
-**Which rooms.** `home.areas_allowed` limits Nox to the rooms you name (empty = every room). It is
-checked in the plugin worker before a service call is built, so it is a real restriction rather
-than a hint to the model.
+**Which rooms.** `home.areas_allowed` limits Nox to the rooms you name (empty = every room):
+what is in another room, or in none, is not listed, read or switched. `home.roomless_allowed`
+releases single entries without a room, such as scenes. It is checked in the plugin worker before
+a service call is built, so it is a real restriction rather than a hint to the model.
+
+**Devices you mark.** A device on `home.never_bulk` (a freezer, a router) is only switched when it
+is named alone, and no scene or group takes it along. A light or switch on `home.relays` is wired
+to something unknown: no short command, scene or group moves it, and a light among them is switched
+with `home.switch`, which asks. A cover without a device class is not moved until you name it in
+`home.blind_covers`; stopping it always works.
+
+**The connection.** Without `home.tls`, the access token and every command cross your network
+unencrypted when Home Assistant runs on another computer. Nox says so in the connection test and on
+the health page.
 
 ## Questions this document does not answer on its own
 
