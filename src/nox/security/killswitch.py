@@ -40,6 +40,11 @@ from nox.security.privacy import PrivacyService
 
 log = get_logger(__name__)
 
+#: How long past its budget a cancelled stop hook may take to clean up before the switch moves on.
+HOOK_CLEANUP_S = 1.0
+#: How long a resume waits for a stop that is still running; longer than any stop takes.
+RESUME_WAIT_S = 30.0
+
 StopHook = Callable[[], Awaitable[None]]
 Clock = Callable[[], datetime]
 
@@ -96,7 +101,9 @@ class KillSwitchService:
         #: How often `engage` ran, so a resume can tell that a stop arrived while it waited.
         self._stops = 0
         #: Stops under way; held so that one outlives a caller that is cancelled.
-        self._running: set[asyncio.Task[KillReport]] = set()
+        self._running: set[asyncio.Task[Any]] = set()
+        self._hook_runs: set[asyncio.Task[str]] = set()
+        self._panic_steps: set[asyncio.Future[Any]] = set()
         record = state.load() if state is not None else None
         if record is not None and record.engaged:
             self._engaged = self._restored = True
@@ -218,6 +225,9 @@ class KillSwitchService:
         hooks: dict[str, str] = {}
         try:
             hooks = await self._run_hooks()
+            unfinished = getattr(self._bus, "unfinished_stop_handlers", None)
+            for name in unfinished() if unfinished else ():
+                hooks[f"listener.{name}"] = "timeout"
             log.critical("security.kill_switch_engaged", by=origin, reason=reason, hooks=hooks)
         except Exception as exc:  # noqa: BLE001 - the kill switch must never raise
             failure = f"{failure}; {type(exc).__name__}: {exc}".lstrip("; ")
@@ -265,6 +275,12 @@ class KillSwitchService:
         """Fire the engaged stop again for listeners and hooks that did not exist when it did."""
         if not self._engaged:
             return
+        task = asyncio.get_running_loop().create_task(self._reassert_now())
+        self._running.add(task)
+        task.add_done_callback(self._running.discard)
+        await asyncio.shield(task)
+
+    async def _reassert_now(self) -> None:
         self._keep()
         try:
             await publish(
@@ -303,6 +319,18 @@ class KillSwitchService:
         return out
 
     async def _run_hook(self, name: str, hook: StopHook) -> str:
+        """`hook` within its budget. The switch never waits for more than that and a short
+        clean-up: a hook that hangs while it is being cancelled goes on by itself."""
+        run = asyncio.get_running_loop().create_task(self._run_within_budget(name, hook))
+        self._hook_runs.add(run)
+        run.add_done_callback(self._hook_runs.discard)
+        done, _pending = await asyncio.wait({run}, timeout=self._hook_timeout + HOOK_CLEANUP_S)
+        if done:
+            return run.result()
+        log.warning("security.stop_hook_stuck", hook=name)
+        return "timeout"
+
+    async def _run_within_budget(self, name: str, hook: StopHook) -> str:
         try:
             async with asyncio.timeout(self._hook_timeout) as budget:
                 await hook()
@@ -347,6 +375,16 @@ class KillSwitchService:
             )
             log.warning("security.resume_denied", by=by, origin=origin)
             return False
+        stopping = {t for t in self._running if t is not asyncio.current_task()}
+        if stopping:
+            # A stop still running would otherwise end workers, or set the panic flag, after
+            # Nox has said that it resumed.
+            _, unfinished = await asyncio.wait(stopping, timeout=RESUME_WAIT_S)
+            if unfinished or self._stops != seen:
+                log.warning("security.resume_overtaken_by_stop", by=by)
+                return False
+            if not self._engaged:
+                return True  # another resume finished first
         if self._state is not None:
             # In the log before the file says so. Waiting happens off the event loop, and Nox stays
             # stopped meanwhile.
@@ -404,11 +442,17 @@ class KillSwitchService:
         self._audit.append(actor=by, action="panic.engage", target="", details={"reason": reason})
         return report
 
-    @staticmethod
-    async def _panic_step(step: Awaitable[Any]) -> None:
-        """One failing step must not skip the next, and panic never raises."""
+    async def _panic_step(self, step: Awaitable[Any]) -> None:
+        """One failing or hanging step must not skip the next, and panic never raises."""
+        task = asyncio.ensure_future(step)
+        self._panic_steps.add(task)
+        task.add_done_callback(self._panic_steps.discard)
+        done, _ = await asyncio.wait({task}, timeout=self._hook_timeout + HOOK_CLEANUP_S)
+        if not done or task.cancelled():
+            log.error("security.panic_step_unfinished", cancelled=bool(done))
+            return
         try:
-            await step
+            task.result()
         except Exception:  # noqa: BLE001
             log.exception("security.panic_error")
 

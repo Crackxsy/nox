@@ -40,7 +40,13 @@ def echo_spec(name: str = "echo.say", *, risk: Risk = Risk.LOW, local: bool = Tr
         return {"text": arguments.get("text", "")}
 
     return ToolSpec(
-        name=name, description="", input_model=TextInput, risk=risk, handler=handler, local=local
+        name=name,
+        description="",
+        input_model=TextInput,
+        risk=risk,
+        handler=handler,
+        local=local,
+        network=not local,
     )
 
 

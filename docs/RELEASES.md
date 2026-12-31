@@ -115,6 +115,8 @@ urgent fix the candidate may be skipped; the dry run and the release checklist m
 2. **Candidate:** a pull request into `develop`, `chore(release): X.Y.ZrcN`, that only sets the
    version.
 3. The maintainer opens a pull request from `develop` into `main` (`main` accepts nothing else).
+   The release notes are written from the changelog, with how mature each part is, in
+   `docs/releases/vX.Y.Z.md`; the owner pastes them into the release.
 4. The owner publishes a GitHub release with the new tag `vX.Y.Z-rcN` on `main`, marked
    **"Set as a pre-release"**. Publishing creates the tag and starts the release workflows.
 5. **Release:** a pull request into `develop` that sets `X.Y.Z` and cuts the changelog; then
@@ -147,7 +149,8 @@ anything that is not a release.
 
 ### The dry run
 
-The release workflow can be run without releasing anything. It builds the dashboard and the node
+The release workflow can be run without releasing anything. It builds the dashboard, the Windows
+installer (installed, upgraded and uninstalled on its runner) and the node
 bundle (twice, byte for byte the same), writes the manifest **without a signature**, and checks
 file lists, checksums, sizes, the dashboard package (with the installer's own check), that a new
 version number leaves `uv.lock` alone, and that the changelog can be cut. It has no access to the
@@ -202,7 +205,7 @@ published release. Make that a candidate - nothing installs a pre-release by its
 | `nox release keys` | Lists the keys this version trusts and whether each is still valid. |
 | Node self-update (`nox.node.device.update`, daily, and `nox node update`) | The same library and manifest: the signature against the keys of the node version already installed (none trusted: no update at all), no downgrade below the highest version that ran there, then `nox-app-<tag>.zip` must match the manifest's size and SHA-256 before it is unpacked, trial-started and switched to atomically; a version that does not start is rolled back. Order and details: [NODES.md](NODES.md#updates). |
 | Nox-OS images (`os/README.md`) | Nox inside the image is installed by `install-linux.sh --image`, checked exactly like a Pi install. The image's own files are listed in a second manifest, `nox-os-manifest.json` (+ `.sig`): same format and key, with `"kind": "os-image"`, signed by `.github/workflows/os-image.yml` in the same environment. Check one with `nox release verify nox-os-manifest.json --kind os-image --file <image>`. A release without the key gets no image at all. |
-| Windows installer | Not yet a release asset built by CI, so it is not in the manifest yet. Once it is, it is listed like the other files and can be checked with `nox release verify --file Nox-Setup-<version>.exe`. The Inno Setup installer cannot check an Ed25519 signature by itself; on Windows, Authenticode code signing is the matching control, and it is not configured yet either (`installer/README.md`). |
+| Windows installer | `Nox-Setup-<version>.exe` and its `.sha256` are attached by the release workflow and listed in the manifest like the other files (`nox release verify release-manifest.json --file Nox-Setup-<version>.exe`, on a machine that already runs Nox). The Inno Setup installer cannot check an Ed25519 signature by itself; on Windows, Authenticode code signing is the matching control, and it is not configured yet either (`installer/README.md`). |
 
 Branches and single commits (`nox update develop`, a CI install from a checkout) have no manifest.
 The installer says so ("development version without a signed manifest") and installs them only
@@ -312,6 +315,9 @@ trusted key has a last valid day (`not_after`, UTC); after it, signatures by tha
 0. **plan** - refuses a tag that does not match the version in the code, is not `vX.Y.Z` or
    `vX.Y.Z-rcN`, or whose "pre-release" mark does not fit - before anything is built.
 1. **build** - builds the dashboard bundle (third-party npm code; read-only token, no secrets).
+   **installer** - on Windows, builds `Nox-Setup-<version>.exe` from the tag with that bundle,
+   installs, upgrades and uninstalls it on the runner, and writes its SHA-256 (read-only token,
+   no secrets). If it fails, nothing is attached to the release.
 2. **manifest** - runs in the GitHub environment `release-signing`, the only place the secret
    `NOX_RELEASE_SIGNING_KEY` is available. It checks out the tag and installs **only**
    `cryptography` and its two dependencies, pinned by version and SHA-256
@@ -429,16 +435,18 @@ lists it, or until its `not_after` day - that is the window to close quickly.
 3. **Rotation release, signed with the recovery key** - not with the leaked one, whose signatures
    are worthless now. Pull request: remove the leaked key, add the new CI key. Tag the release; the
    workflow attaches the checksummed files and fails with "Release not signed" (the secret is
-   gone). Download the two files it attached, check them, and sign on the offline machine, in a
+   gone). Download the files it attached, check them, and sign on the offline machine, in a
    checkout of that tag:
 
    ```bash
-   gh release download vX.Y.Z -p 'nox-ui-vX.Y.Z.tar.gz' -p install-linux.sh
+   gh release download vX.Y.Z -p 'nox-ui-vX.Y.Z.tar.gz' -p install-linux.sh \
+     -p 'nox-app-vX.Y.Z.zip' -p 'Nox-Setup-X.Y.Z.exe'
    python3 -m pip install --require-hashes --no-deps --only-binary :all: --target signer-lib \
      -r scripts/signing-requirements.txt
    openssl pkey -in nox-release-recovery.key.enc | \
      python3 -I -S scripts/sign_release.py --key-stdin --lib signer-lib --tag vX.Y.Z \
-       --commit "$(git rev-parse 'vX.Y.Z^{commit}')" --out signed/ nox-ui-vX.Y.Z.tar.gz install-linux.sh
+       --commit "$(git rev-parse 'vX.Y.Z^{commit}')" --out signed/ nox-ui-vX.Y.Z.tar.gz install-linux.sh \
+       nox-app-vX.Y.Z.zip Nox-Setup-X.Y.Z.exe
    gh release upload vX.Y.Z signed/release-manifest.json signed/release-manifest.json.sig
    ```
 4. **Set the new CI key** as the secret (step 5).

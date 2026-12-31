@@ -33,6 +33,7 @@ Browser hardening, on every response:
   * A strict Content-Security-Policy (scripts, frames and connections from this origin only),
     `frame-ancestors 'none'`, `no-store`, `no-referrer`, `nosniff`.
   * Pairing attempts are limited per source address and in total, and a wrong code costs one.
+    For pairing, a full total still leaves a new address one attempt (`PairLimiter`).
   * Only loopback and private networks are answered, unless `allow_public_clients` says otherwise:
     a port forward or a public address on the machine does not put the pairing page on the
     internet.
@@ -205,8 +206,9 @@ def _same_origin(headers: Headers) -> bool:
 class PairLimiter:
     """Sliding one-minute window, per source address and for all of them together.
 
-    The total cap matters because a network can offer many source addresses; with 40-bit codes
-    valid for five minutes it keeps guessing hopeless either way.
+    The total cap matters because a network can offer many source addresses. `reserve` (none unless
+    asked for) lets an address with no attempt in the window still try once when the total is full,
+    so others cannot lock a new device out; it bounds those extra attempts.
     """
 
     def __init__(
@@ -214,11 +216,13 @@ class PairLimiter:
         *,
         per_address: int,
         total: int = 30,
+        reserve: int = 0,
         window_s: float = 60.0,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._per_address = per_address
         self._total = total
+        self._reserve = reserve
         self._window = window_s
         self._clock = clock
         self._by_address: dict[str, deque[float]] = {}
@@ -237,7 +241,9 @@ class PairLimiter:
             if not self._by_address[key]:
                 del self._by_address[key]
         hits = self._by_address.setdefault(address, deque())
-        if len(hits) >= self._per_address or len(self._all) >= self._total:
+        # Past the total cap only an address's first attempt counts, up to the reserve.
+        ceiling = self._total if hits else self._total + self._reserve
+        if len(hits) >= self._per_address or len(self._all) >= ceiling:
             return False
         hits.append(now)
         self._all.append(now)
@@ -305,6 +311,20 @@ class PairBody(BaseModel):
     name: str = Field(default="", max_length=64)
     #: What the device guesses it is ("iPhone"), used when nobody chose a name.
     default_name: str = Field(default="", max_length=64)
+
+
+async def _read_body(request: Request, limit: int) -> bytes | None:
+    """The request body, or None when it is longer than `limit`. Read piece by piece, so a body
+    without a declared length is given up on as soon as it is too long, not buffered first."""
+    declared = request.headers.get("content-length", "")
+    if declared and (not declared.isdigit() or int(declared) > limit):
+        return None
+    body = bytearray()
+    async for chunk in request.stream():
+        body += chunk
+        if len(body) > limit:
+            return None
+    return bytes(body)
 
 
 def _refusal(title: str, links: list[str]) -> str:
@@ -467,11 +487,8 @@ def create_lan_app(
         if not limiter.allow(address):
             log.warning("lan.pair_rate_limited", peer=address)
             return JSONResponse({"error": "rate_limited"}, status_code=429)
-        declared = request.headers.get("content-length", "")
-        if declared and (not declared.isdigit() or int(declared) > MAX_PAIR_BODY_BYTES):
-            return JSONResponse({"error": "invalid"}, status_code=413)
-        raw = await request.body()
-        if len(raw) > MAX_PAIR_BODY_BYTES:
+        raw = await _read_body(request, MAX_PAIR_BODY_BYTES)
+        if raw is None:
             return JSONResponse({"error": "invalid"}, status_code=413)
         try:
             body = PairBody.model_validate(json.loads(raw))
@@ -506,11 +523,8 @@ def create_lan_app(
         if not limiter.allow(address):
             log.warning("lan.node_pair_rate_limited", peer=address)
             return JSONResponse({"error": "rate_limited"}, status_code=429)
-        declared = request.headers.get("content-length", "")
-        if declared and (not declared.isdigit() or int(declared) > MAX_NODE_PAIR_BODY_BYTES):
-            return JSONResponse({"error": "invalid"}, status_code=413)
-        raw = await request.body()
-        if len(raw) > MAX_NODE_PAIR_BODY_BYTES:
+        raw = await _read_body(request, MAX_NODE_PAIR_BODY_BYTES)
+        if raw is None:
             return JSONResponse({"error": "invalid"}, status_code=413)
         try:
             body = NodePairRequest.model_validate(json.loads(raw))
@@ -651,11 +665,8 @@ def create_lan_app(
         if not _same_origin(request.headers):
             log.warning("lan.claim_origin_refused", peer=address)
             return JSONResponse({"error": "origin"}, status_code=403)
-        declared = request.headers.get("content-length", "")
-        if declared and (not declared.isdigit() or int(declared) > MAX_CLAIM_BODY_BYTES):
-            return JSONResponse({"error": "invalid"}, status_code=413)
-        raw = await request.body()
-        if len(raw) > MAX_CLAIM_BODY_BYTES:
+        raw = await _read_body(request, MAX_CLAIM_BODY_BYTES)
+        if raw is None:
             return JSONResponse({"error": "invalid"}, status_code=413)
         status, answer = await claim.claim(raw, address)
         return JSONResponse(answer, status_code=status)

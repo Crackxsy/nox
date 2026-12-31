@@ -30,6 +30,9 @@ class Kind(StrEnum):
     RESPONSE = "response"
     ERROR = "error"
     STREAM = "stream"  # partial results for a request (TTS chunks, AI tokens); corr = request
+    # The core no longer waits for its request `corr`: stop working on it. Only the hub sends it,
+    # only for `CANCELLABLE_REQUESTS`; a receiver that does not know it drops the frame.
+    CANCEL = "cancel"
 
 
 # `mcp` is Nox's MCP bridge for Claude Code (`nox.mcp`): two requests, a token bound to the role.
@@ -108,6 +111,9 @@ NAME_PING = "ipc.ping"
 NAME_PONG = "ipc.pong"
 NAME_ERROR = "ipc.error"
 NAME_SUBSCRIBE = "ipc.subscribe"  # payload: {"patterns": ["voice.*", "state.changed"]}
+
+#: Requests of the core whose work is ended when the core gives up on them (`Kind.CANCEL`).
+CANCELLABLE_REQUESTS = frozenset({"tool.call"})
 
 
 # ---- chat.send stream and response contract: a fixed shape, never a guessed field ---------------

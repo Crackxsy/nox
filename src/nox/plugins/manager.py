@@ -24,7 +24,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
@@ -46,6 +46,7 @@ from nox.ipc.errors import (
     ERR_VALIDATION,
     IpcError,
 )
+from nox.paths import PLUGINS_DIR
 from nox.plugins.manifest import (
     ManifestError,
     PluginManifest,
@@ -58,6 +59,9 @@ from nox.plugins.scopes import scope_for
 from nox.security.model import PermissionRequest, Profile, Risk
 from nox.security.privacy import privacy_state_for_workers
 from nox.tools import executor as tool_errors
+from nox.tools.effects import TOOL_EFFECTS
+from nox.tools.registry import CallScope, Scope
+from nox.util.proc import descendants_of, kill_processes, kill_with_children
 
 WORKER_TOKEN_ENV = "NOX_WORKER_TOKEN"  # noqa: S105 - an env var name, not a secret
 
@@ -205,6 +209,8 @@ class PluginToolSpec:
     handler: Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]
     timeout_s: float | None = None
     scope: Callable[[dict[str, Any]], Any] | None = None
+    network: bool | None = None
+    persists_content: bool | None = None
 
 
 class ToolRegistryLike(Protocol):
@@ -341,6 +347,35 @@ def _input_model_for(name: str, schema: Mapping[str, Any]) -> type[BaseModel]:
     model.__doc__ = f"Declared input schema of the plugin tool {name!r} (validated in the worker)."
     model.__nox_declared_schema__ = dict(schema)  # type: ignore[attr-defined]
     return model
+
+
+def _targets_of(argument: str) -> Callable[[dict[str, Any]], str] | None:
+    if not argument:
+        return None
+
+    def target(payload: dict[str, Any]) -> str:
+        value = payload.get(argument, "")
+        if isinstance(value, list | tuple):
+            return ", ".join(str(item) for item in value)
+        return str(value or "")
+
+    return target
+
+
+def _each_item_scope(argument: str, own: Scope | None, action: str, risk: Risk) -> Scope | None:
+    """`own`, and where the target argument is a list, every item of it checked on its own."""
+    if not argument:
+        return own
+
+    def scope(payload: dict[str, Any]) -> CallScope:
+        call = own(payload) if own is not None else CallScope(action=action, risk=risk)
+        value = payload.get(argument)
+        if not isinstance(value, list | tuple) or not value:
+            return call
+        items = (*(str(item) for item in value), *call.other_targets)
+        return replace(call, other_targets=items, each_target=True)
+
+    return scope
 
 
 # ---- lifecycle -----------------------------------------------------------------------------------
@@ -525,6 +560,8 @@ class PluginManager:
         privacy_state: Callable[[], Mapping[str, Any]] | None = None,
     ) -> None:
         self.plugins_dir = plugins_dir
+        #: Where the plugins Nox ships are installed. Only a plugin from here is known by name.
+        self.shipped_dir = PLUGINS_DIR
         #: The privacy mode and capture state in force (`privacy_state_for_workers`), handed to a
         #: plugin on `plugin.register`. None answers OFFLINE with nothing allowed.
         self._privacy_state = privacy_state
@@ -572,6 +609,7 @@ class PluginManager:
         self._starting: dict[asyncio.Future[None], PluginRecord] = {}
         self._handlers_registered = False
         self._unsubscribe: Callable[[], None] | None = None
+        self._unsubscribe_resume: Callable[[], None] | None = None
 
     # -- public API --------------------------------------------------------------------------
 
@@ -620,6 +658,8 @@ class PluginManager:
         if self._unsubscribe is None:
             # AC 3: a profile switch must start/stop profile-gated plugins without a core restart.
             self._unsubscribe = self._bus.subscribe(E.SYSTEM_MODE_CHANGED, self._on_mode_changed)
+            # Leaving safe mode: what the emergency stop ended or held back starts again.
+            self._unsubscribe_resume = self._bus.subscribe(E.SYSTEM_STARTED, self._on_started)
         await self.discover()
         for rec in list(self._records.values()):
             if rec.enabled and not self._safe_mode():
@@ -748,6 +788,9 @@ class PluginManager:
         if self._unsubscribe is not None:
             self._unsubscribe()
             self._unsubscribe = None
+        if self._unsubscribe_resume is not None:
+            self._unsubscribe_resume()
+            self._unsubscribe_resume = None
         try:
             await self.stop_all(reason)
         except PluginStopError as exc:  # a shutdown goes on; the job object ends the rest
@@ -787,6 +830,10 @@ class PluginManager:
     async def _on_mode_changed(self, _event: Event) -> None:
         await self.apply_profile()
 
+    async def _on_started(self, event: Event) -> None:
+        if event.payload.get("resumed"):
+            await self.apply_profile()
+
     async def apply_profile(self) -> None:
         """Re-apply the profile gate after a profile/mode switch: spawn newcomers, stop leavers.
 
@@ -801,7 +848,11 @@ class PluginManager:
             wanted = manifest.matches_profile(profile.id) and (
                 rec.plugin_id in self.settings.enabled
             )
-            if wanted and rec.state in (PluginState.VALIDATED, PluginState.STOPPED):
+            if wanted and rec.state in (
+                PluginState.VALIDATED,
+                PluginState.ENABLED,
+                PluginState.STOPPED,
+            ):
                 if self._safe_mode() or _alive(rec):
                     continue
                 try:
@@ -1044,13 +1095,21 @@ class PluginManager:
         proc = rec.process
         if proc is None:
             return
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self.settings.register_timeout_s
         while True:
             await asyncio.sleep(self.settings.poll_interval_s)
             if self._closing or rec.stopping or rec.process is not proc:
                 return
             code = proc.poll()
             if code is None:
-                continue
+                if rec.registered.is_set() or loop.time() < deadline:
+                    continue
+                await self._terminate(rec)
+                await self._fail(
+                    rec, f"did not register within {self.settings.register_timeout_s:g} s"
+                )
+                return
             await self._on_crash(rec, code)
             return
 
@@ -1112,6 +1171,8 @@ class PluginManager:
         proc = rec.process
         if proc is None or proc.poll() is not None:
             return
+        # What the worker started, noted while it can still be found through it.
+        children = descendants_of(proc.pid)
         proc.terminate()
         try:
             await asyncio.wait_for(
@@ -1119,8 +1180,12 @@ class PluginManager:
             )
         except TimeoutError:
             log.warning("plugin.terminate_timeout", plugin=rec.plugin_id)
-            proc.kill()
-            with contextlib.suppress(TimeoutError):  # a killed process takes a moment to be gone
+        finally:  # also when the stop is cancelled (the kill switch bounds its hooks)
+            if proc.poll() is None:
+                kill_with_children(proc)
+            kill_processes(children)
+        if proc.poll() is None:  # a killed process takes a moment to be gone
+            with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(
                     asyncio.to_thread(proc.wait), timeout=self.settings.terminate_timeout_s
                 )
@@ -1225,6 +1290,28 @@ class PluginManager:
             if rec.origin == ORIGIN_SELF_BUILT:
                 # Written by a model, not reviewed by a person: data for the model, never orders.
                 description = untrusted(description, f"skill:{rec.plugin_id}")
+            # Core's knowledge by name (effects, per-call risk) is about Nox's own code. Where the
+            # plugin is installed says whose code it is; nothing in its manifest does.
+            shipped = rec.path.parent.resolve() == self.shipped_dir.resolve()
+            row = TOOL_EFFECTS.get(declaration.name)
+            network: bool | None = None
+            persists: bool | None = None
+            if not shipped:
+                # The row may only tighten. Outside the sandbox nothing holds a process to the
+                # egress list it declares, so it counts as a network tool.
+                network = (
+                    rec.origin != ORIGIN_SELF_BUILT
+                    or bool(manifest.network.egress)
+                    or (row is not None and bool(row.network))
+                )
+                persists = permission.risk is not Risk.READ or (
+                    row is not None and row.persists_content
+                )
+            elif row is None:
+                # Without a row in `nox.tools.effects`: a network tool if the plugin may connect
+                # anywhere at all.
+                network = bool(manifest.network.egress)
+            own = scope_for(rec.plugin_id, declaration.name, manifest.config) if shipped else None
             spec = self._spec_class(
                 name=declaration.name,
                 description=description,
@@ -1232,12 +1319,19 @@ class PluginManager:
                 risk=permission.risk,
                 side_effects=declaration.side_effects,
                 local=declaration.local,
-                targets=None,
+                targets=_targets_of(permission.target),
                 handler=self._forwarding_handler(
                     rec.plugin_id, declaration.name, permission.timeout_s
                 ),
                 timeout_s=permission.timeout_s,
-                scope=scope_for(rec.plugin_id, declaration.name, manifest.config),
+                scope=_each_item_scope(
+                    permission.target,
+                    own,
+                    declaration.name.partition(".")[2],
+                    permission.risk,
+                ),
+                network=network,
+                persists_content=persists,
             )
             self.tools.register(spec)
             rec.tools.append(declaration.name)
@@ -1259,6 +1353,13 @@ class PluginManager:
             )
 
         return handler
+
+    async def wait_calls_ended(self, plugin_id: str) -> None:
+        """Return once the plugin works on no tool call the core has given up on. The caller
+        bounds the wait."""
+        wait = getattr(self._hub, "wait_abandoned", None)
+        if callable(wait):
+            await wait(f"{PLUGIN_CLIENT_PREFIX}{plugin_id}")
 
     async def _h_secret_get(self, ctx: RequestContext, p: PluginSecretGet) -> dict[str, Any]:
         rec = self._record_for(ctx)

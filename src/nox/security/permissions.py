@@ -48,7 +48,7 @@ from nox.security.model import (
 )
 from nox.security.profiles import ProfileProvider
 from nox.security.prohibitions import hard_prohibition_for
-from nox.security.taint import LookupKind, TaintLedger
+from nox.security.taint import LookupKind, TaintLedger, result_taints
 
 log = get_logger(__name__)
 
@@ -69,7 +69,8 @@ DEFAULT_BY_RISK: dict[Risk, Decision] = {
     Risk.CRITICAL: Decision.DENY,
 }
 
-# Tool-id classes used by privacy and profile constraints. Tool ids arrive as "filesystem" or
+# Tool-id classes used by privacy and profile constraints, next to what the request itself says a
+# call does (`network`, `persists_content`, `captures`). Tool ids arrive as "filesystem" or
 # "fs.read" style names, so every class lists both the bare id and the dotted prefix.
 CLOUD_TOOL_PATTERNS: tuple[str, ...] = (
     "cloud",
@@ -385,7 +386,7 @@ def is_memory_write(request: PermissionRequest) -> bool:
 
 
 def is_capture(request: PermissionRequest) -> bool:
-    return value_matches_any(request.tool, CAPTURE_TOOL_PATTERNS)
+    return bool(request.captures) or value_matches_any(request.tool, CAPTURE_TOOL_PATTERNS)
 
 
 def is_filesystem(request: PermissionRequest) -> bool:
@@ -572,8 +573,9 @@ def _privacy_memory_write(ctx: EvaluationContext) -> PermissionResult | None:
     )
 
 
-#: Tools that put words from the conversation somewhere they stay. Refused in private mode. The
-#: matching delete and read tools stay available.
+#: Nox's own tools that put words from the conversation somewhere they stay. Refused in private
+#: mode, like every request that says it does (`persists_content`), whatever a request of theirs
+#: says. The matching delete and read tools stay available.
 PRIVATE_SESSION_WRITE_TOOLS: frozenset[str] = frozenset(
     {
         "clip.tag",
@@ -600,7 +602,9 @@ def _keeps_words(ctx: EvaluationContext) -> bool:
 
 def _keeps_request_words(request: PermissionRequest) -> bool:
     name = f"{request.tool}.{request.action}" if request.action else request.tool
-    return is_memory_write(request) or name in PRIVATE_SESSION_WRITE_TOOLS
+    return (
+        request.persists_content or is_memory_write(request) or name in PRIVATE_SESSION_WRITE_TOOLS
+    )
 
 
 def _note_text_would_stay(ctx: EvaluationContext) -> bool:
@@ -626,7 +630,8 @@ def _privacy_screen_local(ctx: EvaluationContext) -> PermissionResult | None:
     """
     if ctx.snapshot.mode not in (PrivacyMode.PRIVATE, PrivacyMode.OFFLINE):
         return None
-    if not value_matches_any(ctx.request.tool, SCREEN_CAPTURE_TOOL_PATTERNS):
+    by_name = value_matches_any(ctx.request.tool, SCREEN_CAPTURE_TOOL_PATTERNS)
+    if ctx.request.captures != "screen" and not by_name:
         return None
     mode = ctx.snapshot.mode.value
     return PermissionResult(
@@ -647,6 +652,8 @@ def _privacy_zone(ctx: EvaluationContext) -> PermissionResult | None:
 
 
 def capture_kind(request: PermissionRequest) -> str | None:
+    if request.captures:
+        return request.captures
     for kind, patterns in CAPTURE_KIND_PATTERNS.items():
         if value_matches_any(request.tool, patterns):
             return kind
@@ -1304,24 +1311,19 @@ class DefaultPermissionEngine:
 
         final = Decision.ALLOW if decision is Decision.ALLOW else Decision.DENY
         result_grant_id: str | None = None
-        scope = self._remember_scope(request)
         # Both rules: only a rememberable scope, and never for high risk (asked every time).
-        if (
-            final is Decision.ALLOW
-            and remember
-            and scope is not None
-            and self._may_remember(pending)
-        ):
-            grant = TemporaryGrant(
-                grant_id=grant_id,
-                scope=scope,
-                max_risk=request.risk,
-                expires_at=self._clock() + self._session_grant_ttl,
-                granted_by=by,
-                label=shell_grant_label(request.target) if request.tool == "shell" else "",
-            )
-            self.grant_temporary(grant)
-            result_grant_id = grant_id
+        if final is Decision.ALLOW and remember and self._may_remember(pending):
+            for scope in self._remember_scopes(request) or ():
+                grant = TemporaryGrant(
+                    grant_id=uuid.uuid4().hex if result_grant_id else grant_id,
+                    scope=scope,
+                    max_risk=request.risk,
+                    expires_at=self._clock() + self._session_grant_ttl,
+                    granted_by=by,
+                    label=shell_grant_label(request.target) if request.tool == "shell" else "",
+                )
+                self.grant_temporary(grant)
+                result_grant_id = grant_id
         result = PermissionResult(
             decision=final, rule_id=rule_id, reason=reason, grant_id=result_grant_id
         )
@@ -1335,6 +1337,20 @@ class DefaultPermissionEngine:
             corr=grant_id,
         )
         return result
+
+    def _remember_scopes(self, request: PermissionRequest) -> list[str] | None:
+        """One scope for each target that is checked on its own; None when any of them has none,
+        because remembering only a part would be asked again anyway."""
+        items = [
+            request.model_copy(update={"target": target}) for target in request.checked_targets
+        ] or [request]
+        scopes: dict[str, None] = {}
+        for item in items:
+            scope = self._remember_scope(item)
+            if scope is None:
+                return None
+            scopes[scope] = None
+        return list(scopes)
 
     def _remember_scope(self, request: PermissionRequest) -> str | None:
         """The grant scope a "remember" would create for this request, or None for "never".
@@ -1379,9 +1395,13 @@ class DefaultPermissionEngine:
         """
         if request.detail_truncated or request.detail_masked:
             return False  # nobody can allow for later what they could not read in full
-        scope = self._remember_scope(request)
-        if scope is None:
+        if self._remember_scopes(request) is None:
             return False
+        if request.conversation and RISK_ORDER[request.risk] > RISK_ORDER[Risk.LOW]:
+            # The call's own result enters the conversation as untrusted content, after which no
+            # remembered answer above LOW applies there: offering one would promise nothing.
+            if result_taints(f"{request.tool}.{request.action}"):
+                return False
         if self.is_tainted(request.conversation):
             # Grants are not per conversation: one remembered here would act in every other,
             # untainted one - on a question untrusted content may have prompted.

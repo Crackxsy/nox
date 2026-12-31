@@ -29,6 +29,7 @@ from nox.core.config import load_config
 from nox.ipc.dispatch import RequestContext
 from nox.ipc.protocol import Envelope, Kind, Source
 from nox.security.model import Decision, PermissionRequest
+from nox.tools.effects import TOOL_EFFECTS
 from tests._ports import free_port_base
 
 
@@ -124,6 +125,16 @@ async def test_the_boundaries_stay_boundaries_and_are_never_registered_as_tools(
     assert forbidden == {"home.lock", "game.input"}
     for name in core.tool_registry.names():
         assert not any(name == gap or name.startswith(f"{gap}.") for gap in forbidden), name
+
+
+async def test_every_tool_says_what_it_does_to_data(core: NoxCore) -> None:
+    """A tool nobody described counts as the stricter case, which refuses it in private mode."""
+    missing = [
+        name
+        for name in core.tool_registry.names()
+        if name not in TOOL_EFFECTS and not name.startswith("mcp.")
+    ]
+    assert missing == []
 
 
 async def test_the_model_can_see_the_capability_tools(core: NoxCore) -> None:

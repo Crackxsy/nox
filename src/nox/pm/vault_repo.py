@@ -9,12 +9,14 @@ tripping through a YAML dumper that could reformat lists, quoting or key order.
 from __future__ import annotations
 
 import hashlib
+import os
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import yaml
 
@@ -30,6 +32,10 @@ _STORY_ID_RE = re.compile(r"^(ST-\d+-\d+)")
 # The alternative `NOX-<epic>.<story>` id scheme (e.g. `NOX-13.1`), distinct from the
 # filename-prefix convention this repo accepts.
 _PRD_DOC_ID_RE = re.compile(r"^NOX-\d+\.\d+$")
+
+#: What a Windows filename cannot hold; a colon would write into an alternate data stream.
+_NOT_IN_A_FILENAME = re.compile(r'[<>:"|?*\x00-\x1f]+')
+_MAX_FILENAME_TITLE = 100
 
 _ID_RE_BY_KIND: dict[Kind, re.Pattern[str]] = {"epic": _EPIC_ID_RE, "story": _STORY_ID_RE}
 
@@ -75,6 +81,32 @@ def read_note(path: Path) -> VaultNote:
 
 def render_note(frontmatter_text: str, body: str) -> str:
     return f"---\n{frontmatter_text}\n---\n{body}"
+
+
+def check_story_title(title: str) -> str:
+    """The title on one line. A path separator is refused: the title becomes part of a filename."""
+    if "/" in title or "\\" in title:
+        raise ValueError("a story title cannot contain / or \\")
+    return " ".join(title.split())
+
+
+def _filename_title(title: str) -> str:
+    return " ".join(_NOT_IN_A_FILENAME.sub(" ", title).split())[:_MAX_FILENAME_TITLE].rstrip(" .")
+
+
+def _write_atomic(path: Path, text: str, *, expected_hash: str | None = None) -> None:
+    """Replace `path` in one step, so it is never half written. With `expected_hash`, refuse when
+    the file no longer holds what was read."""
+    temp = path.with_name(f".{uuid4().hex[:12]}.tmp")
+    try:
+        temp.write_text(text, encoding="utf-8")
+        if expected_hash is not None and _hash_text(path.read_text(encoding="utf-8")) != (
+            expected_hash
+        ):
+            raise VaultNoteError(f"{path}: changed while it was being updated; nothing written")
+        os.replace(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)
 
 
 def write_note_fields(note: VaultNote, updates: dict[str, str]) -> str:
@@ -170,6 +202,8 @@ class PmVaultRepo:
         self.epics_dir = work_item_dir(self.vault_dir, epics_dir)
         self.stories_dir = work_item_dir(self.vault_dir, stories_dir)
         self.projects_note_path = self.vault_dir / projects_note
+        #: Notes the last `all_items` left out because they could not be read.
+        self.skipped: list[str] = []
 
     # ---- read ----------------------------------------------------------------------------------
 
@@ -230,16 +264,33 @@ class PmVaultRepo:
         return items
 
     def all_items(self) -> list[WorkItem]:
-        items = list(self.read_projects())
+        """Every readable work item. A broken note is logged and listed in `skipped`, so one of
+        them does not empty the index."""
+        found: dict[str, WorkItem] = {}
+        skipped: list[str] = []
+
+        def take(path: Path, read: Callable[[Path], list[WorkItem]]) -> None:
+            try:
+                for item in read(path):
+                    if item.id in found:
+                        raise VaultNoteError(f"{path}: the id {item.id} is used twice")
+                    found[item.id] = item
+            except (OSError, ValueError, yaml.YAMLError) as exc:
+                skipped.append(str(path))
+                log.warning("pm.note_skipped", note=str(path), error=f"{type(exc).__name__}: {exc}")
+
+        take(self.projects_note_path, lambda _: self.read_projects())
         for path in self.iter_epic_notes():
-            items.append(self.read_epic(path))
+            take(path, lambda p: [self.read_epic(p)])
         for path in self.iter_story_notes():
-            items.append(self.read_story(path))
-        return items
+            take(path, lambda p: [self.read_story(p)])
+        self.skipped = skipped
+        return list(found.values())
 
     def find_story_path(self, story_id: str) -> Path | None:
         for path in self.iter_story_notes():
-            if _STORY_ID_RE.match(path.stem) and path.stem.startswith(story_id):
+            match = _STORY_ID_RE.match(path.stem)
+            if match is not None and match.group(1) == story_id:
                 return path
         return None
 
@@ -252,7 +303,7 @@ class PmVaultRepo:
         note = read_note(path)
         today = datetime.now(UTC).date().isoformat()
         new_text = write_note_fields(note, {"status": new_status, "updated": today})
-        path.write_text(new_text, encoding="utf-8")
+        _write_atomic(path, new_text, expected_hash=note.raw_hash)
         return _to_work_item(read_note(path), kind="story", vault_dir=self.vault_dir)
 
     def create_story(
@@ -265,8 +316,14 @@ class PmVaultRepo:
         estimate: str = "M",
         requirements: list[str] | None = None,
     ) -> WorkItem:
+        if _STORY_ID_RE.fullmatch(story_id) is None:
+            raise ValueError(f"not a story id: {story_id!r}")
+        title = check_story_title(title)
         self.stories_dir.mkdir(parents=True, exist_ok=True)
-        path = self.stories_dir / f"{story_id} {title}.md"
+        name = f"{story_id} {_filename_title(title)}".rstrip()
+        path = self.stories_dir / f"{name}.md"
+        if path.resolve().parent != self.stories_dir.resolve():
+            raise ValueError("the story note would be outside the stories folder")
         if path.exists():
             raise FileExistsError(str(path))
         today = datetime.now(UTC).date().isoformat()
@@ -294,5 +351,5 @@ class PmVaultRepo:
             "## Ziel\n\n## Akzeptanzkriterien\n\n"
             "## Sicherheit und Privatsphäre\n\n## Tests\n\n## Notizen\n"
         )
-        path.write_text(render_note(fm_text, body), encoding="utf-8")
+        _write_atomic(path, render_note(fm_text, body))
         return _to_work_item(read_note(path), kind="story", vault_dir=self.vault_dir)

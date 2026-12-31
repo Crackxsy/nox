@@ -8,7 +8,131 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 
 ## [Unreleased]
 
+### Fixed (stopping plugin tools)
+
+- A resume waits for a stop that is still running instead of being overtaken by it.
+- The tray stop goes to the supervisor when the core does not answer.
+- A reply to the phone that hangs no longer delays a `/kill` sent after it.
+- A listener or privacy step that hangs no longer keeps the kill switch from stopping everything else.
+- The kill switch no longer waits without limit for a stop step that hangs while cleaning up.
+- **Stop ends the work, not only the waiting.** A plugin tool call that is stopped, replaced by new
+  input or past its time limit is now cancelled in the plugin's process too, self-built skills
+  included. A coding session ends its Claude Code CLI and everything it started, also during a
+  repair attempt, and a repair that succeeds is reported as finished instead of failed.
+- **Self-extension** switches the checkout back only after the coding session has ended, and a
+  cancelled proposal ends its test run.
+
+### Fixed
+- **Stopping ends the programs Nox started.** After a cancel, "stop", the emergency stop or a
+  tool's time limit, preset actions, the test run of a change proposal, git, clip trimming,
+  package installs, cloud calls, notifications, media commands, MCP servers, plugins, workers,
+  model downloads and the automation browser no longer run on, and neither does what they
+  started themselves. An application a program opened and left behind stays open. A preset
+  action may now use its whole configured time, and a package install has 15 minutes. On Linux
+  a cancelled package command is asked to end, not killed.
+- **Backups hold the notes and settings.** A backup held the database only. A zip next to each
+  copy now holds the vault, `user.yaml` and own profiles, rotated and purged with it
+  (`backup.include_files`, `backup.files_max_mb`); `nox backup files <name> --to <folder>` unpacks
+  it without writing over anything. The health page says when the newest one is incomplete.
+### Fixed (status display)
+
+- A stop now lets go of everything: the model request is closed while Nox is speaking, a
+  voice satellite drops the rest of an answer, a cancelled session close still ends its
+  process, and nothing that was waiting starts during shutdown.
+- A dashboard or pet that loads or reloads shows the microphone, camera and screen permissions in
+  force, not "nothing" until the next change.
+- The settings switches for these devices show the value in force; after an unreadable privacy file
+  they no longer read "on".
+- No green dot or "everything is running" while the state is unknown, disconnected or only partly
+  working; computers and home devices show "unknown" without a connection; paired phones read
+  "paired" instead of "active".
+- The OBS pre-flight check reports `unknown` instead of `green` while items are unchecked.
+- Plainer German and English texts for microphone and voice problems.
+- Cloud permission is included after a reload, and the pet says "allowed" instead of "active".
+### Fixed (plugins)
+- **Home Assistant:** switching to private or offline ends the open session and no further call is
+  sent. A scene or group holding a lock, garage door, alarm panel, script or automation is
+  refused. Unreachable devices are no longer reported as switched, set points stay inside the
+  device's limits, hidden and diagnostic entities are left alone, houses larger than 1 MiB
+  connect, and the last state of every device arrives despite the rate limit.
+- **OBS:** a privacy scene that does not exist is shown in health and fails the preflight. A
+  preflight with unchecked items is never green: without a failure or warning it is unknown, and
+  it names them.
+- **Telegram:** messages older than five minutes are not carried out; long texts are split
+  instead of cut.
+- **Twitch:** a line Twitch turns down is an error with its reason. Two sentences such as
+  "gut. Top gespielt" are no longer blocked as a link.
+- **Coding:** a CLI writing much error output no longer blocks, and the end of it is kept.
+- **After an emergency stop** "resume" starts the plugins again. A plugin that never registers is
+  reported as failed, plugin calls name their target to rules and the audit log, and errors in a
+  sandboxed plugin's event handlers are logged.
+- A call on several devices is checked device by device, the strictest answer counting. Every
+  part of a split Telegram text counts against the rate limit. A switch to private while the Home
+  Assistant session is still being opened leaves none behind, and with rooms restricted a scene or
+  group is refused unless every member is in an allowed room.
+### Added
+- **The release carries the Windows installer.** The release workflow builds
+  `Nox-Setup-<version>.exe` from the tag, installs, upgrades and uninstalls it on a throw-away
+  runner, and attaches it with its SHA-256; it is listed in the signed manifest like the other
+  files. The installer is still not code-signed. Install guide in English and German
+  (`docs/INSTALL_WINDOWS.md`), release notes in `docs/releases/`.
+
 ### Security
+- **Recording consents run out after 30 days.** Stored consents count from the day they were
+  given; granting one again starts a new period. The confirmation of a recording names who agreed,
+  the wording and the dates.
+- **A long recording stops** as soon as the microphone is no longer allowed or the consent is
+  withdrawn or expires, and what was recorded is discarded. It cannot run without a visible
+  indicator, and it is not offered while no recording backend is connected.
+- **Approving a plan shows what runs.** The question before `plans.start` lists every step with
+  tool, risk and arguments, with secrets hidden; `plans.list` carries them for the windows on this
+  computer only.
+- **A story title cannot leave the stories folder.** `/` and `\` are refused, and characters a
+  filename cannot hold are kept in the title only.
+- **Removing or resetting the PIN switches off network access and computer control**, at once and in
+  `user.yaml`. If that cannot be saved, the PIN stays. Connected nodes and satellites
+  are disconnected and the node port closes.
+- **With a PIN set, switching on any learned skill asks for it**, not only one with a new host or a
+  stored key.
+- **The PIN is set, changed and removed in the dashboard**, at the first start and under Settings,
+  "Privacy and security"; a paired device still cannot. A forgotten PIN has a Start menu entry,
+  "Nox - reset the PIN".
+- **Reading notes is limited.** `vault.read` reads Markdown notes only and hands out a long note in
+  parts of 20,000 characters.
+- **Inbox notes carry their real origin.** The model can no longer set `source` or `confidence` of a
+  note written to the inbox; words not known to be your own are marked unconfirmed. Such a note is not searched and not put
+  into a prompt; it stays in the inbox, and removing `:unconfirmed` from its `source` confirms it.
+- **Deleted text leaves the database file.** Forgetting a fact and deleting all conversation turns
+  overwrite the text and empty the write-ahead log. Backups made earlier keep it until they expire.
+- **Changes to what Nox knows about you are audited:** adding, confirming and forgetting a fact,
+  by number and without its text.
+- **Paired devices expire when unused.** A phone or tablet that has not been seen for 90 days is
+  removed, shown as removed in the list and has to be paired again. This also applies to devices
+  paired earlier.
+- **Network pairing limits.** A pairing request is given up on as soon as it is too long, and a
+  new device still gets an attempt when the shared limit is used up.
+- `nox pair` says where to switch network access on in the dashboard.
+- **The local server is stricter.** It answers only requests addressed to this computer and
+  WebSocket upgrades from its own pages or from programs. The pet and the dashboard are served
+  with a content security policy and cannot be framed. Connections that have not logged in,
+  requests in progress per client and repeated warnings in the log are capped. A worker or plugin
+  that sends events too fast has the surplus dropped and is disconnected only if it keeps going,
+  and answers the core asked for no longer count against the rate limit.
+- A plugin that does not come with Nox is no longer treated like a shipped one because its tool
+  carries a known name. It counts as a network tool unless the sandbox holds it to no hosts, and
+  keeps what it is given unless it only reads.
+
+### Security
+- **Privacy rules follow what a tool does, not what it is called.** Every tool of Nox and of its
+  bundled plugins now states whether it uses the network, keeps words of the conversation, or takes
+  a picture or sound. Pictures from OBS, the browser, the Rocket League and the creative plugin
+  follow the screen switch and privacy zones; coding sessions, change proposals and learning a skill
+  count as online. A tool that states nothing counts as online and as keeping what it is given, so
+  **self-built skills and other plugins that do more than read are refused in private mode**.
+- **The capability report agrees with the call.** It no longer lists network tools as usable in
+  private or offline mode.
+- **"Remember for this session" is offered only where it works.** For medium and high risk in a
+  conversation it had no effect, because the call's own result cancelled it.
 - **The dashboard asks for the security PIN.** A security or privacy setting, a preset change and
   adding, approving or switching on an MCP server were refused with a PIN set, because no PIN could
   be entered. A dialog now asks after the refusal and says when the PIN is wrong or locked, or that
@@ -50,6 +174,14 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   `media.now_playing`; titles count as untrusted text and are not read out in panic or safe mode.
 
 ### Fixed
+- With node network on, a tool run on this computer gets its own preparation again (the page of a
+  browser action, whether a field takes a secret, the resolved file path).
+- A status change finds a story by its exact id (a story no longer matches one whose id only starts the same).
+- One unreadable or duplicate note no longer empties the project index; skipped notes and a failed
+  reindex show in the `pm` health check.
+- Story notes are written in one step, and not over an edit made in the meantime.
+- Plans: wrong step arguments are refused when proposing, an unknown tool gets similar names instead
+  of the whole list, and paused, cancelled and older plans stay in the history.
 - **Files are not lost by replacing them.** A file that a write or a move replaces goes to the
   Recycle Bin first, writes are swapped in whole, and a configured folder itself is never moved or
   deleted. Reading a large file loads only what is returned, one unreadable entry no longer hides a

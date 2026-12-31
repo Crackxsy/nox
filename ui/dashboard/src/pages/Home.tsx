@@ -191,6 +191,8 @@ export function EntityRow({
   showArea?: boolean;
 }) {
   const domain = domainOf(entity.entityId);
+  // Without a connection the last state says nothing about now.
+  const seen = disabled ? { ...entity, state: '' } : entity;
   const isPending = home.pending[entity.entityId] === true;
   const failure = home.failed[entity.entityId];
   const brightness = brightnessPct(entity);
@@ -227,20 +229,20 @@ export function EntityRow({
       ) : domain === 'light' || domain === 'switch' ? (
         <>
           <span className="row-v" aria-hidden="true">
-            {isPending ? t('home_pending') : stateLabel(t, entity)}
+            {isPending ? t('home_pending') : stateLabel(t, seen)}
           </span>
           <button
             type="button"
             role="switch"
             className="switch-btn"
-            aria-checked={entity.state === 'on'}
+            aria-checked={seen.state === 'on'}
             aria-label={entity.name}
             disabled={disabled || isPending}
             onClick={() => home.toggle(entity)}
           />
         </>
       ) : (
-        <StateWord tone={stateTone(entity)} label={stateLabel(t, entity)} />
+        <StateWord tone={stateTone(seen)} label={stateLabel(t, seen)} />
       )}
     </li>
   );

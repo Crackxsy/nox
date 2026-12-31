@@ -21,8 +21,9 @@ when there is no token, the privacy mode blocks the connection, or Home Assistan
 
 from __future__ import annotations
 
+import asyncio
 import time
-from collections.abc import Sequence
+from collections.abc import Coroutine, Sequence
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -60,6 +61,15 @@ INVENTORY_TTL_S = 5.0
 #: Privacy modes in which this plugin does not connect at all.
 BLOCKED_PRIVACY_MODES = (PrivacyMode.PRIVATE, PrivacyMode.OFFLINE)
 
+#: Attribute names holding a device's limits for the service data key.
+DEVICE_LIMITS = {
+    "temperature": ("min_temp", "max_temp"),
+    "color_temp_kelvin": ("min_color_temp_kelvin", "max_color_temp_kelvin"),
+}
+
+#: Entities a scene must not carry along: running one is never confirmed as part of a scene.
+CONFIRMED_DOMAINS = ("script", "automation")
+
 #: The area, device and entity registries, or three `None`s when the token may not read them.
 RegistryLists = tuple[
     list[dict[str, Any]] | None, list[dict[str, Any]] | None, list[dict[str, Any]] | None
@@ -78,6 +88,10 @@ class HomePlugin:
         self._inventory_at = 0.0
         self._event_allowance = self.settings.max_state_events_per_s
         self._event_allowance_at = time.monotonic()
+        #: The newest change per entity that is still waiting for room under the rate limit.
+        self._waiting: dict[str, dict[str, Any]] = {}
+        self._tasks: set[asyncio.Task[None]] = set()
+        self._flush: asyncio.Task[None] | None = None
         url = websocket_url(self.settings)
         self.client = HomeAssistantClient(
             url,
@@ -120,10 +134,34 @@ class HomePlugin:
 
     async def start(self) -> None:
         self.api.events.on("security.panic", self._on_panic)
+        self.api.events.on("privacy.mode_changed", self._on_privacy_mode)
         self.client.start()
 
     async def stop(self) -> None:
+        await self._cancel_tasks()
         await self.client.stop()
+
+    def _spawn(self, coro: Coroutine[Any, Any, None]) -> asyncio.Task[None]:
+        task = asyncio.create_task(coro)
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+        return task
+
+    async def _cancel_tasks(self) -> None:
+        self._waiting.clear()
+        for task in list(self._tasks):
+            task.cancel()
+        await asyncio.gather(*self._tasks, return_exceptions=True)
+
+    async def _on_privacy_mode(self, _name: str, _payload: dict[str, Any]) -> None:
+        """A switch to private or offline ends the session that is already open."""
+        if self._blocked():
+            self._waiting.clear()
+            self._inventory = Inventory(areas_available=False)
+            await self.client.drop()
+
+    def _blocked(self) -> bool:
+        return self.api.privacy.mode in BLOCKED_PRIVACY_MODES
 
     async def _on_panic(self, _name: str, _payload: dict[str, Any]) -> None:
         """Panic mode forces privacy to OFFLINE; drop the session rather than wait for a timeout.
@@ -131,6 +169,7 @@ class HomePlugin:
         Never actuates anything on the way out: turning lights off "for safety" is a side effect
         nobody asked for, and panic never changes the state of the house.
         """
+        await self._cancel_tasks()
         await self.client.stop()
         self._inventory = Inventory(areas_available=False)
         self.api.log.info("home.panic_disconnected")
@@ -158,12 +197,21 @@ class HomePlugin:
 
     async def _on_connected(self) -> None:
         self._inventory_at = 0.0
+        # As a task: the client reads replies only after this hook has returned.
+        self._spawn(self._load_inventory())
         await self.api.events.emit("home.connected", {"ha_version": self.client.ha_version})
 
     async def _on_disconnected(self, reason: str) -> None:
         await self.api.events.emit(
             "home.disconnected", {"reason": reason, "backoff_s": self.client.backoff_s}
         )
+
+    async def _load_inventory(self) -> None:
+        """Without an inventory no change is forwarded, so it is read right away."""
+        try:
+            await self._refresh_inventory(force=True)
+        except (HomeCommandError, ConnectionError, TimeoutError) as exc:
+            self.api.log.info("home.inventory_unavailable", error=str(exc))
 
     def _may_forward_event(self) -> bool:
         """Token bucket over `home.state_changed`; a busy house must not flood the hub."""
@@ -178,7 +226,7 @@ class HomePlugin:
         return True
 
     async def _on_ha_event(self, event_type: str, data: dict[str, Any]) -> None:
-        if event_type != "state_changed":
+        if event_type != "state_changed" or self._blocked():
             return
         entity_id = str(data.get("entity_id", ""))
         new_state = data.get("new_state") or {}
@@ -188,17 +236,27 @@ class HomePlugin:
         row = self._inventory.by_id(entity_id)
         if row is None:  # an entity outside what `home.list` exposes is not forwarded either
             return
-        if not self._may_forward_event():
+        change = {
+            "entity_id": entity_id,
+            "state": str(new_state.get("state", "")),
+            "attributes": filter_attributes(attributes),
+            "area": row.area,
+        }
+        if not self._waiting and self._may_forward_event():
+            await self.api.events.emit("home.state_changed", change)
             return
-        await self.api.events.emit(
-            "home.state_changed",
-            {
-                "entity_id": entity_id,
-                "state": str(new_state.get("state", "")),
-                "attributes": filter_attributes(attributes),
-                "area": row.area,
-            },
-        )
+        # Over the limit: only the newest change per entity is kept, and it is sent later.
+        self._waiting[entity_id] = change
+        if self._flush is None or self._flush.done():
+            self._flush = self._spawn(self._send_waiting())
+
+    async def _send_waiting(self) -> None:
+        while self._waiting and not self._blocked():
+            if not self._may_forward_event():
+                await asyncio.sleep(1.0 / self.settings.max_state_events_per_s)
+                continue
+            change = self._waiting.pop(next(iter(self._waiting)))
+            await self.api.events.emit("home.state_changed", change)
 
     # -- inventory -----------------------------------------------------------------------------
 
@@ -229,6 +287,28 @@ class HomePlugin:
             return None, None, None
         return areas, devices, entities
 
+    def _require_harmless_members(self, entity_id: str, allowed: Sequence[str]) -> None:
+        """Acting on a scene or group acts on what it holds, however deeply."""
+        seen = {entity_id}
+        queue = list(self._inventory.members.get(entity_id, ()))
+        while queue:
+            member = queue.pop()
+            if member in seen:
+                continue
+            seen.add(member)
+            attributes = self._inventory.attributes.get(member)
+            reason = self._inventory.hidden_reason(member) or forbidden_reason(member, attributes)
+            if reason is None and attributes is None:
+                reason = "Home Assistant does not report it, so it cannot be checked"
+            if reason is None and domain_of(member) in CONFIRMED_DOMAINS:
+                reason = "scripts and automations are only run when asked for by name"
+            room = self._inventory.rooms.get(member, "").strip().lower()
+            if reason is None and allowed and room not in allowed:
+                reason = "it is not known to be in a room of home.areas_allowed"
+            if reason is not None:
+                raise ForbiddenEntityError(entity_id, f"it holds {member}: {reason}")
+            queue.extend(self._inventory.members.get(member, ()))
+
     def _resolve(self, entity_id: str, domain: str) -> EntityRow:
         """One target, past the boundary, the domain check and the configured room list."""
         row = self._inventory.by_id(entity_id)
@@ -244,6 +324,7 @@ class HomePlugin:
             names=(row.name, row.area),
         )
         allowed = [area.strip().lower() for area in self.settings.areas_allowed if area.strip()]
+        self._require_harmless_members(entity_id, allowed)
         if allowed and row.area.strip().lower() not in allowed:
             raise ValueError(
                 f"{entity_id!r} is in {row.area or 'no room'}, which is not in home.areas_allowed"
@@ -253,7 +334,7 @@ class HomePlugin:
     # -- tool plumbing ---------------------------------------------------------------------------
 
     def _not_connected(self) -> dict[str, Any]:
-        if self.api.privacy.mode in BLOCKED_PRIVACY_MODES:
+        if self._blocked():
             return {
                 "ok": False,
                 "connected": False,
@@ -269,29 +350,43 @@ class HomePlugin:
         self, domain: str, service: str, entity_ids: Sequence[str], data: dict[str, Any]
     ) -> dict[str, Any]:
         """Resolve, refuse or call. Every expected failure comes back structured, never raised."""
-        if not self.client.authenticated:
+        if self._blocked() or not self.client.authenticated:
             return self._not_connected()
         try:
             await self._refresh_inventory()
         except (HomeCommandError, ConnectionError, TimeoutError) as exc:
             return {"ok": False, "connected": True, "reason": str(exc)}
-        resolved: list[str] = []
+        resolved: list[EntityRow] = []
         for entity_id in entity_ids:
             try:
-                resolved.append(self._resolve(entity_id, domain).entity_id)
+                resolved.append(self._resolve(entity_id, domain))
             except ForbiddenEntityError as exc:
                 self.api.log.warning("home.entity_refused", entity=exc.entity_id, reason=exc.reason)
                 return {"ok": False, "connected": True, "reason": exc.reason, "refused": True}
             except ValueError as exc:
                 return {"ok": False, "connected": True, "reason": str(exc)}
+        unavailable = [row.entity_id for row in resolved if row.state == "unavailable"]
+        reachable = [row for row in resolved if row.state != "unavailable"]
+        if not reachable:
+            return {
+                "ok": False,
+                "connected": True,
+                "reason": "not reachable in Home Assistant: " + ", ".join(unavailable),
+                "unavailable": unavailable,
+            }
+        data, applied = _within_limits(data, reachable)
+        targets = [row.entity_id for row in reachable]
         try:
-            await self.client.call_service(domain, service, entity_ids=resolved, data=data)
+            await self.client.call_service(domain, service, entity_ids=targets, data=data)
         except (HomeCommandError, ConnectionError, TimeoutError) as exc:
             return {"ok": False, "connected": True, "reason": str(exc)}
         # The state a service call produces arrives as a `state_changed` event; forcing a refresh
         # here would report the *old* state as often as the new one.
         self._inventory_at = 0.0
-        return {"ok": True, "connected": True, "entity_ids": resolved, "reason": ""}
+        result = {"ok": True, "connected": True, "entity_ids": targets, "reason": "", **applied}
+        if unavailable:
+            result["unavailable"] = unavailable
+        return result
 
     # -- tools -------------------------------------------------------------------------------------
 
@@ -320,7 +415,7 @@ class HomePlugin:
 
     async def list_entities(self, data: ListInput) -> dict[str, Any]:
         """`home.list`: areas and entities, already filtered by the boundary."""
-        if not self.client.authenticated:
+        if self._blocked() or not self.client.authenticated:
             return {**self._not_connected(), "entities": [], "areas": [], "areas_available": False}
         try:
             inventory = await self._refresh_inventory()
@@ -350,7 +445,7 @@ class HomePlugin:
 
     async def read_state(self, data: StateInput) -> dict[str, Any]:
         """`home.state`: one entity, or an honest reason why not."""
-        if not self.client.authenticated:
+        if self._blocked() or not self.client.authenticated:
             return {**self._not_connected(), "entity": None}
         try:
             inventory = await self._refresh_inventory()
@@ -416,6 +511,28 @@ class HomePlugin:
     async def automation_trigger(self, data: ScriptInput) -> dict[str, Any]:
         """`home.automation.trigger`: high risk, always confirmed. Conditions are NOT skipped."""
         return await self._act("automation", "trigger", [data.entity_id], {"skip_condition": False})
+
+
+def _within_limits(
+    data: dict[str, Any], rows: Sequence[EntityRow]
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """`data` with set points held inside what every target accepts, and the values changed."""
+    held: dict[str, Any] = {}
+    applied: dict[str, Any] = {}
+    for key, (low_name, high_name) in DEVICE_LIMITS.items():
+        if key not in data:
+            continue
+        lows = [v for r in rows if isinstance(v := r.attributes.get(low_name), int | float)]
+        highs = [v for r in rows if isinstance(v := r.attributes.get(high_name), int | float)]
+        value = data[key]
+        if lows:
+            value = max(value, max(lows))
+        if highs:
+            value = min(value, min(highs))
+        if value != data[key]:
+            held[key] = value
+            applied["temperature_c" if key == "temperature" else key] = value
+    return {**data, **held}, applied
 
 
 def create(api: PluginApi) -> HomePlugin:

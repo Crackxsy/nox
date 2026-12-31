@@ -2,9 +2,10 @@
 
     python scripts/audit_dependencies.py
 
-Audited are `uv.lock` (every package, of every extra and platform), `installer/requirements.lock`
-and `scripts/signing-requirements.txt`. pip-audit on its own would skip the packages whose
-environment marker does not match the machine it runs on, so the pins are handed to it without
+Audited are `uv.lock` (every package, of every extra and platform), `installer/requirements.lock`,
+`scripts/signing-requirements.txt` and `scripts/uv-requirements.txt`. pip-audit on its own would
+skip the packages whose environment marker does not match the machine it runs on, so the pins are
+handed to it without
 markers. Any known vulnerability fails the run, whatever its severity, and so does anything that
 cannot be audited: a package from outside a registry or a requirement line that is not a pin.
 The UI packages are checked with `npm audit` (.github/workflows/dependency-audit.yml).
@@ -22,7 +23,11 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 PIP_AUDIT = "pip-audit==2.10.1"
 LOCK = "uv.lock"
-REQUIREMENTS = ("installer/requirements.lock", "scripts/signing-requirements.txt")
+REQUIREMENTS = (
+    "installer/requirements.lock",
+    "scripts/signing-requirements.txt",
+    "scripts/uv-requirements.txt",
+)
 
 # Accepted advisories, one entry each: advisory id -> why it does not apply to Nox and what would
 # end the exception. Nothing else is ignored.

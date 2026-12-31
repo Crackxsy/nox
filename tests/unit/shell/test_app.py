@@ -643,3 +643,25 @@ def test_resume_without_a_core_asks_the_supervisor_to_start_it(
 
     assert sent == [("127.0.0.1", 47799, "sup-token")]
     app.quit()
+
+
+def test_kill_switch_asks_the_supervisor_when_the_core_does_not_answer(
+    qapp: Any, tmp_path: Path, fake_bridge_factory: Any
+) -> None:
+    sent: list[int] = []
+
+    def sup_kill(host: str, port: int, token: str) -> dict[str, Any]:
+        sent.append(port)
+        return {"name": "sup.ack", "payload": {"ok": True, "accepted": True}}
+
+    factory, created = fake_bridge_factory
+    app = make_app(make_runtime(tmp_path), factory, supervisor_kill=sup_kill)
+    app.start()
+    qapp.processEvents()
+    created[0].fail_calls = True  # still "connected", but the request comes back as an error
+
+    app.kill_switch("tray")
+    qapp.processEvents()
+
+    assert sent == [47799]
+    app.quit()

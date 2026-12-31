@@ -129,11 +129,11 @@ SERVICE_USER="nox"
 HTTP_PORT="47801"
 #: The first release that runs on Linux. Older tags would install a Windows-only Nox.
 MIN_VERSION="0.6.0"
-UV_VERSION="0.12.18"
+UV_VERSION="0.13.4"
 #: SHA-256 of uv's release archives for UV_VERSION (github.com/astral-sh/uv/releases). Pinned here,
 #: not fetched next to the archive, so a compromised download cannot hand root another program.
-UV_SHA256_AARCH64="afb6291f3f0a6b4521fc67b947822506c41dde5b60d2189dd8f3695b2ac8c9e7"
-UV_SHA256_X86_64="89eadd7c76fc063887959510d5ba0ab1264dfd5f1143b925ddb73021a40acf16"
+UV_SHA256_AARCH64="1ae72b4718729e2ccc4f1ae2c6d1e531ca8467800e0546e9130b3886023a60ab"
+UV_SHA256_X86_64="2b428396f12572d4429cf210ca234dd599a33b3af0958a4d5ed569d63e3f344f"
 CURL=(curl --proto '=https' --tlsv1.2 -fsSL)
 #: The release keys this installer trusts (docs/RELEASES.md): one "key_id|not_after|public_key"
 #: per entry - key id, last valid day (UTC), and the base64 line of `openssl pkey -pubout`. Kept

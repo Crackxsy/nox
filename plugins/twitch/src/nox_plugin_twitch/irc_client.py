@@ -77,6 +77,10 @@ class TwitchCredentialsMissingError(RuntimeError):
     account exists at all until the operator creates one)."""
 
 
+class TwitchRejectedError(RuntimeError):
+    """Twitch did not show a chat line; the message is its `msg-id`."""
+
+
 class TwitchAuthError(RuntimeError):
     """Twitch's server sent a NOTICE rejecting our PASS/NICK."""
 
@@ -91,6 +95,10 @@ async def _default_connector(
 ) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
     ssl_context = ssl.create_default_context() if tls else None
     return await asyncio.open_connection(host, port, ssl=ssl_context)
+
+
+#: Rejections whose `msg-id` does not start with `msg_`.
+_OTHER_REJECTIONS = frozenset({"no_permission", "tos_ban"})
 
 
 class TwitchIrcClient:
@@ -147,6 +155,8 @@ class TwitchIrcClient:
         self._stop = asyncio.Event()
         self.connected = False
         self.joined = False
+        self._verdict: asyncio.Future[str | None] | None = None
+        self._checked = asyncio.Lock()
         self.last_error = ""
         self.backoff_s = min_backoff_s
 
@@ -253,7 +263,13 @@ class TwitchIrcClient:
         if msg.command == "RECONNECT":
             # Twitch is about to restart this chat server and asks clients to come back.
             raise ConnectionError("Twitch asked the client to reconnect")
+        if msg.command == "USERSTATE":
+            self._answer_send(None)  # how Twitch acknowledges a chat line
+            return
         if msg.command == "NOTICE":
+            msg_id = msg.tags.get("msg-id", "")
+            if msg_id.startswith("msg_") or msg_id in _OTHER_REJECTIONS:
+                self._answer_send(msg_id)
             text = " ".join(msg.params).lower()
             if any(failure in text for failure in _AUTH_FAILURES):
                 raise TwitchAuthError(" ".join(msg.params))
@@ -282,6 +298,26 @@ class TwitchIrcClient:
 
     # -- sending -------------------------------------------------------------------------------
 
+    def _answer_send(self, rejection: str | None) -> None:
+        if self._verdict is not None and not self._verdict.done():
+            self._verdict.set_result(rejection)
+
+    async def send_checked(self, text: str, wait_s: float = 1.0) -> None:
+        """`send_privmsg`, then wait for Twitch to turn the line down. No answer within `wait_s`
+        counts as sent. Not for use from the chat callback: it runs on the loop that reads."""
+        async with self._checked:
+            self._verdict = asyncio.get_running_loop().create_future()
+            try:
+                await self.send_privmsg(text)
+                try:
+                    rejection = await asyncio.wait_for(self._verdict, wait_s)
+                except TimeoutError:
+                    return
+            finally:
+                self._verdict = None
+        if rejection is not None:
+            raise TwitchRejectedError(rejection)
+
     async def send_privmsg(self, text: str) -> None:
         if has_line_break(text):
             raise IrcInjectionError("chat text contains a line break or NUL; not sent")
@@ -306,4 +342,5 @@ __all__ = [
     "TwitchAuthError",
     "TwitchCredentialsMissingError",
     "TwitchIrcClient",
+    "TwitchRejectedError",
 ]

@@ -5,10 +5,9 @@ run - it checks the machine rather than guessing.
 
 ## 1. Install
 
-**There is no installer to download yet.** The Inno Setup script exists and builds one
-(`installer/build.py`; per user, into `%LOCALAPPDATA%\Programs\Nox`), and CI installs and
-uninstalls it on a clean runner, but it is unsigned and nobody has tried it by hand on a clean
-machine, so the honest route today is from source. This section will change when that changes.
+**Not a programmer?** From release 0.6.0 on there is a Windows installer to download:
+[`INSTALL_WINDOWS.md`](INSTALL_WINDOWS.md). It is unsigned and nobody has tried it by hand on a
+clean machine. Until that release is published, and to work on Nox, install from source as below.
 The Linux server (Raspberry Pi) and the nodes have their own guides:
 [`docs/RASPBERRY_PI.md`](RASPBERRY_PI.md) and [`docs/NODES.md`](NODES.md).
 

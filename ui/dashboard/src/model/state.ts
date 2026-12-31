@@ -135,6 +135,8 @@ export function setConnected(state: DashboardState, connected: boolean): Dashboa
     ...state,
     connected,
     capture: null,
+    // A health report from before the break says nothing about now: no green while disconnected.
+    health: null,
     stream: { ...state.stream, session: { ...state.stream.session, plugins: INITIAL_PLUGIN_STATUS } },
     // The Home Assistant session belongs to the core, not to this page: while the core is gone we
     // do not know whether it is still connected, and the last entity states are just as stale.

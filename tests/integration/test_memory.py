@@ -13,6 +13,7 @@ import pytest
 from nox.app import DEFAULTS_PATH, PROFILES_DIR, NoxCore
 from nox.core.config import load_config
 from nox.core.state import PrivacyMode
+from nox.memory.capture import note_turn_text, turn_origin
 from nox.memory.install import install as install_memory
 from tests._ports import free_port_base
 
@@ -55,16 +56,18 @@ async def test_write_index_and_search_round_trip(core: NoxCore) -> None:
     # `vault.append_inbox`/`memory.write` are pre-allowed for the "companion" profile (see
     # config/profiles/companion.yaml `companion.vault.inbox`/`companion.memory.write` rules) - no
     # confirmation round-trip needed, unlike e.g. `pm.story.update_status` in test_pm.py.
-    write_result = await core.tool_executor.call(
-        "nox.chat",
-        "vault.append_inbox",
-        {
-            "title": "Kill Switch Note",
-            "body": "The kill switch latency target is 100ms.",
-            "source": "test-session",
-        },
-        mode="companion",
-    )
+    with turn_origin("chat"):
+        note_turn_text("note the kill switch target")
+        write_result = await core.tool_executor.call(
+            "nox.chat",
+            "vault.append_inbox",
+            {
+                "title": "Kill Switch Note",
+                "body": "The kill switch latency target is 100ms.",
+                "source": "test-session",
+            },
+            mode="companion",
+        )
     assert write_result.ok, write_result.error
     assert write_result.data is not None
     assert write_result.data["ok"] is True
@@ -76,6 +79,23 @@ async def test_write_index_and_search_round_trip(core: NoxCore) -> None:
     assert search_result.data is not None
     assert search_result.data["found"] is True
     assert any("kill switch" in item["text"].lower() for item in search_result.data["items"])
+
+
+async def test_an_unconfirmed_inbox_note_is_not_retrieved(core: NoxCore) -> None:
+    written = await core.tool_executor.call(
+        "nox.chat",
+        "vault.append_inbox",
+        {"title": "Heard", "body": "The kill switch latency target is 100ms."},
+        mode="companion",
+    )
+    assert written.data is not None and written.data["ok"] is True
+
+    found = await core.tool_executor.call(
+        "nox.chat", "memory.search", {"query": "kill switch latency"}, mode="companion"
+    )
+
+    assert found.data is not None
+    assert found.data["items"] == []
 
 
 async def test_memory_write_tool_succeeds_in_balanced_mode(core: NoxCore) -> None:

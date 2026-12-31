@@ -56,12 +56,23 @@ from nox.security.device_pin import DevicePinGuard
 
 log = get_logger(__name__)
 
-__all__ = ["LanListener", "LanRuntime", "authorize_admin", "install", "lan_urls"]
+__all__ = [
+    "LanListener",
+    "LanRuntime",
+    "authorize_admin",
+    "install",
+    "lan_urls",
+    "pairing_limiter",
+]
 
 #: How often the certificate is compared with this machine's current names and addresses.
 TLS_RECHECK_S = 600.0
 #: Making certificates resolves this machine's own name; a broken resolver must not hold the boot.
 TLS_TIMEOUT_S = 15.0
+#: How often unused devices are removed and connected ones are recorded as seen.
+EXPIRY_CHECK_S = 3600.0
+#: Extra first attempts for new addresses once the pairing total is full; only for pairing.
+PAIR_RESERVE = 512
 
 
 class PairStartRequest(BaseModel):
@@ -94,6 +105,10 @@ def lan_urls(material: TlsMaterial, port: int) -> list[str]:
     hosts = [a for a in material.addresses if a != "127.0.0.1"]
     hosts += [n for n in material.names if n.endswith(".local")]
     return [f"https://{h}:{port}/dashboard/" for h in hosts]
+
+
+def pairing_limiter(per_address: int) -> PairLimiter:
+    return PairLimiter(per_address=per_address, reserve=PAIR_RESERVE)
 
 
 def qr_data_uri(url: str) -> str:
@@ -271,6 +286,15 @@ def install(core: Any) -> LanRuntime:
         )
         log.info("lan.claim", claimed=gate.claimed())
     core.noxos_claim = claim
+
+    def connected(device_id: str) -> bool:
+        wanted = f"{CLIENT_PREFIX}{device_id}"
+        return any(c.client_id == wanted for c in core.hub.clients())
+
+    async def close_expired(device_id: str) -> None:
+        await core.hub.disconnect_device(device_id, reason="device expired")
+
+    devices.is_connected, devices.on_expired = connected, close_expired
     _register_requests(core, runtime)
     if not runtime.enabled:
         log.info("lan.disabled", note="network access is off (ipc.lan.enabled)")
@@ -309,7 +333,7 @@ def install(core: Any) -> LanRuntime:
             bridge_secret=lambda: core.hub.lan_bridge_secret,
             dashboard_dist=core.dashboard_dist if core.dashboard_dist.exists() else None,
             pet_dist=_pet_dist(core),
-            limiter=PairLimiter(per_address=cfg.pair_attempts_per_minute),
+            limiter=pairing_limiter(cfg.pair_attempts_per_minute),
             allow_public_clients=cfg.allow_public_clients,
             max_frame_bytes=core.hub.settings.max_frame_bytes,
             node_pair=lambda: runtime.node_pair,
@@ -325,8 +349,18 @@ def install(core: Any) -> LanRuntime:
 
     listener = LanListener(runtime, make_tls=lambda: ensure_tls(tls_dir), build=build)
     _keep(runtime, listener.run(), "nox-lan")
+    _keep(runtime, _expire_regularly(devices), "nox-lan-expiry")
     _add_health_check(core, runtime)
     return runtime
+
+
+async def _expire_regularly(devices: LanDevices) -> None:
+    while True:
+        try:
+            await devices.expire_idle()
+        except Exception as exc:  # noqa: BLE001 - one bad round must not end the checks
+            log.error("lan.expiry_failed", error=f"{type(exc).__name__}: {exc}")
+        await asyncio.sleep(EXPIRY_CHECK_S)
 
 
 def _keep(runtime: LanRuntime, coro: Any, name: str) -> None:
@@ -432,6 +466,7 @@ def _register_requests(core: Any, runtime: LanRuntime) -> None:
 
     async def h_devices(ctx: RequestContext, _p: EmptyRequest) -> dict[str, Any]:
         own = ctx.client_id.removeprefix(CLIENT_PREFIX) if ctx.role == DEVICE_ROLE else ""
+        await devices.expire_idle()
         listed = await asyncio.to_thread(devices.devices)
         return {
             "enabled": runtime.enabled,
@@ -479,7 +514,8 @@ def _register_requests(core: Any, runtime: LanRuntime) -> None:
             # still reaches the device and its dashboard can say "signed out" instead of "lost".
             _keep(runtime, _close_later(core, p.device_id), "nox-lan-sign-out")
             return {"ok": True, "device_id": p.device_id, "closed_sessions": 0}
-        closed = await core.hub.disconnect_device(p.device_id) if ok else 0
+        # Also when the row was revoked already: no session may outlive its device.
+        closed = await core.hub.disconnect_device(p.device_id)
         return {"ok": ok, "device_id": p.device_id, "closed_sessions": closed}
 
     reg = core.registry.register

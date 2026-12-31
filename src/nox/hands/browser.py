@@ -307,10 +307,11 @@ class BrowserSession:
             # only this browser gets, it answers 407 and serves no one else.
             credentials=EgressProxy.new_credentials(),
         )
-        port = await proxy.start()
-        user, password = proxy.credentials or ("", "")
-        pw = await async_playwright().start()
+        pw = None
         try:
+            port = await proxy.start()
+            user, password = proxy.credentials or ("", "")
+            pw = await async_playwright().start()
             context = await pw.chromium.launch_persistent_context(
                 str(profile),
                 headless=True,  # never a visible window, not even as an option
@@ -328,9 +329,14 @@ class BrowserSession:
             await context.route("**/*", self._on_route)
             await context.add_init_script(_NO_WEBRTC)
             context.set_default_timeout(cfg.navigation_timeout_s * 1000)
-        except Exception as exc:
-            await pw.stop()
-            await proxy.stop()
+        except BaseException as exc:  # also a cancelled start: nothing of it stays up
+            try:
+                if pw is not None:
+                    await pw.stop()
+            finally:
+                await proxy.stop()
+            if not isinstance(exc, Exception):
+                raise
             raise BrowserUnavailable(
                 f"Chromium could not start ({type(exc).__name__}); run `playwright install "
                 "chromium`"
@@ -341,14 +347,20 @@ class BrowserSession:
     async def close(self) -> None:
         context, pw, proxy = self._context, self._pw, self._proxy
         self._context = self._pw = self._page = self._proxy = None
-        if context is not None:
-            with contextlib.suppress(Exception):
-                await context.close()
-        if pw is not None:
-            with contextlib.suppress(Exception):
-                await pw.stop()
-        if proxy is not None:
-            await proxy.stop()
+        # Each step runs even when the one before it is cancelled (the kill switch bounds its
+        # hooks): a driver or proxy that nothing holds any more must not stay up.
+        try:
+            if context is not None:
+                with contextlib.suppress(Exception):
+                    await context.close()
+        finally:
+            try:
+                if pw is not None:
+                    with contextlib.suppress(Exception):
+                        await pw.stop()
+            finally:
+                if proxy is not None:
+                    await proxy.stop()
 
     async def _on_route(self, route: Any, request: Any) -> None:
         url = str(request.url)
@@ -574,9 +586,10 @@ def _without_fragment(url: str) -> str:
 
 
 def _action_preview(payload: dict[str, Any]) -> dict[str, Any]:
-    """The action as the confirmation shows it. Text for a secret field stays hidden."""
+    """The action as the confirmation shows it. Text stays hidden for a secret field, and while
+    nothing has said what the field is (a plan is shown before the page is there)."""
     shown = dict(payload)
-    if shown.pop("secret_field", False) and shown.get("text"):
+    if shown.pop("secret_field", None) is not False and shown.get("text"):
         shown["text"] = f"[hidden, {len(str(shown['text']))} characters]"
     return shown
 
@@ -629,8 +642,9 @@ def register_browser_tools(registry: ToolRegistry, session: BrowserSession) -> N
         if session.current_url:
             payload["page_url"] = session.current_url
         payload.pop("secret_field", None)  # only the element itself may say so
-        if payload.get("text") and await session.is_secret_field(str(payload.get("selector", ""))):
-            payload["secret_field"] = True
+        if payload.get("text"):
+            selector = str(payload.get("selector", ""))
+            payload["secret_field"] = await session.is_secret_field(selector)
 
     reads: list[tuple[str, str, type[BaseModel], Any, Callable[[dict[str, Any]], str]]] = [
         (

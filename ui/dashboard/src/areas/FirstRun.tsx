@@ -2,7 +2,7 @@
  * The first start: full-screen steps - the person's name, what Nox thinks with (recognised, or a
  * local model set up on request), which voice engine speaks, the two
  * downloads (voice and speech recognition) it needs to talk and listen, each with its size and its
- * own button, how private Nox should be (Standard preselected), and how to talk to Nox. Privacy
+ * own button, how private Nox should be (Standard preselected), an optional security PIN, and how to talk to Nox. Privacy
  * comes after the downloads because a strict level allows none. Every step can be skipped and everything can be
  * changed later in Einstellungen; nothing is written or fetched before a click.
  *
@@ -10,10 +10,10 @@
  * that in this browser (`nox.firstRun`), so it never comes back uninvited.
  */
 
-import { useEffect, useId, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useId, useRef, useState } from 'react';
 
 import { errorText } from '../../../shared/errors';
-import { type Key, type Lang, type T, fill, optionLabel, privacyLabel } from '../i18n';
+import { type Key, type Lang, type T, fill, optionLabel, privacyLabel, withPinCopy } from '../i18n';
 import { type IpcClient, api } from '../ipc';
 import { PRIVACY_MODES, parseEditableConfig, parseVoiceModelStatus } from '../model';
 import { VoiceModelTile } from '../pages/settings/VoiceModelTile';
@@ -21,6 +21,8 @@ import { StopButton } from '../shell/stop';
 import { TalkStep } from './FirstRunTalk';
 import { ThinkStep, useThinking } from './FirstRunThinking';
 import { markFirstRunDone } from './firstRunFlag';
+
+const PinManage = lazy(() => withPinCopy(() => import('../pages/settings/PinManage')));
 
 const PRIVACY_DESC: Record<string, Key> = {
   full: 'ux_privacy_desc_full',
@@ -32,7 +34,7 @@ const PRIVACY_DESC: Record<string, Key> = {
 /** The levels in which the core downloads nothing and uses no cloud model. */
 const NO_DOWNLOADS: readonly string[] = ['private', 'offline'];
 
-const STEPS = ['name', 'think', 'voice', 'download', 'privacy', 'talk'] as const;
+const STEPS = ['name', 'think', 'voice', 'download', 'privacy', 'pin', 'talk'] as const;
 
 const TITLES: Record<(typeof STEPS)[number], Key> = {
   name: 'ux_first_name_title',
@@ -40,6 +42,7 @@ const TITLES: Record<(typeof STEPS)[number], Key> = {
   voice: 'ux_first_voice_title',
   download: 'ux_first_download_title',
   privacy: 'ux_first_privacy_title',
+  pin: 'first_pin_title',
   talk: 'first_talk_title',
 };
 
@@ -126,6 +129,7 @@ export default function FirstRun({ t, lang, client, currentPrivacy, onDone }: Fi
   const [engines, setEngines] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [pinPending, setPinPending] = useState(false);
   const headingRef = useRef<HTMLHeadingElement | null>(null);
 
   useEffect(() => {
@@ -266,6 +270,12 @@ export default function FirstRun({ t, lang, client, currentPrivacy, onDone }: Fi
           {step === 'think' && (
             <ThinkStep t={t} lang={lang} client={client} cloudBlocked={NO_DOWNLOADS.includes(livePrivacy)} />
           )}
+          {step === 'pin' && (
+            <Suspense fallback={null}>
+              <PinManage t={t} client={client} setupOnly onPending={setPinPending} />
+            </Suspense>
+          )}
+          {step === 'pin' && pinPending && <p className="hint">{t('first_pin_unsaved')}</p>}
           {step === 'talk' && <TalkStep t={t} lang={lang} client={client} />}
           {step === 'download' && (
             <>
@@ -281,7 +291,7 @@ export default function FirstRun({ t, lang, client, currentPrivacy, onDone }: Fi
             </p>
           )}
           <div className="btns first-btns">
-            <button type="submit" className="btn btn--primary" disabled={busy || !client}>
+            <button type="submit" className="btn btn--primary" disabled={busy || !client || (step === 'pin' && pinPending)}>
               {last ? t('ux_first_done') : t('ux_first_next')}
             </button>
             <button type="button" className="btn btn--plain" disabled={busy} onClick={() => void next(false)}>

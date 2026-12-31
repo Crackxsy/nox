@@ -16,7 +16,7 @@ from pydantic import BaseModel
 
 from nox.capabilities.model import CapabilityState
 from nox.core.hooks import NamedHooks
-from nox.security.model import Risk
+from nox.security.model import CaptureKind, Risk
 
 Handler = Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]
 Targets = Callable[[dict[str, Any]], str]
@@ -44,6 +44,9 @@ class CallScope:
     #: Further places the call changes (a move's destination). Each is checked like `target`,
     #: and the strictest answer decides.
     other_targets: tuple[str, ...] = ()
+    #: True: `other_targets` are the items `target` lists, so only they are checked and `target`
+    #: is what the dialog and the audit entry show.
+    each_target: bool = False
     #: The node the call runs on (`nox.node.hub.router`); "" for this core.
     device: str = ""
     #: High risk on a node: the person at that device confirms it there,
@@ -69,7 +72,7 @@ class ToolSpec:
     `targets` derives the permission `target` (path, scene name, host, ...) from the validated
     input; `None` means the tool carries no meaningful target (e.g. `time.now`). `local=True` means
     the tool never leaves the machine (dashboard/description metadata only - the permission engine
-    itself classifies "cloud" tools by name pattern, see `nox.security.permissions`).
+    goes by `network`).
     """
 
     name: str
@@ -87,8 +90,14 @@ class ToolSpec:
     #: Whether a call sends data off the machine (a declared egress, a download). True, or a
     #: function of the validated input. The permission engine treats such a call like a cloud tool:
     #: refused in privacy mode OFFLINE/PRIVATE, and confirmed again once the conversation holds
-    #: untrusted content (exfiltration).
-    network: bool | Callable[[dict[str, Any]], bool] = False
+    #: untrusted content (exfiltration). None: the tool's row in `nox.tools.effects`, and without
+    #: one it counts as a network call.
+    network: bool | Callable[[dict[str, Any]], bool] | None = None
+    #: Whether a call stores words of the conversation where they outlast it. None: as above, and
+    #: without a row it does unless it only reads.
+    persists_content: bool | None = None
+    #: What a call takes a picture or sound of; "" means the tool's row, and without one nothing.
+    captures: CaptureKind = ""
     #: The call's free text (query, URL, argv) that the permission engine compares with the
     #: untrusted content of a tainted conversation, to let a user-directed lookup run without a
     #: confirmation (`nox.security.taint`). Only `web.search`, `web.fetch` and a curated read-only

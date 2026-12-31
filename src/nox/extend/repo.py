@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from nox.core.logging import get_logger
+from nox.util.proc import end_process
 
 log = get_logger(__name__)
 
@@ -59,8 +60,9 @@ async def run_git(repository: Path, *arguments: str, timeout_s: float = GIT_TIME
     try:
         out, err = await asyncio.wait_for(process.communicate(), timeout=timeout_s)
     except TimeoutError as exc:
-        process.kill()
         raise GitError(f"git {arguments[0]} took longer than {timeout_s:.0f}s") from exc
+    finally:
+        await end_process(process)  # over time or cancelled: git and its hooks go
     if process.returncode != 0:
         message = err.decode("utf-8", errors="replace").strip() or f"exit {process.returncode}"
         raise GitError(f"git {arguments[0]}: {message}")

@@ -9,7 +9,7 @@ model.
 
 from __future__ import annotations
 
-from typing import Annotated, Any
+from typing import Annotated, Any, Protocol
 
 from pydantic import BaseModel, StringConstraints
 
@@ -31,6 +31,12 @@ __all__ = ["register_memory_ipc"]
 _PROFILE_TYPE_NAMES = frozenset(t.value for t in PROFILE_TYPES)
 
 
+class AuditSink(Protocol):
+    def append(
+        self, *, actor: str, tool: str, action: str, target: str, decision: str, result: str
+    ) -> int: ...
+
+
 class ProfileAdd(BaseModel):
     text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=300)]
     type: str = MemoryType.USER.value
@@ -45,8 +51,24 @@ class ProfileConfirm(BaseModel):
 
 
 def register_memory_ipc(
-    registry: RequestRegistry, profile: UserProfile, memory: MemoryService
+    registry: RequestRegistry,
+    profile: UserProfile,
+    memory: MemoryService,
+    *,
+    audit: AuditSink | None = None,
 ) -> None:
+    def record(actor: str, action: str, item_id: int) -> None:
+        """One audit line per change: which fact, never what it says."""
+        if audit is not None:
+            audit.append(
+                actor=actor,
+                tool="memory",
+                action=action,
+                target=str(item_id),
+                decision="allow",
+                result="ok",
+            )
+
     def fact(item_id: int) -> MemoryItemRow | None:
         row = memory.repo.get(item_id)
         return row if row is not None and row.type in _PROFILE_TYPE_NAMES else None
@@ -81,6 +103,7 @@ def register_memory_ipc(
             )
         except MemoryWriteRefusedError as exc:
             raise IpcError(ERR_PERMISSION, str(exc)) from exc
+        record(ctx.role, "add", row.id)
         log.info("memory.profile_added", id=row.id, by=ctx.role)
         return {"ok": True, "id": row.id}
 
@@ -88,6 +111,8 @@ def register_memory_ipc(
         if fact(payload.id) is None:
             return {"ok": False, "reason": "not a fact about the user"}
         ok = await memory.delete(payload.id, reason=f"forgotten by {ctx.role}")
+        if ok:
+            record(ctx.role, "forget", payload.id)
         log.info("memory.profile_forgotten", id=payload.id, by=ctx.role, ok=ok)
         return {"ok": ok}
 
@@ -96,6 +121,8 @@ def register_memory_ipc(
         if row is None or not is_unconfirmed(row.source):
             return {"ok": False, "reason": "not an unconfirmed fact"}
         ok = memory.confirm(row)
+        if ok:
+            record(ctx.role, "confirm", row.id)
         log.info("memory.profile_confirmed", id=row.id, by=ctx.role, ok=ok)
         return {"ok": ok}
 

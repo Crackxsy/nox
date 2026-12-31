@@ -13,13 +13,18 @@ from __future__ import annotations
 import json
 import sqlite3
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from nox.core.logging import get_logger
 from nox.data.db import Database
+
+log = get_logger(__name__)
 
 
 def _iso(value: datetime | None) -> str | None:
@@ -293,9 +298,15 @@ class TurnRepository:
         return int(row[0]) if row is not None else 0
 
     def delete_all(self) -> int:
-        """Remove every stored turn - only ever on the user's explicit request."""
-        cur = self._db.execute("DELETE FROM turns")
-        return int(cur.rowcount)
+        """Remove every stored turn - only ever on the user's explicit request.
+
+        The text also leaves the database file and its log; `VACUUM` clears what earlier deletions
+        left behind in free pages. Backups made before still hold it until they expire.
+        """
+        with _erasing(self._db):
+            removed = int(self._db.execute("DELETE FROM turns").rowcount)
+        _rewrite(self._db, "VACUUM")
+        return removed
 
 
 # ---- tasks ---------------------------------------------------------------------------------------
@@ -378,13 +389,17 @@ class TaskRepository:
         )
         return None if row is None else TaskRow.from_row(row)
 
-    def list_by_status(self, *statuses: TaskStatus, limit: int = 100) -> list[TaskRow]:
+    def list_by_status(
+        self, *statuses: TaskStatus, limit: int = 100, kind: str | None = None
+    ) -> list[TaskRow]:
+        """`limit=-1` returns every match."""
         wanted = statuses or (TaskStatus.PENDING, TaskStatus.RUNNING, TaskStatus.PAUSED)
         marks = ",".join("?" for _ in wanted)
+        of_kind = "" if kind is None else "AND kind = ? "
         rows = self._db.fetch_all(
-            f"SELECT * FROM tasks WHERE status IN ({marks}) "  # noqa: S608 - placeholders only
+            f"SELECT * FROM tasks WHERE status IN ({marks}) {of_kind}"  # noqa: S608 - placeholders only
             "ORDER BY priority DESC, created_at, id LIMIT ?",
-            (*wanted, limit),
+            (*wanted, *(() if kind is None else (kind,)), limit),
         )
         return [TaskRow.from_row(r) for r in rows]
 
@@ -481,6 +496,35 @@ class TemporaryGrantRepository:
         return int(cur.rowcount)
 
 
+# ---- erasing -------------------------------------------------------------------------------------
+
+
+@contextmanager
+def _erasing(db: Database) -> Iterator[None]:
+    """Deletions inside this block overwrite what they remove with zeroes."""
+    with db.lock:
+        before = db.execute("PRAGMA secure_delete").fetchone()[0]
+        db.execute("PRAGMA secure_delete=ON")
+        try:
+            yield
+        finally:
+            db.execute(f"PRAGMA secure_delete={int(before)}")
+
+
+def _rewrite(db: Database, statement: str) -> None:
+    """Run `statement`, which rewrites pages, and empty the write-ahead log, which still holds the
+    old ones. The rows are gone either way, so a database that is busy only gets a warning."""
+    with _erasing(db):
+        try:
+            db.execute(statement)
+            busy = db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]
+        except sqlite3.Error as exc:
+            log.warning("db.erase_incomplete", error=type(exc).__name__)
+            return
+    if busy:
+        log.warning("db.erase_incomplete", error="busy")
+
+
 # ---- memory items (the `memory_items` table) -----------------------------------------------------
 
 
@@ -544,7 +588,13 @@ class MemoryItemRepository:
         )
 
     def delete(self, item_id: int) -> bool:
-        return self._db.execute("DELETE FROM memory_items WHERE id = ?", (item_id,)).rowcount == 1
+        with _erasing(self._db):
+            cur = self._db.execute("DELETE FROM memory_items WHERE id = ?", (item_id,))
+            deleted = int(cur.rowcount) == 1
+        if deleted:
+            # The full-text index keeps the words of a deleted row until it is built anew.
+            _rewrite(self._db, "INSERT INTO memory_items_fts(memory_items_fts) VALUES ('rebuild')")
+        return deleted
 
     def delete_by_vault_path(self, vault_path: str) -> int:
         cur = self._db.execute("DELETE FROM memory_items WHERE vault_path = ?", (vault_path,))

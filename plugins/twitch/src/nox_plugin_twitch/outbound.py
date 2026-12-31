@@ -59,6 +59,10 @@ _PLAIN_TLDS = (
     "live|fun|link|app|dev|page|store|tech|cloud|download|stream|games|chat|blog|de"
 )
 
+#: Endings that are no word a German or English sentence starts with: only for these does
+#: "name. com" count, so that "gut. Top gespielt" stays two sentences.
+_UNWORDLY_TLDS = "com|net|org|edu|gov|biz|xyz|gg|tv|ly|io|tk|cc|ru|cn"
+
 _BOUNDARY_BEFORE = r"(?<![^\W_])"
 _BOUNDARY_AFTER = r"(?![^\W_])"
 _LINK_PATTERNS = (
@@ -71,8 +75,10 @@ _LINK_PATTERNS = (
     re.compile(
         rf"{_BOUNDARY_BEFORE}(?=[\w-]*[^\W\d_])[\w-]+(?:\.[\w-]+)*\.[^\W\d_]{{2,}}{_BOUNDARY_AFTER}"
     ),
-    # name . com, name .com, name. com
-    re.compile(rf"{_BOUNDARY_BEFORE}[\w-]+\s*\.\s*(?:{_PLAIN_TLDS}){_BOUNDARY_AFTER}"),
+    # name . com, name .com
+    re.compile(rf"{_BOUNDARY_BEFORE}[\w-]+\s+\.\s*(?:{_PLAIN_TLDS}){_BOUNDARY_AFTER}"),
+    # name. com
+    re.compile(rf"{_BOUNDARY_BEFORE}[\w-]+\.\s+(?:{_UNWORDLY_TLDS}){_BOUNDARY_AFTER}"),
     # name dot com, name (dot) com
     re.compile(
         rf"{_BOUNDARY_BEFORE}[\w-]+\s*[(\[{{]?\s*dot\s*[)\]}}]?\s*"

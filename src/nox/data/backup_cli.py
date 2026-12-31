@@ -12,7 +12,15 @@ from collections.abc import Callable
 from pathlib import Path
 
 from nox.core.config import NoxConfig
-from nox.data.backup import BackupError, BackupInfo, is_valid_backup, purge_backups
+from nox.data.backup import (
+    BackupError,
+    BackupInfo,
+    archive_of,
+    is_valid_backup,
+    list_archives,
+    purge_backups,
+)
+from nox.data.backup_files import extract_files, is_complete, read_summary, sources_for
 from nox.data.backup_service import BackupManager
 from nox.data.recovery import DAMAGED_DIR, acknowledge, discard_staging, restore_backup
 
@@ -25,6 +33,7 @@ __all__ = [
     "restore",
     "show_list",
     "show_status",
+    "unpack_files",
 ]
 
 Say = Callable[[str], None]
@@ -39,12 +48,21 @@ def manager_for(config: NoxConfig) -> BackupManager:
         Path(config.paths.database_dir) / "nox.db",
         Path(config.paths.backups_dir),
         config.backup,
+        files=sources_for(config),
     )
 
 
 def _line(info: BackupInfo) -> str:
     when = info.created_at.astimezone().strftime("%Y-%m-%d %H:%M")
-    return f"{info.name}  {when}  {info.kind}  {info.size / 1_000_000:.1f} MB"
+    return f"{info.name}  {when}  {info.kind}  {info.size / 1_000_000:.1f} MB  {_holds(info)}"
+
+
+def _holds(info: BackupInfo) -> str:
+    summary = read_summary(archive_of(info.path))
+    if summary is None:
+        return "database only"
+    missing = f", {summary.skipped} left out" if summary.skipped else ""
+    return f"+ {summary.files} files{missing}"
 
 
 def create_now(manager: BackupManager, say: Say) -> int:
@@ -54,16 +72,54 @@ def create_now(manager: BackupManager, say: Say) -> int:
         say(f"No backup: {exc}")
         return 1
     say(f"Backup made: {info.path}")
+    say(f"Holds: {_holds(info)}")
     return 0
+
+
+def _kept_archives(manager: BackupManager) -> list[Path]:
+    """Zips whose database copy has rotated away."""
+    paired = {archive_of(info.path) for info in manager.backups()}
+    return [zip_ for zip_ in list_archives(manager.backups_dir) if zip_ not in paired]
 
 
 def show_list(manager: BackupManager, say: Say) -> int:
     backups = manager.backups()
-    if not backups:
+    kept = _kept_archives(manager)
+    if not backups and not kept:
         say(f"No backups in {manager.backups_dir}")
         return 0
     for info in backups:
         say(_line(info))
+    for zip_ in kept:
+        say(f"{zip_.name}  notes and settings only, no database copy")
+    return 0
+
+
+def _pick_archive(manager: BackupManager, name: str) -> Path:
+    """`latest` is the newest complete zip, or the newest one when none is complete. A name is
+    that of the database copy or of the zip."""
+    archives = list_archives(manager.backups_dir)
+    if name == "latest":
+        if not archives:
+            raise BackupError("there is no backup with notes and settings")
+        return next((zip_ for zip_ in archives if is_complete(zip_)), archives[0])
+    for zip_ in archives:
+        if name in (zip_.name, zip_.name.removesuffix(".files.zip") + ".db"):
+            return zip_
+    raise BackupError(f"there are no notes and settings for {name!r} (see: nox backup list)")
+
+
+def unpack_files(manager: BackupManager, name: str, target: Path, *, say: Say) -> int:
+    """Unpack the notes and settings of a backup into a new folder; the user's own stay as they
+    are."""
+    try:
+        archive = _pick_archive(manager, name)
+        count = extract_files(archive, target)
+    except BackupError as exc:
+        say(f"Not unpacked: {exc}")
+        return 1
+    say(f"Unpacked {count} files from {archive.name} into {target}")
+    say("Copy back what you need. This folder is not rotated or purged: delete it afterwards.")
     return 0
 
 
@@ -86,6 +142,12 @@ def show_status(manager: BackupManager, say: Say) -> int:
     )
     backups = manager.backups()
     say(f"Backups: {len(backups)}" + (f", newest {_line(backups[0])}" if backups else ""))
+    expired = manager.kept_past_age()
+    if expired is not None:
+        say(
+            f"Kept past {policy.max_age_days} days: {expired.name} - the last complete notes and "
+            "settings, until a newer zip holds the vault again"
+        )
     notice = manager.notice()
     if notice is not None:
         when = notice.at.astimezone().strftime("%Y-%m-%d %H:%M")
@@ -136,7 +198,8 @@ def restore(
         say(
             "Restoring replaces the database with this copy. What came after it is not in it; "
             "the current database is backed up first. Paired devices, nodes and recording "
-            "consents have to be set up again. Stop Nox before you go on."
+            "consents have to be set up again. Notes and settings stay as they are "
+            "(nox backup files unpacks them). Stop Nox before you go on."
         )
         if not assume_yes and not confirm("Restore this backup?"):
             say("Nothing was changed.")

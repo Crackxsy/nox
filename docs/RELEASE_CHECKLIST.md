@@ -8,6 +8,7 @@ Items that only the maintainer can do are marked **Owner action**.
 **Last reviewed:** 2026-11-21, against `develop` after the node refactor (#223). CI on that commit
 was green: every job of `ci.yml`, the `Docs` workflow, `Installer (Windows)` and `Nox-OS image`. The
 latest published release is 0.5.0; it carries no assets (no installer, no signed manifest).
+Item 23 was updated afterwards, when the installer was added to the release workflow.
 
 Status words: **done** (checked), **partly** (some of the evidence exists, the rest is named),
 **open** (nothing to show yet).
@@ -38,7 +39,7 @@ Status words: **done** (checked), **partly** (some of the evidence exists, the r
 | 20 | Publication runbook executed | partly (owner) |
 | 21 | Release signing key and the `release-signing` environment | partly (first signed release missing) |
 | 22 | Windows Authenticode signing of the installer | open (owner) |
-| 23 | Windows installer built and attached by the release workflow | open |
+| 23 | Windows installer built and attached by the release workflow | partly (no release yet) |
 | 24 | Software bill of materials (SBOM) for a release | open |
 | 25 | A release that carries the Linux installer | open (owner) |
 | 26 | Decision on encrypting stored data at rest | open (owner) |
@@ -203,11 +204,10 @@ Status words: **done** (checked), **partly** (some of the evidence exists, the r
       ongoing cost and an identity check) and a signing step in the build; the release manifest's
       Ed25519 signature does not replace it, because the installer cannot check that itself.
       _Evidence needed: a signed `Nox-Setup-<version>.exe` whose signature `signtool verify` accepts._
-- [ ] **23. Windows installer built and attached by the release workflow** - **open.** The installer
-      is built and smoke-tested by `installer-windows.yml`, but `release-assets.yml` does not build
-      it, so it is not a release asset and not in the signed manifest
-      ([`RELEASES.md`](RELEASES.md)). Until it is, the only Windows routes are from source or a
-      self-built installer.
+- [ ] **23. Windows installer built and attached by the release workflow** - **partly.**
+      `release-assets.yml` builds `Nox-Setup-<version>.exe`, installs, upgrades and uninstalls it
+      on a throw-away runner, and attaches it with its SHA-256, listed in the manifest
+      ([`RELEASES.md`](RELEASES.md)). No release has been published that way yet.
       _Evidence needed: the installer among a release's assets, listed in its manifest._
 - [ ] **24. Software bill of materials (SBOM) for a release** - **open.** Nothing generates one.
       `docs/THIRD_PARTY_LICENSES.md` lists names, versions and licenses and the lock files pin
@@ -244,7 +244,6 @@ warranty disclaimer of the Apache License 2.0 (§7/§8) - no promise beyond that
   tags for the old changelog entries (16), the release that carries the Linux installer (25) and the
   decision on encryption at rest (26).
 - **Needs a non-development machine** (7, 8, 9): a fresh Windows 11 PC or VM, and a Raspberry Pi.
-- **Needs code:** the SBOM (24), the Windows installer in the release
-  workflow (23), and replacing Piper with a permissively licensed TTS engine so bundled builds can
+- **Needs code:** the SBOM (24), and replacing Piper with a permissively licensed TTS engine so bundled builds can
   ship under Apache-2.0 alone ([#21](https://github.com/Crackxsy/nox/issues/21)) - the GPL notice in
   `NOTICE` is the interim answer, not the end state.

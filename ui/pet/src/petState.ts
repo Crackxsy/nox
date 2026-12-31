@@ -386,6 +386,17 @@ export function privateSessionFromSnapshot(reply: unknown): boolean | null {
   return typeof on === 'boolean' ? on : null;
 }
 
+/** The capture flags out of a `state.get` reply; null when it does not carry all of them, so the
+ * indicator is never cleared by a reply that does not say. */
+export function captureFromSnapshot(reply: unknown): CaptureFlags | null {
+  if (typeof reply !== 'object' || reply === null) return null;
+  const privacy = (reply as Record<string, unknown>).privacy;
+  if (typeof privacy !== 'object' || privacy === null) return null;
+  const { microphone, camera, screen, cloud_request_active } = privacy as Record<string, unknown>;
+  if (typeof microphone !== 'boolean' || typeof camera !== 'boolean' || typeof screen !== 'boolean') return null;
+  return { microphone, camera, screen, cloud: cloud_request_active === true };
+}
+
 // ---- event reducer -------------------------------------------------------------------------------
 
 /** Where the core keeps the overlay's AI-voice label (`src/nox/stream/disclosure.py`). */

@@ -26,8 +26,9 @@ import asyncio
 import inspect
 import re
 from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from functools import partial
 from itertools import count
 from typing import Any
 
@@ -38,6 +39,10 @@ from nox.core.logging import get_logger
 
 PRIORITY_DOMAINS: frozenset[str] = frozenset({"security", "system"})
 DROPPABLE_DOMAINS: frozenset[str] = frozenset({"stream", "sensor"})
+#: Events that stop things. Their handlers are waited for only this long in all: a slower one
+#: goes on by itself, so it holds back neither the handlers after it nor the publisher.
+STOP_EVENTS: frozenset[str] = frozenset({E.SECURITY_KILL_SWITCH, E.SECURITY_PANIC})
+STOP_HANDLER_WAIT_S = 2.0
 DEFAULT_CAPACITY = 10_000
 
 
@@ -112,6 +117,7 @@ class AsyncEventBus:
         self._dropped = 0
         self._handler_errors = 0
         self._errors_by_handler: dict[str, int] = {}
+        self._stop_handlers: dict[asyncio.Future[object], str] = {}
 
     # ---- subscriptions -----------------------------------------------------------------------
 
@@ -190,18 +196,60 @@ class AsyncEventBus:
                 return
 
     async def _deliver(self, event: Event) -> None:
+        deadline: float | None = None
+        if event.name in STOP_EVENTS:
+            deadline = asyncio.get_running_loop().time() + STOP_HANDLER_WAIT_S
         for sub in self._matching(event.name):
             if sub.id not in self._subs:  # unsubscribed by an earlier handler in this round
                 continue
             try:
                 result = sub.handler(event)
                 if inspect.isawaitable(result):
-                    await result
+                    if deadline is None:
+                        await result
+                    elif not await self._wait_until(deadline, event, sub, result):
+                        continue
                 self._delivered += 1
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001 - isolation: one handler never breaks the others
                 await self._handler_failed(event, sub, exc)
+
+    def unfinished_stop_handlers(self) -> list[str]:
+        """Listeners of a stop event that were no longer waited for and still run."""
+        return sorted({name for task, name in self._stop_handlers.items() if not task.done()})
+
+    async def _wait_until(
+        self, deadline: float, event: Event, sub: _Subscription, result: Awaitable[object]
+    ) -> bool:
+        """A stop handler, waited for until `deadline`. False: not finished, or cancelled."""
+        task = asyncio.ensure_future(result)
+        self._stop_handlers[task] = sub.name
+        task.add_done_callback(lambda done: self._stop_handlers.pop(done, None))
+        left = deadline - asyncio.get_running_loop().time()
+        done, _ = await asyncio.wait({task}, timeout=max(left, 0.05))
+        if not done:
+            self._log.warning("bus.stop_handler_slow", event_name=event.name, handler=sub.name)
+            task.add_done_callback(partial(self._late_handler_done, event.name, sub.name))
+            return False
+        if task.cancelled():  # its own cancellation, not the publisher's: the stop goes on
+            self._log.warning("bus.stop_handler_cancelled", event_name=event.name, handler=sub.name)
+            return False
+        task.result()  # an exception is handled like that of any handler
+        return True
+
+    def _late_handler_done(
+        self, event_name: str, handler: str, task: asyncio.Future[object]
+    ) -> None:
+        if task.cancelled() or (exc := task.exception()) is None:
+            return
+        self._handler_errors += 1
+        self._log.error(
+            "bus.handler_failed",
+            event_name=event_name,
+            handler=handler,
+            error=f"{type(exc).__name__}: {exc}",
+        )
 
     async def _handler_failed(self, event: Event, sub: _Subscription, exc: BaseException) -> None:
         self._handler_errors += 1

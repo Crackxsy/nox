@@ -45,6 +45,7 @@ from nox.ai.limits import ProviderLimit, describe_limit, limit_for, looks_like_l
 from nox.ai.providers.claude_persistent import PersistentClaude
 from nox.ai.providers.claude_stream import ClaudeStreamParser, StreamItem, merge_refusals
 from nox.core.events import HealthStatus
+from nox.util.proc import kill_with_children
 
 PROVIDER_ID = "claude_code"
 STDOUT_LINE_LIMIT = 4 * 1024 * 1024
@@ -571,13 +572,11 @@ def _creationflags() -> int:
 
 
 async def _kill(proc: asyncio.subprocess.Process) -> None:
-    """Terminate the child if still running (cancellation / kill switch path)."""
+    """Terminate the child and everything it started if it is still running (cancellation / kill
+    switch path)."""
     if proc.returncode is not None:
         return
-    try:
-        proc.kill()
-    except ProcessLookupError:
-        return
+    kill_with_children(proc)
     try:
         await asyncio.wait_for(proc.wait(), timeout=5.0)
     except TimeoutError:

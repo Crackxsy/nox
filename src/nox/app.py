@@ -67,6 +67,7 @@ from nox.core.orchestrator import Orchestrator, OrchestratorConfig
 from nox.core.speech_policy import SpeechPolicy
 from nox.core.state import Mode, PetFunctional, SystemLevel
 from nox.core.statemgr import NoxStateManager
+from nox.data.backup_files import sources_for
 from nox.data.backup_service import BackupManager, BackupScheduler
 from nox.data.db import Database
 from nox.data.repos import (
@@ -309,7 +310,12 @@ class NoxCore:
 
     async def _open_database(self) -> None:
         path = Path(self.config.paths.database_dir) / "nox.db"
-        self.backups = BackupManager(path, Path(self.config.paths.backups_dir), self.config.backup)
+        self.backups = BackupManager(
+            path,
+            Path(self.config.paths.backups_dir),
+            self.config.backup,
+            files=sources_for(self.config),
+        )
         self.db = await asyncio.to_thread(open_database, path, self.backups)
         await asyncio.to_thread(self.db.load_sqlite_vec)
 

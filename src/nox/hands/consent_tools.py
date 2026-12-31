@@ -51,6 +51,7 @@ def _row(row: ConsentRow) -> dict[str, Any]:
         "who": row.who,
         "wording": row.wording,
         "granted_at": row.granted_at,
+        "expires_at": row.expires_at,
         "recorded_by": row.recorded_by,
     }
 

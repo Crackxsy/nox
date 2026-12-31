@@ -79,7 +79,7 @@ Nox is **pre-1.0**. Honest state of the `develop` branch (the latest release is 
 | Linux server / Raspberry Pi: installer, update, rollback, snapshots | Built and exercised in CI on Linux runners; not part of a published release yet (the latest, 0.5.0, predates it), so the one-line command in [`docs/RASPBERRY_PI.md`](docs/RASPBERRY_PI.md) only works once a release carries the script |
 | Nodes: Nox's hands on your other computers (Windows, Linux; macOS beta) | Works; see [`docs/NODES.md`](docs/NODES.md) for what a node offers and the known limits |
 | Nox-OS: a flashable Raspberry Pi image | Built and boot-tested in CI; not a release asset yet, and the guided setup after the first claim is not built ([`os/README.md`](os/README.md)) |
-| Windows installer | Builds, and CI installs, upgrades and uninstalls it on a clean runner; **unsigned**, never tried by hand on a clean machine, no download yet - run from source for now |
+| Windows installer | Builds, and CI installs, upgrades and uninstalls it on a clean runner; **unsigned**, never tried by hand on a clean machine; a download from release 0.6.0 on ([guide](docs/INSTALL_WINDOWS.md)), until that is published run from source |
 | Signed releases, auto-update (Windows) | The signing mechanism is built and the release keys are set up; no signed release has been published yet, so nothing downloaded has been verified ([`docs/RELEASES.md`](docs/RELEASES.md)); the Windows desktop has no auto-update |
 
 `nox doctor` prints the same picture for *your* machine, including why something is unavailable.
@@ -91,7 +91,7 @@ What runs where, as shipped today:
 
 | Platform | Runs | How you get it today | Not available there |
 | --- | --- | --- | --- |
-| **Windows 11** | The full desktop companion: core, pet window, tray, hotkeys, voice, window and program control, privacy zones, Twitch/OBS and the Rocket League coach. Also a node. | From source ([`docs/GETTING_STARTED.md`](docs/GETTING_STARTED.md)); an unsigned installer you can build yourself ([`installer/README.md`](installer/README.md)) | - |
+| **Windows 11** | The full desktop companion: core, pet window, tray, hotkeys, voice, window and program control, privacy zones, Twitch/OBS and the Rocket League coach. Also a node. | From source ([`docs/GETTING_STARTED.md`](docs/GETTING_STARTED.md)); an unsigned installer from release 0.6.0 on ([`docs/INSTALL_WINDOWS.md`](docs/INSTALL_WINDOWS.md)) | - |
 | **Linux server**: Raspberry Pi 4/5 (64-bit Raspberry Pi OS), Debian 12+, Ubuntu 22.04+, ARM64 or x86-64 | The core as a service with the dashboard, for the whole household ([`docs/RASPBERRY_PI.md`](docs/RASPBERRY_PI.md)). Also a headless node. | The installer script, which is in this repository but not yet in a published release (see the table above) | The pet window, hotkeys, window and program control, Twitch/OBS and the Rocket League coach (these belong on the PC); voice on the Pi is planned |
 | **Linux desktop** | A node: Nox's hands on that computer ([`docs/NODES.md`](docs/NODES.md)) | The same installer script, `--node` | The core with the desktop shell |
 | **macOS** | A node, **beta**: tested less than the others, CI lints the installer and runs the node's tests | `scripts/install-macos.sh --node` from a checkout; it does not verify release signatures | The core, the desktop shell, shell commands and media control on the node |
@@ -697,7 +697,8 @@ audit and a secrets scan of the working tree and the branch's history.
   the language Nox answers in by default. The dashboard and the pet window choose theirs
   separately, in the browser: a `?lang=de|en` in the address, else the browser's preferred
   language, else German - so an English browser shows them in English whatever `ui_language` says.
-- **The documentation is English.** Three guides also exist in German: Nodes
+- **The documentation is English.** Four guides also exist in German: Installing on Windows
+  ([`docs/INSTALL_WINDOWS.de.md`](docs/INSTALL_WINDOWS.de.md)), Nodes
   ([`docs/NODES.de.md`](docs/NODES.de.md)), Network access
   ([`docs/NETWORK_ACCESS.de.md`](docs/NETWORK_ACCESS.de.md)) and Raspberry Pi
   ([`docs/RASPBERRY_PI.de.md`](docs/RASPBERRY_PI.de.md)). **Where an English and a German version

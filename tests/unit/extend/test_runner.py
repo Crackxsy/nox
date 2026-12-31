@@ -11,6 +11,7 @@ be testing Anthropic's product, slowly.
 
 from __future__ import annotations
 
+import asyncio
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -171,6 +172,112 @@ async def test_the_work_is_on_a_branch_and_not_on_the_users_own(workspace: Path)
     # The branch has the change; `develop` does not. Nothing was merged.
     assert "changed" in git(workspace, "show", f"{proposal.branch}:README.md")
     assert "start" in (workspace / "README.md").read_text(encoding="utf-8")
+
+
+# ---- a proposal that is cancelled ----------------------------------------------------------
+
+
+def branch_of(workspace: Path) -> str:
+    return git(workspace, "rev-parse", "--abbrev-ref", "HEAD").strip()
+
+
+async def test_the_checkout_is_not_switched_back_while_the_session_still_writes(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Cancelling the call does not end the session at once; until it has ended, going back would
+    put its next write on the user's own branch."""
+    monkeypatch.setattr("nox.extend.runner.RESTORE_WAIT_S", 0.1)
+    started, ended = asyncio.Event(), asyncio.Event()
+
+    async def call(name: str, arguments: dict[str, Any]) -> Outcome:
+        (workspace / "README.md").write_text("half\n", encoding="utf-8")
+        started.set()
+        await asyncio.sleep(30)
+        return Outcome()
+
+    engine = ProposalRunner(
+        lambda: config(workspace), call, lambda _n: True, session_ended=ended.wait
+    )
+    task = asyncio.create_task(engine.propose("write something into the readme"))
+    await asyncio.wait_for(started.wait(), 10)
+
+    task.cancel()
+    done, _ = await asyncio.wait({task}, timeout=10)
+
+    assert done == {task} and task.cancelled()
+    assert branch_of(workspace).startswith("nox/proposal/")
+    branch = branch_of(workspace)
+    refused = await engine.propose("another change to the readme")
+    assert refused.state is ProposalState.FAILED
+    assert "still" in refused.note
+
+    (workspace / "README.md").write_text("late\n", encoding="utf-8")
+    ended.set()
+    await asyncio.wait_for(engine.settle(), 10)
+
+    assert branch_of(workspace) == "develop"
+    assert git(workspace, "status", "--porcelain") == ""
+    assert git(workspace, "show", f"{branch}:README.md") == "late\n"
+
+
+async def test_a_cancelled_proposal_leaves_the_checkout_where_it_was(workspace: Path) -> None:
+    started = asyncio.Event()
+
+    async def call(name: str, arguments: dict[str, Any]) -> Outcome:
+        started.set()
+        await asyncio.sleep(30)
+        return Outcome()
+
+    engine = ProposalRunner(lambda: config(workspace), call, lambda _n: True)
+    task = asyncio.create_task(engine.propose("write something into the readme"))
+    await asyncio.wait_for(started.wait(), 10)
+
+    task.cancel()
+    await asyncio.wait({task}, timeout=10)
+
+    assert branch_of(workspace) == "develop"
+
+
+@pytest.mark.parametrize("how", ["cancel", "timeout"])
+async def test_the_test_run_and_what_it_started_end_with_the_proposal(
+    workspace: Path, tmp_path: Path, how: str
+) -> None:
+    import sys
+
+    import psutil
+
+    pidfile = tmp_path / "child"
+    suite = (
+        "import subprocess, sys, time; "
+        "c = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)']); "
+        f"open({pidfile.as_posix()!r}, 'w').write(str(c.pid)); time.sleep(30)"
+    )
+    settings = config(
+        workspace,
+        test_command=[sys.executable, "-c", suite],
+        test_timeout_s=3 if how == "timeout" else 60,
+    )
+    engine, _ = runner(settings)
+    task = asyncio.create_task(engine.propose("write something into the readme"))
+    for _ in range(200):
+        if pidfile.is_file() and pidfile.read_text():
+            break
+        await asyncio.sleep(0.05)
+    child = int(pidfile.read_text())
+    try:
+        if how == "cancel":
+            task.cancel()
+        await asyncio.wait({task}, timeout=15)
+
+        assert task.done()
+        for _ in range(100):
+            if not psutil.pid_exists(child):
+                break
+            await asyncio.sleep(0.05)
+        assert not psutil.pid_exists(child)
+    finally:
+        if psutil.pid_exists(child):
+            psutil.Process(child).kill()
 
 
 # ---- what it reports -----------------------------------------------------------------------

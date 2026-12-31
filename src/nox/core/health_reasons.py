@@ -138,6 +138,7 @@ REASON_CODES: Final[Mapping[str, str]] = {
     "backup_failed": "the last backup failed; the local log says why",
     "backup_no_space": "the last backup failed: not enough space",
     "backup_not_private": "the last backup could not be made readable by this account only",
+    "backup_files_incomplete": "the newest backup does not hold all notes and settings",
     "backups_off": "automatic backups are switched off",
     "backup_pending": "no backup yet; the first one follows shortly",
     "backup_overdue": "the last backup is older than planned",

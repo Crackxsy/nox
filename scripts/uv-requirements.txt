@@ -1,0 +1,9 @@
+# The uv that CI, the dependency audit and the release workflow install (.github/workflows/): the
+# wheels for their Linux x86-64, Linux ARM64, macOS ARM64 and Windows x86-64 runners, with the
+# SHA-256 PyPI publishes for them. 0.13.4 or later: PYSEC-2026-4321.
+# Install: pip install --require-hashes --no-deps --only-binary :all: -r <this>
+uv==0.13.4 \
+    --hash=sha256:05e4332791b4d55b6dde8695b7fa6079b26991519f44760887c5dfbd5ca4fe53 \
+    --hash=sha256:7b3cdf868e5415631fe797b648c0d6945d38d388f23367bdd0b6332e80a1fcb0 \
+    --hash=sha256:95f4eb2b991b53b50ec2b18ab612fca8ba1e7a75a47af0331fb8bcd21da3eb03 \
+    --hash=sha256:b2ff80397273fff0e02c20eacae6882834c811827d6fc08f658db156fe754386

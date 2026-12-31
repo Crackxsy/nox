@@ -108,6 +108,13 @@ Evaluation order, first match wins:
 6. **Default by risk**: `read` → allow, `low` → allow, `medium` → ask for confirmation,
    `high` → ask for confirmation, `critical` → deny.
 
+The privacy rules go by what a call does: whether it uses the network, stores words of the
+conversation, or takes a picture or sound. Nox's own tools and the bundled plugins have a row each in
+`nox.tools.effects`; a plugin cannot state its own. A tool without a row counts as storing unless it
+only reads, and as a network tool - for a plugin, if its manifest lists any `network.egress`. The
+capability report builds its question with the same function as the executor
+(`nox.tools.requests.build_request`).
+
 A remembered answer covers one tool and action on exactly the target it was given for: the file,
 device or recipient, and every argument. Only for Nox's own tools listed in
 `nox.security.model.argument_binding` may a mere value, such as the text to write or a brightness,
@@ -337,7 +344,8 @@ for instance by work the tainted conversation set up to run later outside it. Th
 accepted: during a computer-use session on a node, every message from a paired device takes the
 remembered commands with it, and they have to be approved again. In a tainted conversation no
 remembered grant above LOW applies (it asks again), and "remember" is neither offered nor
-honoured: checked when the question is asked and again when it is answered, so a conversation whose taint
+honoured. The same holds above LOW in a clean conversation, whose next content is the result of that
+very call. Taint is checked when the question is asked and again when it is answered, so a conversation whose taint
 was cleared in between ("new conversation", idle timeout) cannot turn a question untrusted content
 prompted into a remembered grant. Any call that sends data off the machine from a tainted
 conversation asks - so injected text cannot exfiltrate silently.
@@ -405,12 +413,19 @@ Protects: hard-prohibition-adjacent settings, profile rule edits, an audit-log r
 after a *security-path* kill (see "Kill switch" above — a user-initiated kill needs no PIN).
 Stored as an Argon2id hash in the keyring (`nox/security/pin`); 5 failed attempts trigger a 15
 minute lockout, itself audited, and a correct PIN starts the count again. A new PIN has at least
-6 characters. It is set, changed and removed on the computer Nox runs on with `nox pin set` and
-`nox pin remove` while Nox is running (both ask with hidden input; changing and removing need the
-old PIN, and wrong ones count towards the lockout). A shorter one set earlier keeps working; after it is used, the health entry
-`security.pin` suggests a longer one.
+6 characters. It is set, changed and removed on the computer Nox runs on - never from a paired
+device - in the dashboard (the first start offers it; later Settings, "Privacy and security") or with
+`nox pin set` and `nox pin remove` while Nox is running (both ask with hidden input). Changing and
+removing need the old PIN, and wrong ones count towards the lockout. Removing it switches off network
+access (`ipc.lan.enabled`, `ipc.lan.allow_public_clients`) and computer control
+(`desktop.computer_use.enabled`) at once; if that cannot be saved, the PIN stays. The network
+listener and the node listener close, ending the sessions of paired devices, nodes and satellites.
+With a PIN set, switching on a learned skill asks for it. A shorter one set earlier keeps working;
+after it is used, the health entry `security.pin` suggests a longer one.
 
-**Forgotten PIN.** `nox pin reset` removes it without the old one, and only at the computer Nox runs
+**Forgotten PIN.** Quit Nox and open "Nox - reset the PIN" in the Windows Start menu (it runs
+`nox pin reset`; elsewhere run that command yourself). It removes the PIN without the old one,
+switches off the same network access and computer control, and works only at the computer Nox runs
 on: there is no IPC request for it (no dashboard or phone can ask), it asks for a terminal, Nox
 stopped, and a typed confirmation. The audit entry `pin.reset` is written first; if it cannot be
 written, the PIN stays. It lifts no stop. The terminal check is no boundary against a program in

@@ -181,6 +181,7 @@ class CodingPlugin:
             max_turns=data.max_turns,
             on_started=self._on_started,
             on_progress=self._on_progress,
+            on_cancelled=self._report_cancelled,
         )
         await self._report_outcome(record)
         return _snapshot(record)
@@ -210,6 +211,22 @@ class CodingPlugin:
         record = self.runner.get(data.session_id)
         review = format_review(record)
         return {"session_id": data.session_id, "text": review.as_text(), **review.as_dict()}
+
+    async def _report_cancelled(self, record: SessionRecord) -> None:
+        try:
+            await self.api.events.emit(
+                EV_ENDED,
+                {
+                    "session_id": record.session_id,
+                    "outcome": record.outcome.value,
+                    "summary": record.last_error,
+                    "repair_attempts": record.repair_attempts,
+                },
+            )
+        except Exception as exc:  # noqa: BLE001 - the cancellation must still go up
+            self.api.log.warning(
+                "coding.cancel_report_failed", session_id=record.session_id, error=str(exc)
+            )
 
     async def _report_outcome(self, record: SessionRecord) -> None:
         if record.outcome is SessionOutcome.ENDED:

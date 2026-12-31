@@ -195,7 +195,7 @@ function NodeDetail({
         </button>
       </div>
       <p className="node-state">
-        <StateWord tone={TONE[state]} label={stateWords(t, lang, node)} />
+        <StateWord tone={client ? TONE[state] : 'off'} label={client ? stateWords(t, lang, node) : t('unknown')} />
         {node.version && <span className="muted">{fill(t('node_version'), node.version)}</span>}
       </p>
       {state === 'update' && <p className="hint">{fill(t('node_update_hint'), node.name)}</p>}

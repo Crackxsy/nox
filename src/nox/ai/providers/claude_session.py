@@ -204,12 +204,15 @@ class ClaudeSession:
     async def close(self) -> None:
         """End the session politely (stdin closed), then make sure it is gone."""
         proc = self._proc
-        if proc is not None and proc.stdin is not None and proc.returncode is None:
-            with contextlib.suppress(OSError, RuntimeError):
-                proc.stdin.close()
-            with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(proc.wait(), timeout=3.0)
-        self.kill()
+        try:
+            if proc is not None and proc.stdin is not None and proc.returncode is None:
+                with contextlib.suppress(OSError, RuntimeError):
+                    proc.stdin.close()
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(proc.wait(), timeout=3.0)
+        finally:
+            # Also when the wait is cancelled: nothing else holds this session any more.
+            self.kill()
 
     # -- turns -------------------------------------------------------------------------------------
 
