@@ -117,6 +117,8 @@ STRINGS: dict[str, dict[str, str]] = {
         "the Pi. Write it down - you need it once more to claim Nox.",
         "claim_hint_card": "It is on your setup card.",
         "submit": "Connect",
+        "timezone": "Time zone",
+        "timezone_keep": "Leave it as it is",
         "errors_title": "Please check:",
         "err_network_missing": "Choose your home Wi-Fi, or that Nox has a cable.",
         "err_ssid_invalid": "Type the network's name (at most 32 characters).",
@@ -176,6 +178,8 @@ STRINGS: dict[str, dict[str, str]] = {
         "Bildschirm am Pi. Schreib ihn auf - du brauchst ihn noch einmal zum Übernehmen.",
         "claim_hint_card": "Er steht auf deiner Einrichtungskarte.",
         "submit": "Verbinden",
+        "timezone": "Zeitzone",
+        "timezone_keep": "So lassen",
         "errors_title": "Bitte prüfen:",
         "err_network_missing": "Wähle dein Heim-WLAN - oder dass Nox am Kabel hängt.",
         "err_ssid_invalid": "Gib den Namen des Netzes ein (höchstens 32 Zeichen).",
@@ -235,7 +239,7 @@ label { display: block; font-weight: 600; margin-top: 0.9rem; }
 .choice { display: flex; align-items: center; gap: 0.6rem; min-height: 2.75rem;
   font-weight: 400; margin: 0; }
 .choice input { width: 1.4rem; height: 1.4rem; margin: 0; }
-input[type=text], input[type=password] { display: block; width: 100%; min-height: 2.75rem;
+input[type=text], input[type=password], select { display: block; width: 100%; min-height: 2.75rem;
   margin-top: 0.3rem; padding: 0.5rem 0.75rem; font: inherit; color: var(--fg);
   background: var(--bg); border: 1px solid var(--line); border-radius: 0.4rem; }
 input[aria-invalid=true] { border: 2px solid var(--error); }
@@ -311,6 +315,20 @@ class State:
     request: Path = REQUEST
     uptime: Callable[[], float] = _uptime
     ca_fingerprint: Path = CA_FINGERPRINT
+    zones: Path = Path("/usr/share/zoneinfo/zone1970.tab")
+    timezone: Path = Path("/etc/timezone")
+
+    def zone_list(self) -> list[str]:
+        """The time zones this device knows, from tzdata's own table."""
+        try:
+            lines = self.zones.read_text("utf-8").splitlines()
+        except (OSError, UnicodeDecodeError):
+            return []
+        rows = (line.split("\t") for line in lines if line and not line.startswith("#"))
+        return sorted({row[2] for row in rows if len(row) > 2})
+
+    def current_zone(self) -> str:
+        return _read_text(self.timezone)
 
     def fingerprint(self) -> str:
         """Root's copy of Nox's CA fingerprint, or "" while Nox has not made its CA yet."""
@@ -414,6 +432,7 @@ class Form:
     network: str = ""
     other_ssid: str = ""
     psk: str = field(default="", repr=False)
+    timezone: str = ""
 
 
 def parse_form(body: bytes) -> tuple[Form, str, str]:
@@ -434,6 +453,7 @@ def parse_form(body: bytes) -> tuple[Form, str, str]:
         network=one("network", 64),
         other_ssid=one("other_ssid", 64),
         psk=one("psk", 80),
+        timezone=one("timezone", 64),
     )
     lang = one("lang", 4)
     return form, one("token", 80), lang if lang in STRINGS else "en"
@@ -477,6 +497,15 @@ def check_form(
         errors["psk"] = "psk_invalid"
     request: dict[str, Any] = {"v": 1, "wifi": wifi, "claim_code": form.claim_code.strip()}
     return errors, (None if errors else request)
+
+
+#: What a fresh image has before anybody chose a zone.
+UNSET_ZONES = ("", "Europe/London", "Etc/UTC", "UTC")
+
+
+def offered_zone(lang: str, current: str) -> str:
+    """The zone the form starts with: one somebody chose stays; else a German phone's."""
+    return "Europe/Berlin" if current in UNSET_ZONES and lang == "de" else current
 
 
 # ---- pages ---------------------------------------------------------------------------------
@@ -533,6 +562,8 @@ def form_page(
     errors: dict[str, str] | None = None,
     form: Form | None = None,
     device_code: str | None = None,
+    zones: list[str] | None = None,
+    current_zone: str = "",
 ) -> str:
     t = STRINGS[lang]
     errors = errors or {}
@@ -632,6 +663,17 @@ def form_page(
         )
     )
     body.append("</fieldset>")
+    if zones:
+        chosen = form.timezone or offered_zone(lang, current_zone)
+        options = [f'<option value="">{_e(t["timezone_keep"])}</option>']
+        options += [
+            f'<option value="{_e(zone)}"{" selected" if zone == chosen else ""}>{_e(zone)}</option>'
+            for zone in zones
+        ]
+        body.append(
+            f'<p><label for="timezone">{_e(t["timezone"])}</label>'
+            f'<select id="timezone" name="timezone">{"".join(options)}</select></p>'
+        )
     body.append(f'<button type="submit">{_e(t["submit"])}</button></form>')
     return page(lang, t["title"], "".join(body))
 
@@ -788,6 +830,8 @@ def make_handler(portal: Portal) -> type[BaseHTTPRequestHandler]:
                 errors=errors,
                 form=form,
                 device_code=_read_text(portal.state.claim_code) or None,
+                zones=portal.state.zone_list(),
+                current_zone=portal.state.current_zone(),
             )
             self._html(code, text, lang)
 
@@ -831,10 +875,16 @@ def make_handler(portal: Portal) -> type[BaseHTTPRequestHandler]:
                         claim_code=form.claim_code,
                         network=form.network,
                         other_ssid=form.other_ssid,
+                        timezone=form.timezone,
                     ),
                 )
                 return
             request["peer"] = peer
+            # Only a zone from this device's own list goes on; root checks it again.
+            if form.timezone in portal.state.zone_list():
+                request["timezone"] = form.timezone
+            if lang == "de":
+                request["language"] = lang
             # A one-time ticket for the claim link: root keeps its hash only with the right claim
             # code, and a claim presenting it counts on the hotspot side (not the LAN's).
             request["ticket"] = secrets.token_urlsafe(24)

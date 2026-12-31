@@ -57,6 +57,11 @@ Gruppe und der eigene Dialog des Geräts für Hohes Risiko gelten also auch gege
 > vertraust, `NOX_SOURCE="$PWD" bash scripts/install-linux.sh --node` (für `--headless` mit
 > `sudo env` davor), so wie die CI es tut.
 
+**Den Linux-Installer vorher prüfen:** die
+[geprüfte Installation](RASPBERRY_PI.de.md#geprüft-installieren-empfohlen) verwenden und die letzte
+Zeile durch `bash install-linux.sh --node` ersetzen (ohne Bildschirm:
+`sudo bash install-linux.sh --node --headless`).
+
 **Was ein Node anbietet, wird mitinstalliert** (Python-Extras): Bildschirm und Kamera
 (`senses`, auf dem Desktop), die Browser-Bibliothek (`browser`), der Sprach-Satellit (`voice`)
 und auf dem Desktop das Tray (`shell`). Ein Werkzeug, dem seine Bibliothek fehlt, bietet der Node

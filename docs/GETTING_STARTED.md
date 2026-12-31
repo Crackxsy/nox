@@ -35,9 +35,11 @@ cd nox
 powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
 ```
 
-That installs the dependencies, builds both web UIs and runs the machine check. It stops at the
-first failure and says which step failed. It deliberately does not start Nox or run the wizard -
-both ask questions.
+It first checks that Python, Node.js 22 and npm are there and names what is missing before it
+downloads anything. Then it installs the dependencies, builds both web UIs, runs the machine check
+and puts a Nox shortcut on your desktop. It stops at the first failure, says which step failed and
+where its log is, and speaks German on a German Windows. At the end it asks whether to start Nox -
+only when somebody is at the console; `-NoStart`, `-NoShortcut` and `-NoVoice` leave those out.
 
 By hand, if you would rather see each step:
 
@@ -92,7 +94,8 @@ read, no restart-on-crash.
 
 ## A shortcut on your desktop
 
-The installer offers one (ticked by default). From a source checkout, make one by hand:
+The installer offers one (ticked by default), and `scripts\setup.ps1` creates one for a source
+checkout. After a setup by hand, make it yourself:
 
 1. Right-click the desktop → **New** → **Shortcut**.
 2. Target - adjust the path to your checkout:
@@ -105,6 +108,20 @@ The installer offers one (ticked by default). From a source checkout, make one b
 
 To start it with Windows, put that same shortcut in
 `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup` (press Win+R and type `shell:startup`).
+
+## Removing a source checkout again
+
+Quit Nox, then:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\uninstall.ps1
+```
+
+It removes the sandbox access rights, the desktop and autostart shortcuts that point into the
+checkout, the Python environment and the built UIs. Your data in `%APPDATA%\Nox` stays; add
+`-DeleteData` to delete it after a confirmation (the vault is never deleted, and an installed Nox
+uses the same folder). The sandbox network rules of an installed Nox are removed by its own
+uninstaller.
 
 An installed copy from an installer built from any version up to and including 0.5.0 does not
 start at all - see
