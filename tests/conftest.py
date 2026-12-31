@@ -44,6 +44,17 @@ def _cut_off_from_the_machine(request: pytest.FixtureRequest) -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
+def _private_logging_off() -> Iterator[None]:
+    """Private logging is a switch of the whole process: a test that turns it on would hide the
+    log values every later test reads."""
+    from nox.core.logging import set_private_logging
+
+    set_private_logging(False)
+    yield
+    set_private_logging(False)
+
+
+@pytest.fixture(autouse=True)
 def _isolated_nox_home(
     tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
 ) -> Iterator[Path]:
