@@ -67,6 +67,8 @@ class FakeObsServer:
         self._server: Any = None
         self.port = 0
         self.identify_count = 0
+        #: Request types that are received and never answered, like a hung OBS.
+        self.silent: set[str] = set()
 
     async def start(self) -> None:
         self._server = await serve(self._handle, "127.0.0.1", 0)
@@ -144,6 +146,8 @@ class FakeObsServer:
         request_data = dict(d.get("requestData", {}) or {})
         request_id = str(d.get("requestId", uuid.uuid4().hex))
         self.requests.append((request_type, request_data))
+        if request_type in self.silent:
+            return
         scripted = self.responses.get(request_type)
         if isinstance(scripted, Exception):
             status = {"result": False, "code": 500, "comment": str(scripted)}

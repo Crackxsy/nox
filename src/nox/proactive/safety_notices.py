@@ -2,8 +2,8 @@
 
 * A mode switch could not apply its security profile (`security.profile_switch_failed`).
 * OBS has no privacy scene for the panic button, or a panic could not switch to it
-  (`obs.privacy_scene_checked`). The stop that comes with a panic ends the OBS plugin, so a panic
-  is also answered from what the plugin reported before.
+  (`obs.privacy_scene_checked`, from the OBS plugin, or from the core when the plugin could not
+  be asked).
 
 Each becomes a security notice: always shown, never spoken (Nox's voice may be on stream), and
 only the person dismisses it.
@@ -34,8 +34,6 @@ class SafetyNoticeRelay:
         self._service = service
         self._language = language
         self._monotonic = monotonic
-        #: The privacy scene OBS was last found without; None while it has it, or nothing is known.
-        self._missing: str | None = None
         self._said_at: float | None = None
         self._unsubs: list[Callable[[], None]] = []
 
@@ -43,7 +41,6 @@ class SafetyNoticeRelay:
         self._unsubs = [
             bus.subscribe(E.SECURITY_PROFILE_SWITCH_FAILED, self._on_switch_failed),
             bus.subscribe(E.OBS_PRIVACY_SCENE_CHECKED, self._on_scene_checked),
-            bus.subscribe(E.SECURITY_PANIC, self._on_panic),
         ]
 
     def detach(self) -> None:
@@ -76,13 +73,11 @@ class SafetyNoticeRelay:
     async def _on_scene_checked(self, event: Event) -> None:
         scene = str(event.payload.get("scene", ""))
         if event.payload.get("panic_failed"):
-            self._missing = scene if event.payload.get("missing") else None
             await self._panic_failed(scene)
             return
         if not event.payload.get("missing"):
-            self._missing, self._said_at = None, None
+            self._said_at = None
             return
-        self._missing = scene
         now = self._monotonic()
         if self._said_at is not None and now - self._said_at < REPEAT_AFTER_S:
             return
@@ -94,14 +89,11 @@ class SafetyNoticeRelay:
             "Create the scene in OBS or enter its name in Nox.",
         )
 
-    async def _on_panic(self, _event: Event) -> None:
-        if self._missing is not None:
-            await self._panic_failed(self._missing)
-
     async def _panic_failed(self, scene: str) -> None:
+        name_de, name_en = (f" „{scene}“", f" '{scene}'") if scene else ("", "")
         await self._say(
-            f"Panik: OBS wurde NICHT auf die Privacy-Szene „{scene}“ umgeschaltet. "
+            f"Panik: OBS wurde NICHT auf die Privacy-Szene{name_de} umgeschaltet. "
             "Schalte in OBS selbst um oder beende die Übertragung.",
-            f"Panic: OBS was NOT switched to the privacy scene '{scene}'. "
+            f"Panic: OBS was NOT switched to the privacy scene{name_en}. "
             "Switch the scene in OBS yourself or end the stream.",
         )

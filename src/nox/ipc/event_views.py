@@ -167,7 +167,7 @@ _ANYONE: Mapping[str, Rules] = {
     E.PRIVACY_MODE_CHANGED: _fields("previous current by seq epoch"),
     E.PRIVACY_CAPTURE_CHANGED: _fields("microphone camera screen cloud seq epoch"),
     E.PRIVACY_ZONE_CHANGED: _fields("active zone"),
-    E.SECURITY_KILL_SWITCH: _fields("by"),
+    E.SECURITY_KILL_SWITCH: _fields("by panic"),
     E.SECURITY_PANIC: _fields("by hide_pet"),
     E.SECURITY_PERMISSION_REQUESTED: _fields(
         "request_id tool action mode risk expires_at remember_ttl_s detail_truncated detail_masked"
