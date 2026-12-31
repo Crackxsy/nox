@@ -7,7 +7,8 @@
  * sending in those cases, and the page does not show what it already holds either.
  *
  * Nothing loops: a long sentence moves on with one timer per piece, and the caption goes when the
- * core says the sentence is over (or after `SUBTITLE_EXPIRY_MS` if that word never came). The text
+ * core says the sentence is over (or `SUBTITLE_EXPIRY_MS` after its last piece if that word never
+ * came). The text
  * is rendered as text, never as markup, and is not announced a second time to a screen reader that
  * already hears the voice.
  */
@@ -45,9 +46,11 @@ export function Subtitle({ subtitle, suppressed }: SubtitleProps) {
 
   useEffect(() => {
     if (!live) return;
-    const timer = window.setTimeout(() => setExpired(key), SUBTITLE_EXPIRY_MS);
+    // counted from the last piece: a slow voice may still be speaking a long sentence
+    const reading = pages.length > 1 ? pages.reduce((ms, page) => ms + pageDurationMs(page), 0) : 0;
+    const timer = window.setTimeout(() => setExpired(key), reading + SUBTITLE_EXPIRY_MS);
     return () => window.clearTimeout(timer);
-  }, [live, key]);
+  }, [live, key, pages]);
 
   if (!live || pages.length === 0) return null;
   return (

@@ -238,6 +238,9 @@ export const deMore = {
   // -- chat ---------------------------------------------------------------------------------------
   chat_title: 'Chat',
   chat_input_label: 'Nachricht an Nox',
+  chat_stop: 'Anhalten',
+  chat_stopped: 'Angehalten',
+  chat_stop_failed: 'Anhalten ging nicht',
   chat_send: 'Senden',
   chat_sending: 'antwortet …',
   chat_empty: 'Frag Nox etwas — zum Beispiel:',

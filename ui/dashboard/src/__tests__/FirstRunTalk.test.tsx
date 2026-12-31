@@ -7,6 +7,7 @@ import { act, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import FirstRun from '../areas/FirstRun';
+import { type Heard, heardFrom } from '../areas/firstRunHeard';
 import { FIRST_RUN_KEY } from '../areas/firstRunFlag';
 import { translator } from '../i18n';
 import type { IpcClient } from '../ipc';
@@ -26,7 +27,7 @@ const config = (values: Record<string, unknown> = {}) => ({
   schema: [],
 });
 
-async function toTalk(replies: Record<string, unknown> = {}) {
+async function toTalk(replies: Record<string, unknown> = {}, heard: Heard | null = null) {
   const all: Record<string, unknown> = {
     'config.get': config(),
     'voice.model.status': PRESENT,
@@ -38,7 +39,7 @@ async function toTalk(replies: Record<string, unknown> = {}) {
     request: async (name: string) => all[name] ?? {},
   } as unknown as IpcClient;
   await act(async () => {
-    render(<FirstRun t={t} lang="de" client={client} onDone={vi.fn()} />);
+    render(<FirstRun t={t} lang="de" client={client} onDone={vi.fn()} heard={heard} />);
   });
   const click = (name: string) => act(async () => screen.getByRole('button', { name }).click());
   for (let i = 0; i < 5; i += 1) await click(t('ux_first_next'));
@@ -106,5 +107,46 @@ describe('the first run: how to talk to Nox', () => {
     await toTalk();
     expect(page()).toContain(t('first_talk_no_hotkey'));
     expect(page()).not.toContain('Halte Strg');
+  });
+});
+
+describe('the first run: say hello', () => {
+  const probe = () => screen.getByTestId('first-talk-probe').textContent ?? '';
+
+  it('says that nothing was heard yet', async () => {
+    await toTalk();
+    expect(probe()).toBe(t('first_probe_waiting'));
+  });
+
+  it('shows the sentence Nox understood and what to check when no answer is audible', async () => {
+    await toTalk({}, { kind: 'text', text: 'Hallo Nox', addressed: true });
+    expect(probe()).toContain('Hallo Nox');
+    expect(probe()).toContain(t('first_probe_answer'));
+  });
+
+  it('says why nothing happens when the sentence was not meant for Nox', async () => {
+    await toTalk({}, { kind: 'text', text: 'Guten Morgen', addressed: false });
+    expect(probe()).toContain('Guten Morgen');
+    expect(probe()).toContain(t('first_probe_not_addressed'));
+  });
+
+  it('says what to do when the words could not be understood', async () => {
+    await toTalk({}, { kind: 'unclear' });
+    expect(probe()).toBe(t('first_probe_unclear'));
+  });
+
+  it('asks for no test while the microphone is off', async () => {
+    await toTalk({ 'config.get': config({ 'privacy.capture.microphone': false }) });
+    expect(screen.queryByTestId('first-talk-probe')).toBeNull();
+  });
+
+  it('reads what was heard from the voice events', () => {
+    expect(heardFrom(null, 'voice.input_started', {})).toEqual({ kind: 'listening' });
+    expect(heardFrom(null, 'voice.input_stopped', { dropped: true })).toEqual({ kind: 'unclear' });
+    const text = heardFrom(null, 'voice.transcript_ready', { text: ' Hallo ', addressed_to_nox: true });
+    expect(text).toEqual({ kind: 'text', text: 'Hallo', addressed: true });
+    expect(heardFrom(null, 'voice.transcript_ready', { text: '' })).toEqual({ kind: 'unclear' });
+    expect(heardFrom(text, 'voice.input_stopped', {})).toBe(text);
+    expect(heardFrom(text, 'state.changed', {})).toBe(text);
   });
 });
