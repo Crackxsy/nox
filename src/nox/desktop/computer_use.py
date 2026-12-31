@@ -67,6 +67,12 @@ a checkout page or in a delete dialog only Escape and navigation keys work. A bu
 only be read on native Windows controls, so this narrows the risk inside web pages (by their
 title) and does not close it.
 
+**The first monitor only.** Points are taken on the primary monitor and nowhere else, a pointer
+resting on another monitor is not clicked, and nothing goes to a front window (or is typed into a
+window) that lies on another one. After a move the pointer must have arrived; it is moved once more
+if not, and then nothing is clicked. Whether an action had a visible effect is judged by
+`nox.desktop.effect`, never here.
+
 **Releasing keys respects the game rule too.** Keys that were pressed are released in a `finally`,
 but not into a game: if a game came to the foreground or started meanwhile, the key-ups are
 skipped and logged, and the session ends (the user's next physical key press clears the state).
@@ -119,11 +125,15 @@ MOUSEEVENTF_LEFTUP = 0x0004
 MOUSEEVENTF_RIGHTDOWN = 0x0008
 MOUSEEVENTF_RIGHTUP = 0x0010
 MOUSEEVENTF_WHEEL = 0x0800
-MOUSEEVENTF_VIRTUALDESK = 0x4000
 MOUSEEVENTF_ABSOLUTE = 0x8000
 WHEEL_DELTA = 120
 _BUTTON_UPS = {MOUSEEVENTF_LEFTDOWN: MOUSEEVENTF_LEFTUP, MOUSEEVENTF_RIGHTDOWN: MOUSEEVENTF_RIGHTUP}
-SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN = 76, 77, 78, 79
+SM_CXSCREEN, SM_CYSCREEN = 0, 1  # the primary monitor; its top left corner is (0, 0)
+MONITOR_DEFAULTTONEAREST = 2
+MONITORINFOF_PRIMARY = 0x1
+#: How far off (pixels) the pointer may be and still count as arrived.
+ARRIVAL_PX = 2
+ARRIVAL_WAIT_S = 0.02
 
 MODIFIERS: dict[str, int] = {"ctrl": 0x11, "alt": 0x12, "shift": 0x10, "win": 0x5B}
 _ALIASES = {
@@ -183,6 +193,9 @@ BLOCKED_COMBOS: frozenset[frozenset[str]] = frozenset(
 #: The shipped stop hotkey, for a caller that passes no reader of the configured one.
 DEFAULT_STOP_HOTKEY = "ctrl+alt+shift+k"
 _TYPING = "Nox is typing; wait until it is done"
+_OTHER_MONITOR = (
+    "that is not on the first (primary) monitor; Nox only works there, so nothing was sent"
+)
 #: Seconds after Nox's last synthetic event during which a confirmation is still refused.
 CONFIRMATION_QUIET_S = 3.0
 #: Refused when Nox itself is in front: closing it would close the dialogs that guard it.
@@ -467,7 +480,7 @@ class Sender(Protocol):
     """What actually sends. Tests use a recorder; the real one is `Win32Sender`."""
 
     def screen(self) -> tuple[int, int, int, int]:
-        """(left, top, width, height) of the virtual desktop."""
+        """(left, top, width, height) of the primary monitor, the only one Nox works on."""
 
     def window_at(self, x: int, y: int) -> tuple[Any, ...]:
         """(process id, title[, window class]) of the top-level window at a point."""
@@ -512,6 +525,36 @@ class _Union(ctypes.Union):
 
 class _Input(ctypes.Structure):
     _fields_ = (("type", wintypes.DWORD), ("union", _Union))
+
+
+class _MonitorInfo(ctypes.Structure):
+    _fields_ = (
+        ("cbSize", wintypes.DWORD),
+        ("rcMonitor", wintypes.RECT),
+        ("rcWork", wintypes.RECT),
+        ("dwFlags", wintypes.DWORD),
+    )
+
+
+def _on_primary(user32: Any, handle: int) -> bool:
+    """Whether a window lies (mostly) on the primary monitor; unreadable counts as elsewhere."""
+    user32.MonitorFromWindow.restype = wintypes.HANDLE
+    monitor = user32.MonitorFromWindow(handle, MONITOR_DEFAULTTONEAREST)
+    if not monitor:
+        return False
+    info = _MonitorInfo(cbSize=ctypes.sizeof(_MonitorInfo))
+    if not user32.GetMonitorInfoW(wintypes.HANDLE(monitor), ctypes.byref(info)):
+        return False
+    return bool(info.dwFlags & MONITORINFOF_PRIMARY)
+
+
+def _window_on_primary(handle: int) -> bool:
+    """`_on_primary` for a window typed into. A handle that is no window has no monitor; bringing
+    it to the front fails on its own."""
+    if sys.platform != "win32" or not hasattr(ctypes, "windll"):
+        return True
+    user32 = ctypes.windll.user32
+    return not user32.IsWindow(handle) or _on_primary(user32, handle)
 
 
 class _GuiThreadInfo(ctypes.Structure):
@@ -567,12 +610,10 @@ class Win32Sender:
 
     def screen(self) -> tuple[int, int, int, int]:
         metric = self._user32.GetSystemMetrics
-        return (
-            int(metric(SM_XVIRTUALSCREEN)),
-            int(metric(SM_YVIRTUALSCREEN)),
-            int(metric(SM_CXVIRTUALSCREEN)),
-            int(metric(SM_CYVIRTUALSCREEN)),
-        )
+        return (0, 0, int(metric(SM_CXSCREEN)), int(metric(SM_CYSCREEN)))
+
+    def front_on_primary(self) -> bool:
+        return _on_primary(self._user32, int(self._user32.GetForegroundWindow()))
 
     def _describe(self, handle: int) -> tuple[int, str, str]:
         if not handle:
@@ -639,6 +680,7 @@ class DryRunSender:
 
     def __init__(self) -> None:
         self.events: list[tuple[str, int, int, int]] = []
+        self._position = (0, 0)
 
     def screen(self) -> tuple[int, int, int, int]:
         return (0, 0, 1920, 1080)
@@ -650,13 +692,16 @@ class DryRunSender:
         return (DRY_RUN_PID, "Dry run", "DryRunWindow")
 
     def cursor(self) -> tuple[int, int]:
-        return (0, 0)
+        return self._position
 
     def stop_pressed(self) -> bool:
         return False
 
     def mouse(self, dx: int, dy: int, flags: int, data: int = 0) -> None:
         self.events.append(("mouse", dx, dy, flags))
+        if flags & MOUSEEVENTF_MOVE:
+            _, _, width, height = self.screen()
+            self._position = (round(dx * (width - 1) / 65535), round(dy * (height - 1) / 65535))
 
     def key(self, vk: int, *, up: bool) -> None:
         self.events.append(("key", vk, int(up), 0))
@@ -707,6 +752,7 @@ class ComputerUse:
         runs_shell: Callable[[int], bool] | None = None,
         stop_pressed: Callable[[], bool] | None = None,
         stopped: Callable[[], bool] = lambda: False,
+        on_primary: Callable[[int], bool] | None = None,
     ) -> None:
         self._enabled = enabled
         self._game_running = game_running
@@ -739,6 +785,8 @@ class ComputerUse:
         #: The stop hotkey and the kill switch as typing reads them (it has no sender).
         self._stop_pressed = stop_pressed or (lambda: hotkey_down(DEFAULT_STOP_HOTKEY))
         self._stopped = stopped
+        #: Whether a window typed into lies on the primary monitor.
+        self._on_primary = on_primary or _window_on_primary
         self._typing = False
         self._halted = False
         self._last_event: float | None = None
@@ -860,6 +908,8 @@ class ComputerUse:
         stray = False
         try:
             if handle is not None:
+                if not self._on_primary(handle):
+                    return _OTHER_MONITOR
                 if self._program(pid) == FRAME_HOST:
                     pid = _hosted(handle, pid)
                     if in_front and self._program(pid) == FRAME_HOST:
@@ -1021,8 +1071,14 @@ class ComputerUse:
             raise ComputerUseError("a Nox window is in front; Nox does not click itself")
         self._refuse_off_limits(front)
         self._refuse_unbound(front)
+        on_primary = getattr(sender, "front_on_primary", None)
+        if on_primary is not None and not on_primary():
+            raise ComputerUseError(_OTHER_MONITOR)
         if pointer:
-            under = sender.window_at(*sender.cursor())
+            point = sender.cursor()
+            if not _within(point, sender.screen()):
+                raise ComputerUseError(_OTHER_MONITOR)
+            under = sender.window_at(*point)
             if self._is_nox(under):
                 raise ComputerUseError("the pointer is on a Nox window; Nox does not click itself")
             self._refuse_off_limits(under)
@@ -1044,9 +1100,12 @@ class ComputerUse:
         sender = self._guard()
         self._follow(sender.foreground())
         if x is not None and y is not None:
-            left, top, width, height = sender.screen()
-            if not (left <= x < left + width and top <= y < top + height):
-                raise ComputerUseError(f"({x}, {y}) is outside the screen")
+            screen = sender.screen()
+            left, top, width, height = screen
+            if not _within((x, y), screen):
+                raise ComputerUseError(
+                    f"({x}, {y}) is outside the screen of the first (primary) monitor"
+                )
             if self._is_nox(sender.window_at(x, y)):
                 # Not even a move: a pointer resting on a Nox dialog is one click from "Allow".
                 raise ComputerUseError("that point is on a Nox window; Nox does not click itself")
@@ -1054,9 +1113,7 @@ class ComputerUse:
             self._refuse_unbound(sender.window_at(x, y))
             ax = round((x - left) * 65535 / max(1, width - 1))
             ay = round((y - top) * 65535 / max(1, height - 1))
-            self._event_guard(pointer=False).mouse(
-                ax, ay, MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK
-            )
+            self._move_to(ax, ay, (x, y))
         steps: list[tuple[int, int]] = {
             "move": [],
             "click": [(MOUSEEVENTF_LEFTDOWN, 0), (MOUSEEVENTF_LEFTUP, 0)],
@@ -1083,6 +1140,18 @@ class ComputerUse:
         target = "" if x is None else f"{x},{y}"
         self._audit(f"pointer.{action}", target, "ok")
         return action
+
+    def _move_to(self, ax: int, ay: int, point: tuple[int, int]) -> None:
+        """Move and see that the pointer got there; one more try, then nothing is clicked."""
+        for _attempt in range(2):
+            sender = self._event_guard(pointer=False)
+            sender.mouse(ax, ay, MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE)
+            if _arrived(sender, point):
+                return
+            time.sleep(ARRIVAL_WAIT_S)
+            if _arrived(sender, point):
+                return
+        raise ComputerUseError(f"the pointer did not get to {point}; nothing was clicked")
 
     def keys(self, combo: str) -> str:
         mods, key = parse_combo(combo)
@@ -1150,6 +1219,17 @@ class ComputerUse:
             return
         for vk in reversed(pressed):
             self._sender.key(vk, up=True)
+
+
+def _within(point: tuple[int, int], screen: tuple[int, int, int, int]) -> bool:
+    x, y = point
+    left, top, width, height = screen
+    return left <= x < left + width and top <= y < top + height
+
+
+def _arrived(sender: Sender, point: tuple[int, int]) -> bool:
+    x, y = sender.cursor()
+    return abs(x - point[0]) <= ARRIVAL_PX and abs(y - point[1]) <= ARRIVAL_PX
 
 
 #: Console hosts, terminal emulators and shells: a window of one of these is Nox's when Nox runs

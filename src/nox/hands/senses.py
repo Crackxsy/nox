@@ -38,7 +38,7 @@ import os
 import sys
 import time
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, Protocol
@@ -73,7 +73,10 @@ __all__ = [
     "OllamaVision",
     "Senses",
     "cloud_refusal",
+    "grab_primary",
+    "primary_monitor",
     "register_sense_tools",
+    "screen_refusal",
 ]
 
 
@@ -225,31 +228,76 @@ def blank_areas(
             rgb[(y * width + x0) * 3 : (y * width + x1) * 3] = bytes((x1 - x0) * 3)
 
 
-async def grab_screen(protected: ZoneMatch | None = None) -> bytes:
+def primary_monitor(monitors: Sequence[Mapping[str, Any]]) -> Mapping[str, Any]:
+    """The primary monitor among what `mss` lists (entry 0 is all of them together): the one
+    marked so, else the one at (0, 0), where Windows puts it. The order says nothing."""
+    single = list(monitors[1:]) or list(monitors[:1])
+    for monitor in single:
+        if monitor.get("is_primary"):
+            return monitor
+    for monitor in single:
+        if monitor["left"] == 0 and monitor["top"] == 0:
+            return monitor
+    return single[0]
+
+
+def grab_primary(protected: ZoneMatch | None = None) -> tuple[bytes, tuple[int, int], float]:
+    """(RGB, size, share of it blanked) of the primary monitor, in memory only, with the windows
+    `protected` names painted black."""
     reason = screen_support()
     if reason is not None:
         raise CaptureUnavailable(reason)
+    import mss
 
+    with mss.mss() as sct:
+        monitor = dict(primary_monitor(sct.monitors))
+        # Looked at before and after the grab, so a window that moves meanwhile is covered.
+        before = protected_areas(visible_windows(), protected) if protected else []
+        shot = sct.grab(monitor)
+        rgb = bytearray(shot.rgb)
+        size = (shot.size[0], shot.size[1])
+        hidden = 0.0
+        if protected:
+            after = protected_areas(visible_windows(), protected)
+            origin = (monitor["left"], monitor["top"])
+            blank_areas(rgb, size, origin, before + after)
+            hidden = hidden_share(size, origin, after)
+    return bytes(rgb), size, hidden
+
+
+def hidden_share(size: tuple[int, int], origin: tuple[int, int], areas: list[Rect]) -> float:
+    """How much of the picture `areas` cover, at most 1 (overlaps count twice: cautious)."""
+    width, height = size
+    covered = 0
+    for left, top, right, bottom in areas:
+        x = min(right - origin[0], width) - max(left - origin[0], 0)
+        y = min(bottom - origin[1], height) - max(top - origin[1], 0)
+        covered += max(x, 0) * max(y, 0)
+    return min(covered / max(width * height, 1), 1.0)
+
+
+async def grab_screen(protected: ZoneMatch | None = None) -> bytes:
     def _grab() -> bytes:
-        import mss
+        rgb, size, _hidden = grab_primary(protected)
         import mss.tools
 
-        with mss.mss() as sct:
-            monitor = sct.monitors[1] if len(sct.monitors) > 1 else sct.monitors[0]
-            # Looked at before and after the grab, so a window that moves meanwhile is covered.
-            before = protected_areas(visible_windows(), protected) if protected else []
-            shot = sct.grab(monitor)
-            rgb = bytearray(shot.rgb)
-            if protected:
-                after = protected_areas(visible_windows(), protected)
-                origin = (monitor["left"], monitor["top"])
-                blank_areas(rgb, (shot.size[0], shot.size[1]), origin, before + after)
-            png = mss.tools.to_png(bytes(rgb), shot.size)
+        png = mss.tools.to_png(rgb, size)
         if not png:
             raise CaptureUnavailable("the screen grab returned nothing")
         return bytes(png)
 
     return await asyncio.to_thread(_grab)
+
+
+def screen_refusal(privacy: PrivacyView) -> str | None:
+    """Why no picture of the screen may be taken right now, or None when one may."""
+    if privacy.mode not in (PrivacyMode.FULL, PrivacyMode.BALANCED):
+        return f"privacy mode {privacy.mode.value} does not capture the screen"
+    if privacy.active_zone is not None:
+        return "a privacy zone is in the foreground"
+    if not privacy.allows_capture("screen"):
+        return "screen capture is off (capture setting, panic or safe mode)"
+    return None
 
 
 async def grab_camera() -> bytes:
@@ -519,12 +567,9 @@ class Senses:
 
     async def capture_screen(self) -> dict[str, Any]:
         privacy = self.privacy
-        if privacy.mode not in (PrivacyMode.FULL, PrivacyMode.BALANCED):
-            return _refused(f"privacy mode {privacy.mode.value} does not capture the screen")
-        if privacy.active_zone is not None:
-            return _refused("a privacy zone is in the foreground")
-        if not privacy.allows_capture("screen"):
-            return _refused("screen capture is off (capture setting, panic or safe mode)")
+        refusal = screen_refusal(privacy)
+        if refusal is not None:
+            return _refused(refusal)
         grab = self.screen
         if grab is None:
 

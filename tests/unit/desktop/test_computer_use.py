@@ -29,6 +29,7 @@ class Recorder:
     at: tuple[int, str] = (100, "Editor")
     #: Called before each event is recorded - lets a test start a game mid-action.
     before_event: Any = None
+    position: tuple[int, int] = (500, 500)
 
     def screen(self) -> tuple[int, int, int, int]:
         return (0, 0, 1920, 1080)
@@ -40,13 +41,15 @@ class Recorder:
         return self.front
 
     def cursor(self) -> tuple[int, int]:
-        return (500, 500)
+        return self.position
 
     def stop_pressed(self) -> bool:
         return self.stop
 
     def mouse(self, dx: int, dy: int, flags: int, data: int = 0) -> None:
         self.events.append(("mouse", dx, dy, flags, data))
+        if flags & 0x8000:  # an absolute move: the pointer is there now
+            self.position = (round(dx * 1919 / 65535), round(dy * 1079 / 65535))
 
     def key(self, vk: int, *, up: bool) -> None:
         self.events.append(("key", vk, up))
