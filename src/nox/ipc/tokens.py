@@ -71,6 +71,8 @@ OVERLAY_ROLES: frozenset[str] = frozenset({"overlay"})
 NODE_OVERLAY_PREFIX = "node:"
 
 _CREATE_NO_WINDOW = 0x08000000
+#: One file or one folder just made: far longer than this and `icacls` is stuck.
+_ICACLS_TIMEOUT_S = 20.0
 
 
 def generate_token() -> str:
@@ -119,7 +121,11 @@ def restrict_to_owner(path: Path, *, directory: bool = False, strict: bool = Tru
         # Bytes, not text: icacls writes in the console's OEM code page, and a name with an
         # umlaut in it must not turn a refused - or a granted - restriction into an exception.
         result = subprocess.run(  # noqa: S603 - fixed argv, no shell
-            cmd, capture_output=True, check=False, creationflags=_CREATE_NO_WINDOW
+            cmd,
+            capture_output=True,
+            check=False,
+            creationflags=_CREATE_NO_WINDOW,
+            timeout=_ICACLS_TIMEOUT_S,
         )
     except Exception as exc:  # noqa: BLE001 - any failure means "not restricted"
         log.warning("token_acl_failed", error=f"{type(exc).__name__}: {exc}")

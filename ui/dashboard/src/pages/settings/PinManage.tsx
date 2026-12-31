@@ -18,6 +18,7 @@ const REFUSALS: Record<string, Key> = {
   wrong_pin: 'pingate_wrong',
   locked: 'pingate_locked',
   too_short: 'pinmanage_short',
+  too_simple: 'pinmanage_simple',
   not_saved: 'pinmanage_not_saved',
 };
 

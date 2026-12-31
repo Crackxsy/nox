@@ -59,7 +59,7 @@ from nox.lan.devices import CLIENT_PREFIX, LanDevices
 from nox.lan.tls import TlsMaterial
 from nox.noxos.helper import OS_RELEASE, HelperCall, HelperError
 from nox.security.model import AuditLog
-from nox.security.secrets import PinManager
+from nox.security.secrets import PinManager, TrivialPinError
 
 log = get_logger(__name__)
 
@@ -292,6 +292,14 @@ class ClaimService:
             pin_ok and body.pin is not None and body.pin.isprintable()
         ):
             return 400, {"error": "pin_required"}
+        if needs_pin and body.pin is not None:
+            # Before anything is paired: a PIN refused afterwards would leave an owner without one.
+            try:
+                self._pin.check_new_pin(body.pin)
+            except TrivialPinError:
+                return 400, {"error": "pin_simple"}
+            except ValueError:
+                return 400, {"error": "pin_required"}
         needs_passphrase = state.get("passphrase") is not True
         if (needs_passphrase or body.passphrase is not None) and (
             body.passphrase is None
@@ -518,6 +526,8 @@ STRINGS: dict[str, dict[str, str]] = {
         "err_claimed": "This Nox already has an owner.",
         "err_rate_limited": "Too many attempts. Wait a minute.",
         "err_pin_required": "Set a security PIN.",
+        "err_pin_simple": "That PIN is too easy to guess: not one repeated character or group, "
+        "no run like 123456, nothing widely used.",
         "err_passphrase_required": "Set a maintenance passphrase.",
         "err_origin": "Open this page from its own address.",
         "err_no_code": "This Nox has no claim code. Unplug its power and plug it in again.",
@@ -575,6 +585,8 @@ STRINGS: dict[str, dict[str, str]] = {
         "err_claimed": "Dieser Nox hat schon einen Besitzer.",
         "err_rate_limited": "Zu viele Versuche. Warte eine Minute.",
         "err_pin_required": "Lege eine Sicherheits-PIN fest.",
+        "err_pin_simple": "Die PIN ist zu leicht zu erraten: nicht nur ein Zeichen oder eine "
+        "Gruppe wiederholt, keine Reihe wie 123456, keine weit verbreitete.",
         "err_passphrase_required": "Lege eine Wartungs-Passphrase fest.",
         "err_origin": "Öffne diese Seite über ihre eigene Adresse.",
         "err_no_code": "Dieser Nox hat keinen Besitzer-Code. Zieh kurz den Strom und steck ihn "

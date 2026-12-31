@@ -98,12 +98,12 @@ def test_secret_values_never_appear_in_logs(
         store.get("nox/openai/api_key")
         store.delete("nox/openai/api_key")
         pin = PinManager(InMemorySecretStore(), audit=audit, prefer_argon2=False)
-        pin.set_pin("987654")
-        pin.verify_pin("987654")
+        pin.set_pin("730518")
+        pin.verify_pin("730518")
         pin.verify_pin("0000")
     assert rec.calls, "logger was used"
-    assert SECRET not in rec.dump() and "987654" not in rec.dump() and "0000" not in rec.dump()
-    assert SECRET not in json.dumps(captured, default=str) and "987654" not in json.dumps(
+    assert SECRET not in rec.dump() and "730518" not in rec.dump() and "0000" not in rec.dump()
+    assert SECRET not in json.dumps(captured, default=str) and "730518" not in json.dumps(
         captured, default=str
     )
     # Exclude the hash-chain fields: GENESIS_HASH ("0" * 64) trivially contains "0000" and is
@@ -114,28 +114,28 @@ def test_secret_values_never_appear_in_logs(
     ]
     audit_dump = json.dumps(entry_dumps, default=str)
     audit_dump += json.dumps([audit.details(e.seq) for e in audit.entries()])
-    assert "987654" not in audit_dump and "0000" not in audit_dump
+    assert "730518" not in audit_dump and "0000" not in audit_dump
 
 
 def test_pin_set_verify_and_lockout(clock: MutableClock, audit: SqliteAuditLog) -> None:
     pin = PinManager(InMemorySecretStore(), audit=audit, clock=clock, prefer_argon2=False)
     assert not pin.is_set()
-    assert pin.verify_pin("123456").reason == "no PIN set"
+    assert pin.verify_pin("471100").reason == "no PIN set"
     with pytest.raises(ValueError):
         pin.set_pin("12")
-    pin.set_pin("123456")
+    pin.set_pin("471100")
     assert pin.is_set() and pin.algorithm == "pbkdf2_sha256"
-    assert pin.verify_pin("123456").ok
+    assert pin.verify_pin("471100").ok
     for i in range(4):
         status = pin.verify_pin("0000")
         assert not status.ok and not status.locked and status.remaining_attempts == 4 - i
     status = pin.verify_pin("0000")
     assert status.locked and status.remaining_attempts == 0 and status.locked_until is not None
-    assert not pin.verify_pin("123456").ok and pin.is_locked()  # right PIN is refused while locked
+    assert not pin.verify_pin("471100").ok and pin.is_locked()  # right PIN is refused while locked
     clock.advance(15 * 60 - 1)
     assert pin.is_locked()
     clock.advance(2)
-    assert not pin.is_locked() and pin.verify_pin("123456").ok
+    assert not pin.is_locked() and pin.verify_pin("471100").ok
     actions = [e.action for e in audit.entries() if e.actor == "user"]
     assert "pin.lockout" in actions and actions.count("pin.verify") >= 6
 

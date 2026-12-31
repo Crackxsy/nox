@@ -84,10 +84,9 @@ from ctypes import wintypes
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
-from nox.core.globbing import value_matches
 from nox.core.logging import get_logger
-from nox.desktop.win32 import FRAME_HOST, hosted_pid
-from nox.security.privacy import BUILTIN_ZONES, ZoneSpec
+from nox.desktop.win32 import FRAME_HOST, hosted_pid, names_nox
+from nox.security.privacy import BUILTIN_ZONES, ZoneSpec, zone_matches
 
 log = get_logger(__name__)
 
@@ -930,7 +929,7 @@ class ComputerUse:
                     return True
             except Exception:  # noqa: BLE001 - cannot tell: Nox's (fail closed)
                 return True
-        if "nox" in title.lower():
+        if names_nox(title):
             return True  # Nox's dialogs, and the dashboard while it is the browser's active tab
         # A Qt window whose process could not be read is treated as Nox's shell.
         return klass.startswith("Qt") and not pid
@@ -1303,8 +1302,8 @@ def terminal_runs_nox(pid: int, *, is_nox: Callable[[int], bool]) -> bool:
 def zone_among(zones: Iterable[ZoneSpec], title: str, process: str) -> str | None:
     """The first of `zones` a window belongs to, by its title or program name."""
     for zone in zones:
-        if (title and any(value_matches(title, p) for p in zone.window_titles)) or (
-            process and any(value_matches(process, p) for p in zone.processes)
+        if (title and zone_matches(title, zone.window_titles)) or (
+            process and zone_matches(process, zone.processes)
         ):
             return zone.id
     return None

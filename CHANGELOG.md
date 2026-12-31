@@ -27,6 +27,19 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 - Nox's browser acts on an element number only as it was when the question was asked, also on a
   paired PC.
 
+### Security (PINs, zones and hooks)
+
+- Wrong PINs from paired devices are counted apart from the entry on the computer itself and no
+  longer lock it. The counts survive a restart.
+- A new PIN that is easy to guess is refused, also while claiming a Nox-OS device. PINs that are
+  already set keep working.
+- The stop hooks no longer wait for a slow listener.
+- On Linux, folder limits and allow rules treat upper and lower case as different.
+- Privacy zones know more German window titles, and umlauts written out (`ae`, `oe`, `ue`).
+- A window counts as one of Nox's by its title only when the title says "Nox" as a word.
+- Restricting access to Nox's token and node folders has a time limit on Windows, and a failure for
+  the node folder is logged.
+
 ### Fixed (first steps)
 
 - A failed start says why; setup offers to start Nox and says where its icon is.

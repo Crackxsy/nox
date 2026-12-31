@@ -25,7 +25,8 @@ import secrets
 import stat
 import tempfile
 import time
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+import unicodedata
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
@@ -206,6 +207,10 @@ BUILTIN_ZONES: dict[str, ZoneSpec] = {
             "*fyrst*",
             "*bunq*",
             "*raiffeisen*",
+            "*kontoauszug*",
+            "*kontoauszüge*",
+            "*kontoumsätze*",
+            "*überweisung*",
         ],
         processes=[
             "starmoney*",
@@ -225,7 +230,12 @@ BUILTIN_ZONES: dict[str, ZoneSpec] = {
             "*lastpass*",
             "*dashlane*",
             "*passwort*",
+            "*passwörter*",
             "*password*",
+            "*kennwort*",
+            "*kennwörter*",
+            "*anmeldeinformation*",
+            "*schlüsselbund*",
         ],
         processes=["keepass*", "bitwarden*", "1password*", "lastpass*", "dashlane*"],
     ),
@@ -236,6 +246,7 @@ BUILTIN_ZONES: dict[str, ZoneSpec] = {
             "*thunderbird*",
             "*gmail*",
             "*posteingang*",
+            "*postausgang*",
             "*proton mail*",
             "*protonmail*",
             "*gmx*",
@@ -263,6 +274,11 @@ BUILTIN_ZONES: dict[str, ZoneSpec] = {
             "*versicherung*",
             "*lohnabrechnung*",
             "*gehaltsabrechnung*",
+            "*entgeltabrechnung*",
+            "*gehaltsnachweis*",
+            "*lohnzettel*",
+            "*krankmeldung*",
+            "*krankschreibung*",
             "*arztbrief*",
             "*befund*",
             "*finanzamt*",
@@ -283,6 +299,12 @@ BUILTIN_ZONES: dict[str, ZoneSpec] = {
             "* diagnose *",
             "* diagnose.pdf*",
             "* diagnose.doc*",
+            "diagnosen",
+            "diagnosen *",
+            "diagnosen.*",
+            "* diagnosen",
+            "* diagnosen *",
+            "* diagnosen.*",
             "*psychotherap*",
         ],
         paths=[
@@ -331,6 +353,25 @@ def _build_zone(item: str | Mapping[str, Any] | ZoneSpec) -> ZoneSpec:
 #: The zone id of every entry the user wrote themselves. One id for all of them: an entry can
 #: name something private, and zone ids are audited and put on the bus.
 OWN_ZONE = "own"
+
+
+_WRITTEN_OUT = str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "ß": "ss"})
+
+
+def zone_matches(value: str, patterns: Iterable[str]) -> bool:
+    """`value_matches` for the titles, program names and paths of a zone. Composed and decomposed
+    letters are the same, and so is an umlaut written out (`Ueberweisung`). Only umlauts are
+    written out, never `ue` read as one, so "Aktuelles" stays what it is."""
+    value = unicodedata.normalize("NFC", value)
+    written_out = value.lower().translate(_WRITTEN_OUT)
+    for pattern in patterns:
+        pattern = unicodedata.normalize("NFC", pattern)
+        # As written first: a `?` of a pattern stands for one umlaut, not for two letters.
+        if value_matches(value, pattern) or value_matches(
+            written_out, pattern.lower().translate(_WRITTEN_OUT)
+        ):
+            return True
+    return False
 
 
 def _literal(text: str) -> str:
@@ -640,9 +681,9 @@ class PrivacyService:
         title = window_title.strip()
         process = process_name.strip()
         for zone in self._zones:
-            if title and any(value_matches(title, p) for p in zone.window_titles):
+            if title and zone_matches(title, zone.window_titles):
                 return zone.id
-            if process and any(value_matches(process, p) for p in zone.processes):
+            if process and zone_matches(process, zone.processes):
                 return zone.id
         return None
 
@@ -651,7 +692,7 @@ class PrivacyService:
         if not text:
             return None
         for zone in self._zones:
-            if any(value_matches(text, p) for p in zone.paths):
+            if zone_matches(text, zone.paths):
                 return zone.id
         return None
 
