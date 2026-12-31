@@ -30,9 +30,7 @@ def manager(
     secrets: InMemorySecretStore, database: Database | None = None, **kwargs: object
 ) -> PinManager:
     attempts = (
-        None
-        if database is None
-        else SqlitePinAttemptStore(database.connection, lock=database.lock)
+        None if database is None else SqlitePinAttemptStore(database.connection, lock=database.lock)
     )
     return PinManager(secrets, attempts=attempts, prefer_argon2=False, **kwargs)  # type: ignore[arg-type]
 
