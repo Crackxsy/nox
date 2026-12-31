@@ -668,6 +668,9 @@ class Supervisor:
                 return False
             self._shell_restarts.clear()
             self._spawn_shell(safe_mode=self._state == SupervisorState.SAFE_MODE)
+            if self._shell is None:
+                self._give_up_shell(code=None)
+                return False
             return True
 
     def _enter_safe_mode(self, reason: str) -> None:

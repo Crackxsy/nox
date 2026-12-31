@@ -190,3 +190,17 @@ def test_the_windows_box_offers_a_restart_only_for_the_window(
     ((text, flags),) = shown
     assert "Nox" in text
     assert (flags & 0xF) == (5 if kind == "shell" else 0)  # retry/cancel, or only OK
+
+
+async def test_a_restart_from_the_notice_that_cannot_start_the_window_says_so_again(
+    make: Callable[..., Supervisor], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    box = Box()
+    sup = make(box, shell_command=["shell"])
+    monkeypatch.setattr(sup, "_spawn", lambda *_a, **_kw: None)
+    sup._state = SupervisorState.SAFE_MODE
+
+    assert await sup.restart_shell() is False
+
+    assert sup.status().shell_gave_up is True
+    await _until(lambda: box.said == ["shell"])
