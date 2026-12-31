@@ -465,6 +465,8 @@ home:                            # smart home through your own Home Assistant in
   host: "127.0.0.1"              # your Home Assistant. Any host other than loopback also has to
   port: 8123                     # be added to plugins/home/manifest.yaml (network.egress) and to
   tls: false                     # the active profile's egress_allowlist - see the README section
+  cleartext_host: ""             # towards another computer TLS is always tried; to send the token
+                                 # unencrypted, name that very address here
   areas_allowed: []              # rooms Nox may act in; empty = every room Home Assistant reports
   quick_targets: []              # entity ids a short command may also switch, e.g. "switch.fan"
   min_backoff_s: 1.0             # reconnect delay, doubled up to max_backoff_s

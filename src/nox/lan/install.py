@@ -612,7 +612,7 @@ def _register_requests(core: Any, runtime: LanRuntime) -> None:
         }
 
     async def h_devices(ctx: RequestContext, _p: EmptyRequest) -> dict[str, Any]:
-        own = ctx.client_id.removeprefix(CLIENT_PREFIX) if ctx.role == DEVICE_ROLE else ""
+        own = ctx.client.device_id  # "" for anybody but a paired device
         await devices.expire_idle()
         listed = await asyncio.to_thread(devices.devices)
         return {
@@ -669,7 +669,7 @@ def _register_requests(core: Any, runtime: LanRuntime) -> None:
         if devices.get(p.device_id) is None:
             raise IpcError(ERR_NOT_FOUND, "no such device")
         # Signing itself out is always allowed; removing another device is administration.
-        itself = ctx.role == DEVICE_ROLE and ctx.client_id == f"{CLIENT_PREFIX}{p.device_id}"
+        itself = ctx.client.device_id == p.device_id
         if not itself:
             await authorize(ctx, p.pin, "lan.unpair", local_needs_pin=False)
         ok = await devices.revoke(p.device_id, reason="signed_out" if itself else "dashboard")

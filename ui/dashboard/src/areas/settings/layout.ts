@@ -123,7 +123,13 @@ export const SETTINGS_LAYOUT: readonly SettingsPageLayout[] = [
     id: 'home',
     title: 'ux_set_home',
     lede: 'ux_set_home_lede',
-    sections: [{ paths: ['home.host', 'home.port', 'home.tls', 'home.areas_allowed'] }],
+    sections: [{ paths: [
+        'home.host',
+        'home.port',
+        'home.tls',
+        'home.cleartext_host',
+        'home.areas_allowed',
+      ] }],
     more: [],
   },
   {

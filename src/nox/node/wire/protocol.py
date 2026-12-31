@@ -101,6 +101,8 @@ M_SECURITY_KILL = "security.kill"
 M_BLOB = "nox/blob"
 #: node -> core: a new certificate for the same key, over the already authenticated channel.
 M_RENEW = "nox/renew"
+#: A node signs off for good: the core removes it as a removal in the dashboard does.
+M_LEAVE = "nox/leave"
 
 # ---- satellites: only between a core and a node that agreed on them (`features`) ---------------
 
@@ -147,6 +149,7 @@ NODE_TO_CORE: frozenset[str] = frozenset(
         M_LIST_CHANGED,
         M_BLOB,
         M_RENEW,
+        M_LEAVE,
         M_VOICE_HEARD,
         M_VOICE_LEVEL,
         M_OVERLAY_CREDENTIAL,

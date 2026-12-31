@@ -83,8 +83,10 @@ def preset_paths(values: Mapping[str, Any] | Sequence[str]) -> list[str]:
 
 
 def security_paths(values: Mapping[str, Any] | Sequence[str]) -> list[str]:
-    """The submitted paths that belong to the security or privacy area, in submitted order."""
-    return [path for path in values if path.startswith(SECURITY_SETTING_PREFIXES)]
+    """The submitted paths that belong to the security or privacy area, in submitted order.
+    `home.cleartext_host` sends the Home Assistant token over the network unencrypted."""
+    prefixes = (*SECURITY_SETTING_PREFIXES, "home.cleartext_host")
+    return [path for path in values if path.startswith(prefixes)]
 
 
 class ConfigEditor:

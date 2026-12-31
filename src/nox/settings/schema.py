@@ -108,6 +108,7 @@ EDITABLE_PATHS: dict[str, str] = {
     "home.host": "home",
     "home.port": "home",
     "home.tls": "home",
+    "home.cleartext_host": "home",
     "home.areas_allowed": "home",
     "remote.enabled": "remote",
     # Network access for paired devices (`nox.lan`). Restart-only: the listener binds at start.

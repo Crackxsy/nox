@@ -8,6 +8,14 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 
 ## [Unreleased]
 
+### Added (setting up by talking)
+
+- "Nox, richte dich ein" asks for your name, a stricter privacy level, whether to keep remembering
+  and a voice. A name is written only after your yes; by talking privacy is only made stricter and
+  memory only switched off.
+- A permission question of a spoken request is said aloud, and "Nox, nein" refuses it. Allowing
+  stays a click on the screen.
+
 ### Changed (screen control)
 
 - Screen control and screenshots stay on the primary monitor, every step is checked for a visible
@@ -21,6 +29,32 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 - After a game, work mode comes back only with a profile that keeps cloud and memory closed, and a
   mode chosen during the game is the one restored.
 - "Arbeitsmodus" and a preset's work step apply the work profile when the mode was on without it.
+
+### Fixed (mode switch during a game)
+
+- Switching the mode while a game runs no longer counts as the end of the game: background
+  tasks stay paused, and tones, captions and the voice process priority stay as they were.
+
+### Added (recent errors)
+
+- Settings, System shows the last errors, also after a restart or power cut: time, module, event
+  and kind of error. They are kept in a small error log next to the logs.
+
+### Added (removing a second PC)
+
+- `nox-node unpair` signs a PC off at the Nox at home and deletes its key; uninstalling a node
+  asks whether to do that. A Nox that cannot be reached is named, to remove the device there.
+
+### Fixed (release checks)
+
+- A release manifest dated after the last day of the key that signed it is refused, also when
+  this computer's clock is set back.
+
+### Changed (Home Assistant connection)
+
+- The access token no longer goes unencrypted to another computer by itself: Nox tries TLS. A
+  Home Assistant on your network without HTTPS stays disconnected until you enter its address
+  under Settings, Home, "Unencrypted allowed for" (`home.cleartext_host`).
 
 ### Added (work mode)
 

@@ -66,6 +66,7 @@ _DASHBOARD: tuple[str, ...] = (
     "voice.mute",
     "chat.send",
     "health.history",  # the health-history panel
+    "health.errors",  # the last errors, as codes
     "config.effective",  # the Settings view: read-only, redacted configuration
     # The writable half of the Settings page. Each handler re-checks its own roles at registration
     # time; this list only says the name is reachable for a UI role at all.

@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Protocol
 from uuid import uuid4
 
@@ -18,8 +19,10 @@ from nox.ipc.dispatch import EmptyPayload
 from nox.ipc.roles import UI_ROLES
 from nox.proactive.ai_notices import AiNoticeRelay
 from nox.proactive.dashboard import (
+    HealthErrorsRequest,
     HealthHistoryRequest,
     make_config_effective_handler,
+    make_health_errors_handler,
     make_health_history_handler,
 )
 from nox.proactive.home_alarms import HomeAlarmRelay
@@ -132,6 +135,12 @@ def _register_requests(core: _Core) -> None:
         "health.history",
         HealthHistoryRequest,
         make_health_history_handler(core.db),
+        roles=UI_ROLES,
+    )
+    reg(
+        "health.errors",
+        HealthErrorsRequest,
+        make_health_errors_handler(Path(core.config.paths.logs_dir)),
         roles=UI_ROLES,
     )
     reg(

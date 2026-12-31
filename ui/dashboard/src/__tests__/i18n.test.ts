@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import { DICT, type Key, pickLang, statusLabel, translator } from '../i18n';
+import { de } from '../i18n/de';
+import { deMore } from '../i18n/de.more';
 
 describe('dictionary', () => {
   it('has the same keys in German and English, all non-empty', () => {
@@ -21,6 +23,15 @@ describe('dictionary', () => {
       expect(DICT.de[k]).toBeTruthy();
       expect(DICT.en[k]).toBeTruthy();
     }
+  });
+});
+
+describe('setting labels', () => {
+  it('are loaded with every area, not only with the area that happens to use one too', () => {
+    // The setup loads every part, so only this notices a label the settings page would not have.
+    const loaded = new Set([...Object.keys(de), ...Object.keys(deMore)]);
+    const labels = Object.keys(DICT.de).filter((key) => /^settings?_/.test(key));
+    expect(labels.filter((key) => !loaded.has(key))).toEqual([]);
   });
 });
 

@@ -54,6 +54,9 @@ cannot be hidden or disabled by configuration.
   phone numbers, IP addresses, street addresses and your account name in paths; times, dates,
   version numbers and this computer's own loopback address stay. The filter works by patterns, so
   it does not catch everything, a person's name in a sentence for example.
+  Errors are written a second time into `*.errors.log` (at most two files of 128 KB each per
+  process). These do not expire by date: newer errors push older ones out. The dashboard
+  (Settings, System, "Recent errors") shows only their time, module, event name and kind of error.
 - **Rocket League data** — match events are kept 180 days and matches 365 days
   (`rl.retention.events_days`, `rl.retention.matches_days`), on-screen detections 6 hours
   (`rl.vision.detections_retain_hours`). What has expired is deleted at the start and every hour.
@@ -563,9 +566,12 @@ and again every 30 minutes while it stays on.
 This works only while Nox is connected (not in private or offline mode) and only for rooms
 `home.areas_allowed` lets Nox see. It never replaces the detector's own alarm.
 
-**The connection.** Without `home.tls`, the access token and every command cross your network
-unencrypted when Home Assistant runs on another computer. Nox says so in the connection test and on
-the health page.
+**The connection.** Towards another computer Nox uses TLS, also when `home.tls` is off. The access
+token and every command cross your network unencrypted only when you enter that computer's address
+as `home.cleartext_host`; a changed `home.host` needs a new entry. Nox then says so in the
+connection test. While clear text is not allowed and no connection comes up, the connection test
+and the status Nox gives when asked name that setting. A Home Assistant on this computer needs
+neither.
 
 ## Questions this document does not answer on its own
 

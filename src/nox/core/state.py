@@ -179,6 +179,8 @@ class SystemState(BaseModel):
     #: The stream overlay's "AI voice" label (`stream.ai_voice_disclosure.overlay_label`), set at
     #: start from the configuration; empty = no label (`nox.stream.disclosure`).
     ai_voice_label: str = ""
+    #: A game runs, as the game plugin last reported it; every `system.mode_changed` says it on.
+    game_running: bool = False
 
 
 class ProjectState(BaseModel):
