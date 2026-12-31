@@ -82,18 +82,20 @@ time to change these answers.
 ### Setting up by talking
 
 Say **"Nox, richte dich ein"** (or "Nox, set yourself up"). While no name is set, the greeting
-offers it. Nox asks four things, one at a time, and says back what it understood: what to call
-you, whether to be especially careful (privacy level *Private*), whether it may remember things
-about you, and a female or male voice (heard from the next start; only when such voices are
+offers it. Nox asks up to four things, one at a time, and says back what it understood: what to
+call you (say "ich heiße ..."), whether to be especially careful (privacy level *Private*), whether
+it should go on remembering things about you, and a female or male voice (heard from the next start; only when such voices are
 installed). Start every answer with "Nox", or hold the talk key. "Nox, weiter" skips a question,
-"Nox, Einrichtung beenden" ends it.
+"Nox, Einrichtung beenden" ends it. Anything else you say while a question is open is done as
+usual; the question waits for two minutes.
 
-The microphone switch, the PIN, sign-ins and the downloads stay on the screen. Privacy is only
-made stricter this way, and with a PIN set, learning is switched on at the screen only.
+The microphone switch, the PIN, sign-ins and the downloads stay on the screen. By talking, privacy
+is only made stricter: remembering can be switched off, and it is switched on at the screen only.
 
 ### Questions while Nox waits
 
-When something you asked for needs your permission, Nox says so aloud. **"Nox, nein"** refuses it.
+When something you just asked for needs your permission, Nox says so aloud. **"Nox, nein"** refuses
+it.
 Allowing is always a click on the screen.
 
 ## 3. Starting and stopping Nox

@@ -371,6 +371,10 @@ def _setup_by_talking(core: _Core, apply: Apply) -> SetupGate:
     privacy = core.security.privacy
 
     async def tighten() -> bool:
+        # Compared again here, with no await before the change: OFFLINE is stricter than PRIVATE
+        # and may have been chosen since the question was asked.
+        if privacy.configured_mode in (PrivacyMode.PRIVATE, PrivacyMode.OFFLINE):
+            return True
         await privacy.set_mode(PrivacyMode.PRIVATE, by="voice")
         await core.state.update("privacy.mode", privacy.mode.value, reason="privacy.set")
         try:
@@ -385,6 +389,8 @@ def _setup_by_talking(core: _Core, apply: Apply) -> SetupGate:
         level=lambda: privacy.configured_mode,
         tighten=tighten,
         voices=lambda: describe("voice.tts.voice", core.config).options or [],
+        remembers=privacy.allows_memory_write,
+        claimed=core.orchestrator.claimed_after_gates,
     )
 
 

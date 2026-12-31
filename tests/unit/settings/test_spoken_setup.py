@@ -8,13 +8,20 @@ from typing import Any
 
 import pytest
 
+from nox.ai.fastpath import FastPath
 from nox.core.config import NoxConfig
 from nox.core.orchestrator import NEEDS_NAME_REPLY, VOICE_CHANNEL
 from nox.core.state import PrivacyMode
+from nox.media.intent import MusicGate, match_music_intent
 from nox.settings.spoken_setup import ANSWER_WITHIN_S, SetupGate
 from tests.unit.fakes import make_orchestrator
 
 VOICES = ["", "F1", "F3", "M1", "M3"]
+
+
+def _claimed(text: str) -> bool:
+    """A path behind the command gates: playback or small talk."""
+    return match_music_intent(text) is not None or FastPath().match(text, "de") is not None
 
 
 class World:
@@ -37,12 +44,16 @@ class World:
         self.written: list[dict[str, Any]] = []
         self.tightened = 0
         self.now = 0.0
+        #: Work mode, private mode or a zone: nothing is remembered now.
+        self.sealed = False
         self.gate = SetupGate(
             config=self.config,
             apply=self.apply,
             level=lambda: self.level,
             tighten=self.tighten,
+            remembers=lambda: not self.sealed and self.level is not PrivacyMode.PRIVATE,
             voices=lambda: VOICES if voices is None else voices,
+            claimed=_claimed,
             clock=lambda: self.now,
         )
 
@@ -71,7 +82,7 @@ class World:
 
 
 async def test_the_whole_setup_by_talking() -> None:
-    world = World(learning=False)
+    world = World()
     first = await world.say("Nox, richte dich ein")
     assert first is not None and "Wie soll ich dich nennen?" in first
     assert world.written == []
@@ -83,10 +94,10 @@ async def test_the_whole_setup_by_talking() -> None:
     assert privacy is not None and "Kim" in privacy and "zurückhaltend" in privacy
     learn = await world.say("Nox, nein")
     assert world.tightened == 0
-    assert learn is not None and "merken" in learn
+    assert learn is not None and "merke mir, was" in learn
     voice = await world.say("ja")
-    assert world.written[-1] == {"memory.capture_enabled": True}
-    assert voice is not None and "Ich merke mir" in voice and "Frauenstimme" in voice
+    assert world.written == [{"identity.user_display_name": "Kim"}]  # a yes writes nothing
+    assert voice is not None and "bleibt so" in voice and "Frauenstimme" in voice
     done = await world.say("Männerstimme")
     assert world.written[-1] == {"voice.tts.voice": "M3"}
     assert done is not None and "nächsten Start" in done and "Fertig" in done
@@ -96,7 +107,7 @@ async def test_the_whole_setup_by_talking() -> None:
 async def test_a_wrong_name_is_asked_again_and_can_be_corrected_in_one_sentence() -> None:
     world = World()
     await world.say("Einrichtung starten")
-    await world.say("Kim")
+    await world.say("ich heiße Kim")
     again = await world.say("nein")
     assert again is not None and "Wie soll ich dich nennen?" in again
     await world.say("nenn mich Jo")
@@ -126,8 +137,7 @@ async def test_a_name_that_is_set_stays_with_a_yes() -> None:
 async def test_what_is_no_name_is_not_taken(text: str) -> None:
     world = World()
     await world.say("richte dich ein")
-    reply = await world.say(text)
-    assert reply is not None and "nicht verstanden" in reply
+    assert await world.say(text) is None
     assert world.written == []
 
 
@@ -137,7 +147,7 @@ async def test_yes_to_privacy_only_tightens_and_skips_learning() -> None:
     await world.say("ja")
     reply = await world.say("ja")
     assert world.tightened == 1
-    assert reply is not None and "Frauenstimme" in reply and "merken?" not in reply
+    assert reply is not None and "Frauenstimme" in reply and "merke mir, was" not in reply
 
 
 @pytest.mark.parametrize("level", [PrivacyMode.PRIVATE, PrivacyMode.OFFLINE])
@@ -149,21 +159,26 @@ async def test_a_stricter_level_is_never_loosened(level: PrivacyMode) -> None:
     assert world.tightened == 0
 
 
-async def test_with_a_pin_learning_is_switched_on_at_the_screen_only() -> None:
-    world = World(name="Kim", learning=False, pin=True)
-    await world.say("richte dich ein")
-    await world.say("ja")
-    await world.say("nein")
-    reply = await world.say("ja")
-    assert reply is not None and "PIN" in reply and "Bildschirm" in reply
+async def test_learning_that_is_off_is_not_asked_and_never_switched_on() -> None:
+    world = World(name="Kim", learning=False)
+    said = [await world.say(text) for text in ("richte dich ein", "ja", "nein", "ja", "ja")]
+    assert not any("merke mir, was" in (reply or "") for reply in said)
     assert world.config.memory.capture_enabled is False
-    assert world.written == []
+    assert all("memory.capture_enabled" not in values for values in world.written)
+
+
+async def test_a_no_switches_learning_off() -> None:
+    world = World(name="Kim")
+    await _at_the_learn_question(world)
+    reply = await world.say("nein")
+    assert world.written == [{"memory.capture_enabled": False}]
+    assert reply is not None and "nichts über dich" in reply
 
 
 async def test_a_refused_write_is_not_claimed() -> None:
     world = World(errors=True)
     await world.say("richte dich ein")
-    await world.say("Kim")
+    await world.say("ich heiße Kim")
     reply = await world.say("ja")
     assert reply is not None and "nicht speichern" in reply
 
@@ -178,46 +193,100 @@ async def test_weiter_skips_and_without_voices_nothing_is_offered() -> None:
     assert world.written == [] and world.tightened == 0
 
 
-async def test_it_ends_on_stop_on_request_and_after_a_while() -> None:
+async def test_it_ends_on_request_and_after_a_while() -> None:
     world = World()
-    await world.say("richte dich ein")
-    world.gate.heard("Nox, stopp", "c")
-    assert await world.gate.handle("Kim", "de", "c", on_air=False) is None
-
     await world.say("richte dich ein")
     ended = await world.say("Einrichtung beenden")
     assert ended is not None and "richte dich ein" in ended
 
     await world.say("richte dich ein")
     world.now += ANSWER_WITHIN_S + 1
-    assert await world.say("Kim") is None
+    assert await world.say("ich heiße Kim") is None
 
 
-async def test_after_two_misunderstandings_it_gives_up() -> None:
-    world = World(name="Kim")
+COMMANDS = [
+    "Nox, Licht aus",
+    "wie spät ist es",
+    "Musik stopp",
+    "Stopp jetzt",
+    "Nox, stopp",
+    "leiser",
+    "Pause",
+    "Rollladen runter",
+    "Gute Nacht",
+    "lila Wolken am Himmel",
+]
+
+
+@pytest.mark.parametrize("steps", [(), ("ja", "nein")], ids=["name", "yes-or-no"])
+async def test_an_open_question_swallows_no_command(steps: tuple[str, ...]) -> None:
+    world = World(name="Kim" if steps else "")
     await world.say("richte dich ein")
-    for _ in range(2):
-        reply = await world.say("lila Wolken am Himmel")
-        assert reply is not None and "nicht verstanden" in reply
-    reply = await world.say("lila Wolken am Himmel")
-    assert reply is not None and "richte dich ein" in reply
-    assert await world.say("ja") is None
+    for step in steps:
+        await world.say(step)
+    for command in COMMANDS:
+        assert await world.say(command) is None, command
     assert world.written == []
+    # The question stands until its time is up.
+    assert await world.say("weiter") is not None
+
+
+async def test_the_commands_reach_their_own_way_while_the_name_is_asked() -> None:
+    orch, _, _, _, _ = make_orchestrator()
+    world = World()
+    orch.command_gates.append(world.gate)
+    spoken: dict[str, Any] = {"language": "de", "speak": False, "channel": VOICE_CHANNEL}
+    await orch.handle_text("richte dich ein", **spoken)
+    for command in COMMANDS:
+        turn = await orch.handle_text(command, **spoken)
+        assert turn.fast_path != "command", command
+    turn = await orch.handle_text("ich heiße Kim", **spoken)
+    assert "Stimmt das?" in turn.response
+
+
+@pytest.mark.parametrize("text", ["Kim", "Feierabend", "ich bin müde", "Ich bin Kim"])
+async def test_in_doubt_the_name_is_asked_for_in_a_sentence(text: str) -> None:
+    world = World()
+    await world.say("richte dich ein")
+    reply = await world.say(text)
+    assert reply is not None and "ich heiße …" in reply and "Stimmt das?" not in reply
+    assert await world.say(text) is None  # hinted once, then it goes its way
+    assert world.written == []
+    back = await world.say("ich heiße Kim")
+    assert back is not None and "Stimmt das?" in back
+
+
+async def test_a_name_can_be_corrected_without_saying_no() -> None:
+    world = World()
+    await world.say("richte dich ein")
+    await world.say("ich heiße Kim")
+    reply = await world.say("ich heiße Jo")
+    assert reply is not None and "Jo" in reply and "Stimmt das?" in reply
+    reply = await world.say("nein, Kimi")
+    assert reply is not None and "Kimi" in reply
+    assert await world.say("nein, leiser") is None
+
+
+def test_what_a_later_way_takes_is_known_beforehand() -> None:
+    orch, _, _, _, _ = make_orchestrator()
+    orch.music_gate = MusicGate(execute=None, routed=lambda: False, mark=lambda *_: None)  # type: ignore[arg-type]
+    assert orch.claimed_after_gates("leiser")
+    assert orch.claimed_after_gates("Pause")
+    assert not orch.claimed_after_gates("Kim")
 
 
 async def test_a_yes_after_something_else_was_answered_is_asked_again() -> None:
     """A sentence that went elsewhere (a follow-up to the model) came between: the yes may mean
     that, so the question is said again first."""
-    world = World(name="Kim", learning=False)
+    world = World(name="Kim")
     await world.say("richte dich ein")
-    await world.say("ja")
-    await world.say("nein")  # now asked: may Nox remember
+    await world.say("ja")  # now asked: privacy
     world.gate.heard("erzähl mir was über Wale", "c")  # answered by somebody else
     reply = await world.say("ja")
-    assert reply is not None and "merken" in reply
-    assert world.written == []
+    assert reply is not None and "zurückhaltend" in reply
+    assert world.tightened == 0
     await world.say("ja")
-    assert world.written == [{"memory.capture_enabled": True}]
+    assert world.tightened == 1
 
 
 async def test_nothing_is_set_up_while_live_or_from_away() -> None:
@@ -286,7 +355,7 @@ async def test_no_to_the_kept_name_asks_for_a_new_one() -> None:
     await world.say("richte dich ein")
     reply = await world.say("nein")
     assert reply is not None and "Wie soll ich dich nennen?" in reply
-    await world.say("Jo")
+    await world.say("ich heiße Jo")
     again = await world.say("nein")
     assert again is not None and "Wie soll ich dich nennen?" in again
     assert world.written == []
@@ -304,5 +373,82 @@ async def test_no_to_the_name_question_skips_it() -> None:
 async def test_ordinary_words_are_no_name(text: str) -> None:
     world = World()
     await world.say("richte dich ein")
-    reply = await world.say(text)
-    assert reply is not None and "Stimmt das?" not in reply
+    assert await world.say(text) is None
+
+
+async def _at_the_learn_question(world: World) -> None:
+    await world.say("richte dich ein")
+    await world.say("ja")
+    reply = await world.say("nein")
+    assert reply is not None and "merke mir, was" in reply
+
+
+async def test_offline_chosen_while_the_privacy_question_stands_stays() -> None:
+    world = World(name="Kim")
+    await world.say("richte dich ein")
+    await world.say("ja")
+    world.level = PrivacyMode.OFFLINE
+    reply = await world.say("ja")
+    assert world.tightened == 0 and world.level is PrivacyMode.OFFLINE
+    assert reply is not None and "merke mir nichts" not in reply
+
+
+async def test_learning_switched_off_meanwhile_is_not_switched_on_again() -> None:
+    world = World(name="Kim", learning=True)
+    await _at_the_learn_question(world)
+    world.config.memory.capture_enabled = False  # in the settings, while the question stands
+    reply = await world.say("ja")
+    assert world.written == []
+    assert world.config.memory.capture_enabled is False
+    assert reply is not None and "Ich merke mir" not in reply
+
+
+@pytest.mark.parametrize("became", ["work mode", "private"])
+async def test_no_yes_writes_learning_once_nothing_is_remembered(became: str) -> None:
+    world = World(name="Kim")
+    await _at_the_learn_question(world)
+    if became == "work mode":
+        world.sealed = True
+    else:
+        world.level = PrivacyMode.PRIVATE
+    await world.say("ja")
+    assert world.written == []
+
+
+async def test_a_no_to_learning_counts_also_then() -> None:
+    world = World(name="Kim", learning=True)
+    await _at_the_learn_question(world)
+    world.sealed = True
+    await world.say("nein")
+    assert world.written == [{"memory.capture_enabled": False}]
+
+
+async def test_learning_is_not_asked_while_nothing_is_remembered() -> None:
+    world = World(name="Kim")
+    world.sealed = True
+    await world.say("richte dich ein")
+    await world.say("ja")
+    reply = await world.say("nein")
+    assert reply is not None and "merke mir, was" not in reply
+
+
+async def test_a_name_set_meanwhile_is_not_overwritten() -> None:
+    world = World()
+    await world.say("richte dich ein")
+    await world.say("ich heiße Kim")
+    world.config.identity.user_display_name = "Jo"  # in the settings
+    reply = await world.say("ja")
+    assert world.written == []
+    assert reply is not None and "Gut, ich nenne dich" not in reply
+
+
+async def test_going_live_while_a_question_stands_lets_no_answer_through() -> None:
+    orch, _, _, _, _ = make_orchestrator()
+    world = World(name="Kim")
+    orch.command_gates.append(world.gate)
+    spoken: dict[str, Any] = {"language": "de", "speak": False, "channel": VOICE_CHANNEL}
+    await orch.handle_text("richte dich ein", **spoken)
+    await orch.handle_text("ja", **spoken)  # now asked: privacy
+    orch.set_live_source("obs", True)
+    await orch.handle_text("ja", **spoken)
+    assert world.tightened == 0 and world.written == []

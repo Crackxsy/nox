@@ -6,9 +6,17 @@ only after a yes. No model takes part.
 
 It is a command gate (`nox.core.orchestrator.CommandGate`), so only the owner's own words at this
 computer reach it: nothing from a chat, a paired device, a node's microphone or a web page, and no
-follow-up without the name or the key. What it writes is what the settings page writes, with the
-same PIN gate, and a spoken answer carries no PIN: what needs one is done on the screen. Privacy is
-only ever made stricter. Passwords, accounts, payments and the microphone switch are not asked.
+follow-up without the name or the key.
+
+While a question stands, only a clear answer is taken: every other sentence goes its ordinary way
+and the question waits until its time is up. A name comes from "ich heiße ..." only, because a
+single word ("leiser", "Pause") may as well be an order.
+
+What it writes is what the settings page writes, with the same PIN gate. Talking only ever makes
+things stricter: the privacy level is raised and learning is switched off, never the other way -
+whoever is in the room, or a television, could say yes. A yes is judged by what holds when it is
+given, not when the question was asked. Passwords, accounts, payments and the microphone switch are
+not asked.
 """
 
 from __future__ import annotations
@@ -25,7 +33,6 @@ from nox.core.feedback import Unrecorded
 from nox.core.logging import get_logger
 from nox.core.spoken_confirmation import match_answer
 from nox.core.state import PrivacyMode
-from nox.voice.barge_in import is_stop_phrase
 
 log = get_logger(__name__)
 
@@ -33,8 +40,6 @@ __all__ = ["ANSWER_WITHIN_S", "SetupGate"]
 
 #: How long a question stands.
 ANSWER_WITHIN_S = 120.0
-#: Answers in a row that are not understood before the setup gives up.
-MAX_MISSES = 2
 MAX_NAME_LENGTH = 40
 
 _START = re.compile(
@@ -66,13 +71,14 @@ _MALE = re.compile(
 _NAME_PHRASES = tuple(
     re.compile(pattern, re.IGNORECASE)
     for pattern in (
-        r"(?:ich heiße|ich heisse|mein name ist|nenne? mich|ich bin|my name is|call me|i am|i'm)"
-        r" (?P<name>.+)",
+        r"(?:ich heiße|ich heisse|mein name ist|nenne? mich|my name is|call me) (?P<name>.+)",
         r"(?:du kannst mich|sag) (?P<name>.+?) (?:nennen|zu mir)",
     )
 )
+#: "ich bin Kim" names, "ich bin müde" does not: asked for in a plainer sentence.
+_MAYBE_NAME = re.compile(r"(?:ich bin|i am|i'm) (?P<name>.+)", re.IGNORECASE)
 _NAME_WORD = re.compile(r"[^\W\d_]+(?:['-][^\W\d_]+)*")
-#: One or two words that answer the name question are a name, unless one of them is one of these.
+#: Words that are never a name.
 _NO_NAME = frozenset(
     "ja nein nee nö yes no weiter egal stopp stop hallo hey danke bitte okay ok gut keine ahnung "
     "wie was wann wo wer warum welche licht musik nichts niemand hello thanks what who why "
@@ -89,6 +95,8 @@ class _Step(Enum):
     LEARN = auto()
     VOICE = auto()
 
+
+_NAME_STEPS = (_Step.NAME, _Step.NEW_NAME)
 
 _TEXTS: Mapping[str, Mapping[str, str]] = {
     "de": {
@@ -110,21 +118,22 @@ _TEXTS: Mapping[str, Mapping[str, str]] = {
         ),
         "privacy_on": "Gut, ab jetzt bleibt alles auf diesem Computer, und ich merke mir nichts.",
         "privacy_kept": "Gut, das bleibt, wie es ist.",
-        "learn": "Soll ich mir Dinge über dich merken, die du mir erzählst? Ja oder nein?",
-        "learn_on": "Gut. Ich merke mir, was du mir über dich erzählst.",
+        "privacy_already": "Das ist schon so oder strenger eingestellt und bleibt.",
+        "learn": "Ich merke mir, was du mir über dich erzählst. Soll das so bleiben? Ja oder nein?",
+        "learn_kept": "Gut, das bleibt so.",
         "learn_off": "Gut. Ich merke mir nichts über dich.",
+        "changed": "Das wurde inzwischen in den Einstellungen geändert, ich lasse es so.",
         "voice": (
             "Soll ich mit einer Frauenstimme oder einer Männerstimme sprechen? Sag „Nox, Frau“, "
             "„Nox, Mann“ oder „Nox, weiter“."
         ),
         "voice_set": "Gut. Die neue Stimme hörst du ab dem nächsten Start.",
         "done": (
-            "Fertig. Mikrofon, PIN und Anmeldungen stellst du am Bildschirm ein, alles andere "
-            "kannst du dort jederzeit ändern."
+            "Fertig. Mikrofon, PIN, Anmeldungen und das Einschalten vom Merken gehen nur am "
+            "Bildschirm. Alles andere kannst du dort jederzeit ändern."
         ),
-        "not_understood": "Das habe ich nicht verstanden.",
+        "say_name": ("Wenn das dein Name ist, sag: „Nox, ich heiße …“. Sonst sag „Nox, weiter“."),
         "interrupted": "Wir waren noch bei einer Frage.",
-        "gave_up": "Wir machen ein anderes Mal weiter. Sag dafür „Nox, richte dich ein“.",
         "ended": "Gut, wir hören auf. Weiter geht es mit „Nox, richte dich ein“.",
         "needs_pin": "Dafür braucht es deine PIN. Die gibst du nur am Bildschirm ein.",
         "not_saved": "Das konnte ich nicht speichern.",
@@ -147,21 +156,22 @@ _TEXTS: Mapping[str, Mapping[str, str]] = {
         ),
         "privacy_on": "Good, from now on everything stays on this computer and I keep nothing.",
         "privacy_kept": "Good, that stays as it is.",
-        "learn": "Should I remember things about you that you tell me? Yes or no?",
-        "learn_on": "Good. I will remember what you tell me about yourself.",
+        "privacy_already": "That is already set, or stricter, and stays.",
+        "learn": "I remember what you tell me about yourself. Keep it that way? Yes or no?",
+        "learn_kept": "Good, that stays.",
         "learn_off": "Good. I will remember nothing about you.",
+        "changed": "That was changed in the settings meanwhile, so I leave it.",
         "voice": (
             "Should I speak with a female or a male voice? Say “Nox, woman”, “Nox, man” or "
             "“Nox, next”."
         ),
         "voice_set": "Good. You will hear the new voice from the next start.",
         "done": (
-            "Done. Microphone, PIN and sign-ins are set on the screen, and you can change "
-            "everything else there at any time."
+            "Done. Microphone, PIN, sign-ins and switching memory on are done on the screen. "
+            "You can change everything else there at any time."
         ),
-        "not_understood": "I did not understand that.",
+        "say_name": "If that is your name, say: “Nox, my name is …”. Or say “Nox, next”.",
         "interrupted": "We were still at a question.",
-        "gave_up": "We will go on another time. Say “Nox, set yourself up”.",
         "ended": "Fine, we stop. To go on, say “Nox, set yourself up”.",
         "needs_pin": "That needs your PIN. You only enter it on the screen.",
         "not_saved": "I could not save that.",
@@ -180,7 +190,10 @@ class _Question:
     asked_at: float
     #: The name that waits for its yes.
     name: str = ""
-    misses: int = 0
+    #: The name set when the question was last said.
+    before: str = ""
+    #: A doubtful name was answered with how to say it; that is done once.
+    hinted: bool = False
     #: A sentence heard here that was no answer: whoever answered it may have asked something.
     other: str = ""
 
@@ -214,14 +227,19 @@ def _valid_name(candidate: str) -> str:
 
 
 def _name_in(said: str) -> str:
-    """The name in an answer to the name question: in a sentence, or one or two words alone."""
+    """The name in a sentence that gives one, or ""."""
     for pattern in _NAME_PHRASES:
         match = pattern.fullmatch(said)
         if match is not None:
             return _valid_name(match["name"])
-    if len(said.split()) > 2 or len(said) < 2 or _yes_or_no(said) is not None:
+    return ""
+
+
+def _single_name(said: str) -> str:
+    """`said` as a name when it is one word that could be one, or ""."""
+    if len(said.split()) != 1 or len(said) < 2 or _yes_or_no(said) is not None:
         return ""
-    return _valid_name(said)
+    return "" if _SKIP.fullmatch(said) else _valid_name(said)
 
 
 class SetupGate:
@@ -233,6 +251,8 @@ class SetupGate:
         level: Callable[[], PrivacyMode],
         tighten: Callable[[], Awaitable[bool]],
         voices: Callable[[], Sequence[str]],
+        remembers: Callable[[], bool],
+        claimed: Callable[[str], bool],
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._config = config
@@ -243,6 +263,10 @@ class SetupGate:
         self._tighten = tighten
         #: The installed voices of the configured engine.
         self._voices = voices
+        #: Whether Nox may remember now (privacy level, private and work mode, zones).
+        self._remembers = remembers
+        #: Whether a path behind this gate would take the sentence (playback, home, small talk).
+        self._claimed = claimed
         self._clock = clock
         self._questions: dict[str, _Question] = {}
 
@@ -270,9 +294,7 @@ class SetupGate:
         question = self._open(conversation)
         if question is None:
             return
-        if is_stop_phrase(text):
-            del self._questions[conversation]
-        elif not self.claims(text, conversation):
+        if not self.claims(text, conversation):
             question.other = text
 
     def handle_remote(self, text: str, language: str) -> str | None:
@@ -289,31 +311,30 @@ class SetupGate:
             if on_air:
                 return Unrecorded(t["on_air"])
             log.info("spoken_setup.started")
-            question = _Question(_Step.NAME, self._clock())
-            self._questions[conversation] = question
-            return Unrecorded(f"{t['intro']} {self._ask(question, t)}")
-        open_question = self._open(conversation)
-        if open_question is None or on_air:
+            first = _Question(_Step.NAME, self._clock())
+            self._questions[conversation] = first
+            return Unrecorded(f"{t['intro']} {self._ask(first, t)}")
+        question = self._open(conversation)
+        if question is None or on_air:
             return None
-        if open_question.other and open_question.other != text:
-            open_question.other = ""
-            open_question.asked_at = self._clock()
-            return Unrecorded(f"{t['interrupted']} {self._ask(open_question, t)}")
-        open_question.other = ""
         if _END.fullmatch(said):
             del self._questions[conversation]
             return Unrecorded(t["ended"])
-        if not self._reads(open_question, said):
-            open_question.misses += 1
-            if open_question.misses > MAX_MISSES:
-                del self._questions[conversation]
-                return Unrecorded(t["gave_up"])
-            open_question.asked_at = self._clock()
-            return Unrecorded(f"{t['not_understood']} {self._ask(open_question, t)}")
-        open_question.misses = 0
+        if not self._reads(question, said):
+            # No clear answer: the sentence goes its ordinary way, the question stands.
+            if question.step in _NAME_STEPS and not question.hinted and self._maybe_name(said):
+                question.hinted = True
+                question.asked_at = self._clock()
+                return Unrecorded(t["say_name"])
+            return None
+        came_between = bool(question.other) and question.other != text
+        question.other = ""
+        if came_between and _yes_or_no(said) is not None:
+            question.asked_at = self._clock()
+            return Unrecorded(f"{t['interrupted']} {self._ask(question, t)}")
         # Taken out before the first await: an answer counts once.
         del self._questions[conversation]
-        return Unrecorded(await self._take(open_question, said, conversation, t))
+        return Unrecorded(await self._take(question, said, conversation, t))
 
     # -- the questions -----------------------------------------------------------------------------
 
@@ -327,6 +348,7 @@ class SetupGate:
         if question.step is _Step.NEW_NAME:
             return t["name"]
         if question.step is _Step.CONFIRM_NAME:
+            question.before = self._config.identity.user_display_name
             return t["confirm_name"].format(name=question.name)
         return t[question.step.name.lower()]
 
@@ -353,12 +375,19 @@ class SetupGate:
             return _yes_or_no(said) is False
         return _yes_or_no(said) is not None
 
+    def _maybe_name(self, said: str) -> bool:
+        """Whether `said` may be a name and no other path would take it."""
+        match = _MAYBE_NAME.fullmatch(said)
+        word = match["name"] if match else said
+        return bool(_single_name(word)) and not self._claimed(said)
+
     def _correction(self, said: str) -> str:
-        """The name in "nein, ich heiße ..."."""
+        """Another name instead of the one asked about: "ich heiße ...", "nein, ..."."""
+        name = _name_in(said)
         first, _, rest = said.partition(" ")
-        if first.lower() not in ("nein", "nee", "no"):
-            return ""
-        return _name_in(rest) if rest else ""
+        if name or first.lower() not in ("nein", "nee", "no") or not rest:
+            return name
+        return _name_in(rest) or ("" if self._claimed(rest) else _single_name(rest))
 
     async def _take(
         self, question: _Question, said: str, conversation: str, t: Mapping[str, str]
@@ -379,18 +408,26 @@ class SetupGate:
             if not answer:
                 return self._next(conversation, _Step.NEW_NAME, t)
             done = t["name_set"].format(name=question.name)
-            reply = await self._write("identity.user_display_name", question.name, done, t)
+            if self._config.identity.user_display_name not in (question.before, question.name):
+                reply = t["changed"]
+            else:
+                reply = await self._write("identity.user_display_name", question.name, done, t)
         if step is _Step.PRIVACY and answer is not None:
             if not answer:
                 reply = t["privacy_kept"]
+            elif self._level() in (PrivacyMode.PRIVATE, PrivacyMode.OFFLINE):
+                reply = t["privacy_already"]
             else:
                 reply = t["privacy_on"] if await self._tighten() else t["not_saved"]
         if step is _Step.LEARN and answer is not None:
-            done = t["learn_on" if answer else "learn_off"]
-            if self._config.memory.capture_enabled is answer:
-                reply = done
+            # Only a no writes: a yes keeps what is on, and nothing is switched on by talking.
+            on = self._config.memory.capture_enabled
+            if answer:
+                reply = t["learn_kept"] if on else t["changed"]
+            elif on:
+                reply = await self._write("memory.capture_enabled", False, t["learn_off"], t)
             else:
-                reply = await self._write("memory.capture_enabled", answer, done, t)
+                reply = t["learn_off"]
         if step is _Step.VOICE and not skipped and answer is None:
             voice = self._voice(female=bool(_FEMALE.fullmatch(said)))
             if voice:
@@ -414,8 +451,8 @@ class SetupGate:
                 return _Step.PRIVACY
             step = _Step.PRIVACY
         if step is _Step.PRIVACY:
-            # The level `private` keeps nothing: there is nothing to ask about.
-            if level is not PrivacyMode.PRIVATE:
+            # Talking can only switch learning off, so it is asked only while it is on.
+            if self._config.memory.capture_enabled and self._remembers():
                 return _Step.LEARN
             step = _Step.LEARN
         if step is _Step.LEARN and self._voice(female=True) and self._voice(female=False):

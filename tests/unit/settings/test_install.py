@@ -369,7 +369,7 @@ async def test_the_setup_by_talking_writes_through_the_settings_gates(
     monkeypatch.setenv("NOX_USER_CONFIG", str(tmp_path / "user.yaml"))
     core.config.memory.capture_enabled = False
     core.orchestrator.command_gates = []  # type: ignore[attr-defined]
-    core.security.pin.set_pin("471100", by="test")
+    core.orchestrator.claimed_after_gates = lambda text: False  # type: ignore[attr-defined]
     levels: list[tuple[PrivacyMode, str]] = []
 
     async def set_mode(mode: PrivacyMode, *, by: str = "user") -> None:
@@ -383,6 +383,7 @@ async def test_the_setup_by_talking_writes_through_the_settings_gates(
     privacy.configured_mode = PrivacyMode.BALANCED  # type: ignore[attr-defined]
     privacy.set_mode = set_mode  # type: ignore[attr-defined]
     privacy.flush = flush  # type: ignore[attr-defined]
+    privacy.allows_memory_write = lambda: True  # type: ignore[attr-defined]
     core.state = FakeState()  # type: ignore[attr-defined]
     runtime = install(core)
     try:
@@ -393,16 +394,25 @@ async def test_the_setup_by_talking_writes_through_the_settings_gates(
             return str(await gate.handle(text, "de", "c", on_air=False))
 
         await say("richte dich ein")
-        await say("Kim")
+        await say("ich heiße Kim")
         await say("ja")
         assert core.config.identity.user_display_name == "Kim"
         assert "Kim" in (tmp_path / "user.yaml").read_text(encoding="utf-8")
         await say("nein")
-        assert "PIN" in await say("ja")
+        await say("ja")  # learning is off: a yes, whatever it answers, switches nothing on
         assert core.config.memory.capture_enabled is False
-        assert core.security.audit.entries[-1]["decision"] == "deny"
+        assert "capture_enabled" not in (tmp_path / "user.yaml").read_text(encoding="utf-8")
         assert levels == []
 
+        # OFFLINE chosen while the question stands: neither the answer nor the write loosens it.
+        await say("richte dich ein")
+        await say("ja")
+        privacy.configured_mode = PrivacyMode.OFFLINE  # type: ignore[attr-defined]
+        await say("ja")
+        assert await gate._tighten() is True
+        assert levels == []
+
+        privacy.configured_mode = PrivacyMode.BALANCED  # type: ignore[attr-defined]
         await say("richte dich ein")
         await say("ja")
         await say("ja")

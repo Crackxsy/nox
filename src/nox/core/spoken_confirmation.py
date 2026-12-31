@@ -99,12 +99,12 @@ class SpokenConfirmation:
         bus.subscribe(E.SECURITY_PERMISSION_REQUESTED, self._on_question)
 
     def _open(self) -> dict[str, PermissionRequest]:
-        """The open questions of the running spoken turn."""
+        """The open questions of the running spoken turn. One without a conversation belongs to
+        no turn (the system's own, another screen's): a bare "nein" never answers it."""
         conversation = self._turn()
-        if conversation is None:
+        if not conversation:
             return {}
-        # "": a shortcut of that turn, which asks outside the model's conversation.
-        own = ("", conversation, f"{FOLLOW_UP_CONVERSATION}{conversation}")
+        own = (conversation, f"{FOLLOW_UP_CONVERSATION}{conversation}")
         found = {grant: self._engine.pending_request(grant) for grant in self._engine.pending()}
         return {g: r for g, r in found.items() if r is not None and r.conversation in own}
 

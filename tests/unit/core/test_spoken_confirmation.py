@@ -146,6 +146,28 @@ async def test_other_words_still_cancel_the_waiting_turn() -> None:
     assert world.asking.decisions == []
 
 
+async def test_a_spoken_no_never_answers_a_question_that_belongs_to_no_turn() -> None:
+    world = World()
+    await world.ask()
+    other = world.engine.request_confirmation(
+        PermissionRequest(
+            agent="companion",
+            tool="filesystem",
+            action="delete",
+            mode="companion",
+            risk=Risk.HIGH,
+            target=TARGET,
+            conversation="",
+        )
+    )
+    await world.hear("nein")
+    await world.done()
+    assert world.asking.decisions == [Decision.DENY]
+    assert other in world.engine.pending()
+    assert sum("Darf Nox" in s for s in world.said()) == 1
+    world.engine.reply(other, Decision.DENY)
+
+
 async def test_a_question_of_a_typed_turn_is_neither_said_nor_answered() -> None:
     world = World()
     await world.orch.start()

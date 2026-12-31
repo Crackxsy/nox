@@ -435,8 +435,8 @@ Nothing is confirmed by voice. When a spoken turn waits for such a question, Nox
 the private channel (the action only, never the target) and takes a spoken **no** as a refusal. A
 spoken yes is not taken - somebody else in the room, a television or Nox's own speaker could say
 it - and neither does it cancel the waiting turn. The setup by talking ("Nox, richte dich ein")
-listens to the local microphone and the local chat only, carries no PIN, only ever makes privacy
-stricter, and asks for no password, account or payment.
+listens to the local microphone and the local chat only, carries no PIN and asks for no password,
+account or payment. By talking the privacy level is only raised and learning only switched off.
 
 ## Audit logging
 

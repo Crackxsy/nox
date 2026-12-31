@@ -125,6 +125,10 @@ class SpokenAnswers(Protocol):
 class HomeCommands(Protocol):
     """Carries out a short home command; `None`: not one, the sentence goes on."""
 
+    def claims(self, text: str) -> bool:
+        """Whether `text` may be a home command; looks nothing up."""
+        ...
+
     async def handle(self, text: str, language: str, conversation: str) -> str | None: ...
 
 
@@ -1376,6 +1380,14 @@ class Orchestrator:
             live = self._conversations.get((channel, on_stream))
             if live is not None:
                 self._heard(text, live.id)
+
+    def claimed_after_gates(self, text: str) -> bool:
+        """Whether a path behind the command gates would take `text`: playback, the home or
+        small talk. For a gate with an open question, which comes before them."""
+        later = (self.music_gate, self.home_gate)
+        if any(gate is not None and gate.claims(text) for gate in later):
+            return True
+        return self.fast_path.match(text, self.config.default_language) is not None
 
     def _is_shortcut(self, text: str, channel: str) -> bool:
         """Whether `text` asks for a new conversation or is the command of a shortcut."""
