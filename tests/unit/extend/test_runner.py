@@ -644,3 +644,18 @@ async def test_a_cancel_during_the_tests_removes_the_copy(workspace: Path, tmp_p
     assert not box.starts[0]["cwd"].exists()
     assert branch_of(workspace) == "develop"
     assert (workspace / "mine.txt").read_text(encoding="utf-8") == "saved\n"
+
+
+async def test_work_that_cannot_be_taken_over_stays_in_the_sessions_folder(
+    workspace: Path,
+) -> None:
+    git(workspace, "branch", "nox")  # no branch below "nox/" can be made now
+    engine, _ = runner(config(workspace))
+
+    proposal = await engine.propose("write something into the readme")
+
+    folder = workspace / ".nox-proposals" / proposal.id
+    assert proposal.state is ProposalState.FAILED
+    assert (folder / "README.md").read_text(encoding="utf-8") == "changed\n"
+    assert str(folder) in proposal.note
+    assert git(workspace, "status", "--porcelain") == ""
