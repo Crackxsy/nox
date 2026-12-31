@@ -79,12 +79,29 @@ def _fix_for(status: HealthStatus, reason: str, language: str) -> str:
     return _pick(fix, language) if fix is not None else ""
 
 
-def greeting_text(language: str, health: Mapping[str, _Health], chain: Sequence[str]) -> str:
+_OFFER_SETUP = {
+    "de": "Wenn du magst, sag „Nox, richte dich ein“.",
+    "en": "If you like, say “Nox, set yourself up”.",
+}
+
+
+def greeting_text(
+    language: str,
+    health: Mapping[str, _Health],
+    chain: Sequence[str],
+    *,
+    offer_setup: bool = False,
+) -> str:
     """The spoken greeting for the current health of the backends in `chain`, best first.
 
     The first backend that is available answers; if that is not the first in the chain, the
     greeting says so. A backend whose health is not known yet is not reported as down.
     """
+    text = _backend_greeting(language, health, chain)
+    return f"{text} {_pick(_OFFER_SETUP, language)}" if offer_setup else text
+
+
+def _backend_greeting(language: str, health: Mapping[str, _Health], chain: Sequence[str]) -> str:
     base = _pick(GREETING, language)
     if not chain:
         return base

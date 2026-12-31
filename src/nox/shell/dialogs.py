@@ -1,6 +1,7 @@
 """Native confirmation dialog for `security.permission_requested` (Process Model, shell duties).
 
-The dialog only collects a decision; the core enforces it. Voice never confirms here.
+The dialog only collects a decision; the core enforces it. Voice never confirms here (a spoken
+no refuses in the core, `nox.core.spoken_confirmation`).
 
 It says what the dashboard's permission prompt says (`ui/dashboard/src/PermissionPrompt.tsx`), in
 the same words: the title is the yes/no question ("Darf Nox etwas löschen?"), then one sentence
@@ -20,6 +21,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QTextOption
 from PySide6.QtWidgets import QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QWidget
 
+from nox.security.questions import action_question
 from nox.shell.logic import (
     permission_device,
     permission_reply,
@@ -27,40 +29,6 @@ from nox.shell.logic import (
     screen_check_line,
     voice_satellite_line,
 )
-
-#: The dashboard's question per action (`QUESTION_KEYS`); anything else asks "Darf Nox das?".
-_QUESTIONS = {
-    "de": {
-        "process_start": "Darf Nox ein Programm starten?",
-        "process_stop": "Darf Nox ein Programm beenden?",
-        "delete": "Darf Nox etwas löschen?",
-        "write": "Darf Nox etwas speichern?",
-        "move": "Darf Nox etwas verschieben?",
-        "read": "Darf Nox etwas lesen?",
-        "type_text": "Darf Nox Maus und Tastatur benutzen?",
-        "input_send": "Darf Nox Maus und Tastatur benutzen?",
-        "screen_capture": "Darf Nox den Bildschirm ansehen?",
-        "software_install": "Darf Nox etwas installieren?",
-        "settings": "Darf Nox eine Einstellung ändern?",
-        "set": "Darf Nox eine Einstellung ändern?",
-        "request": "Darf Nox ins Internet?",
-    },
-    "en": {
-        "process_start": "May Nox start a program?",
-        "process_stop": "May Nox close a program?",
-        "delete": "May Nox delete something?",
-        "write": "May Nox save something?",
-        "move": "May Nox move something?",
-        "read": "May Nox read something?",
-        "type_text": "May Nox use mouse and keyboard?",
-        "input_send": "May Nox use mouse and keyboard?",
-        "screen_capture": "May Nox look at the screen?",
-        "software_install": "May Nox install something?",
-        "settings": "May Nox change a setting?",
-        "set": "May Nox change a setting?",
-        "request": "May Nox go online?",
-    },
-}
 
 #: The dashboard's action words (`audit_action_*`); an unknown action keeps its identifier.
 _ACTIONS = {
@@ -117,7 +85,6 @@ _RISKS = {
 
 _TEXT = {
     "de": {
-        "title": "Darf Nox das?",
         "sentence": "Nox möchte {action}: {target}",
         "sentence_none": "Nox möchte {action}.",
         "sentence_device": "Nox möchte auf {device} {action}: {target}",
@@ -146,7 +113,6 @@ _TEXT = {
         "mode": "Modus",
     },
     "en": {
-        "title": "May Nox do this?",
         "sentence": "Nox wants to {action}: {target}",
         "sentence_none": "Nox wants to {action}.",
         "sentence_device": "On {device}, Nox wants to {action}: {target}",
@@ -181,8 +147,7 @@ def _lang(language: str) -> str:
 
 def question(request: dict[str, Any], language: str = "de") -> str:
     """The dialog's title: the dashboard's yes/no question for this action."""
-    lang = _lang(language)
-    return _QUESTIONS[lang].get(str(request.get("action", "")), _TEXT[lang]["title"])
+    return action_question(str(request.get("action", "")), _lang(language))
 
 
 def sentence(request: dict[str, Any], language: str = "de", *, rich: bool = False) -> str:

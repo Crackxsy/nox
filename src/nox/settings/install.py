@@ -34,10 +34,12 @@ from nox.core.config import PresetsConfig
 from nox.core.config.speech import STT_FOLLOWS_INTERFACE
 from nox.core.feedback_intents import SettingsGate
 from nox.core.logging import get_logger
+from nox.core.state import PrivacyMode
 from nox.data.repos import StateCheckpointRepository
 from nox.ipc.dispatch import EmptyPayload, RequestContext
 from nox.ipc.errors import ERR_PERMISSION, IpcError
 from nox.ipc.roles import LOCAL_UI_ROLES, UI_ROLES
+from nox.security.privacy import PrivacyNotSavedError
 from nox.settings.devices import OUTPUT_DEVICES, voice_worker_request
 from nox.settings.editor import Applier, ConfigEditor
 from nox.settings.layers import (
@@ -46,8 +48,9 @@ from nox.settings.layers import (
     resolve_user_config_path,
 )
 from nox.settings.personality import PERSONALITY_FILENAME, PersonalityFile
-from nox.settings.schema import LIVE_APPLY_PATHS
+from nox.settings.schema import LIVE_APPLY_PATHS, describe
 from nox.settings.secrets_ipc import SecretsService
+from nox.settings.spoken_setup import Apply, SetupGate
 from nox.settings.twitch_auth import TwitchAuthService, TwitchAuthState
 from nox.voice.base import Channel
 
@@ -363,6 +366,28 @@ class SettingsRuntime:
         prompting.set_personality_source(None)
 
 
+def _setup_by_talking(core: _Core, apply: Apply) -> SetupGate:
+    """ "Nox, richte dich ein": writes through the editor above, so with the same PIN gate."""
+    privacy = core.security.privacy
+
+    async def tighten() -> bool:
+        await privacy.set_mode(PrivacyMode.PRIVATE, by="voice")
+        await core.state.update("privacy.mode", privacy.mode.value, reason="privacy.set")
+        try:
+            await privacy.flush()  # said only once the choice survives a restart
+        except PrivacyNotSavedError:
+            return False
+        return True
+
+    return SetupGate(
+        config=core.config,
+        apply=apply,
+        level=lambda: privacy.configured_mode,
+        tighten=tighten,
+        voices=lambda: describe("voice.tts.voice", core.config).options or [],
+    )
+
+
 def install(core: _Core) -> SettingsRuntime:
     cfg = core.config
     security = core.security
@@ -388,6 +413,9 @@ def install(core: _Core) -> SettingsRuntime:
             return await editor.apply(values, by="voice")
 
         core.orchestrator.settings_gate = SettingsGate(config=cfg, apply=apply_spoken)
+        gates = getattr(core.orchestrator, "command_gates", None)
+        if gates is not None:
+            gates.append(_setup_by_talking(core, apply_spoken))
     hooks = getattr(core, "secret_name_hooks", None)
     secrets = SecretsService(
         security.secrets,

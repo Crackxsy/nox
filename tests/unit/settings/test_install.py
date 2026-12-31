@@ -359,3 +359,53 @@ async def test_config_set_live_applies_the_privacy_zones(
         assert core.config.privacy.zones == wanted
     finally:
         await runtime.stop()
+
+
+async def test_the_setup_by_talking_writes_through_the_settings_gates(
+    core: FakeCore, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Real editor and PIN gate: a spoken answer carries no PIN, so with a PIN set nothing Nox
+    keeps about the user is widened by talking, and privacy is still made stricter."""
+    monkeypatch.setenv("NOX_USER_CONFIG", str(tmp_path / "user.yaml"))
+    core.config.memory.capture_enabled = False
+    core.orchestrator.command_gates = []  # type: ignore[attr-defined]
+    core.security.pin.set_pin("471100", by="test")
+    levels: list[tuple[PrivacyMode, str]] = []
+
+    async def set_mode(mode: PrivacyMode, *, by: str = "user") -> None:
+        core.security.privacy.mode = mode
+        levels.append((mode, by))
+
+    async def flush() -> None:
+        return None
+
+    privacy = core.security.privacy
+    privacy.configured_mode = PrivacyMode.BALANCED  # type: ignore[attr-defined]
+    privacy.set_mode = set_mode  # type: ignore[attr-defined]
+    privacy.flush = flush  # type: ignore[attr-defined]
+    core.state = FakeState()  # type: ignore[attr-defined]
+    runtime = install(core)
+    try:
+        (gate,) = core.orchestrator.command_gates  # type: ignore[attr-defined]
+
+        async def say(text: str) -> str:
+            gate.heard(text, "c")
+            return str(await gate.handle(text, "de", "c", on_air=False))
+
+        await say("richte dich ein")
+        await say("Kim")
+        await say("ja")
+        assert core.config.identity.user_display_name == "Kim"
+        assert "Kim" in (tmp_path / "user.yaml").read_text(encoding="utf-8")
+        await say("nein")
+        assert "PIN" in await say("ja")
+        assert core.config.memory.capture_enabled is False
+        assert core.security.audit.entries[-1]["decision"] == "deny"
+        assert levels == []
+
+        await say("richte dich ein")
+        await say("ja")
+        await say("ja")
+        assert levels == [(PrivacyMode.PRIVATE, "voice")]
+    finally:
+        await runtime.stop()

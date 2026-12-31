@@ -116,6 +116,12 @@ class MarkingGate(Protocol):
     async def handle(self, text: str, language: str, conversation: str) -> str | None: ...
 
 
+class SpokenAnswers(Protocol):
+    """An open permission question answered by voice (`nox.core.spoken_confirmation`)."""
+
+    def answer(self, text: str, language: str) -> str | None: ...
+
+
 class HomeCommands(Protocol):
     """Carries out a short home command; `None`: not one, the sentence goes on."""
 
@@ -448,6 +454,9 @@ class Orchestrator:
     #: Filled by `nox.memory.install` ("vergiss, dass ...") and `nox.day.install` (snooze).
     #: Asked after the settings gate; only words that are the user's own reach them.
     command_gates: list[CommandGate] = field(default_factory=list)
+    #: Set by `NoxCore`: a spoken "nein" refuses the question the running voice turn waits on;
+    #: a spoken "ja" allows nothing.
+    spoken_confirmation: SpokenAnswers | None = None
     #: Set by `NoxCore`: tones, movements and the silent receipt (`nox.core.feedback`).
     feedback: Feedback | None = None
     #: Set by `nox.capabilities.install` so that everything reachable from the dashboard is
@@ -494,6 +503,8 @@ class Orchestrator:
     #: answer the user may reply to without the wake word.
     _voice_request_id: str | None = None
     voice_turn: asyncio.Task[None] | None = None
+    #: Sentences said beside a running turn, held so they are not collected mid-run.
+    _asides: set[asyncio.Task[None]] = field(default_factory=set)
     _unsubs: list[Callable[[], None]] = field(default_factory=list)
     #: Cancellations started by a barge-in event, held so they are not collected mid-run.
     _barge_cancels: set[asyncio.Task[None]] = field(default_factory=set)
@@ -816,6 +827,45 @@ class Orchestrator:
         if self.on_conversation_end is not None:
             self.on_conversation_end(conversation.id)
 
+    def voice_turn_conversation(self) -> str | None:
+        """The conversation of the running turn when it was spoken at this machine's
+        microphone; None without such a turn."""
+        if self._active is None or self._active.done() or self._running is None:
+            return None
+        if self._active_request_id != self._voice_request_id:
+            return None
+        return self._running.conversation
+
+    async def ask_aloud(self, text: str, language: str) -> None:
+        """Say something about the running turn while it waits: on the private channel, with the
+        answer heard without the name, and as no sentence of that turn - talking over it must not
+        end the turn. Held back like a failure notice (mute, a running game)."""
+        if self.speaker is None or not self.failure_may_speak():
+            return
+        request = TtsRequest(
+            utterance_id=f"ask:{uuid.uuid4().hex[:8]}",
+            text=text,
+            language=language,
+            channel=Channel.PRIVATE,
+            reply_window=True,
+        )
+        try:
+            await self.speaker.say(request)
+        except Exception as exc:  # noqa: BLE001 - the question is on the screen as well
+            log.warning("orchestrator.speech_failed", error=type(exc).__name__)
+
+    def _answers_a_question(self, text: str, language: str) -> bool:
+        """Whether `text` answered an open permission question, which leaves the turn running."""
+        if self.spoken_confirmation is None:
+            return False
+        reply = self.spoken_confirmation.answer(text, language)
+        if reply is None:
+            return False
+        task = asyncio.create_task(self.ask_aloud(reply, language), name="nox-answered")
+        self._asides.add(task)
+        task.add_done_callback(self._asides.discard)
+        return True
+
     async def say_notice(self, text: str, language: str) -> None:
         """Say something Nox itself has to tell the user, unless speaking is held back (mute,
         a running game) - the same rule as for a failure notice."""
@@ -839,6 +889,10 @@ class Orchestrator:
         text = str(ev.payload.get("text", "")).strip()
         if not text:
             return
+        language = str(ev.payload.get("language") or self.config.default_language)
+        # Before anything that drops or replaces: the answer belongs to the turn that waits.
+        if self._answers_a_question(text, language):
+            return
         follow_up = bool(ev.payload.get("follow_up", False))
         if follow_up and self._active is not None and not self._active.done():
             # Without its name nobody cuts Nox off in the middle of a turn: this was heard in a
@@ -849,7 +903,6 @@ class Orchestrator:
         # inbound event; awaiting LLM + TTS there stalled that connection's dispatch, and the
         # `tts.finished` the turn waits for (from the same worker) could never arrive - a deadlock
         # that killed the worker after 45 s of missed heartbeats (2026-09-15).
-        language = str(ev.payload.get("language") or self.config.default_language)
         unsure = float(ev.payload.get("confidence", 1.0)) < self.config.min_action_confidence
         self.voice_turn = asyncio.create_task(
             self._voice_turn(text, language, follow_up, unsure), name="nox-voice-turn"
