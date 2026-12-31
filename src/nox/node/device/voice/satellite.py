@@ -75,6 +75,11 @@ LEVEL_HZ = 15
 POLL_S = 0.2
 
 
+#: Wait after engines that did not start, doubled after each further failure up to the limit.
+RETRY_FIRST_S = 60.0
+RETRY_MAX_S = 300.0
+
+
 @dataclass
 class _Turn:
     started: float
@@ -139,6 +144,10 @@ class VoiceSatellite:
     #: The segment being heard began while this device spoke.
     _segment_in_echo: bool = False
     _loading: asyncio.Lock = field(default_factory=asyncio.Lock)
+    #: The last failed start: how long to wait, until when, and with which settings.
+    _retry_wait: float = 0.0
+    _retry_at: float = 0.0
+    _failed_with: VoiceSettings | None = None
     _background: set[asyncio.Task[Any]] = field(default_factory=set)
 
     # -- the switches -----------------------------------------------------------------------------
@@ -197,7 +206,10 @@ class VoiceSatellite:
             await self.shutdown()
 
     async def refresh(self) -> None:
-        usable = self.allowed() and self.connected
+        allowed = self.allowed()
+        if not allowed:
+            self._retry_wait = 0.0  # switched on again: tried at once
+        usable = allowed and self.connected
         if usable and self.pipeline is None:
             await self._start()
         elif not usable and self.pipeline is not None:
@@ -223,15 +235,16 @@ class VoiceSatellite:
             if self.pipeline is not None:
                 return
             settings = self.settings()
+            if settings != self._failed_with:
+                self._retry_wait = 0.0  # other settings: tried at once
+            elif self._retry_wait and self.clock() < self._retry_at:
+                return
             mode = listening_mode(settings)
             if self.engines is None:
                 try:
                     self.engines = await self.load(settings, self.home)
                 except Exception as exc:  # noqa: BLE001 - said in the state, retried later
-                    self.last_error = f"engines: {type(exc).__name__}"
-                    if _models_missing(exc):
-                        self.last_error = "models missing: nox node voice setup"
-                    log.warning("node.voice_engines_failed", error=self.last_error)
+                    self._start_failed(settings, exc)
                     return
             from nox.voice.pipeline import DefaultVoicePipeline, PipelineConfig  # noqa: PLC0415
 
@@ -256,13 +269,32 @@ class VoiceSatellite:
                 config=config,
                 wake_gate=engines.wake_gate,
             )
-            await pipeline.start()
+            try:
+                await pipeline.start()
+            except BaseException as exc:
+                with contextlib.suppress(Exception):
+                    await pipeline.stop()
+                self.engines = None
+                await engines.unload()
+                if isinstance(exc, Exception):
+                    self._start_failed(settings, exc)
+                raise
+            self._retry_wait, self._failed_with = 0.0, None
             self.pipeline = pipeline
             self._queue = asyncio.Queue()
             self._speaker = asyncio.create_task(self._speak_loop(), name="nox-node-voice-speak")
             self.last_error = ""
             self.audit("node.voice_on", mode)
             log.info("node.voice_started", mode=mode)
+
+    def _start_failed(self, settings: VoiceSettings, exc: Exception) -> None:
+        self.last_error = f"engines: {type(exc).__name__}"
+        if _models_missing(exc):
+            self.last_error = "models missing: nox node voice setup"
+        self._retry_wait = min(RETRY_MAX_S, self._retry_wait * 2 or RETRY_FIRST_S)
+        self._retry_at = self.clock() + self._retry_wait
+        self._failed_with = settings
+        log.warning("node.voice_engines_failed", error=self.last_error, retry_s=self._retry_wait)
 
     async def shutdown(self) -> None:
         """Microphone closed, speech stopped, models freed."""
