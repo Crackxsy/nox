@@ -27,9 +27,18 @@ from collections.abc import Coroutine, Sequence
 from typing import Any
 from urllib.parse import urlsplit
 
+from nox.core.config.features import UNREADABLE_ENTITIES
 from nox.core.events import HealthStatus
 from nox.core.state import PrivacyMode
-from nox.home.boundary import ForbiddenEntityError, domain_of, forbidden_reason, require_allowed
+from nox.home.boundary import (
+    ForbiddenEntityError,
+    domain_of,
+    forbidden_reason,
+    names_a_gate_light,
+    require_allowed,
+    unreleased_cover_reason,
+)
+from nox.home.probe import cleartext_warning
 from nox.plugins.api import PluginApi
 from nox.security.model import Risk
 
@@ -69,6 +78,11 @@ DEVICE_LIMITS = {
 
 #: Entities a scene must not carry along: running one is never confirmed as part of a scene.
 CONFIRMED_DOMAINS = ("script", "automation")
+
+UNREADABLE_REASON = (
+    "home.never_bulk or home.relays in user.yaml cannot be read: lights, scenes and commands for "
+    "several devices wait until it is fixed"
+)
 
 #: The area, device and entity registries, or three `None`s when the token may not read them.
 RegistryLists = tuple[
@@ -177,6 +191,15 @@ class HomePlugin:
     # -- health --------------------------------------------------------------------------------
 
     async def health(self) -> tuple[HealthStatus, str]:
+        status, reason = await self._connection_health()
+        warning = cleartext_warning(self.settings)
+        if not warning:
+            return status, reason
+        if status is HealthStatus.AVAILABLE:
+            status = HealthStatus.LIMITED
+        return status, f"{reason}; {warning}"
+
+    async def _connection_health(self) -> tuple[HealthStatus, str]:
         if self.api.privacy.mode in BLOCKED_PRIVACY_MODES:
             return (
                 HealthStatus.UNAVAILABLE,
@@ -234,7 +257,8 @@ class HomePlugin:
         if not entity_id or forbidden_reason(entity_id, attributes) is not None:
             return
         row = self._inventory.by_id(entity_id)
-        if row is None:  # an entity outside what `home.list` exposes is not forwarded either
+        # An entity outside what `home.list` exposes is not forwarded either.
+        if row is None or not self._in_bounds(entity_id, row.area):
             return
         change = {
             "entity_id": entity_id,
@@ -287,7 +311,48 @@ class HomePlugin:
             return None, None, None
         return areas, devices, entities
 
-    def _require_harmless_members(self, entity_id: str, allowed: Sequence[str]) -> None:
+    def _allowed_areas(self) -> list[str]:
+        return [area.strip().lower() for area in self.settings.areas_allowed if area.strip()]
+
+    def _in_bounds(self, entity_id: str, area: str) -> bool:
+        """Whether `home.areas_allowed` lets Nox see and use this entity."""
+        allowed = self._allowed_areas()
+        room = area.strip().lower()
+        if not allowed or room in allowed:
+            return True
+        # A release covers what has no room, and only where the rooms can be read at all.
+        return (
+            not room
+            and self._inventory.areas_available
+            and entity_id in self.settings.roomless_allowed
+        )
+
+    def _marks_unreadable(self) -> bool:
+        return UNREADABLE_ENTITIES in (*self.settings.never_bulk, *self.settings.relays)
+
+    def _member_reason(self, member: str, stopping: bool) -> str | None:
+        """Why a scene or group may not take `member` along."""
+        if self._marks_unreadable():
+            return UNREADABLE_REASON
+        attributes = self._inventory.attributes.get(member)
+        reason = self._inventory.hidden_reason(member) or forbidden_reason(member, attributes)
+        if reason is None and not stopping:
+            reason = unreleased_cover_reason(member, attributes, self.settings.blind_covers)
+        if reason is not None:
+            return reason
+        if attributes is None:
+            return "Home Assistant does not report it, so it cannot be checked"
+        if domain_of(member) in CONFIRMED_DOMAINS:
+            return "scripts and automations are only run when asked for by name"
+        if member in self.settings.relays:
+            return "it is marked in home.relays and only switched by its own name"
+        if member in self.settings.never_bulk:
+            return "it is on home.never_bulk and only switched by its own name"
+        if not self._in_bounds(member, self._inventory.rooms.get(member, "")):
+            return "it is not known to be in a room of home.areas_allowed"
+        return None
+
+    def _require_harmless_members(self, entity_id: str, stopping: bool) -> None:
         """Acting on a scene or group acts on what it holds, however deeply."""
         seen = {entity_id}
         queue = list(self._inventory.members.get(entity_id, ()))
@@ -296,39 +361,44 @@ class HomePlugin:
             if member in seen:
                 continue
             seen.add(member)
-            attributes = self._inventory.attributes.get(member)
-            reason = self._inventory.hidden_reason(member) or forbidden_reason(member, attributes)
-            if reason is None and attributes is None:
-                reason = "Home Assistant does not report it, so it cannot be checked"
-            if reason is None and domain_of(member) in CONFIRMED_DOMAINS:
-                reason = "scripts and automations are only run when asked for by name"
-            room = self._inventory.rooms.get(member, "").strip().lower()
-            if reason is None and allowed and room not in allowed:
-                reason = "it is not known to be in a room of home.areas_allowed"
+            reason = self._member_reason(member, stopping)
             if reason is not None:
                 raise ForbiddenEntityError(entity_id, f"it holds {member}: {reason}")
             queue.extend(self._inventory.members.get(member, ()))
 
-    def _resolve(self, entity_id: str, domain: str) -> EntityRow:
-        """One target, past the boundary, the domain check and the configured room list."""
+    def _resolve(self, entity_id: str, domain: str, *, stopping: bool = False) -> EntityRow:
+        """One target, past the boundary, the domain check and the user's own limits. `stopping`
+        a cover needs no release in `home.blind_covers`: it sets nothing in motion."""
         row = self._inventory.by_id(entity_id)
         if row is None:
             reason = self._inventory.hidden_reason(entity_id) or forbidden_reason(entity_id)
             if reason is not None:
                 raise ForbiddenEntityError(entity_id, reason)
             raise ValueError(f"{entity_id!r} is not an entity Nox can see in Home Assistant")
+        if domain == "light" and self._marks_unreadable():
+            raise ValueError(UNREADABLE_REASON)
+        relay = entity_id in self.settings.relays
+        if relay and domain == "light":
+            raise ValueError(
+                f"{entity_id!r} is marked in home.relays: switch it with home.switch, which asks"
+            )
+        # `home.switch` takes a light marked as a relay: it is the tool that is asked about.
+        as_switch = relay and domain == "switch" and domain_of(entity_id) == "light"
         require_allowed(
             entity_id,
-            expected_domain=domain,
+            expected_domain=None if as_switch else domain,
             attributes=row.attributes,
             names=(row.name, row.area),
         )
-        allowed = [area.strip().lower() for area in self.settings.areas_allowed if area.strip()]
-        self._require_harmless_members(entity_id, allowed)
-        if allowed and row.area.strip().lower() not in allowed:
-            raise ValueError(
-                f"{entity_id!r} is in {row.area or 'no room'}, which is not in home.areas_allowed"
-            )
+        if relay and names_a_gate_light(row.name, entity_id.partition(".")[2]):
+            raise ForbiddenEntityError(entity_id, "a relay that names a door or gate stays shut")
+        if not stopping:
+            reason = unreleased_cover_reason(entity_id, row.attributes, self.settings.blind_covers)
+            if reason is not None:
+                raise ForbiddenEntityError(entity_id, reason)
+        self._require_harmless_members(entity_id, stopping)
+        if not self._in_bounds(entity_id, row.area):
+            raise ValueError(f"{entity_id!r} is not in a room of home.areas_allowed")
         return row
 
     # -- tool plumbing ---------------------------------------------------------------------------
@@ -356,10 +426,26 @@ class HomePlugin:
             await self._refresh_inventory()
         except (HomeCommandError, ConnectionError, TimeoutError) as exc:
             return {"ok": False, "connected": True, "reason": str(exc)}
+        wanted = list(dict.fromkeys(entity_ids))
+        kept: list[str] = []
+        # Stopping something that moves takes everything along.
+        if len(wanted) > 1 and service != "stop_cover":
+            if self._marks_unreadable():
+                return {"ok": False, "connected": True, "reason": UNREADABLE_REASON}
+            kept = [item for item in wanted if item in self.settings.never_bulk]
+            wanted = [item for item in wanted if item not in kept]
+        if not wanted:
+            return {
+                "ok": False,
+                "connected": True,
+                "reason": "on home.never_bulk, switched only when named alone: " + ", ".join(kept),
+                "kept": kept,
+            }
         resolved: list[EntityRow] = []
-        for entity_id in entity_ids:
+        for entity_id in wanted:
             try:
-                resolved.append(self._resolve(entity_id, domain))
+                stopping = service == "stop_cover"
+                resolved.append(self._resolve(entity_id, domain, stopping=stopping))
             except ForbiddenEntityError as exc:
                 self.api.log.warning("home.entity_refused", entity=exc.entity_id, reason=exc.reason)
                 return {"ok": False, "connected": True, "reason": exc.reason, "refused": True}
@@ -376,8 +462,12 @@ class HomePlugin:
             }
         data, applied = _within_limits(data, reachable)
         targets = [row.entity_id for row in reachable]
+        # A relay that Home Assistant calls a light is not reached by a `switch.*` service.
+        mixed = any(domain_of(target) != domain for target in targets)
         try:
-            await self.client.call_service(domain, service, entity_ids=targets, data=data)
+            await self.client.call_service(
+                "homeassistant" if mixed else domain, service, entity_ids=targets, data=data
+            )
         except (HomeCommandError, ConnectionError, TimeoutError) as exc:
             return {"ok": False, "connected": True, "reason": str(exc)}
         # The state a service call produces arrives as a `state_changed` event; forcing a refresh
@@ -386,6 +476,8 @@ class HomePlugin:
         result = {"ok": True, "connected": True, "entity_ids": targets, "reason": "", **applied}
         if unavailable:
             result["unavailable"] = unavailable
+        if kept:
+            result["kept"] = kept
         return result
 
     # -- tools -------------------------------------------------------------------------------------
@@ -414,7 +506,7 @@ class HomePlugin:
         }
 
     async def list_entities(self, data: ListInput) -> dict[str, Any]:
-        """`home.list`: areas and entities, already filtered by the boundary."""
+        """`home.list`: areas and entities, already filtered by the boundary and the room list."""
         if self._blocked() or not self.client.authenticated:
             return {**self._not_connected(), "entities": [], "areas": [], "areas_available": False}
         try:
@@ -431,7 +523,8 @@ class HomePlugin:
         rows = [
             row
             for row in inventory.entities
-            if (not data.area or row.area.lower() == data.area.strip().lower())
+            if self._in_bounds(row.entity_id, row.area)
+            and (not data.area or row.area.lower() == data.area.strip().lower())
             and (not data.domain or domain_of(row.entity_id) == data.domain.strip().lower())
         ]
         return {
@@ -439,8 +532,15 @@ class HomePlugin:
             "connected": True,
             "reason": "",
             "entities": [row.as_dict() for row in rows],
-            "areas": list(inventory.areas),
+            "areas": [
+                area
+                for area in inventory.areas
+                if not self._allowed_areas() or area.strip().lower() in self._allowed_areas()
+            ],
             "areas_available": inventory.areas_available,
+            # The short commands (`nox.home.targets`) leave these out as well.
+            "never_bulk": list(self.settings.never_bulk),
+            "relays": list(self.settings.relays),
         }
 
     async def read_state(self, data: StateInput) -> dict[str, Any]:
@@ -465,7 +565,7 @@ class HomePlugin:
                 "entity": None,
             }
         row = inventory.by_id(data.entity_id)
-        if row is None:
+        if row is None or not self._in_bounds(row.entity_id, row.area):
             return {
                 "ok": False,
                 "connected": True,

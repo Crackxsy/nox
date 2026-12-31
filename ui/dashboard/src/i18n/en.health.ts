@@ -84,6 +84,7 @@ export const enHealth: Record<HealthKey, string> = {
   health_reason_no_calendar: 'No calendar connected. Reminders work',
   health_reason_lan_failed: 'Network access could not start',
   health_reason_lan_cert_check_failed: 'The last certificate check failed',
+  health_reason_lan_paused: 'Network access is paused: pair a device again under Devices (or run “nox pair”)',
   health_reason_embeddings_unavailable: 'Search by meaning is not available',
   health_reason_vault_scan_failed: 'The first scan of the notes failed',
   health_reason_pm_indexing: 'The notes are being indexed',

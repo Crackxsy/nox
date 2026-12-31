@@ -13,6 +13,7 @@ import pytest
 from nox.desktop.tools import register_desktop_tools
 from nox.desktop.win32 import WindowInfo
 from nox.security.model import Risk
+from nox.security.privacy import PrivacyService, configured_zones
 from nox.tools.registry import ToolRegistry
 
 CHROME_A = WindowInfo(
@@ -269,3 +270,58 @@ async def test_typing_asks_the_user_first() -> None:
     register_desktop_tools(registry, FakeProbe([]), set)
 
     assert registry.get("desktop.type_text").risk is Risk.HIGH
+
+
+# ---- windows of a protected zone ------------------------------------------------------------
+
+BANK = WindowInfo(
+    handle=21,
+    title="Sparkasse Beispielstadt - Chrome",
+    process_name="chrome.exe",
+    pid=100,
+    minimized=False,
+)
+DIARY = WindowInfo(
+    handle=22, title="Mein Tagebuch - Editor", process_name="editor.exe", pid=400, minimized=False
+)
+
+
+async def test_a_protected_window_is_listed_without_its_title() -> None:
+    handlers, _ = build([BANK, EDITOR])
+
+    answer = await handlers["desktop.windows"]({})
+
+    assert [w["title"] for w in answer["windows"]] == ["[hidden: privacy]", EDITOR.title]
+    assert "Sparkasse" not in str(answer)
+
+
+async def test_the_users_own_zones_hide_titles_too() -> None:
+    privacy = PrivacyService(zones=configured_zones(["Tagebuch"]))
+    registry = ToolRegistry()
+    register_desktop_tools(registry, FakeProbe([DIARY]), set, zone_of=privacy.match_zone)
+
+    answer = await registry.get("desktop.windows").handler({})
+
+    assert "Tagebuch" not in str(answer)
+
+
+async def test_a_title_fragment_does_not_find_a_protected_window() -> None:
+    handlers, probe = build([BANK, EDITOR])
+
+    answer = await handlers["desktop.window_close"]({"title": "Sparkasse"})
+
+    assert answer["ok"] is False
+    assert probe.closed == []
+    assert "candidates" not in answer
+
+
+async def test_by_program_or_handle_it_is_found_and_stays_unnamed() -> None:
+    handlers, probe = build([BANK, CHROME_B])
+
+    several = await handlers["desktop.window_focus"]({"title": "chrome"})
+    one = await handlers["desktop.window_focus"]({"handle": BANK.handle})
+
+    assert [c["title"] for c in several["candidates"]] == ["[hidden: privacy]", CHROME_B.title]
+    assert one["ok"] is True
+    assert probe.focused == [BANK.handle]
+    assert "Sparkasse" not in str(one) + str(several)

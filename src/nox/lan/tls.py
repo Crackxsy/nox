@@ -13,6 +13,8 @@ What keeps that authority harmless:
   impersonate any `.local` name or private address to the devices that installed it - which is
   why the key stays on this machine, owner-only, and the docs say so.
 * **The key never leaves this machine** and is written owner-only (`write_secret_file`).
+* **A damaged authority is never replaced on its own** (`CaDamagedError`): devices trust exactly
+  this one. Removing `ca.crt` is the person's word that a new one may be made.
 * EC P-256 keys, SHA-256 signatures. The authority is valid for ten years, a server certificate
   for 825 days (the longest Apple devices accept). A server certificate is re-issued 30 days
   before it runs out, when this machine's names or addresses change, or when it was not signed by
@@ -28,13 +30,14 @@ import re
 import socket
 import ssl
 import sys
+import tempfile
 import threading
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from cryptography import x509
-from cryptography.exceptions import InvalidSignature
+from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
@@ -47,6 +50,7 @@ log = get_logger(__name__)
 __all__ = [
     "CA_VALIDITY_DAYS",
     "NODE_CERT_VALIDITY_DAYS",
+    "CaDamagedError",
     "CsrRefusedError",
     "IssuedClientCert",
     "KeyNotProtectedError",
@@ -100,6 +104,10 @@ PERMITTED_DNS: tuple[str, ...] = ("localhost", "local", "home.arpa")
 
 class CsrRefusedError(ValueError):
     """A certificate request the authority does not sign (wrong key type, bad signature)."""
+
+
+class CaDamagedError(RuntimeError):
+    """The authority exists but cannot be used. Nothing is issued and nothing is overwritten."""
 
 
 class KeyNotProtectedError(RuntimeError):
@@ -224,7 +232,20 @@ def _write_key(path: Path, key: ec.EllipticCurvePrivateKey) -> None:
 
 
 def _write_cert(path: Path, cert: x509.Certificate) -> None:
-    path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    """All of it or nothing: a new file beside `path`, then put in place in one step."""
+    fd, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}-", suffix=".tmp")
+    temporary = Path(name)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(cert.public_bytes(serialization.Encoding.PEM))
+            handle.flush()
+            os.fsync(handle.fileno())
+        if sys.platform != "win32":
+            os.chmod(temporary, 0o644)  # public: what `write_bytes` gave it
+        os.replace(temporary, path)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
 
 
 def _load_pair(
@@ -237,7 +258,7 @@ def _load_pair(
     try:
         key = serialization.load_pem_private_key(key_file.read_bytes(), password=None)
         cert = x509.load_pem_x509_certificate(cert_file.read_bytes())
-    except ValueError as exc:
+    except (ValueError, TypeError, UnsupportedAlgorithm) as exc:
         log.warning("lan.tls_unreadable", file=cert_file.name, error=str(exc))
         return None
     if not isinstance(key, ec.EllipticCurvePrivateKey):
@@ -304,6 +325,10 @@ def _new_ca(
         .add_extension(x509.SubjectKeyIdentifier.from_public_key(key.public_key()), critical=False)
         .sign(key, hashes.SHA256())
     )
+    # Only reached when the old authority is to go (none yet, or near its end). Its certificate
+    # first: ended between the two writes, the next start makes a new one instead of reporting a
+    # damaged one.
+    (directory / CA_CERT).unlink(missing_ok=True)
     _write_key(directory / CA_KEY, key)
     _write_cert(directory / CA_CERT, cert)
     # A new authority invalidates every server certificate the old one signed.
@@ -403,6 +428,13 @@ def _ensure_tls(directory: Path, names: Sequence[str], addresses: Sequence[str])
     _restrict_dir(directory)
 
     authority = _load_pair(directory / CA_KEY, directory / CA_CERT)
+    if authority is None and (directory / CA_CERT).exists():
+        log.error("lan.tls_ca_damaged", folder=directory.name)
+        raise CaDamagedError(
+            f"the certificate authority ({CA_CERT}, {CA_KEY} in the {directory.name} folder) is "
+            f"damaged. Restore both files from a backup, or delete {CA_CERT} to make a new one; "
+            "every paired device then has to trust it again."
+        )
     if authority is None or _expiring(authority[1]):
         authority = _new_ca(directory, wanted_names)
     ca_key, ca = authority

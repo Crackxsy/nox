@@ -110,6 +110,9 @@ class ConfigEditor:
         self._bus = bus
         self._gate = gate
         self._capture_in_force = capture_in_force
+        #: One change at a time: each is checked against, and merged into, what the one before
+        #: it wrote.
+        self._lock = asyncio.Lock()
 
     # -- read ------------------------------------------------------------------------------------
 
@@ -143,8 +146,14 @@ class ConfigEditor:
         Reading the two layers and writing the file are blocking disk work and run in a thread:
         this is an async IPC handler, and a settings form should not stall the event loop.
         """
-        await self._authorize(values, by=by, pin=pin)
+        async with self._lock:
+            return await self._apply(values, by=by, pin=pin)
+
+    async def _apply(
+        self, values: Mapping[str, Any], *, by: str, pin: str | None
+    ) -> dict[str, Any]:
         defaults, existing = await asyncio.to_thread(self._read_layers)
+        await self._authorize(values, existing, by=by, pin=pin)
         # What the boot leaves out of the file must not make every later setting fail here.
         existing = usable_user_layer(defaults, existing)
 
@@ -209,9 +218,27 @@ class ConfigEditor:
             self._user_config_path
         )
 
-    async def _authorize(self, values: Mapping[str, Any], *, by: str, pin: str | None) -> None:
+    def _only_adds_zones(self, value: Any, existing: Mapping[str, Any]) -> bool:
+        """Whether every zone that is in force or in the file stays. Anything that cannot be told
+        apart from a removal (another type, another spelling) counts as one."""
+        if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+            return False
+        privacy = existing.get("privacy")
+        written = privacy.get("zones") if isinstance(privacy, Mapping) else None
+        kept = [*self._config.privacy.zones, *(written if isinstance(written, list) else [])]
+        return all(zone in value for zone in kept)
+
+    async def _authorize(
+        self,
+        values: Mapping[str, Any],
+        existing: Mapping[str, Any],
+        *,
+        by: str,
+        pin: str | None,
+    ) -> None:
         """A security or privacy setting - or any `presets.*` setting - needs the PIN, when one is
-        configured. The switches in `PIN_FIRST_SETTINGS` are not turned on without one.
+        configured. The switches in `PIN_FIRST_SETTINGS` are not turned on without one. Adding a
+        privacy zone only protects more and is free.
 
         These are the paths that can weaken what protects the user: the security profile, the
         capture devices. The gate itself decides whether a PIN is required at all; see
@@ -226,7 +253,12 @@ class ConfigEditor:
             return
         # Fail closed: everything but a plain False needs the PIN. The type is only checked later.
         widening = any(values.get(path, False) is not False for path in _PIN_TO_SWITCH_ON)
-        if not widening and not security_paths(values) and not preset_paths(values):
+        guarded = [
+            path
+            for path in security_paths(values)
+            if path != "privacy.zones" or not self._only_adds_zones(values[path], existing)
+        ]
+        if not widening and not guarded and not preset_paths(values):
             return
         try:
             await self._gate.require(pin, action="config.set", by=by)

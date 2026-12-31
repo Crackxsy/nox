@@ -73,7 +73,7 @@ class OverlayService:
 
     def status(self) -> dict[str, Any]:
         """What the dashboard shows: whether an overlay credential exists, never the token."""
-        active = [c for c in self._store.credentials() if c.label == OBS_LABEL]
+        active = [c for c in self._store.usable() if c.label == OBS_LABEL]
         return {
             "configured": bool(active),
             "credential": active[0].public() if active else None,

@@ -11,7 +11,8 @@ switched `pet.subtitles` on, and then still stays silent when
 - a game runs or something owns the screen: asked fresh, with the same fail-closed game guard the
   input modules use (`game_locked`), and also from the `game_running` mode event.
 
-The text is run through `mask_personal` (secret values, addresses, user names in paths) before it
+The text is run through `mask_personal` (secret values, e-mail addresses, IBANs, user names in
+paths - not the contact data a log hides, which the user is being told) before it
 leaves the core, and whatever is on screen is taken down at once when any of these switches on.
 
 The words leave the core as `subtitle.shown`, and only the `pet` role receives that event
@@ -64,7 +65,7 @@ def caption_text(text: object) -> str:
     long sentence is cut at a word with an ellipsis rather than in the middle of one."""
     if not isinstance(text, str):
         return ""
-    clean = _SPACES.sub(" ", _CONTROL.sub(" ", mask_personal(text))).strip()
+    clean = _SPACES.sub(" ", _CONTROL.sub(" ", mask_personal(text, contact=False))).strip()
     if len(clean) <= MAX_CHARS:
         return clean
     cut = clean[: MAX_CHARS - 1]

@@ -184,6 +184,13 @@ class RlMatchRepository:
         )
         return [RlMatchRow(**dict(r)) for r in rows]
 
+    def purge_expired(self, *, now: datetime | None = None) -> int:
+        cur = self._db.execute(
+            "DELETE FROM rl_matches WHERE retain_until IS NOT NULL AND retain_until < ?",
+            (_iso(now or _now()),),
+        )
+        return cur.rowcount
+
 
 # ---- events --------------------------------------------------------------------------------------
 

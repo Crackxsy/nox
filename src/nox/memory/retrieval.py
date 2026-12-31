@@ -20,7 +20,7 @@ from typing import Literal, Protocol
 
 from nox.data.db import Database
 from nox.memory.embeddings import EmbeddingService, SearchHit
-from nox.memory.items import is_unconfirmed
+from nox.memory.items import is_unconfirmed, may_reach_a_model
 
 #: Context budget for one turn. Measured on `llama3.2:3b`: ~2.2 ms of time-to-first-token per
 #: prompt token that is not already in the server's prefix cache, so 600 tokens is about 1.3 s in
@@ -179,9 +179,13 @@ class RetrievalService:
     def _hydrate(self, kind: str, ref_id: int) -> tuple[str | None, str | None]:
         if kind == "memory_item":
             row = self._db.fetch_one(
-                "SELECT text, source FROM memory_items WHERE id = ?", (ref_id,)
+                "SELECT text, source, privacy_class FROM memory_items WHERE id = ?", (ref_id,)
             )
-            if row is None or is_unconfirmed(str(row["source"] or "")):
+            if (
+                row is None
+                or is_unconfirmed(str(row["source"] or ""))
+                or not may_reach_a_model(str(row["privacy_class"]))
+            ):
                 return None, None
             return str(row["text"]), str(row["source"] or "memory")
         row = self._db.fetch_one("SELECT text, path FROM vault_chunks WHERE id = ?", (ref_id,))

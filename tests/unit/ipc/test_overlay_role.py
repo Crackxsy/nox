@@ -6,11 +6,14 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 
 from nox.core.events import Event
+from nox.ipc import overlay_tokens
+from nox.ipc import server as server_module
 from nox.ipc.dispatch import ROLE_ALLOWLIST
 from nox.ipc.overlay_tokens import OBS_LABEL, OverlayTokenStore
 from nox.ipc.protocol import Kind
@@ -72,6 +75,33 @@ def test_a_damaged_file_accepts_nothing(tmp_path: Path) -> None:
     path = tmp_path / "overlay_tokens.json"
     path.write_text("{not json", encoding="utf-8")
     assert OverlayTokenStore(path).verify("anything") is None
+
+
+# ---- a connection that stays open --------------------------------------------------------------
+
+
+@pytest.fixture
+def fast_note(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(server_module, "OVERLAY_NOTE_S", 0.01)
+
+
+@pytest.mark.usefixtures("fast_note")
+async def test_an_overlay_connected_for_months_is_not_cut_off(
+    hub: IpcHub, raw: Raw, store: OverlayTokenStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """OBS connects once and stays: that is use, for as long as it lasts."""
+    now = [datetime.now(UTC)]
+    monkeypatch.setattr(store, "_clock", lambda: now[0])
+    credential, token = store.issue(OBS_LABEL)
+    client = await raw("overlay", "overlay:obs")
+    assert (await client.auth(token)).kind is Kind.RESPONSE
+
+    for _ in range(4):
+        now[0] += overlay_tokens.MAX_IDLE - timedelta(days=2)
+        await asyncio.sleep(0.1)
+
+    assert [c.credential_id for c in store.usable()] == [credential.credential_id]
+    assert store.verify(token) is not None
 
 
 # ---- authentication ----------------------------------------------------------------------------

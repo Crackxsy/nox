@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -15,6 +16,8 @@ import pytest
 from nox.capabilities.model import CapabilityState
 from nox.core.events.names import E
 from nox.data.db import Database
+from nox.ipc.errors import IpcError
+from nox.node.hub.install.pairing_requests import PairStartRequest
 from nox.node.hub.repo import NodeRepository
 from nox.node.wire import protocol as p
 from nox.node.wire.protocol import NodePairRequest
@@ -424,6 +427,16 @@ async def test_the_pairing_route_answers_starting_until_the_listener_runs(
         redeem = core.lan_runtime.node_pair
         body = NodePairRequest.model_construct()  # not looked at: the listener is not running
         assert await redeem(body) == (503, {"error": "starting"})
+
+
+async def test_no_node_code_while_network_access_is_paused(tmp_path: Path, db: Database) -> None:
+    async with installed(tmp_path, db) as (core, _runtime):
+        core.lan_runtime.paused = True
+        handler = core.registry.get("node.pair.start").handler
+        here = SimpleNamespace(role="shell", client_id="terminal", client=None)
+        with pytest.raises(IpcError) as refused:
+            await handler(here, PairStartRequest())
+        assert refused.value.details == {"reason": "paused"}
 
 
 async def test_the_computer_use_lock_is_one_of_the_access_conditions(

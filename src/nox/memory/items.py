@@ -49,6 +49,12 @@ def is_unconfirmed(source: str) -> bool:
 FORGOTTEN_KEY_SECRET = "nox/memory/forgotten_key"  # noqa: S105 - the secret's name, not a secret
 
 
+def may_reach_a_model(privacy_class: str) -> bool:
+    """Only `normal` entries go into a prompt or a tool result. Which model answers, and whether
+    Nox is on air, is not known here, so anything else stays out of all of them."""
+    return privacy_class == "normal"
+
+
 class PrivacyGate(Protocol):
     def allows_memory_write(self) -> bool: ...
 
@@ -173,7 +179,11 @@ class MemoryService:
         # Unconfirmed rows are left out before cutting to `k`, so ask for more when they crowd it.
         for limit in (k, min(k * 8, _MAX_FETCH), min(k * 64, _MAX_FETCH)):
             rows = await self._ranked(query, limit)
-            readable = [r for r in rows if not is_unconfirmed(r.source)]
+            readable = [
+                r
+                for r in rows
+                if not is_unconfirmed(r.source) and may_reach_a_model(r.privacy_class)
+            ]
             if len(readable) >= k:
                 break
         return readable[:k]

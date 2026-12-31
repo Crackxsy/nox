@@ -10,17 +10,25 @@ Two more facts are kept here because neither the secret store nor the wall clock
 for them alone: that a PIN was set (another or emptied secret store must not read as "no PIN"),
 and the running time at which a lockout began (a clock set forward must not end it).
 
+An entry that cannot be read counts as one full lockout, written back at once, so it ends like any
+other: neither a free guess nor a lockout for good.
+
 Each table holds exactly one row. Neither is part of the append-only audit log: this is mutable
 state by nature, and the attempts themselves are audited separately.
 """
 
 from __future__ import annotations
 
+import math
 import sqlite3
 import threading
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
-from typing import Protocol
+from datetime import UTC, datetime, timedelta
+from typing import Any, Protocol
+
+from nox.security._logging import get_logger
 
 __all__ = [
     "InMemoryPinAttemptStore",
@@ -28,6 +36,12 @@ __all__ = [
     "PinAttemptStore",
     "SqlitePinAttemptStore",
 ]
+
+log = get_logger(__name__)
+
+#: What a damaged entry stands for: the failures that lock, and for how long (`PinManager`).
+_DAMAGED_FAILED = 5
+_DAMAGED_LOCKOUT = timedelta(minutes=15)
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS pin_attempts (
@@ -99,9 +113,20 @@ class SqlitePinAttemptStore:
     such a COMMIT could end is someone else's.
     """
 
-    def __init__(self, conn: sqlite3.Connection, *, lock: threading.RLock | None = None) -> None:
+    def __init__(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        lock: threading.RLock | None = None,
+        clock: Callable[[], datetime] | None = None,
+        monotonic: Callable[[], float] = time.monotonic,
+    ) -> None:
         self._conn = conn
         self._lock = lock or threading.RLock()
+        self._clock = clock or (lambda: datetime.now(UTC))
+        self._monotonic = monotonic
+        #: The lockout of a damaged entry that could not be written back.
+        self._damaged: PinAttemptState | None = None
         with self._lock:
             self._conn.execute(_SCHEMA)
             self._conn.execute(_GUARD_SCHEMA)
@@ -119,11 +144,24 @@ class SqlitePinAttemptStore:
             guard = self._conn.execute("SELECT locked_mono FROM pin_guard WHERE id = 1").fetchone()
         if row is None:
             return PinAttemptState()
-        locked_until = datetime.fromisoformat(row[1]) if row[1] else None
-        locked_mono = None if guard is None or guard[0] is None else float(guard[0])
-        return PinAttemptState(
-            failed=int(row[0]), locked_until=locked_until, locked_mono=locked_mono
-        )
+        try:
+            return _state_of(row[0], row[1], None if guard is None else guard[0])
+        except (ValueError, TypeError, OverflowError):
+            return self._lock_damaged()
+
+    def _lock_damaged(self) -> PinAttemptState:
+        with self._lock:
+            state = self._damaged or PinAttemptState(
+                failed=_DAMAGED_FAILED,
+                locked_until=self._clock() + _DAMAGED_LOCKOUT,
+                locked_mono=self._monotonic(),
+            )
+            log.error("security.pin_attempts_unreadable", locked_until=str(state.locked_until))
+            try:
+                self.save(state)
+            except sqlite3.Error:
+                self._damaged = state
+            return state
 
     def save(self, state: PinAttemptState) -> None:
         locked = state.locked_until.isoformat() if state.locked_until is not None else None
@@ -140,6 +178,7 @@ class SqlitePinAttemptStore:
                 (state.failed, locked),
             )
             self._commit()
+            self._damaged = None
 
     def clear(self) -> None:
         self.save(PinAttemptState())
@@ -157,3 +196,15 @@ class SqlitePinAttemptStore:
                 (int(present),),
             )
             self._commit()
+
+
+def _state_of(failed: Any, locked_until: Any, locked_mono: Any) -> PinAttemptState:
+    """The stored values as a state; `ValueError`/`TypeError` for anything `save` never wrote."""
+    count = int(failed)
+    until = datetime.fromisoformat(locked_until) if locked_until else None
+    mono = None if locked_mono is None else float(locked_mono)
+    if count < 0 or (until is not None and until.tzinfo is None):
+        raise ValueError("not a lockout entry")
+    if mono is not None and not math.isfinite(mono):
+        raise ValueError("not a running time")
+    return PinAttemptState(failed=count, locked_until=until, locked_mono=mono)

@@ -45,6 +45,7 @@ __all__ = [
     "names_a_gate_light",
     "names_an_entrance",
     "require_allowed",
+    "unreleased_cover_reason",
     "without_shuttered_doors",
 ]
 
@@ -233,6 +234,22 @@ def forbidden_reason(
     if domain in PRIVATE_DOMAINS:
         return f"the {domain!r} domain describes people rather than devices and stays private"
     return None
+
+
+def unreleased_cover_reason(
+    entity_id: str, attributes: Mapping[str, Any] | None, released: Iterable[str]
+) -> str | None:
+    """Why a cover may not be moved yet, or `None`.
+
+    Without a device class nothing says that it is a blind, and a gate can have any name: it stays
+    where it is until the user has named it in `home.blind_covers`.
+    """
+    if domain_of(entity_id) != "cover" or _device_class(attributes) or entity_id in released:
+        return None
+    return (
+        "a cover without a device class may be a gate or a door; if it is a blind, add it to "
+        "home.blind_covers"
+    )
 
 
 def is_exposed(entity_id: str, attributes: Mapping[str, Any] | None = None) -> bool:

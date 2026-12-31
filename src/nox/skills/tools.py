@@ -89,9 +89,9 @@ def register_skill_tools(registry: ToolRegistry, service: SkillService, gaps: Ga
     registry.register(
         ToolSpec(
             name="skill.remove",
-            description="Forget a self-built skill (off and deleted).",
+            description="Forget a self-built skill (switched off and moved to the skill trash).",
             input_model=RemoveInput,
-            risk=Risk.LOW,
+            risk=Risk.MEDIUM,
             handler=remove,
             side_effects=True,
             local=True,

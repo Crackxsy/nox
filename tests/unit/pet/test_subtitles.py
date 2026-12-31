@@ -636,3 +636,20 @@ async def test_a_lock_while_the_caption_is_being_published_takes_it_down_again()
     bus.publish = publish  # type: ignore[method-assign]
     await say(bus, "Zwei.", uid="u2")
     assert cleared(bus) == [{"utterance_id": "u2"}]
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "Die Nummer ist 030 1234567.",
+        "Der Drucker hat die Adresse 192.0.2.10.",
+        "Die Praxis liegt in der Beispielstraße 5.",
+        "Mustermann, der Timer steht auf 1/2 Stunde.",
+        "mustermann",
+    ],
+)
+def test_a_caption_shows_numbers_places_and_names_as_they_are_said(
+    monkeypatch: pytest.MonkeyPatch, sentence: str
+) -> None:
+    monkeypatch.setenv("USERNAME", "mustermann")
+    assert caption_text(sentence) == sentence

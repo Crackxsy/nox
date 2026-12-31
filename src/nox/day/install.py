@@ -113,6 +113,7 @@ def install(core: _Core) -> DayRuntime | None:
         refresh_s=cfg.refresh_minutes * 60.0,
         lookahead_days=cfg.lookahead_days,
         clock=_local_now,
+        verify_stored=True,
     )
     repo = ReminderRepository(core.db)
 

@@ -37,6 +37,7 @@ from nox.util.proc import descendants_of, kill_processes, kill_with_children
 log = get_logger(__name__)
 
 __all__ = [
+    "DatedLauncher",
     "LaunchedServer",
     "ProcessLauncher",
     "RefusingLauncher",
@@ -340,6 +341,47 @@ class RefusingLauncher:
     ) -> LaunchedServer:
         del argv, cwd, env, network, server_id, hosts
         raise McpClientError(self.refusal)
+
+
+class DatedLauncher:
+    """The accepted weaker sandbox ends on a date, and Nox may run past it: `accepted` is asked at
+    every start, and `build` gives the launcher for its answer (a sandbox keeps the one it was
+    made with)."""
+
+    def __init__(
+        self, build: Callable[[bool], ServerLauncher], accepted: Callable[[], bool]
+    ) -> None:
+        self._build = build
+        self._accepted = accepted
+        self._built: dict[bool, ServerLauncher] = {}
+
+    def _current(self) -> ServerLauncher:
+        accepted = self._accepted()
+        if accepted not in self._built:
+            self._built[accepted] = self._build(accepted)
+        return self._built[accepted]
+
+    @property
+    def sandboxed(self) -> bool:
+        return self._current().sandboxed
+
+    @property
+    def refusal(self) -> str:
+        return str(getattr(self._current(), "refusal", "") or "")
+
+    async def launch(
+        self,
+        argv: Sequence[str],
+        *,
+        cwd: Path,
+        env: Mapping[str, str],
+        network: bool,
+        server_id: str,
+        hosts: Sequence[str] = (),
+    ) -> LaunchedServer:
+        return await self._current().launch(
+            argv, cwd=cwd, env=env, network=network, server_id=server_id, hosts=hosts
+        )
 
 
 def _without_sandbox(job: JobLike | None, why: str, *, allow_unsandboxed: bool) -> ServerLauncher:

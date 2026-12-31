@@ -18,7 +18,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { failureKind } from '../../../shared/errors';
+import { failureKind, ipcReason } from '../../../shared/errors';
 import { formatTimestamp } from '../../../shared/format';
 import { refusalText, useIpcAction, useRefreshOnConnect, useWhileVisible } from '../hooks';
 import { fill, type Lang, type T } from '../i18n';
@@ -219,11 +219,12 @@ export function DevicesSection({
     return run('pair', async (c) => {
       let payload: Record<string, unknown>;
       try {
-        payload = await api.lanPairStart(c, name, pin.trim());
+        payload = await api.lanPairStart(c, name, pin.trim(), view.kind === 'ready' ? view.status.networks : '');
       } catch (e) {
         // Refused: perhaps a PIN was set since this page last looked. Look again, so the field
         // for it is there when the person reads why it did not work.
-        if (failureKind(e) === 'refused') void load(c, () => false, true);
+        // Likewise for a second network that joined meanwhile: show the warning.
+        if (failureKind(e) === 'refused' || ipcReason(e) === 'several_networks') void load(c, () => false, true);
         throw e;
       }
       const result = parseLanPairing(payload);
@@ -324,7 +325,7 @@ export function DevicesSection({
   const notRunning = !status.running;
   /** A paired device pairs only with the PIN, which needs one to be set. */
   const canPair = !device || status.pinSet;
-  const technical = !device && (status.error || status.warning);
+  const technical = !device && !status.paused && (status.error || status.warning);
   const lede = notRunning ? (status.error ? t('lan_failed') : t('lan_starting')) : t('lan_pair_lede');
   const copyLine =
     copy === 'copied' ? t('lan_pair_copied') : copy === 'failed' ? t('lan_pair_copy_failed') : '';
@@ -347,6 +348,10 @@ export function DevicesSection({
       <p role="status" className={banner ? 'banner banner--ok' : 'sr-only'}>
         {banner ? fill(t('lan_pair_done'), banner) : ''}
       </p>
+
+      {/* In plain sight: whoever updated to this has to learn what to do. */}
+      {status.paused && <p className="alert">{t('lan_paused')}</p>}
+      {status.several && <p className="alert">{t('lan_several')}</p>}
 
       <section aria-labelledby="h-lan-devices">
         <div className="rail-head">
@@ -466,6 +471,7 @@ export function DevicesSection({
           </button>
         </div>
         <p className="lede">{lede}</p>
+        {status.several && canPair && <p className="alert">{t('lan_several')}</p>}
         {error && (
           <p role="alert" className="alert">
             {error}

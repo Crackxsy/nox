@@ -29,6 +29,7 @@ requests.
 | A runaway or hung AI | Kill switch lives below the AI layer, in the supervisor; panic mode; budget limits. |
 | Tampering with audit or security config | Hash-chain verified at boot; changes to the security core require a PIN; config changes are themselves audited. |
 | Data loss | Checkpoints; the vault is the source of truth; Nox-written notes can be rolled back. |
+| The computer is taken into a foreign network | The network listener (47843) serves only when every router of every default route was confirmed by a person at this computer pairing a device (dashboard or `nox pair`; more than one network is only saved after a yes to exactly that set). A default route through a virtual, tunnel or VPN adapter other than a bridge or Hyper-V switch, or an unnamed one, or without a readable router (direct PPPoE or mobile connection, a silent router), keeps it closed. Limits: such adapters are told by name and driver description, so a VPN with an unremarkable name is taken for a router; only where there is no router to ask (macOS) the address range stands in; a router's hardware address can be copied; and the node port is not held to this (no new node is paired while it is closed). |
 | A device in the home network reaches the node port (47844) | Mutual TLS 1.3: only a client certificate of this installation's authority completes the handshake; serial denylist, revoked pairings and the paired key are checked before the upgrade; no browser `Origin`. See "Nodes" below. |
 | A device in the home network during node pairing (a look-alike core, a spoofed address, guessed codes) | The pairing link carries the authority's SHA-256 fingerprint and the node compares it before it sends the code, so there is no first-contact trust and no browser warning to click through; the code is single-use, valid 5 minutes and rate-limited; afterwards the node trusts only the pinned authority. Flooding the pairing endpoint or claiming addresses can deny service, never grant access ([Accepted limits (nodes)](#accepted-limits-nodes)). |
 | A compromised node (malware on a laptop, a stolen laptop) | Role `node`: a fixed JSON-RPC allow-list - no memory, audit, config, prompts or other nodes; refused messages are audited and cut the connection; revocation closes it at once; certificates live 30 days; its results are untrusted (schema-checked, bounded, tainting). The one way to talk to Nox is a voice satellite's text, and only with two keys: `voice` enabled on the device *and* switched on for it on the core by the owner (with the PIN when one is set; a persisted fact, checked for every utterance); its turns run in a conversation of their own, approve nothing, and what Nox learns from them waits for confirmation. What it can still do - stop Nox, lock devices out during its own computer-use session, ask what a person in that room could ask - is listed in [Accepted limits (nodes)](#accepted-limits-nodes). See "Satellites" below. |
@@ -87,7 +88,7 @@ the sentence being said, one event of its own that only the `pet` role may recei
 devices never get it, and `nox.ipc.pet_view` withholds it from the pet while the privacy mode is
 PRIVATE. The core (`nox.pet.subtitles`) sends it only for Nox's own sentences routed to both
 outputs (speech for the headphones alone only with `pet.subtitles_private`, a second opt-in,
-because the pet window is not hidden from a screen capture), with secret values, addresses and user names in paths masked, and not while Nox is muted
+because the pet window is not hidden from a screen capture), with secret values, e-mail addresses and user names in paths masked, and not while Nox is muted
 or stopped, private mode is on (a caption already up is taken down at once), the stream mode or a
 stream is on, or any game runs or a program owns the screen (`nox.desktop.game_guard`, asked fresh
 for every sentence; a check that cannot answer means no caption).
@@ -484,6 +485,12 @@ Raspberry Pi that is bubblewrap (`bwrap`):
   (only the user's `mcp.allow_unsandboxed` starts those as plain processes); if only the egress path fails, runs without declared
   egress still work and declared egress is refused.
 
+**Disk and egress, Linux and Windows.** A run is ended when its work folder grows past
+`Limits.disk_bytes` (2 GiB); this is measured from outside, so deleted files still held open and
+alternate data streams are not counted, and only a quota of the kernel would close that. The egress
+proxy of a run serves at most 64 connections at once, closes one on which nothing moved for five
+minutes and passes at most 2 GiB in both directions together.
+
 For this, `nox.service` allows the namespaces bwrap creates and the `@mount` system calls inside
 them, and does not over-mount `/proc` (`ProtectKernelTunables=`/`ProtectKernelLogs=` would make
 the kernel refuse the sandbox its own `/proc`). The core itself still holds no capabilities.
@@ -582,6 +589,8 @@ falling back to a low-integrity token only where no AppContainer profile can be 
   AppContainer counts as strong and shell commands run without `hands.accept_weak_sandbox`. A
   timeout, a crash, a connection or an unknown listener table counts as reachable (fail closed).
   The rules are never assumed: without them, or if they do not take effect, the probe says so.
+- **The weaker sandbox ends on a date:** `hands.accept_weak_sandbox` only counts together with
+  `hands.accept_weak_sandbox_until`, at most 7 days ahead.
 - **Declared egress:** the run's proxy listens on a named pipe whose DACL names only the run's
   container SID; a forwarder in the same container listens on `127.0.0.1` in that container's port
   block and relays into the pipe. The proxy checks the per-run credentials (random per run, `407`

@@ -83,9 +83,10 @@ Later, open the dashboard with a click on the Nox icon next to the clock. A book
 
 There is no automatic update on Windows: run the newer installer over the old one.
 
-To remove Nox: *Settings → Apps → Installed apps → Nox → Uninstall*. Your notes and Nox's data
-(by default in `%APPDATA%\Nox`) stay. Delete them yourself if you want them gone; look inside
-first, because the default notes folder lies in there ([`PRIVACY.md`](PRIVACY.md)).
+To remove Nox: *Settings → Apps → Installed apps → Nox → Uninstall*. It asks whether to remove
+Nox's data (by default in `%APPDATA%\Nox`) too; keeping it is the default, and your notes are never
+removed. If you delete the folder yourself, look inside first, because the default notes folder lies
+in there ([`PRIVACY.md`](PRIVACY.md)).
 
 ## For people who program
 
