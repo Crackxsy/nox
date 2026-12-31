@@ -415,13 +415,15 @@ class PinManager:
             return True
 
     def _running_time_left(self, state: PinAttemptState) -> float:
-        """Seconds of running time the lockout still lasts. 0 after the computer was restarted:
-        the running time began again then, and only the date is left to go by."""
+        """Seconds of running time the lockout still lasts. After the computer was restarted the
+        running time began again, so it all counts since then: a date set forward ends nothing,
+        and the wait is never longer than one lockout."""
         if state.locked_mono is None:
             return 0.0
-        elapsed = self._monotonic() - state.locked_mono
-        if elapsed < 0:
-            return 0.0
+        now = self._monotonic()
+        elapsed = now - state.locked_mono
+        if elapsed < 0:  # restarted since
+            elapsed = max(now, 0.0)
         return max(self._lockout.total_seconds() - elapsed, 0.0)
 
     def set_pin(self, pin: str, *, by: str = "user") -> None:

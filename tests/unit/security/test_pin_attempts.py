@@ -95,3 +95,34 @@ def test_a_damaged_lockout_entry_counts_as_one_lockout_that_ends(
     run[0] += 16 * 60
     assert pin.verify_pin("246810").ok
     db.close()
+
+
+def test_a_restart_with_the_clock_set_forward_does_not_end_a_lockout(tmp_path: Path) -> None:
+    db = Database(tmp_path / "nox.db")
+    now = [datetime(2026, 10, 19, 12, 0, tzinfo=UTC)]
+    run = [50_000.0]
+    secrets = InMemorySecretStore()
+
+    def manager() -> PinManager:
+        return PinManager(
+            secrets,
+            attempts=SqlitePinAttemptStore(db.connection, lock=db.lock),
+            clock=lambda: now[0],
+            monotonic_clock=lambda: run[0],
+        )
+
+    pin = manager()
+    pin.set_pin("246810")
+    for _ in range(5):
+        pin.verify_pin("000000")
+
+    # The computer is restarted and its date set a day ahead.
+    run[0], now[0] = 40.0, now[0] + timedelta(days=1)
+    refused = manager().verify_pin("246810")
+    assert not refused.ok and refused.locked
+    assert refused.locked_until == now[0] + timedelta(seconds=15 * 60 - 40)
+
+    # Once the computer has run as long as a lockout lasts, the owner is let in: never longer.
+    run[0] = 15 * 60
+    assert manager().verify_pin("246810").ok
+    db.close()

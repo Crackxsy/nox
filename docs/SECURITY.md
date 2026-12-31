@@ -430,7 +430,8 @@ That a PIN was set is noted in the database next to the attempt counter: with an
 `security.secret_store`, or an emptied keyring, the PIN counts as set and cannot be verified, so
 everything that needs it stays closed until the earlier store is back or `nox pin reset` has run.
 A lockout ends only when both the date and the computer's running time say 15 minutes have passed;
-after a restart of the computer only the date is left.
+after a restart of the computer the running time counts from that start, so a date set forward
+ends nothing and the wait is never longer than 15 minutes.
 
 **Forgotten PIN.** Quit Nox and open "Nox - reset the PIN" in the Windows Start menu (it runs
 `nox pin reset`; elsewhere run that command yourself). It removes the PIN without the old one,
