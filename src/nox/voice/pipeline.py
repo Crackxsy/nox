@@ -53,6 +53,7 @@ from nox.core.events import (
     TtsStarted,
     VoiceKillPhrase,
     VoiceStopPhrase,
+    VoiceSttFailed,
 )
 from nox.util.aio import aclose
 from nox.voice._logging import get_logger
@@ -235,6 +236,8 @@ class DefaultVoicePipeline:
         #: End of the last utterance (clock) and the silence that decided it.
         self._last_end: tuple[float, int] | None = None
         self._resumed_after_ms: int | None = None
+        #: Recognition failures in a row on words that were for Nox.
+        self._stt_failures = 0
         self._previous_addressed = False
         #: Until when (clock) the microphone may still hear one of Nox's tones.
         self._cue_until = float("-inf")
@@ -793,7 +796,17 @@ class DefaultVoicePipeline:
             )
         except Exception as exc:  # noqa: BLE001 - engine failure must not kill the listen loop
             log.error("voice.stt_failed", error=loggable_error(exc))
+            # Only what was certainly said to Nox is answered: a failure on talk in the room
+            # must not make Nox speak up.
+            after_name = ended_at - duration_ms / 1000.0 <= self._follow_up_until
+            if forced or after_name or decision is GateDecision.WAKE:
+                self._stt_failures += 1
+                payload = VoiceSttFailed(
+                    language=self.config.language, failures=self._stt_failures
+                ).model_dump(mode="json")
+                await self._emit(E.VOICE_STT_FAILED, payload)
             return
+        self._stt_failures = 0
         transcribed_at = self._clock()
         text = transcript.text.strip()
         if not text:
@@ -983,6 +996,13 @@ class DefaultVoicePipeline:
         synthesised (`_plan_lookahead`). The first sentence after a voice turn's transcript is
         timed (`nox.voice.latency`).
         """
+        if (
+            not request.prepared_clip
+            and request.text.strip()
+            and not self._as_spoken(request).strip()
+        ):
+            await self._finish(request, ok=True, reason="")  # only markup: nothing to hear
+            return
         generation = self._generation
         speech = _Speech(
             request=request,

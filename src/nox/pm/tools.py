@@ -93,10 +93,7 @@ def make_project_list_tool(repo: PmVaultRepo) -> ToolSpec:
 
     return ToolSpec(
         name="pm.project.list",
-        description=(
-            "List the projects in Nox's own development vault (the work on Nox itself, "
-            "not the user's plans)."
-        ),
+        description="Nox's own development projects. Work on Nox itself, not the user's plans.",
         input_model=_EmptyInput,
         risk=Risk.READ,
         side_effects=False,
@@ -114,7 +111,7 @@ def make_epic_list_tool(index: PmIndex) -> ToolSpec:
 
     return ToolSpec(
         name="pm.epic.list",
-        description=("List epics of Nox's own development backlog, optionally filtered by status."),
+        description="Epics of Nox's own development backlog.",
         input_model=_EpicListInput,
         risk=Risk.READ,
         side_effects=False,
@@ -136,10 +133,7 @@ def make_story_list_tool(index: PmIndex) -> ToolSpec:
 
     return ToolSpec(
         name="pm.story.list",
-        description=(
-            "List stories of Nox's own development backlog, optionally filtered by epic "
-            "and/or status."
-        ),
+        description="Stories of Nox's own development backlog.",
         input_model=_StoryListInput,
         risk=Risk.READ,
         side_effects=False,
@@ -234,8 +228,7 @@ def make_focus_today_tool(focus: FocusService) -> ToolSpec:
     return ToolSpec(
         name="pm.focus.today",
         description=(
-            "Nox's own development backlog for today: open stories about building Nox, ranked "
-            "by status/priority, with reasons. This is NOT the user's day - for their "
+            "Today's open stories about building Nox. This is NOT the user's day - for their "
             "appointments and reminders use the calendar and reminder tools."
         ),
         input_model=_EmptyInput,

@@ -312,6 +312,11 @@ export interface VoiceStopPhrase {
   language?: string;
 }
 
+export interface VoiceSttFailed {
+  language?: string;
+  failures?: number;
+}
+
 export interface TtsStarted {
   text: string;
   channel: string;

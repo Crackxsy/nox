@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 
 from nox.node.device.world.catalogue import world_tools
+from nox.node.hub.registry import SESSION_RESULT_KEY
 from nox.node.hub.world_routes import MAX_SESSION_MINUTES, NodeActions, NodeControl, NodeLookups
 from nox.node.wire.protocol import NodeHello, Ping, SessionReport
 from nox.security.model import PermissionRequest, Risk
@@ -36,7 +37,9 @@ async def test_a_stop_ends_the_session_on_the_node() -> None:
     world, seen = device_world()
     tools = world_tools(world)
     start = tools["computer.session_start"]
-    await start.handler(start.args.model_validate({"purpose": "Fenster ordnen"}))
+    await start.handler(
+        start.args.model_validate({"purpose": "Fenster ordnen", "program": "notepad.exe"})
+    )
     world.stop("stopped_by_core")  # what `NodeAgent.on_stop` calls on nox/kill
     pointer = tools["computer.pointer"]
     answer = await pointer.handler(pointer.args.model_validate({"action": "click"}))
@@ -54,7 +57,9 @@ def _answer_with(report: dict[str, Any] | None, **result: Any) -> dict[str, Any]
 
 
 async def _start(specs: dict[str, Any]) -> dict[str, Any]:
-    return await route_call(specs, "computer.session_start", {"purpose": "Datei speichern"})
+    return await route_call(
+        specs, "computer.session_start", {"purpose": "Datei speichern", "program": "notepad.exe"}
+    )
 
 
 async def test_a_node_session_grants_input_on_that_node_only_and_shows_who_is_controlled(
@@ -235,7 +240,9 @@ async def test_the_node_reports_its_sessions_with_a_growing_generation() -> None
     before = world.session_report()
     assert before["active"] is False and before["id"] == ""
     start = tools["computer.session_start"]
-    await start.handler(start.args.model_validate({"purpose": "Fenster ordnen"}))
+    await start.handler(
+        start.args.model_validate({"purpose": "Fenster ordnen", "program": "notepad.exe"})
+    )
     running = world.session_report()
     assert running["active"] and running["gen"] > before["gen"] and len(running["id"]) == 32
     end = tools["computer.session_end"]
@@ -539,3 +546,64 @@ async def test_the_listener_drops_a_node_for_a_violation(
         while True:
             await asyncio.wait_for(ws.recv(), 5)
     assert node.node_id not in listener.sessions
+
+
+async def test_a_said_stop_takes_the_grant_back_and_asks_the_node_to_end() -> None:
+    granted: list[Any] = []
+    revoked: list[str] = []
+    asked: list[str] = []
+    engine = SimpleNamespace(grant_temporary=granted.append, revoke=revoked.append)
+    entry = registry_entry(LAPTOP, "Laptop", linked=BROWSER)
+
+    async def end_on_node(target: Any) -> dict[str, Any]:
+        asked.append(target.device_id)
+        return {}  # no answer yet
+
+    control = NodeControl(
+        engine,
+        lambda _n: None,
+        NodeLookups(entry=lambda device_id: entry if device_id == LAPTOP else None),
+        NodeActions(end_on_node=end_on_node),
+    )
+    control.answered(LAPTOP, session_report(2, True))
+    assert len(granted) == 1
+
+    control.stop_sessions()
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+
+    assert revoked == [granted[0].grant_id] and asked == [LAPTOP]
+    assert control.active()  # the lock stays until the node reports the session over
+    control.observe(LAPTOP, session_report(2, True))  # a report sent before the end arrived
+    assert len(granted) == 1
+    control.observe(LAPTOP, session_report(3, False))
+    assert not control.active()
+
+
+async def test_a_stop_while_the_start_is_still_on_its_way_ends_that_session_too() -> None:
+    granted: list[Any] = []
+    asked: list[str] = []
+    engine = SimpleNamespace(grant_temporary=granted.append, revoke=lambda _id: None)
+    entry = registry_entry(LAPTOP, "Laptop", linked=BROWSER)
+
+    async def end_on_node(target: Any) -> dict[str, Any]:
+        asked.append(target.device_id)
+        return {}  # no answer yet
+
+    control = NodeControl(
+        engine,
+        lambda _n: None,
+        NodeLookups(entry=lambda _device_id: entry),
+        NodeActions(end_on_node=end_on_node),
+    )
+
+    async def start(**_kw: Any) -> dict[str, Any]:
+        control.stop_sessions()  # said while the node was still opening the session
+        return {SESSION_RESULT_KEY: session_report(2, True)}
+
+    await control.around("computer.session_start")(entry, {}, start)
+    await asyncio.sleep(0)
+
+    assert granted == [] and LAPTOP in asked and control.active()
+    control.observe(LAPTOP, session_report(3, False))
+    assert not control.active()

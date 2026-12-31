@@ -229,7 +229,7 @@ def make_vault_append_inbox_tool(
 
     return ToolSpec(
         name="vault.append_inbox",
-        description="Write a new Nox-authored note to 00 - Inbox with provenance frontmatter.",
+        description="Write a new note to the inbox. Nox-authored, in 00 - Inbox, with provenance.",
         input_model=VaultAppendInboxInput,
         risk=Risk.MEDIUM,
         side_effects=True,

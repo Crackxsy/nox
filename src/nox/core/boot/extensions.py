@@ -49,6 +49,8 @@ DEFAULT_EXTENSIONS: tuple[str, ...] = (
     "home",
     "files",
     "hands",
+    # `app.open` and `web.open`: an installed program, a page in the user's browser.
+    "apps",
     "desktop",
     # Playback control of this computer; before "node", which routes `media.control`.
     "media",

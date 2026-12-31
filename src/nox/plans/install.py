@@ -100,12 +100,7 @@ def install(core: CoreLike) -> PlansRuntime:
     book = PlanBook(queue=queue, tasks=tasks)
 
     register_plan_tools(core.tool_registry, book, burden=burden)
-    register_plan_ipc(
-        core.registry,
-        book,
-        tools=core.tool_registry,
-        device_guard=lambda: core.registry.policy.pins.device_guard,
-    )
+    register_plan_ipc(core.registry, book, tools=core.tool_registry)
     queue.start()
 
     log.info("plans.installed")

@@ -132,6 +132,7 @@ from nox.core.events.system import (
     VoiceCaptureNotice,
     VoiceKillPhrase,
     VoiceStopPhrase,
+    VoiceSttFailed,
 )
 
 __all__ = [
@@ -242,4 +243,5 @@ __all__ = [
     "VoiceCaptureNotice",
     "VoiceKillPhrase",
     "VoiceStopPhrase",
+    "VoiceSttFailed",
 ]

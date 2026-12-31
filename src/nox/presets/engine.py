@@ -16,10 +16,12 @@ matches does the sentence continue on its ordinary path. The longest matching ph
 from __future__ import annotations
 
 import asyncio
+import copy
 import re
 import time
 import unicodedata
 from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -34,6 +36,7 @@ from nox.core.config.presets import (
     SayStep,
     SceneStep,
     SwitchStep,
+    ToolStep,
     WaitStep,
 )
 from nox.core.logging import get_logger
@@ -59,6 +62,19 @@ _SPACES = re.compile(r"\s+")
 #: Longest sentence still treated as a command rather than as talk. A phrase plus a couple of
 #: filler words ("gaming mode bitte an") fits; a sentence that explains something does not.
 MAX_COMMAND_WORDS = 6
+
+#: The words that may stand around a phrase (as `normalise` writes them). Any other word means the
+#: sentence says more than the phrase - "kein gaming mode", "gaming mode beenden" - and goes to
+#: the model instead. A list of negations would always miss one.
+_FILLER_WORDS = frozenset(
+    """
+    nox hey hi hallo ok okay bitte please mal jetzt dann doch gleich wieder now then
+    an ein einschalten anschalten anmachen aktivieren starten start starte aktivier aktiviere
+    mach mache schalte schalt geh gehe los lass lasst uns wir ich will wollen mochte mochten
+    den die das der dem in im ins zu zum zur auf modus mode zeit preset routine
+    on turn switch activate enable run launch go the let lets s to time i we want
+    """.split()
+)
 
 #: Openings that make a sentence a question about a preset rather than a request for it. A
 #: transcript rarely carries a question mark, so the first word has to carry that job. Sentences
@@ -119,6 +135,10 @@ _QUESTION_OPENERS = frozenset(
 
 #: Which tool each home step calls. The step field names match the tool input models exactly, so
 #: the arguments are the step itself minus its discriminator.
+#: Set while a `tool` step runs. Such a step may name any tool, so it gets none of what a profile
+#: lets the other preset steps do without asking.
+IN_TOOL_STEP: ContextVar[bool] = ContextVar("nox_preset_tool_step", default=False)
+
 _HOME_TOOLS: dict[type, str] = {
     LightStep: "home.light",
     SwitchStep: "home.switch",
@@ -156,8 +176,13 @@ def normalise(text: str) -> str:
     return _SPACES.sub(" ", _NOT_WORD.sub(" ", without_accents)).strip()
 
 
+def _only_fillers(haystack: str, needle: str) -> bool:
+    return all(word in _FILLER_WORDS for word in haystack.replace(needle, " ").split())
+
+
 def match_phrase(text: str, presets: list[PresetConfig]) -> PresetConfig | None:
-    """Find the enabled preset whose longest registered phrase occurs in `text`.
+    """Find the enabled preset whose longest registered phrase occurs in `text`, with nothing but
+    filler words around it.
 
     Like the fast path in `nox.ai.fastpath`, this must never swallow a real question. Talking
     *about* a preset is not activating it, so two guards come before the search: a question mark
@@ -180,7 +205,8 @@ def match_phrase(text: str, presets: list[PresetConfig]) -> PresetConfig | None:
             continue
         for phrase in preset.triggers.phrases:
             needle = f" {normalise(phrase)} "
-            if len(phrase) > best_length and needle in haystack:
+            found = len(phrase) > best_length and needle in haystack
+            if found and _only_fillers(haystack, needle):
                 best, best_length = preset, len(phrase)
     return best
 
@@ -337,9 +363,17 @@ class PresetRunner:
         if isinstance(step, RunStep):
             return await self._perform_run(step, say)
 
-        tool = _HOME_TOOLS[type(step)]
-        arguments = step.model_dump(exclude={"kind"}, exclude_none=True)
-        outcome = await self._call_tool(tool, arguments)
+        if isinstance(step, ToolStep):
+            # A copy: what a tool does to its arguments must not reach the configuration.
+            tool, arguments = step.tool, copy.deepcopy(step.arguments)
+        else:
+            tool = _HOME_TOOLS[type(step)]
+            arguments = step.model_dump(exclude={"kind"}, exclude_none=True)
+        marked = IN_TOOL_STEP.set(isinstance(step, ToolStep))
+        try:
+            outcome = await self._call_tool(tool, arguments)
+        finally:
+            IN_TOOL_STEP.reset(marked)
         return "" if outcome.ok else (failure_reason(outcome) or f"{tool} failed")
 
     async def _perform_run(self, step: RunStep, say: Announcer) -> str:

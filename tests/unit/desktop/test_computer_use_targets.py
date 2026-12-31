@@ -91,7 +91,8 @@ def make(rec: Recorder, **kwargs: Any) -> ComputerUse:
         process_name=lambda pid: PROCESSES.get(pid, ""),
         **kwargs,
     )
-    computer.start_session(minutes=5, max_actions=50)
+    program = PROCESSES.get(rec.front[0]) or "notepad.exe"
+    computer.start_session(minutes=5, max_actions=50, program=program)
     return computer
 
 

@@ -3,12 +3,16 @@ with conditions that are plain fakes. The two real conditions are pinned by `tes
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import pytest
 
-from nox.ipc.dispatch import client_context
+from nox.ipc.dispatch import ROLE_ALLOWLIST, client_context
 from nox.ipc.errors import ERR_PERMISSION, IpcError
+from nox.ipc.roles import NODE_ROLE
+from nox.remote.models import DeviceRow
+from nox.security import access
 from nox.security.access import (
     ALLOW,
     APPROVAL,
@@ -49,21 +53,56 @@ def test_the_calm_requests_are_exactly_these() -> None:
     assert (
         frozenset(
             {
-                "state.get",
-                "health.get",
-                "health.history",
-                "config.effective",
-                "config.get",
+                # stop, mute, answer a prompt
                 "security.kill",
                 "security.panic",
-                "security.pin.status",
                 "voice.mute",
-                "plugin.status",
-                "secrets.status",
                 "security.permission.reply",
                 "security.permission.pending",
-                "personality.get",
+                # the connection itself
+                "ipc.ping",
+                "ipc.subscribe",
+                # reading only
+                "ai.providers",
+                "ai.setup.status",
+                "clip.list",
+                "config.effective",
+                "config.get",
+                "consent.list",
+                "data.status",
                 "day.today",
+                "desktop.computer.status",
+                "extend.list",
+                "health.get",
+                "health.history",
+                "home.list",
+                "home.status",
+                "lan.devices.list",
+                "lan.status",
+                "mcp.servers.list",
+                "mcp.tools.list",
+                "memory.profile.list",
+                "node.computer.status",
+                "node.list",
+                "noxos.claim.status",
+                "noxos.ssh.status",
+                "personality.get",
+                "plans.list",
+                "plugin.status",
+                "presets.list",
+                "remote.devices.list",
+                "secrets.status",
+                "security.pin.status",
+                "skills.list",
+                "state.get",
+                "stream.funken.top",
+                "stream.overlay.status",
+                "stream.session.status",
+                "twitch.auth.status",
+                "views.list",
+                "voice.hearing.status",
+                "voice.model.status",
+                "watch.list",
             }
         )
         == CALM_UI_REQUESTS
@@ -71,20 +110,36 @@ def test_the_calm_requests_are_exactly_these() -> None:
     assert frozenset({"chat.send", "voice.ptt"}) == CONVERSATION_UI_REQUESTS
 
 
+def test_every_calm_request_is_a_request_the_core_knows() -> None:
+    """A misspelt name would leave the real request locked."""
+    root = Path(access.__file__).resolve().parents[1]
+    sources = "".join(
+        path.read_text(encoding="utf-8")
+        for path in root.rglob("*.py")
+        if path != Path(access.__file__).resolve()
+    )
+    for name in sorted(CALM_UI_REQUESTS):
+        prefix, _, last = name.rpartition(".")
+        built = last == "status" and f'"{prefix}"' in sources  # f"{prefix}.status"
+        assert f'"{name}"' in sources or built, name
+
+
 @pytest.mark.parametrize(
     ("name", "calm"),
     [
         ("state.get", True),
-        ("ipc.ping", True),  # the `ipc.` namespace
-        ("plans.list", True),  # a `.list`
-        ("lan.status", True),  # a `.status`
+        ("plans.list", True),
+        ("ai.providers", True),
+        ("stream.funken.top", True),
+        ("anything.list", False),  # a name's ending says nothing about what it does
+        ("anything.status", False),
+        ("ipc.anything", False),
         ("plans.approve", False),
         ("config.set", False),
         ("chat.send", False),  # talking is its own class
-        ("statelist", False),  # not a suffix of a segment
     ],
 )
-def test_a_request_is_calm_by_list_namespace_or_suffix(name: str, calm: bool) -> None:
+def test_a_request_is_calm_only_by_name(name: str, calm: bool) -> None:
     assert calm_ui_request(name) is calm
     assert conversation_request(name) is (name in {"chat.send", "voice.ptt"})
 
@@ -509,3 +564,11 @@ async def test_the_real_locks_speak_in_a_fixed_order() -> None:
         if not lock_first:
             policy.add_condition(InputLock(lambda: True))
         assert policy.condition_names() == ("input_lock", "node_session")
+
+
+def test_role_names_and_peer_class_names_stay_apart() -> None:
+    """`remote` is a role (the Telegram companion): no network class may be called like a role,
+    or an allow rule reads two ways (#207)."""
+    roles = {*ROLE_ALLOWLIST, NODE_ROLE, DeviceRow.model_fields["role"].default}
+    assert "remote" in roles
+    assert not roles & {peer.value for peer in PeerClass}

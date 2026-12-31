@@ -855,10 +855,10 @@ async def test_pushed_events_carry_no_own_words_to_a_device(core: NoxCore) -> No
 
 
 #: Every registered request the calm rule lets through while Nox controls mouse and keyboard
-#: (`nox.security.access.calm_ui_request`: the explicit list, `ipc.*`, `*.list`, `*.status`). A new
-#: name here must only read or stop: a state-changing `x.status` turns this red on purpose.
+#: (`nox.security.access.CALM_UI_REQUESTS`). A new name here must only read or stop.
 CALM_SNAPSHOT = frozenset(
     {
+        "ai.providers",
         "ai.setup.status",
         "clip.list",
         "config.effective",
@@ -893,6 +893,7 @@ CALM_SNAPSHOT = frozenset(
         "security.pin.status",
         "skills.list",
         "state.get",
+        "stream.funken.top",
         "stream.overlay.status",
         "stream.session.status",
         "twitch.auth.status",
@@ -914,7 +915,6 @@ if sys.platform == "win32":
 #: this list or into `CALM_SNAPSHOT` - nothing is left undecided by default.
 LOCKED_SNAPSHOT = frozenset(
     {
-        "ai.providers",
         "ai.setup.check",
         "ai.setup.start",
         "capabilities.report",
@@ -978,7 +978,6 @@ LOCKED_SNAPSHOT = frozenset(
         "skills.forget",
         "skills.restore",
         "stream.audio_track.setup",
-        "stream.funken.top",
         "stream.overlay.revoke",
         "stream.overlay.setup",
         "twitch.auth.disconnect",

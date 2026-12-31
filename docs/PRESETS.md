@@ -18,16 +18,27 @@ fresh installation has no presets and no programs, and can therefore run nothing
 | Start a program | runs one program you registered | — |
 | Say | Nox says one sentence | — |
 | Wait | pauses before the next step | — |
+| Tool | calls one of Nox's tools with fixed arguments, e.g. `obs.scene.switch`, `media.control`, `reminder.set`, `app.open` | what the tool needs |
 
 Steps run in order. **A preset is not a transaction:** if the lamp is unplugged, that step is
 reported and the remaining steps still run, so the program still starts. Nox says which step did
 not work rather than claiming the whole preset failed - or, worse, that it worked.
+
+A tool step is checked like every other call: a tool that would ask still asks, and a refusal is
+reported as a failed step. What a profile lets the other steps do without asking (home things,
+program starts) does not reach it. It cannot call the preset tools.
+
+```yaml
+- {kind: tool, tool: obs.scene.switch, arguments: {scene: "Start"}}
+```
 
 ## What can start a preset
 
 * **A phrase.** "Gaming mode" is matched before any language model is asked, in microseconds.
   Talking *about* a preset does not activate it: a question mark, a question word at the start
   ("was", "kannst", "how", …) or a sentence longer than six words goes to the model instead.
+  Only polite words may stand around the phrase ("Nox, starte bitte …"). Any other word - "kein",
+  "nicht", "beenden", "off" - hands the sentence to the model, so saying no never starts it.
 * **A time of day**, optionally limited to certain weekdays.
 * **A program starting or ending** - `RocketLeague.exe`, say. The program has to be listed in
   `sensors.game.process_names` as well, which is what makes Nox watch for it.
@@ -48,6 +59,11 @@ there and nothing else:
   programs depending on how Nox happened to start.
 * Every start goes through the same permission check and the same audit entry as any other tool
   call, and stops with the kill switch.
+
+**Opened or waited for.** A program is opened and left running; only a start that fails right
+away is reported. A script or interpreter (`.cmd`, `.ps1`, `.py`, PowerShell, …) is waited for and
+ended at its time limit (`timeout_s`). `wait: true` or `wait: false` on the entry overrides this. A
+program Nox opened still ends when Nox itself is quit.
 
 Use **Test** after adding one. A path that moved or a script that needs its own working directory
 is the kind of mistake only a real start finds.

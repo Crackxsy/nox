@@ -437,9 +437,114 @@ def _english(text: str) -> str:
     return text.replace(" & ", " and ")
 
 
+# -- markup ------------------------------------------------------------------------------------
+
+_SPOKEN_LINK = {"de": "ein Link", "en": "a link"}
+CODE_NOTICE = {"de": "Den Code siehst du im Chat.", "en": "The code is in the chat."}
+_TIMES = {"de": "mal", "en": "times"}
+
+_FENCED = re.compile(r"```.*?(?:```|\Z)", re.DOTALL)
+_MARKDOWN_LINK = re.compile(r"!?\[([^\[\]\n]*)\]\([^()\s]*(?:\([^()\s]*\))?\)")
+_URL = re.compile(r"<?\b(?:https?://|www\.)[^\s<>()\[\]]+>?")
+#: What a rule or the divider under a table head consists of.
+_RULE_SIGNS = frozenset("-*_=|: \t")
+_LINE_MARK = re.compile(
+    r"^[ \t]{0,8}(?:#{1,6}[ \t]+|>+[ \t]?|[-*+•][ \t]+(?:\[[ xX]\][ \t]*)?)", re.MULTILINE
+)
+_TABLE_ROW = re.compile(r"^[ \t]*\|(.*)\|[ \t]*$", re.MULTILINE)
+_STARS = re.compile(r"(\*{1,3}|~~)(?=\S)([^*~\n]*?[^\s*~])\1")
+_UNDERSCORES = re.compile(r"(?<!\w)(_{1,3})(?=\S)([^_\n]*[^\s_])\1(?!\w)")
+#: Spaces on both sides or on neither: "10 **15 Minuten**" is emphasis, not a sum.
+_STAR_BETWEEN_NUMBERS = re.compile(r"(?<=\d)(?:\*|[ \t]+\*[ \t]+)(?=\d)")
+_POWER_BETWEEN_NUMBERS = re.compile(r"(?<=\d)(?:\*\*|[ \t]+\*\*[ \t]+)(?=\d)")
+_POWER = {"de": "hoch", "en": "to the power of"}
+#: A comparison in front of a number is meant, not markup: also at the start of a line, where
+#: ">" would otherwise read as a quote. "->" and "=>" are arrows.
+_COMPARISON = re.compile(r"(?<![-=<>])(<=|>=|<|>|≤|≥)(?![=<>])[ \t]*(?=[-+−]?[€$£]?\d)")
+_COMPARED = {
+    "de": {"<": "kleiner als", ">": "größer als", "<=": "höchstens", ">=": "mindestens"},
+    "en": {"<": "less than", ">": "more than", "<=": "at most", ">=": "at least"},
+}
+_SAME_SIGN = {"≤": "<=", "≥": ">="}
+_LEFTOVER = re.compile(r"\*+|~~|`+|(?<!\w)_+|_+(?!\w)")
+_ARROW = re.compile(r"(?:→|⇒|->|=>)")
+_EMOJI = re.compile(
+    "[\U0001f000-\U0001faff\U00002600-\U000027bf\U00002b00-\U00002bff\ufe0f\u200d\u20e3]+"
+)
+#: Anything the steps below would touch; text without it is handed through as it is.
+_MARKUP = re.compile(
+    r"[*_`~|\[<>•→⇒≤≥]|->|=>|://|www\.|^[ \t]*(?:#{1,6}|[-+])[ \t]|^[ \t]*-{3,}|" + _EMOJI.pattern,
+    re.MULTILINE,
+)
+
+
+def _link(m: re.Match[str], words: str) -> str:
+    """The address as words; the punctuation that ends the sentence around it stays."""
+    address = m[0].rstrip(">")
+    return words + address[len(address.rstrip(".,;:!?")) :]
+
+
+def _is_rule(line: str) -> bool:
+    bare = line.strip()
+    if not bare or not _RULE_SIGNS.issuperset(bare):
+        return False
+    return bare.count("-") >= 2 if "|" in bare else len(bare.replace(" ", "")) >= 3
+
+
+def strip_markup(text: str, language: str = "de") -> str:
+    """`text` without what only makes sense on a screen: markup signs and emojis go, a link is
+    called a link and a block of code is announced instead of read."""
+    if not _MARKUP.search(text):
+        return text
+    lang = "en" if language.lower().startswith("en") else "de"
+    text = _FENCED.sub(f" {CODE_NOTICE[lang]} ", text)
+    text = _MARKDOWN_LINK.sub(r"\1", text)
+    text = _URL.sub(lambda m: _link(m, _SPOKEN_LINK[lang]), text)
+    # Before the steps that take these signs for quotes, emphasis or rules.
+    text = _COMPARISON.sub(lambda m: f" {_COMPARED[lang][_SAME_SIGN.get(m[1], m[1])]} ", text)
+    text = _POWER_BETWEEN_NUMBERS.sub(f" {_POWER[lang]} ", text)
+    text = _STAR_BETWEEN_NUMBERS.sub(f" {_TIMES[lang]} ", text)
+    text = "\n".join("" if _is_rule(line) else line for line in text.split("\n"))
+    text = _TABLE_ROW.sub(lambda m: ", ".join(c.strip() for c in m[1].split("|")), text)
+    text = _LINE_MARK.sub("", text)
+    text = _STARS.sub(r"\2", text)
+    text = _UNDERSCORES.sub(r"\2", text)
+    text = _LEFTOVER.sub("", text)
+    text = _ARROW.sub(", ", text)
+    text = _EMOJI.sub("", text)
+    text = text.replace("|", ", ").replace("<", "").replace(">", "").replace("_", " ")
+    text = text.replace("[", "").replace("]", "")
+    text = re.sub(r"[ \t]{2,}", " ", text).replace(" , ", ", ")
+    lines = (line.strip() for line in text.split("\n"))
+    return "\n".join(line for line in lines if line and not _is_rule(line))
+
+
+class CodeSkipper:
+    """Keeps code blocks out of speech while an answer arrives sentence by sentence: the fence
+    opens in one sentence and closes in a later one."""
+
+    def __init__(self, language: str = "de") -> None:
+        self._notice = CODE_NOTICE["en" if language.lower().startswith("en") else "de"]
+        self._inside = False
+
+    def speakable(self, sentence: str) -> str:
+        """What of `sentence` is to be said: nothing for code, one notice as a block opens."""
+        said: list[str] = []
+        for index, part in enumerate(sentence.split("```")):
+            if index:
+                self._inside = not self._inside
+                if self._inside:
+                    said.append(self._notice)
+            if not self._inside and part.strip():
+                said.append(part.strip())
+        return " ".join(said)
+
+
 def normalize_for_speech(text: str, language: str = "de") -> str:
-    """`text` as the engine should be given it. Unknown languages are returned unchanged."""
+    """`text` as the engine should be given it: without markup, and for German and English with
+    numbers, dates and abbreviations written out."""
     lang = language.lower()[:2]
+    text = strip_markup(text, lang)
     if lang == "de":
         return _german(text)
     if lang == "en":

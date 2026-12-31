@@ -84,10 +84,10 @@ def test_no_session_while_disabled_or_while_a_game_runs() -> None:
     world, rec = World(enabled=False), Recorder()
     cu = make(world, rec)
     with pytest.raises(ComputerUseError, match="switched off"):
-        cu.start_session(minutes=5, max_actions=10)
+        cu.start_session(minutes=5, max_actions=10, program="editor")
     world.enabled, world.game = True, True
     with pytest.raises(GameRunningError):
-        cu.start_session(minutes=5, max_actions=10)
+        cu.start_session(minutes=5, max_actions=10, program="editor")
     assert rec.events == []
 
 
@@ -101,7 +101,7 @@ def test_nothing_is_sent_without_a_session() -> None:
 def test_a_click_inside_a_session_moves_then_clicks_and_is_audited() -> None:
     world, rec = World(), Recorder()
     cu = make(world, rec)
-    cu.start_session(minutes=5, max_actions=10)
+    cu.start_session(minutes=5, max_actions=10, program="editor")
     cu.pointer("click", 959, 539)
     kinds = [e[3] for e in rec.events]
     assert kinds[0] & 0x8000 and kinds[1:] == [0x0002, 0x0004]
@@ -112,7 +112,7 @@ def test_a_click_inside_a_session_moves_then_clicks_and_is_audited() -> None:
 def test_a_game_starting_mid_action_stops_before_the_next_event() -> None:
     world, rec = World(), Recorder()
     cu = make(world, rec)
-    cu.start_session(minutes=5, max_actions=10)
+    cu.start_session(minutes=5, max_actions=10, program="editor")
     original = rec.mouse
 
     def mouse(*args: Any) -> None:
@@ -129,7 +129,7 @@ def test_a_game_starting_mid_action_stops_before_the_next_event() -> None:
 def test_a_game_in_the_foreground_blocks_every_event() -> None:
     world, rec = World(), Recorder()
     cu = make(world, rec)
-    cu.start_session(minutes=5, max_actions=10)
+    cu.start_session(minutes=5, max_actions=10, program="editor")
     world.game_front = True
     with pytest.raises(GameRunningError, match="foreground"):
         cu.keys("ctrl+s")
@@ -144,7 +144,7 @@ def test_a_game_in_the_foreground_blocks_every_event() -> None:
 def test_blocked_combinations_are_never_sent(combo: str) -> None:
     world, rec = World(), Recorder()
     cu = make(world, rec)
-    cu.start_session(minutes=5, max_actions=10)
+    cu.start_session(minutes=5, max_actions=10, program="editor")
     with pytest.raises(ComputerUseError, match="never sent"):
         cu.keys(combo)
     assert rec.events == []
@@ -153,7 +153,7 @@ def test_blocked_combinations_are_never_sent(combo: str) -> None:
 def test_alt_f4_and_clicks_on_nox_itself_are_refused() -> None:
     world, rec = World(), Recorder(front=(4242, "Nox"), at=(4242, "Nox - Bestaetigung"))
     cu = make(world, rec)
-    cu.start_session(minutes=5, max_actions=10)
+    cu.start_session(minutes=5, max_actions=10, program="editor")
     with pytest.raises(ComputerUseError, match="does not close itself"):
         cu.keys("alt+f4")
     with pytest.raises(ComputerUseError, match="Nox"):
@@ -169,7 +169,7 @@ def test_alt_f4_and_clicks_on_nox_itself_are_refused() -> None:
 def test_a_combination_is_pressed_and_fully_released() -> None:
     world, rec = World(), Recorder()
     cu = make(world, rec)
-    cu.start_session(minutes=5, max_actions=10)
+    cu.start_session(minutes=5, max_actions=10, program="editor")
     assert cu.keys("Ctrl+Shift+S") == "ctrl+shift+s"
     assert rec.events == [
         ("key", 0x11, False),
@@ -185,7 +185,7 @@ def test_a_combination_is_pressed_and_fully_released() -> None:
 def test_the_stop_hotkey_ends_the_session_before_anything_is_sent() -> None:
     world, rec = World(), Recorder(stop=True)
     cu = make(world, rec)
-    cu.start_session(minutes=5, max_actions=10)
+    cu.start_session(minutes=5, max_actions=10, program="editor")
     with pytest.raises(ComputerUseError, match="hotkey"):
         cu.pointer("click", 1, 1)
     assert rec.events == [] and not cu.active
@@ -194,12 +194,12 @@ def test_the_stop_hotkey_ends_the_session_before_anything_is_sent() -> None:
 def test_sessions_end_by_time_and_by_action_budget() -> None:
     world, rec = World(), Recorder()
     cu = make(world, rec)
-    cu.start_session(minutes=1, max_actions=2)
+    cu.start_session(minutes=1, max_actions=2, program="editor")
     cu.keys("tab")
     cu.keys("tab")
     with pytest.raises(ComputerUseError):
         cu.keys("tab")
-    cu.start_session(minutes=1, max_actions=50)
+    cu.start_session(minutes=1, max_actions=50, program="editor")
     world.now += 61
     with pytest.raises(ComputerUseError):
         cu.keys("tab")
@@ -208,7 +208,7 @@ def test_sessions_end_by_time_and_by_action_budget() -> None:
 def test_switching_it_off_ends_a_running_session() -> None:
     world, rec = World(), Recorder()
     cu = make(world, rec)
-    cu.start_session(minutes=5, max_actions=10)
+    cu.start_session(minutes=5, max_actions=10, program="editor")
     world.enabled = False
     with pytest.raises(ComputerUseError, match="switched off"):
         cu.keys("tab")
@@ -224,7 +224,7 @@ def test_bad_combinations(combo: str) -> None:
 def test_points_off_screen_are_refused() -> None:
     world, rec = World(), Recorder()
     cu = make(world, rec)
-    cu.start_session(minutes=5, max_actions=10)
+    cu.start_session(minutes=5, max_actions=10, program="editor")
     with pytest.raises(ComputerUseError, match="outside"):
         cu.pointer("click", 5000, 10)
 
@@ -250,7 +250,7 @@ async def test_tools_grant_once_per_session_and_revoke_at_its_end() -> None:
     start, pointer = registry.get("computer.session_start"), registry.get("computer.pointer")
     assert start is not None and start.risk is Risk.HIGH
     assert pointer is not None and pointer.risk is Risk.MEDIUM
-    answer = await start.handler({"purpose": "Datei speichern"})
+    answer = await start.handler({"purpose": "Datei speichern", "program": "editor"})
     assert answer["ok"] and grants == [15] and unremembered == [True]
     assert (await pointer.handler({"action": "click", "x": 5, "y": 5}))["ok"]
     end("kill switch")
@@ -272,7 +272,7 @@ async def test_a_refused_session_start_grants_nothing() -> None:
     )
     start = registry.get("computer.session_start")
     assert start is not None
-    answer = await start.handler({"purpose": "Datei speichern"})
+    answer = await start.handler({"purpose": "Datei speichern", "program": "editor"})
     assert answer["ok"] is False and grants == []
 
 
@@ -293,7 +293,7 @@ async def _session(
         revoke=revoked.append,
     )
     started = await registry.get("computer.session_start").handler(
-        {"purpose": "tidy the desktop", "minutes": 1}
+        {"purpose": "tidy the desktop", "program": "editor", "minutes": 1}
     )
     assert started["ok"] is True
     return registry

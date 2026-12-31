@@ -4,6 +4,8 @@ Read tools (`browser.open`, `browser.read`, `browser.screenshot`) are LOW and al
 on a page (`browser.click`, `browser.type`, `browser.submit`) are MEDIUM and confirmed, and a
 "remember" is scoped to that one action on that one origin (`site:click@https://example.com`).
 `browser.*` is a cloud tool to the permission engine, so PRIVATE and OFFLINE refuse all of it.
+What the profile keeps (cookies, cache, site storage) is shown by `browserdata.size` and removed by
+`browserdata.delete` (confirmed every time) - local tools, so they work in every privacy mode.
 
 What makes it safe to point at the open web, below the model:
 
@@ -47,6 +49,9 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import ipaddress
+import os
+import re
+import shutil
 import time
 import uuid
 from collections.abc import Awaitable, Callable
@@ -62,6 +67,7 @@ from nox.hands.capture_files import CaptureFolderError, capture_files, protected
 from nox.sandbox.netguard import BlockedAddress, NetGuard, resolve_all
 from nox.sandbox.proxy import EgressProxy, Resolver, StreamPair
 from nox.security.model import Risk
+from nox.security.reserved import untrusted_text
 from nox.tools.registry import ToolRegistry, ToolSpec
 
 log = get_logger(__name__)
@@ -71,6 +77,7 @@ __all__ = [
     "BrowserSettings",
     "judge_request",
     "page_origin",
+    "register_browser_data_tools",
     "register_browser_tools",
 ]
 
@@ -110,6 +117,9 @@ _ELEMENT_IS_MASKED_JS = """
 _ACT_JS = (
     """
 (el, [action, origin, text, secretOnly]) => {
+  if (!el.isConnected) {
+    throw new Error('nox-element-gone');
+  }
   if (window.location.origin !== origin) {
     throw new Error('nox-origin-mismatch:' + window.location.origin);
   }
@@ -144,6 +154,41 @@ _ACT_JS = (
 }
 """
 )
+
+
+#: What `browser.read` numbers, so that nobody has to guess a CSS selector.
+_ELEMENTS = (
+    "input:not([type=hidden]), textarea, select, button, summary, "
+    "[role=button], [contenteditable=true]"
+)
+#: Looked at, and listed, at most.
+_MAX_LOOKED_AT = 200
+_MAX_ELEMENTS = 60
+_MAX_LABEL = 80
+
+#: What an element is called, never what was typed into it.
+_DESCRIBE_JS = r"""
+(el) => {
+  const tag = el.tagName.toLowerCase();
+  const type = (el.getAttribute('type') || (tag === 'input' ? 'text' : '')).toLowerCase();
+  const pressed = tag === 'input' && ['submit', 'button', 'reset'].includes(type);
+  const kind = tag === 'button' || pressed || el.getAttribute('role') === 'button' ? 'button'
+    : tag === 'input' ? type : tag;
+  const named = el.labels && el.labels.length ? el.labels[0].innerText : '';
+  const face = pressed ? el.value : kind === 'button' || tag === 'summary' ? el.innerText : '';
+  const seen = (face || named || el.getAttribute('placeholder') || '').replace(/\s+/g, ' ').trim();
+  const aria = (el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+  const label = seen || aria || el.getAttribute('title') || el.getAttribute('name') || el.id || '';
+  return {kind, label: label.trim(), aria};
+}
+"""
+#: A selector that stands for an element of one listing: `element:<listing>:<number>`.
+_MARK = re.compile(r"element:(\d+):(\d+)")
+
+
+def _is_numbered(selector: str) -> bool:
+    """A number from `browser.read` (no CSS selector starts with a digit) or its bound form."""
+    return selector.strip().isdecimal() or _MARK.fullmatch(selector) is not None
 
 
 @dataclass(frozen=True, slots=True)
@@ -249,6 +294,9 @@ class BrowserSession:
         self._pw: Any = None
         self._context: Any = None
         self._page: Any = None
+        #: The elements the last `read` numbered, and which listing that was.
+        self._marks: list[tuple[Any, str]] = []
+        self._listing = 0
         self._proxy: EgressProxy | None = None
         #: Requests the guards refused since the last navigation began (url, reason).
         self.blocked: list[tuple[str, str]] = []
@@ -280,6 +328,23 @@ class BrowserSession:
     @property
     def current_url(self) -> str:
         return str(self._page.url) if self._page is not None else ""
+
+    # -- what the profile keeps -------------------------------------------------------------------
+
+    async def stored_bytes(self) -> int:
+        """Size of the profile and of what an interrupted deletion left of one."""
+        return await asyncio.to_thread(_profile_bytes, self._settings().profile_dir)
+
+    async def delete_data(self) -> int:
+        """Delete cookies, cache and site storage - the whole profile; the bytes freed. Waits for
+        the page action that runs. The folder is moved aside first, so a browser started meanwhile
+        gets a new, empty one, also when this call is cancelled. OSError when something stays."""
+        async with self._lock:
+            profile = _own_profile(self._settings().profile_dir)
+            await self.close()
+            size = await self.stored_bytes()
+            await asyncio.to_thread(_delete_profile, profile)
+            return size
 
     # -- lifecycle ------------------------------------------------------------------------------
 
@@ -391,6 +456,7 @@ class BrowserSession:
         async with self._lock:
             page = await self._ensure()
             self.blocked.clear()
+            self._forget()  # the numbers belong to the page that goes away
             try:
                 response = await page.goto(url, wait_until="domcontentloaded")
             except Exception as exc:  # noqa: BLE001 - Playwright raises its own Error types
@@ -405,6 +471,44 @@ class BrowserSession:
                 "title": await page.title(),
             }
 
+    async def _number(self, page: Any) -> list[dict[str, Any]]:
+        """Number the visible fields and buttons; the numbers hold until the next listing."""
+        self._forget()
+        listed: list[dict[str, Any]] = []
+        for element in (await page.query_selector_all(_ELEMENTS))[:_MAX_LOOKED_AT]:
+            if len(self._marks) >= _MAX_ELEMENTS:
+                break
+            if not await element.is_visible():
+                continue
+            found = await element.evaluate(_DESCRIBE_JS)
+            label = untrusted_text(found["label"], _MAX_LABEL)
+            # What the page calls it for screen readers is page text too: both are named, so
+            # that neither can stand in for the other in the question.
+            aria = untrusted_text(found["aria"], _MAX_LABEL)
+            if aria and aria.casefold() != label.casefold():
+                label = f"{label} (aria-label: {aria})"
+            self._marks.append((element, label))
+            listed.append({"n": len(self._marks), "kind": str(found["kind"])[:20], "label": label})
+        return listed
+
+    def _forget(self) -> None:
+        self._marks = []
+        self._listing += 1
+
+    def mark(self, selector: str) -> tuple[str, str] | None:
+        """The selector and name of the element a number, or an `element:` selector, stands for
+        in the current listing."""
+        wanted = selector.strip()
+        if wanted.isdecimal():
+            wanted = f"element:{self._listing}:{int(wanted)}"
+        found = _MARK.fullmatch(wanted)
+        if found is None or int(found[1]) != self._listing:
+            return None
+        number = int(found[2])
+        if not 0 < number <= len(self._marks):
+            return None
+        return wanted, self._marks[number - 1][1]
+
     async def read(self, selector: str | None, max_chars: int) -> dict[str, Any]:
         async with self._lock:
             if self._page is None:
@@ -417,6 +521,7 @@ class BrowserSession:
                     "a[href]",
                     "els => els.slice(0, 40).map(a => [a.innerText.trim().slice(0, 80), a.href])",
                 )
+                elements = await self._number(page)
             except Exception as exc:  # noqa: BLE001
                 return {"ok": False, "error": "browser.read_failed", "detail": type(exc).__name__}
             return {
@@ -426,6 +531,7 @@ class BrowserSession:
                 "text": text[:limit],
                 "truncated": len(text) > limit,
                 "links": [{"text": t, "url": h} for t, h in links if page_origin(h)],
+                "elements": elements,
             }
 
     async def screenshot(self, full_page: bool) -> dict[str, Any]:
@@ -454,10 +560,15 @@ class BrowserSession:
         if self._page is None:
             return False
         try:
-            found = self._page.locator(selector)
-            if not await found.count():
-                return False
-            judged = found.first.evaluate(_ELEMENT_IS_MASKED_JS)
+            mark = self.mark(selector)
+            if mark is not None:
+                element = self._marks[int(mark[0].rsplit(":", 1)[1]) - 1][0]
+            else:
+                found = self._page.locator(selector)
+                if not await found.count():
+                    return False
+                element = found.first
+            judged = element.evaluate(_ELEMENT_IS_MASKED_JS)
             return await asyncio.wait_for(judged, timeout=2.0) is True
         except Exception:  # noqa: BLE001 - a bad selector or a page on its way out
             return False
@@ -479,7 +590,13 @@ class BrowserSession:
                     "detail": f"the page is on {actual or 'no web origin'}, not {expected}",
                 }
             self.blocked.clear()
-            target = page.locator(selector).first
+            if _is_numbered(selector):
+                mark = self.mark(selector)
+                if mark is None:
+                    return _stale(selector)
+                target = self._marks[int(mark[0].rsplit(":", 1)[1]) - 1][0]
+            else:
+                target = page.locator(selector).first
             # The check above is for a clear message; the authority is the in-page assertion in
             # `_ACT_JS`, atomic with the action. A submit navigates; a click may: wait for it.
             wait_ms = {"submit": 15_000, "click": 2_000}.get(action, 0)
@@ -494,6 +611,9 @@ class BrowserSession:
                     acted = True
             except Exception as exc:  # noqa: BLE001 - Playwright raises its own Error types
                 if not acted:
+                    gone = ("nox-element-gone", "context was destroyed", "not attached")
+                    if any(sign in str(exc) for sign in gone):
+                        return {"ok": False, "error": "browser.page_changed"}
                     if "nox-field-changed" in str(exc):
                         # The text was hidden because the field took a secret; it no longer does.
                         return {"ok": False, "error": "browser.page_changed"}
@@ -554,6 +674,15 @@ class BrowserUnavailable(RuntimeError):  # noqa: N818 - a state, like SandboxUna
     """Playwright or its Chromium is not installed (or cannot start) on this machine."""
 
 
+def _stale(selector: str) -> dict[str, Any]:
+    """A number the current listing does not have, or one of an earlier listing."""
+    if selector.strip().isdecimal():
+        detail = "no element has that number; read the page again"
+        return {"ok": False, "error": "browser.no_element", "detail": detail}
+    detail = "the page was listed again since; read it and ask again"
+    return {"ok": False, "error": "browser.page_changed", "detail": detail}
+
+
 def _no_capture(detail: str) -> dict[str, Any]:
     return {"ok": False, "error": "capture.unavailable", "detail": detail}
 
@@ -562,6 +691,55 @@ def _prune(folder: Path, keep: int, within: Path) -> None:
     for _, old in capture_files(folder, "browser", within)[max(keep, 1) :]:
         with contextlib.suppress(OSError):
             old.unlink()
+
+
+# ---- the profile ---------------------------------------------------------------------------------
+
+_ASIDE = ".deleted-"
+
+
+def _own_profile(profile_dir: str) -> Path:
+    """The profile folder, refused when it is not a full path or leads somewhere else."""
+    profile = Path(profile_dir)
+    if not profile_dir or not profile.is_absolute():
+        raise OSError("no browser profile folder is configured")
+    if profile.exists() and profile.resolve() != profile.parent.resolve() / profile.name:
+        raise OSError("the browser profile folder is a link to another place")
+    return profile
+
+
+def _leftovers(profile: Path) -> list[Path]:
+    return sorted(profile.parent.glob(profile.name + _ASIDE + "*"))
+
+
+def _profile_bytes(profile_dir: str) -> int:
+    try:
+        profile = _own_profile(profile_dir)
+    except OSError:
+        return 0
+    total = 0
+    for root in (profile, *_leftovers(profile)):
+        for folder, inner, files in os.walk(root):
+            inner[:] = [n for n in inner if not os.path.isjunction(os.path.join(folder, n))]
+            for name in files:
+                with contextlib.suppress(OSError):
+                    total += os.lstat(os.path.join(folder, name)).st_size
+    return total
+
+
+def _delete_profile(profile: Path) -> None:
+    if profile.exists():
+        aside = profile.with_name(f"{profile.name}{_ASIDE}{uuid.uuid4().hex[:8]}")
+        for attempt in range(10):  # a browser that just closed lets go a moment later
+            try:
+                profile.rename(aside)
+                break
+            except OSError:
+                if attempt == 9:
+                    raise
+                time.sleep(0.2)
+    for folder in _leftovers(profile):
+        shutil.rmtree(folder)  # never follows a link or junction out of the folder
 
 
 # ---- registration --------------------------------------------------------------------------------
@@ -656,6 +834,11 @@ def register_browser_tools(registry: ToolRegistry, session: BrowserSession) -> N
         if session.current_url:
             payload["page_url"] = session.current_url
         payload.pop("secret_field", None)  # only the element itself may say so
+        selector = str(payload.get("selector", ""))
+        mark = session.mark(selector) if _is_numbered(selector) else None
+        if mark is not None:
+            # Bound to this listing, and named for the person who is asked.
+            payload["selector"], payload["element"] = mark
         if payload.get("text"):
             selector = str(payload.get("selector", ""))
             payload["secret_field"] = await session.is_secret_field(selector)
@@ -670,7 +853,7 @@ def register_browser_tools(registry: ToolRegistry, session: BrowserSession) -> N
         ),
         (
             "browser.read",
-            "Text and links of the page open in Nox's browser.",
+            "Text, links and numbered fields of the open page.",
             ReadInput,
             read,
             lambda _p: session.current_url,
@@ -697,8 +880,8 @@ def register_browser_tools(registry: ToolRegistry, session: BrowserSession) -> N
             )
         )
     actions: list[tuple[str, type[BaseModel], str]] = [
-        ("click", ClickInput, "Click an element (CSS selector) on the open page."),
-        ("type", TypeInput, "Fill a text field (CSS selector) on the open page."),
+        ("click", ClickInput, "Click an element, by its number from browser.read."),
+        ("type", TypeInput, "Fill a field, by its number from browser.read."),
         (
             "submit",
             ClickInput,
@@ -721,3 +904,54 @@ def register_browser_tools(registry: ToolRegistry, session: BrowserSession) -> N
                 preview=_action_preview,
             )
         )
+
+
+class NoInput(BaseModel):
+    pass
+
+
+def register_browser_data_tools(registry: ToolRegistry, session: BrowserSession) -> None:
+    """`browserdata.size` and `browserdata.delete`, for the browser on this computer."""
+
+    async def size(_payload: dict[str, Any]) -> dict[str, Any]:
+        return {"ok": True, "bytes": await session.stored_bytes()}
+
+    async def note_size(payload: dict[str, Any]) -> None:
+        payload["stored_bytes"] = await session.stored_bytes()  # the confirmation says how much
+
+    async def delete(_payload: dict[str, Any]) -> dict[str, Any]:
+        try:
+            return {"ok": True, "bytes": await session.delete_data()}
+        except OSError as exc:
+            log.warning("browser.data_not_deleted", error=type(exc).__name__)
+            return {
+                "ok": False,
+                "error": "browser.data_not_deleted",
+                "detail": "not everything could be deleted; try again after a restart of Nox",
+            }
+
+    registry.register(
+        ToolSpec(
+            name="browserdata.size",
+            description="Size of Nox's browser data. Cookies, cache and site storage.",
+            input_model=NoInput,
+            risk=Risk.READ,
+            handler=size,
+            side_effects=False,
+            local=True,
+        )
+    )
+    registry.register(
+        ToolSpec(
+            name="browserdata.delete",
+            description="Delete Nox's browser data. Cookies, cache and site storage go and Nox is "
+            "signed out of every website. The user's own browser is not touched.",
+            input_model=NoInput,
+            risk=Risk.MEDIUM,
+            handler=delete,
+            side_effects=True,
+            local=True,
+            rememberable=False,
+            prepare=note_size,
+        )
+    )

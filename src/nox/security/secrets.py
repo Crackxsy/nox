@@ -28,10 +28,12 @@ import hmac
 import importlib
 import os
 import secrets as _secrets
+import sqlite3
 import sys
 import tempfile
 import threading
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from time import monotonic
@@ -365,6 +367,21 @@ class PinManager:
             self._stored()  # notes a PIN that was set before there was such a note
         except SecretStoreError as exc:
             log.error("security.pin_store_unreadable", error=str(exc))
+        self._attempt_state()  # notes a restart of the computer while it can still be seen
+
+    def _attempt_state(self) -> PinAttemptState:
+        """The stored count and lockout. A running time ahead of this one is from before a restart
+        of the computer: it is stored as 0, this start, so that once the lockout has ended a later
+        running time cannot revive it."""
+        with self._lock:
+            state = self._attempts.load()
+            if state.locked_mono is not None and state.locked_mono > self._monotonic():
+                state = replace(state, locked_mono=0.0)
+                try:
+                    self._attempts.save(state)
+                except sqlite3.Error as exc:
+                    log.error("security.pin_attempts_not_saved", error=type(exc).__name__)
+            return state
 
     def _stored(self) -> str | None:
         """The stored PIN hash, noting that a PIN exists."""
@@ -406,7 +423,7 @@ class PinManager:
 
     def is_locked(self) -> bool:
         with self._lock:
-            state = self._attempts.load()
+            state = self._attempt_state()
             if state.locked_until is None:
                 return False
             if self._clock() >= state.locked_until and self._running_time_left(state) <= 0:
@@ -415,13 +432,12 @@ class PinManager:
             return True
 
     def _running_time_left(self, state: PinAttemptState) -> float:
-        """Seconds of running time the lockout still lasts. 0 after the computer was restarted:
-        the running time began again then, and only the date is left to go by."""
+        """Seconds of running time the lockout still lasts. After the computer was restarted it
+        counts from that start (`_attempt_state`): a date set forward ends nothing, and the wait
+        is never longer than one lockout."""
         if state.locked_mono is None:
             return 0.0
         elapsed = self._monotonic() - state.locked_mono
-        if elapsed < 0:
-            return 0.0
         return max(self._lockout.total_seconds() - elapsed, 0.0)
 
     def set_pin(self, pin: str, *, by: str = "user") -> None:
