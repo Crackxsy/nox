@@ -195,6 +195,8 @@ class CaptureChanged(BaseModel):
 class KillSwitch(BaseModel):
     by: str  # hotkey | tray | ui | telegram | voice | supervisor
     reason: str = ""
+    #: The stop is a panic: whoever has to act before it ends does so now.
+    panic: bool = False
 
 
 class PermissionRequested(BaseModel):

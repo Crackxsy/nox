@@ -19,6 +19,7 @@ import yaml
 
 from nox.app import DEFAULTS_PATH, PROFILES_DIR, REPO_ROOT, NoxCore
 from nox.core.config import load_config
+from nox.core.events import E
 from nox.plugins.manager import PluginState
 from tests._ports import free_port_base
 from tests.unit.plugins.obs.fake_obs_server import FakeObsServer, default_scene_list
@@ -169,6 +170,99 @@ async def test_obs_scenes_list_is_forwarded_to_the_worker_and_back(
     result = await asyncio.wait_for(spec.handler({}), timeout=30)
     assert result == {"current_scene": "Start", "scenes": ["Start", "Live"]}
     assert obs_server.requests[-1][0] == "GetSceneList"
+
+
+# ---- the panic button, in the order of the real kill switch --------------------------------------
+
+PRIVACY_SWITCH = ("SetCurrentProgramScene", {"sceneName": "Technical Problems"})
+
+
+async def _ready_for_panic(core: NoxCore) -> list[dict[str, object]]:
+    await _wait_state(core, "obs", PluginState.RUNNING)
+    await _wait_tool_identified(core)
+    reported: list[dict[str, object]] = []
+    core.bus.subscribe(E.OBS_PRIVACY_SCENE_CHECKED, lambda ev: reported.append(dict(ev.payload)))
+    return reported
+
+
+async def _until(condition, timeout: float = 10) -> None:
+    async with asyncio.timeout(timeout):
+        while not condition():  # noqa: ASYNC110 - events of another process
+            await asyncio.sleep(0.02)
+
+
+def _failures(reported: list[dict[str, object]]) -> list[dict[str, object]]:
+    return [payload for payload in reported if payload.get("panic_failed")]
+
+
+def _plugin_is_gone(core: NoxCore) -> bool:
+    process = core.plugins.records()["obs"].process
+    return process is None or process.poll() is not None
+
+
+async def test_a_panic_switches_obs_before_its_plugin_is_stopped(
+    core: NoxCore, obs_server: FakeObsServer
+) -> None:
+    reported = await _ready_for_panic(core)
+
+    report = await core.panic_report(by="shell")
+
+    assert PRIVACY_SWITCH in obs_server.requests
+    assert report.hooks["plugins.stop"] == "ok"
+    assert _plugin_is_gone(core)
+    await asyncio.sleep(0.3)
+    assert _failures(reported) == []
+
+
+async def test_a_hung_obs_does_not_hold_the_stop_and_is_reported(
+    core: NoxCore, obs_server: FakeObsServer
+) -> None:
+    reported = await _ready_for_panic(core)
+    obs_server.silent.update({"SetCurrentProgramScene", "GetSceneList"})
+    loop = asyncio.get_running_loop()
+    started = loop.time()
+
+    report = await core.panic_report(by="shell")
+
+    assert loop.time() - started < 3.0
+    assert report.hooks["plugins.stop"] == "ok"
+    assert _plugin_is_gone(core)
+    await _until(lambda: _failures(reported))
+    assert len(_failures(reported)) == 1
+
+
+async def test_a_missing_obs_does_not_hold_the_stop_and_is_reported(
+    core: NoxCore, obs_server: FakeObsServer
+) -> None:
+    reported = await _ready_for_panic(core)
+    await obs_server.stop()
+    loop = asyncio.get_running_loop()
+    started = loop.time()
+
+    report = await core.panic_report(by="shell")
+
+    assert loop.time() - started < 3.0
+    assert report.hooks["plugins.stop"] == "ok"
+    await _until(lambda: _failures(reported))
+    assert len(_failures(reported)) == 1
+
+
+async def test_a_panic_after_a_kill_says_that_obs_was_not_switched(
+    core: NoxCore, obs_server: FakeObsServer
+) -> None:
+    reported = await _ready_for_panic(core)
+    await core.security.killswitch.engage("tray", "stop")
+    assert _plugin_is_gone(core)
+    assert PRIVACY_SWITCH not in obs_server.requests  # a plain stop leaves the picture alone
+
+    await core.panic_report(by="shell")
+
+    await _until(lambda: _failures(reported))
+    assert _failures(reported) == [
+        {"scene": "Technical Problems", "missing": False, "panic_failed": True}
+    ]
+    notices = core.extensions["proactive"].service.status().recent
+    assert any("OBS" in notice.text for notice in notices)
 
 
 # ---- real OBS (this machine, port 4455, secret required) -----------------------------------------
