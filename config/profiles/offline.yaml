@@ -36,6 +36,18 @@ permissions:
     - id: offline.web
       tool: "web*"
       decision: deny
+    # What Nox's own browser keeps stays on this computer: looking at it and deleting it work
+    # offline. These two stand before `browser*`, which would match them.
+    - id: offline.browserdata.size
+      tool: "browserdata"
+      action: "size"
+      decision: allow
+      reason: "reads a folder size on this computer"
+    - id: offline.browserdata.delete
+      tool: "browserdata"
+      action: "delete"
+      decision: confirm
+      reason: "deleting cannot be undone"
     - id: offline.browser
       tool: "browser*"
       decision: deny

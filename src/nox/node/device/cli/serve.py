@@ -59,6 +59,7 @@ def run(runtime: NodeRuntime, *, install_signals: bool = True, tray: bool = Fals
             agent.on_stop = runtime.world.stop  # a stop ends a computer session, closes the browser
             agent.session_report = runtime.world.session_report
             agent.on_games = runtime.world.add_games
+            agent.on_zones = runtime.world.add_zones
             await media_notice_once(runtime)
         satellites = runtime.satellites
         satellite_task: asyncio.Task[None] | None = None

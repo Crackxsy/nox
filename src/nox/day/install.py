@@ -25,6 +25,7 @@ from nox.core.logging import get_logger
 from nox.day.calendar import CalendarService, CalendarSource
 from nox.day.ipc import register_day_ipc
 from nox.day.reminders import ReminderRepository, ReminderRow, ReminderScheduler
+from nox.day.snooze import SnoozeGate
 from nox.day.tools import register_day_tools
 
 log = get_logger(__name__)
@@ -174,6 +175,9 @@ def install(core: _Core) -> DayRuntime | None:
     )
     register_day_tools(core.tool_registry, calendar=calendar, reminders=repo, clock=_local_now)
     register_day_ipc(core.registry, calendar=calendar, reminders=repo, clock=_local_now)
+    gates = getattr(getattr(core, "orchestrator", None), "command_gates", None)
+    if gates is not None:
+        gates.append(SnoozeGate(repo, clock=_local_now))
 
     runtime = DayRuntime(calendar=calendar, reminders=repo, scheduler=scheduler, purge=purge)
     runtime.purge_task = asyncio.get_running_loop().create_task(purge_loop(), name="nox-day-purge")

@@ -20,12 +20,22 @@ from typing import Any
 
 import pytest
 import yaml
+from pydantic import BaseModel
 
 from nox.app import DEFAULTS_PATH, NoxCore
 from nox.core.config import load_config
+from nox.core.config.presets import PresetConfig
+from nox.core.events import E, Event
 from nox.ipc.dispatch import RequestContext
 from nox.ipc.protocol import Envelope, Kind, Source
+from nox.security.model import Decision, Risk
+from nox.tools.registry import ToolSpec
 from tests._ports import free_port_base
+
+
+class _Cover(BaseModel):
+    position: int
+
 
 #: A program every machine running this suite has, used as the action a preset starts.
 PROBE = [sys.executable, "-c", "pass"]
@@ -232,3 +242,42 @@ async def test_talking_about_a_preset_does_not_activate_it(core: NoxCore) -> Non
 
     assert hit is None
     assert str(core.state.get("assistant.mode")) == before
+
+
+async def test_a_tool_step_asks_where_the_call_itself_would_ask(core: NoxCore) -> None:
+    """The profile lets the preset steps do medium home things without asking. A tool step may
+    name any tool, so it gets no such allowance."""
+    moved: list[dict[str, Any]] = []
+
+    async def move(payload: dict[str, Any]) -> dict[str, Any]:
+        moved.append(payload)
+        return {"ok": True}
+
+    core.tool_registry.register(
+        ToolSpec(
+            name="home.cover",
+            description="Move a blind.",
+            input_model=_Cover,
+            risk=Risk.MEDIUM,
+            handler=move,
+            side_effects=True,
+            local=True,
+        )
+    )
+    asked: list[str] = []
+
+    async def refuse(event: Event) -> None:
+        asked.append(event.payload["agent"])
+        core.security.engine.reply(event.payload["request_id"], Decision.DENY, by="test")
+
+    core.bus.subscribe(E.SECURITY_PERMISSION_REQUESTED, refuse)
+    step = {"kind": "tool", "tool": "home.cover", "arguments": {"position": 0}}
+    core.config.presets.items.append(
+        PresetConfig.model_validate({"id": "blinds", "name": "Rolladen", "steps": [step]})
+    )
+
+    run = await _call(core, "presets.activate", preset="blinds")
+
+    assert asked == ["presets.tool"]
+    assert moved == [], "refused, so nothing moved"
+    assert [step["ok"] for step in run["steps"]] == [False]

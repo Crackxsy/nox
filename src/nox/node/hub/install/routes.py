@@ -271,4 +271,5 @@ def install_node_routes(
         return registry.prompt_line()
 
     services.orchestrator.add_fact_source(HOOK_NAME, device_line)
+    services.orchestrator.add_user_stop_hook(HOOK_NAME, control.stop_sessions)
     return control

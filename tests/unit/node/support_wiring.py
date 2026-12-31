@@ -246,7 +246,10 @@ def fake_services(**parts: Any) -> Any:
         "security": fake_security(),
         "registry": RequestRegistry(),
         "tool_registry": Tools(),
-        "orchestrator": SimpleNamespace(add_fact_source=lambda _name, _source: None),
+        "orchestrator": SimpleNamespace(
+            add_fact_source=lambda _name, _source: None,
+            add_user_stop_hook=lambda _name, _hook: None,
+        ),
         "tokens": SimpleNamespace(overlay=None, add_node_overlay_check=lambda _n, _check: None),
         "hub": SimpleNamespace(disconnect_credential=_no_credentials),
         "lan": None,

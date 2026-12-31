@@ -10,6 +10,8 @@ Risk is not a label here, it is what the permission engine decides on, so the le
 * A move that may replace a file (`overwrite`) is HIGH, and so is reading a file that looks
   sensitive: both ask every time.
 * `file.delete` is HIGH, and it deletes to the Recycle Bin or not at all.
+* `file.search` is READ and answers with paths only (`nox.files.search`).
+* `file.open` is MEDIUM: it shows a folder, or a file of a type that only shows or plays.
 
 Every tool reports its resolved path as the permission `target`, which is what lets a profile rule
 narrow by folder - "writing is fine under Downloads, ask me anywhere else" is then a rule, not a
@@ -20,8 +22,11 @@ whose path leads somewhere else by the time it runs.
 from __future__ import annotations
 
 import asyncio
+import os
+import threading
 from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +35,8 @@ from pydantic import BaseModel, Field
 from nox.core.config.files import FilesConfig
 from nox.core.logging import get_logger
 from nox.files import ops
+from nox.files import search as finder
+from nox.files.documents import DocumentError, document_text, is_document
 from nox.files.roots import (
     OutsideRootsError,
     Protection,
@@ -48,9 +55,19 @@ __all__ = ["register_file_tools"]
 
 Settings = Callable[[], FilesConfig]
 Protect = Callable[[], Protection]
+Show = Callable[[str], object]
+
+#: What `file.open` hands to the default program: types that show or play. An allowlist, so that
+#: a program, script, shortcut, page or macro document is never started.
+OPENABLE_SUFFIXES = frozenset(
+    ".txt .md .log .csv .pdf .png .jpg .jpeg .gif .webp .bmp .tif .tiff .mp3 .wav .flac .ogg "
+    ".m4a .mp4 .mkv .avi .mov .webm .docx .xlsx .pptx .odt .ods .odp .epub".split()
+)
 
 #: How many calls between permission check and handler are remembered.
 MAX_PENDING = 256
+#: The longest `prepare` of a read looks into the file before it asks without knowing.
+SCAN_TIMEOUT_S = 10.0
 
 PATH_FIELD = Field(min_length=1, max_length=400)
 
@@ -73,6 +90,17 @@ class MoveInput(BaseModel):
     overwrite: bool = False
     #: Create a missing destination folder (inside the same root). Off unless asked for.
     create_folders: bool = False
+
+
+class SearchInput(BaseModel):
+    #: Words of the file name, or a pattern such as `*.pdf`.
+    name: str = Field(default="", max_length=200)
+    #: Words inside the file.
+    text: str = Field(default="", max_length=200)
+    #: Changed between these days, YYYY-MM-DD.
+    since: str = Field(default="", max_length=10)
+    until: str = Field(default="", max_length=10)
+    folder: str = Field(default="", max_length=400)
 
 
 class RootsInput(BaseModel):
@@ -138,10 +166,15 @@ class _Checked:
     def scan(self, resolved: str) -> bool:
         """Whether the file at `resolved` looks sensitive in what a read would return."""
         path = Path(resolved)
+        limit = self.settings().max_read_bytes
         try:
-            with path.open("rb") as handle:
-                head = handle.read(self.settings().max_read_bytes)
-        except OSError:
+            if is_document(path):
+                # The package is compressed: what counts is the text a read would return.
+                head = document_text(path, limit)[0].encode("utf-8", errors="replace")
+            else:
+                with path.open("rb") as handle:
+                    head = handle.read(limit)
+        except (OSError, DocumentError):
             head = b""
         return looks_sensitive(path, head)
 
@@ -289,7 +322,12 @@ def _build_read(checked: _Checked) -> ToolSpec:
         if resolved is not None:
             # Read off the event loop here; `scope` cannot await. (`to_thread` works on a copy
             # of the context, so the note is set here.)
-            sensitive = await asyncio.to_thread(checked.scan, resolved)
+            try:
+                sensitive = await asyncio.wait_for(
+                    asyncio.to_thread(checked.scan, resolved), SCAN_TIMEOUT_S
+                )
+            except TimeoutError:
+                sensitive = True  # not looked into: in doubt the person is asked
             checked.note_scanned(resolved, sensitive)
 
     def scope(payload: dict[str, Any]) -> CallScope:
@@ -306,7 +344,7 @@ def _build_read(checked: _Checked) -> ToolSpec:
 
     return ToolSpec(
         name="file.read",
-        description="The text of one file. Refuses anything that is not text, and caps the size.",
+        description="The text of one file. Text and office documents only, capped in size.",
         input_model=PathInput,
         risk=Risk.READ,
         side_effects=False,
@@ -420,10 +458,111 @@ def _build_delete(checked: _Checked) -> ToolSpec:
     )
 
 
+def _build_search(checked: _Checked) -> ToolSpec:
+    async def handler(payload: dict[str, Any]) -> dict[str, Any]:
+        config = checked.settings()
+        name, text = (str(payload.get(key) or "").strip() for key in ("name", "text"))
+        try:
+            days = [
+                date.fromisoformat(value) if (value := str(payload.get(key) or "")) else None
+                for key in ("since", "until")
+            ]
+        except ValueError:
+            return {"ok": False, "error": "since and until are days written YYYY-MM-DD"}
+        if not (name or text or any(days)):
+            return {"ok": False, "error": "say a name, words inside the file, or a time span"}
+        protection = checked.protect()
+        folder = str(payload.get("folder") or "")
+        if folder:
+            start = resolve_inside(folder, config.roots, must_exist=True, protect=protection)
+            folders = [start]
+        else:
+            folders = resolved_roots(config.roots)
+            if not folders:
+                return {"ok": False, "error": "no folder is configured for file access"}
+        cancelled = threading.Event()
+        try:
+            return await asyncio.to_thread(
+                finder.search,
+                folders,
+                finder.Query(name, text, *days),
+                protection=protection,
+                max_read_bytes=config.max_read_bytes,
+                cancelled=cancelled,
+            )
+        finally:
+            cancelled.set()  # a cancelled call: the thread cannot be, so it is told
+
+    def scope(payload: dict[str, Any]) -> CallScope:
+        if payload.get("folder"):
+            return CallScope(
+                action="search", risk=Risk.READ, target=checked.target(payload, "folder")
+            )
+        roots = tuple(str(root) for root in resolved_roots(checked.settings().roots))
+        return CallScope(action="search", risk=Risk.READ, other_targets=roots)
+
+    async def prepare(payload: dict[str, Any]) -> None:
+        if payload.get("folder"):
+            await _canonical(checked, "folder")(payload)
+
+    return ToolSpec(
+        name="file.search",
+        description="Find files",
+        input_model=SearchInput,
+        risk=Risk.READ,
+        side_effects=False,
+        local=True,
+        private_content=True,
+        handler=_guarded(handler, checked, "folder"),
+        prepare=prepare,
+        scope=scope,
+    )
+
+
+def _build_open(checked: _Checked, show: Show) -> ToolSpec:
+    async def handler(payload: dict[str, Any]) -> dict[str, Any]:
+        path = resolve_inside(
+            str(payload["path"]),
+            checked.settings().roots,
+            must_exist=True,
+            protect=checked.protect(),
+        )
+        if path.is_dir():
+            # With the separator, so that Windows cannot take it for a program beside it.
+            target = str(path) + os.sep
+        elif path.suffix.lower() in OPENABLE_SUFFIXES:
+            target = str(path)
+        else:
+            return {"ok": False, "error": f"{path.name} is not a type Nox opens"}
+        try:
+            await asyncio.to_thread(show, target)
+        except OSError as exc:
+            return {"ok": False, "error": f"cannot open {path}: {exc.strerror or exc}"}
+        return {"ok": True, "path": str(path)}
+
+    return ToolSpec(
+        name="file.open",
+        description="Open a file or folder",
+        input_model=PathInput,
+        risk=Risk.MEDIUM,
+        side_effects=True,
+        local=True,
+        private_content=True,  # it puts the content on the screen
+        handler=_guarded(handler, checked, "path"),
+        targets=checked.target,
+        prepare=_canonical(checked, "path"),
+    )
+
+
 def register_file_tools(
-    registry: ToolRegistry, settings: Settings, protect: Protect = default_protection
+    registry: ToolRegistry,
+    settings: Settings,
+    protect: Protect = default_protection,
+    *,
+    show: Show | None = None,
 ) -> None:
-    """Register the `file.*` tools. `file.delete` only when the Recycle Bin is the way out."""
+    """Register the `file.*` tools. `file.delete` only when the Recycle Bin is the way out,
+    `file.open` only with a way to show a file."""
     checked = _Checked(settings, protect)
     specs = [
         _build_roots(settings),
@@ -431,7 +570,10 @@ def register_file_tools(
         _build_read(checked),
         _build_write(checked),
         _build_move(checked),
+        _build_search(checked),
     ]
+    if show is not None:
+        specs.append(_build_open(checked, show))
     if settings().delete_to_recycle_bin:
         specs.append(_build_delete(checked))
     for spec in specs:

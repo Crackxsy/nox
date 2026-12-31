@@ -439,6 +439,9 @@ titles until they are rotated out (see [Backups](#backups)).
   silent uninstall keeps it. Removing deletes what Nox made - settings, memory, backups, logs,
   models and its entries in the Credential Manager - and never the vault, the clips or files Nox
   does not know. Folders you moved outside the data folder lose only the database and backup files.
+- **Nox's own browser** (the `browser.*` tools) keeps cookies, cache and site storage in
+  `browser/profile` under Nox's home. Ask Nox how much that is (`browserdata.size`) or to delete it
+  (`browserdata.delete`, confirmed every time). Your own browser is never touched.
 - **Removed self-built skills** are moved to `skills/.trash` in the data folder, which keeps the
   last 20. Delete that folder to be rid of them.
 - **Database backups:** see [Backups](#backups) above. Deleting the data folder removes them,
@@ -498,7 +501,9 @@ not listed either. This is deliberately too strict ("Store" contains "tor"). Wit
 registry or without any name, such a device is not listed at all. It is enforced in `src/nox/home/boundary.py` and in the plugin that uses it, not by
 an instruction in a prompt: a control a text field can talk its way past is not a control.
 
-**Short commands.** A sentence that is matched without a model (`home.command`) moves lights, media
+**Short commands.** A sentence that is matched without a model (`home.command`, and what you say
+or type to Nox yourself - never a satellite, a follow-up without the name or a turn Nox treats as
+untrusted) moves lights, media
 players and thermostats, a switch only if it reports the device class `outlet`, and a cover only if
 it reports `awning`, `blind`, `curtain`, `shade` or `shutter` and its name says so too ("Rollo",
 "Markise"). Every other switch, cover or scene is left to the normal way through the chat, where the
@@ -506,6 +511,10 @@ permission rules apply; "alle" leaves it out and says how many. To release one f
 add its entity id to `home.quick_targets`. A release never covers a door, gate, garage or lock. A
 light whose name or id reads like a gate relay is left out too ("Garagenlicht" is a lamp). For a
 cover that is clearly a blind, "Terrassentür" and "Balkontür" only say where it hangs.
+
+Such a sentence is only acted on when all of it is understood: names word for word (a number
+included), no word left over ("nicht", "vielleicht", "gleich", a time), and a number only as a
+plain target ("auf 21 Grad", not "um 5 Grad"). Anything else goes to the model.
 
 **Which rooms.** `home.areas_allowed` limits Nox to the rooms you name (empty = every room):
 what is in another room, or in none, is not listed, read or switched. `home.roomless_allowed`
@@ -517,6 +526,12 @@ is named alone, and no scene or group takes it along. A light or switch on `home
 to something unknown: no short command, scene or group moves it, and a light among them is switched
 with `home.switch`, which asks. A cover without a device class is not moved until you name it in
 `home.blind_covers`; stopping it always works.
+
+**Sensors that warn.** A smoke, gas, carbon monoxide or water sensor that goes off becomes a
+notice on screen and, unless Nox is muted, is said aloud, also in quiet hours, with the room's name,
+and again every 30 minutes while it stays on.
+This works only while Nox is connected (not in private or offline mode) and only for rooms
+`home.areas_allowed` lets Nox see. It never replaces the detector's own alarm.
 
 **The connection.** Without `home.tls`, the access token and every command cross your network
 unencrypted when Home Assistant runs on another computer. Nox says so in the connection test and on

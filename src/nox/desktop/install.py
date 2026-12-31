@@ -31,6 +31,7 @@ from nox.desktop.computer_use import (
     ComputerUse,
     DryRunSender,
     Win32Sender,
+    hotkey_down,
     stop_hotkey_vks,
 )
 from nox.desktop.game_guard import GameGuard
@@ -124,6 +125,9 @@ def _install_computer_use(core: CoreLike) -> ComputerUse:
         lock_cause=guard.cause,
         # The zones the user configured; the shipped ones without a privacy service.
         zone_of=privacy.match_zone if privacy is not None else None,
+        # For typing, which has no sender of its own.
+        stop_pressed=lambda: hotkey_down(core.config.desktop.computer_use.stop_hotkey),
+        stopped=lambda: core.security.killswitch.is_engaged(),
     )
     registry = getattr(core, "registry", None)
     if registry is not None:
@@ -163,6 +167,10 @@ def _install_computer_use(core: CoreLike) -> ComputerUse:
         end("kill switch")
 
     core.security.killswitch.register_stop_hook("desktop.computer_use", on_kill)
+    orchestrator = getattr(core, "orchestrator", None)
+    if orchestrator is not None:
+        # "Stopp" ends the session and takes its grant back, not only the turn that runs.
+        orchestrator.add_user_stop_hook("desktop.computer_use", lambda: end("stop"))
     return computer
 
 

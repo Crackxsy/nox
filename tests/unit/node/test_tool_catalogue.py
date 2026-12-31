@@ -66,7 +66,7 @@ async def test_desktop_and_computer_are_windows_only() -> None:
     tools = world_tools(world)
     world.windows = False
     calls = {
-        "computer.session_start": {"purpose": "Fenster ordnen"},
+        "computer.session_start": {"purpose": "Fenster ordnen", "program": "notepad.exe"},
         "desktop.windows": {},
         "desktop.type_text": {"title": "x", "text": "y"},
     }

@@ -185,3 +185,17 @@ async def test_core_forgets_a_worker_whose_connection_closed(core: NoxCore) -> N
         )
     )
     assert core.workers.client_id("voice") is None and worker.client_id is None
+
+
+async def test_forgetting_by_chat_works_on_the_real_core(core: NoxCore) -> None:
+    memory = core.extensions["memory"].memory
+    row = await memory.create("Die Katze heisst Minka.", type="user", source="test")
+
+    asked = await core.orchestrator.handle_text("Vergiss, dass die Katze Minka heißt", speak=False)
+    assert "Minka" in asked.response
+    done = await core.orchestrator.handle_text("ja", speak=False)
+
+    assert done.response == "Vergessen."
+    assert memory.repo.get(row.id) is None
+    forgotten = core.db.fetch_all("SELECT * FROM turns WHERE text LIKE '%Minka%'")
+    assert forgotten == []

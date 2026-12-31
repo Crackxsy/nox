@@ -346,6 +346,17 @@ class NodeAgent(CoreRequests):
             self._audit_event("node.games", "core", f"added {len(games.add)}")
             await self._reply(ws, msg_id, result={"ok": True})
             return None
+        if method == p.M_ZONES:
+            try:
+                zones = p.ZonesAdd.model_validate(params)
+            except ValidationError:
+                await self._reply(ws, msg_id, error=(ERR_INVALID_PARAMS, "invalid zones"))
+                return None
+            if not self.on_zones(list(zones.add)):
+                await self._reply(ws, msg_id, error=(ERR_INVALID_PARAMS, "zones not kept"))
+                return None
+            await self._reply(ws, msg_id, result={"ok": True})
+            return None
         if method == p.M_TOOLS_LIST:
             offered = (
                 self._gate.offered()

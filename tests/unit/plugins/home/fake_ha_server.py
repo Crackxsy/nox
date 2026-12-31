@@ -126,18 +126,26 @@ class FakeHomeAssistant:
             await ws.close()
 
     async def broadcast_state_changed(
-        self, entity_id: str, state: str, attributes: dict[str, Any] | None = None
+        self,
+        entity_id: str,
+        state: str,
+        attributes: dict[str, Any] | None = None,
+        *,
+        old_state: str | None = None,
     ) -> None:
+        data: dict[str, Any] = {
+            "entity_id": entity_id,
+            "new_state": _state(entity_id, state, attributes or {}),
+        }
+        if old_state is not None:
+            data["old_state"] = _state(entity_id, old_state, attributes or {})
         message = json.dumps(
             {
                 "id": 1,
                 "type": "event",
                 "event": {
                     "event_type": "state_changed",
-                    "data": {
-                        "entity_id": entity_id,
-                        "new_state": _state(entity_id, state, attributes or {}),
-                    },
+                    "data": data,
                 },
             }
         )

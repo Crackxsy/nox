@@ -121,7 +121,7 @@ async def test_the_pin_is_stripped_only_where_the_node_rule_read_it() -> None:
     world = build_world()
     ok = await world.send("dashboard", "strict.change", {"pin": PIN})
     assert ok.kind is Kind.RESPONSE  # stripped, though no session runs
-    calm = await world.send("dashboard", "strict.list", {"pin": PIN})
+    calm = await world.send("dashboard", "views.list", {"pin": PIN})
     assert calm.payload["code"] == "validation.failed"  # calm: the payload is untouched
     other = await world.send("plugin", "strict.change", {"pin": PIN})
     assert other.payload["code"] == "validation.failed"  # no lock applies to this role

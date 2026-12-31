@@ -505,4 +505,5 @@ class FactCapture:
         except Exception as exc:  # noqa: BLE001 - a search that fails is not a duplicate
             log.debug("memory.capture_dedupe_failed", error=str(exc))
             return False
-        return any(hit.score >= DUPLICATE_SCORE for hit in hits)
+        # Keyword hits are ranked on another scale and say nothing about "the same fact".
+        return any(hit.via == "vector" and hit.score >= DUPLICATE_SCORE for hit in hits)

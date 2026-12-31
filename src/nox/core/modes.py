@@ -65,7 +65,7 @@ _EVERYDAY_FROM_DEFAULT = frozenset({*PROFILE_FOR_MODE.values(), "rocket_league"}
 SHIPPED_DIGESTS: dict[str, str] = {
     "coding": "70c1588110e770b36346d539dd858515fcddce1bac2aa3712622f37001119e45",
     "companion": "16ab56d72aaa9234b53eff3d4a366726d568951c72d58743cf2ce1b443565007",
-    "offline": "3e45d1d2ec14dd20cc89d6e313a5d81efcf0e649155836899469fe7c43802f68",
+    "offline": "720207aa4e5df6043c2fb3a498e405369eb448f80d6497da54d488fde9450c35",
     "research": "05163359602579887e99e5e38a3fa73da1391fcf3de5c120b68cb8f5b4cb429b",
     "rocket_league": "70c27c3f5655fdd866094572dfe18181b410c75afe60548bee06ae8b7366128f",
     "stream": "7c93165b8c56814298db6b9177a1d7b4d9e41dec60b08159b3cf65f700edf5ca",

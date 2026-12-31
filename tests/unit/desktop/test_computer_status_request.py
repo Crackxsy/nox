@@ -48,7 +48,7 @@ async def test_the_status_says_whether_a_session_on_this_pc_runs(
     model, handler, roles = requests.handlers["desktop.computer.status"]
     assert roles == LOCAL_UI_ROLES  # not for paired devices
     assert await handler(None, model()) == {"active": False}
-    computer.start_session(minutes=1, max_actions=1)
+    computer.start_session(minutes=1, max_actions=1, program="editor")
     assert await handler(None, model()) == {"active": True}
     computer.end_session("test")
     assert await handler(None, model()) == {"active": False}

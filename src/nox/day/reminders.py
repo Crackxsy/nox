@@ -163,6 +163,24 @@ class ReminderRepository:
             (reminder_id, _ATTEMPT_MARK),
         )
 
+    def last_fired(self, since: datetime) -> ReminderRow | None:
+        """The reminder that went off last, if that was after `since`."""
+        row = self._db.fetch_one(
+            "SELECT * FROM reminders WHERE fired_at >= ? AND cancelled_at IS NULL "
+            "ORDER BY fired_at DESC, due_at DESC LIMIT 1",
+            (_utc_iso(since),),
+        )
+        return None if row is None else ReminderRow(**dict(row))
+
+    def snooze(self, reminder_id: str, due_at: datetime) -> bool:
+        """Put a reminder that went off, or one already put off, to `due_at`."""
+        cur = self._db.execute(
+            "UPDATE reminders SET fired_at = NULL, due_at = ?, source = rtrim(source, ?) "
+            "WHERE id = ? AND cancelled_at IS NULL",
+            (_utc_iso(due_at), _ATTEMPT_MARK, reminder_id),
+        )
+        return cur.rowcount == 1
+
     def cancel(self, reminder_id: str, now: datetime | None = None) -> bool:
         cur = self._db.execute(
             "UPDATE reminders SET cancelled_at = ? WHERE id = ? AND fired_at IS NULL "

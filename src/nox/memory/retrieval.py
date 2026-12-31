@@ -130,16 +130,13 @@ class RetrievalService:
             hits = [hit for hit in found if readable[hit][0] is not None]
             if len(hits) >= k or len(found) < limit:
                 break
-        hits = hits[:k]
         floor = self._vector_floor(hits)
+        kept = [hit for hit in hits if hit.via != "vector" or hit.score >= floor]
+        dropped = len(hits) - len(kept)
         items: list[RetrievedItem] = []
         used = 0
         limited = False
-        dropped = 0
-        for hit in hits:
-            if hit.via == "vector" and hit.score < floor:
-                dropped += 1
-                continue
+        for hit in kept[:k]:
             if hit.via == "fts":
                 limited = True
             text, source = readable[hit]
@@ -213,5 +210,6 @@ def format_context(result: RetrievalResult) -> str:
         # keeps - it was presenting Nox's own project documentation as things the user had said.
         tag = "note" if item.kind == "vault_chunk" else "remembered"
         lines.append(f"[{tag}:{item.source}#{item.ref_id} score={item.score:.2f}] {item.text}")
-    prefix = "(degraded: keyword search only)\n" if result.limited else ""
+    keywords_only = result.limited and all(item.via == "fts" for item in result.items)
+    prefix = "(degraded: keyword search only)\n" if keywords_only else ""
     return prefix + "\n\n".join(lines)

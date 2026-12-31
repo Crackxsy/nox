@@ -171,6 +171,39 @@ describe('Presets page', () => {
     expect(Object.keys(values)).toContain('presets.items');
   });
 
+  it('keeps tool steps and the wait setting when something is saved', async () => {
+    const [preset] = LISTING.presets;
+    const tool = { kind: 'tool', tool: 'obs.scene.switch', arguments: { scene: 'Start' } };
+    const [action] = LISTING.actions;
+    const { client, sent } = fakeClient({
+      'presets.list': {
+        enabled: true,
+        presets: [{ ...preset!, steps: [tool] }],
+        actions: [{ ...action!, wait: false }],
+      },
+      'config.set': { ok: true, errors: {} },
+    });
+    await renderPage(client);
+
+    const [editPreset, editAction] = await screen.findAllByRole('button', { name: t('presets_edit') });
+    await userEvent.click(editPreset!);
+    expect((screen.getByLabelText(t('presets_field_tool')) as HTMLInputElement).value).toBe(
+      'obs.scene.switch',
+    );
+    await userEvent.click(screen.getByRole('button', { name: t('presets_save') }));
+    await waitFor(() => expect(sent.some((entry) => entry.name === 'config.set')).toBe(true));
+    await userEvent.click(editAction!);
+    await userEvent.click(screen.getByRole('button', { name: t('presets_save') }));
+
+    const writes = () =>
+      sent
+        .filter((entry) => entry.name === 'config.set')
+        .map((entry) => (entry.payload as { values: Record<string, unknown[]> }).values);
+    await waitFor(() => expect(writes()).toHaveLength(2));
+    expect(writes()[0]!['presets.items']).toMatchObject([{ steps: [tool] }]);
+    expect(writes()[1]!['presets.actions']).toMatchObject([{ wait: false }]);
+  });
+
   it('asks for the PIN for every change and sends it along (also marking for satellites)', async () => {
     const { client, sent } = fakeClient({ 'config.set': { ok: true, errors: {} } });
     await renderPage(client);

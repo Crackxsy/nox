@@ -188,7 +188,14 @@ def typing(
     """
     sent: list[dict[str, Any]] = []
 
-    def fake_type(text: str, *, press_enter: bool, game_running: bool, expected_window: int) -> int:
+    async def fake_type(
+        text: str,
+        *,
+        press_enter: bool,
+        game_running: bool,
+        expected_window: int,
+        interrupt: Any,
+    ) -> int:
         sent.append(
             {
                 "text": text,

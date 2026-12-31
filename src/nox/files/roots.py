@@ -38,6 +38,7 @@ __all__ = [
     "default_protection",
     "holds_env_file",
     "holds_protected",
+    "off_limits",
     "resolve_inside",
     "resolved_roots",
 ]
@@ -168,6 +169,11 @@ def _refusal(path: Path, protection: Protection, *, env_ok: bool = False) -> str
     if zone is not None:
         return f"is in your privacy zone {zone!r}"
     return None
+
+
+def off_limits(path: Path, protection: Protection) -> str | None:
+    """Why `path` (resolved, inside a root) is not to be touched or named, or None."""
+    return _refusal(path, protection)
 
 
 def holds_protected(path: Path, roots: list[str], protect: Protection | None = None) -> str | None:

@@ -34,10 +34,15 @@ async def load_engines(settings: VoiceSettings, home: Path) -> VoiceEngines:
     cfg = voice_config(settings, home)
     parts = await asyncio.to_thread(build_components, cfg, service="voice")
     stt, tts = parts["stt"], parts["tts"]
-    # The engine never downloads by itself: the models come from `nox node voice setup`.
-    await stt.load()
-    tts = await load_tts(tts, cfg)
-    gate = build_wake_gate(cfg) if listening_mode(settings) == "wake_word" else None
+    try:
+        # The engine never downloads by itself: the models come from `nox node voice setup`.
+        await stt.load()
+        tts = await load_tts(tts, cfg)
+        gate = build_wake_gate(cfg) if listening_mode(settings) == "wake_word" else None
+    except BaseException:
+        # Nothing stays in memory until the next try.
+        await VoiceEngines(None, None, stt, tts).unload()
+        raise
     return VoiceEngines(parts["audio_in"], parts["audio_out"], stt, tts, gate)
 
 

@@ -61,6 +61,14 @@ class VoiceStopPhrase(BaseModel):
     language: str = ""
 
 
+class VoiceSttFailed(BaseModel):
+    """Words meant for Nox could not be recognised. Carries no words."""
+
+    language: str = ""
+    #: How many failed in a row.
+    failures: int = 1
+
+
 class VoiceCaptureNotice(BaseModel):
     """The voice worker's microphone changed state in a way the user should hear about."""
 

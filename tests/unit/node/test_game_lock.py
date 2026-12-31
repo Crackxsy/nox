@@ -78,7 +78,9 @@ async def test_a_game_starting_inside_a_session_stops_it_before_the_next_event()
     world.lock.running_names = lambda: names
     tools = world_tools(world)
     started = await tools["computer.session_start"].handler(
-        tools["computer.session_start"].args.model_validate({"purpose": "Datei speichern"})
+        tools["computer.session_start"].args.model_validate(
+            {"purpose": "Datei speichern", "program": "notepad.exe"}
+        )
     )
     assert started["ok"] and world.session_report()["active"]
     keys = tools["computer.keys"]

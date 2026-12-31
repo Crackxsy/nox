@@ -37,7 +37,7 @@ from nox.ai.notices import GAVE_UP_ON_TOOLS, failure_notice
 from nox.ai.tooluse import render_result
 from nox.core.completion import run_to_completion
 from nox.core.events import E, Event, EventBus
-from nox.core.feedback import Failed, Feedback, Receipt
+from nox.core.feedback import Failed, Feedback, Receipt, Unrecorded
 from nox.core.hooks import NamedHooks
 from nox.core.logging import get_logger
 from nox.core.state import Mode, StateManager
@@ -45,6 +45,7 @@ from nox.core.toolloop import ActiveTurn, ToolEvent, ToolLoop
 from nox.security.taint import FOLLOW_UP_CONVERSATION, UNTRUSTED_CONVERSATIONS
 from nox.voice.barge_in import is_stop_phrase
 from nox.voice.base import Channel, TtsRequest
+from nox.voice.tts.normalize import CodeSkipper, strip_markup
 from nox.voice.tts.sentences import split_stream
 
 log = get_logger(__name__)
@@ -92,11 +93,31 @@ class PresetGate(Protocol):
     async def handle(self, text: str, language: str) -> str | None: ...
 
 
+class CommandGate(Protocol):
+    """Sentences Nox carries out itself, without a model (forgetting, snoozing a reminder)."""
+
+    def claims(self, text: str, conversation: str = "") -> bool: ...
+
+    def heard(self, text: str, conversation: str) -> None:
+        """Called for every turn, before anything answers it: an open question ends with a
+        sentence that does not answer it."""
+
+    async def handle(
+        self, text: str, language: str, conversation: str, *, on_air: bool
+    ) -> str | None: ...
+
+
 class MarkingGate(Protocol):
     """Like `PresetGate`, for presets and playback: an answer with words that are not Nox's own (a
     title, a tool's reason) taints `conversation`."""
 
     def claims(self, text: str) -> bool: ...
+
+    async def handle(self, text: str, language: str, conversation: str) -> str | None: ...
+
+
+class HomeCommands(Protocol):
+    """Carries out a short home command; `None`: not one, the sentence goes on."""
 
     async def handle(self, text: str, language: str, conversation: str) -> str | None: ...
 
@@ -176,6 +197,10 @@ class Turn:
     chunks: int = 0
     #: Spoken without name or key right after an answer: possibly not the user's words.
     follow_up: bool = False
+    #: The recogniser hardly trusted the words (`OrchestratorConfig.min_action_confidence`).
+    unsure: bool = False
+    #: What the user got of the answer: the sentences that were played, or, unspoken, the text.
+    heard: str = ""
     timings: TurnTimings = field(default_factory=TurnTimings)
     #: Fast-path intent that answered this turn without a language model; empty when a model did.
     fast_path: str = ""
@@ -227,8 +252,36 @@ NEW_CONVERSATION_REPLY: dict[str, str] = {
 _STARTS_STREAM = frozenset({"StartStream", "ToggleStream", "StartOutput", "ToggleOutput"})
 
 
+#: Stands for a stop whose words did not reach the core.
+STOP_WORD = "stopp"
+#: The channel of the phone over remote access (`nox.remote.install`).
+REMOTE_CHANNEL_PREFIX = "remote:"
 #: What a typed stop is answered with. Nothing is said aloud: silence is what was asked for.
 STOPPED_REPLY = {"de": "Gestoppt.", "en": "Stopped."}
+
+
+#: The answer to a command that was heard unsurely. `{text}` is what was understood.
+UNSURE_REPLY = {
+    "de": "Ich bin nicht sicher, ob ich dich richtig verstanden habe: „{text}“. "
+    "Sag es bitte noch einmal.",
+    "en": "I am not sure I heard you right: “{text}”. Please say it again.",
+}
+#: Said to the model about words the recogniser hardly trusts; the limit itself is enforced by
+#: the tool loop.
+UNSURE_NOTE = (
+    "The speech recogniser is unsure about these words. If they ask you to do something, do not "
+    "do it: ask 'did you mean ...?' first."
+)
+#: Ends the stored form of an answer that was cut off: what was heard of it, then this.
+INTERRUPTED_MARK = "[unterbrochen]"
+
+
+#: Said when words meant for Nox could not be recognised, and what may help when it goes on.
+NOT_UNDERSTOOD = {"de": "Das habe ich nicht verstanden.", "en": "I did not catch that."}
+NOT_UNDERSTOOD_HELP = {
+    "de": "Ich verstehe dich gerade nicht. Prüf bitte dein Mikrofon oder schreib mir im Chat.",
+    "en": "I cannot understand you right now. Please check your microphone or type to me.",
+}
 
 
 #: The answer to a follow-up that asks for something only the name or the key may ask for.
@@ -325,6 +378,9 @@ class OrchestratorConfig:
     #: A conversation idle this long is over: the next turn on its channel starts a fresh one -
     #: no history, a new model context, no taint. 0 = never.
     conversation_idle_s: float = 3600.0
+    #: A spoken turn the recogniser trusts less than this switches and writes nothing before the
+    #: user has said it again.
+    min_action_confidence: float = 0.55
 
 
 @dataclass
@@ -334,6 +390,8 @@ class _TurnSpeech:
     speak: bool
     spoken: bool = False
     filler_task: asyncio.Task[None] | None = None
+    #: A code block is announced, not read out (`nox.voice.tts.normalize`).
+    code: CodeSkipper = field(default_factory=CodeSkipper)
     #: The one sign that an answer is taking a while (`nox.core.feedback`).
     sign_task: asyncio.Task[None] | None = None
 
@@ -386,6 +444,12 @@ class Orchestrator:
     #: Set by `nox.media.install`: spoken playback commands (`nox.media.intent`). Asked after
     #: the settings gate.
     music_gate: MarkingGate | None = None
+    #: Set by `nox.home.install`: short home commands without a model (`nox.home.gate`). Asked
+    #: after the music gate, and only for words that are the owner's and were heard surely.
+    home_gate: HomeCommands | None = None
+    #: Filled by `nox.memory.install` ("vergiss, dass ...") and `nox.day.install` (snooze).
+    #: Asked after the settings gate; only words that are the user's own reach them.
+    command_gates: list[CommandGate] = field(default_factory=list)
     #: Set by `NoxCore`: tones, movements and the silent receipt (`nox.core.feedback`).
     feedback: Feedback | None = None
     #: Set by `nox.capabilities.install` so that everything reachable from the dashboard is
@@ -453,6 +517,10 @@ class Orchestrator:
     _fact_sources: NamedHooks[Callable[[], str]] = field(
         default_factory=lambda: NamedHooks("fact source")
     )
+    #: What a stop ends besides the turn (`add_user_stop_hook`).
+    _user_stop_hooks: NamedHooks[Callable[[], None]] = field(
+        default_factory=lambda: NamedHooks("user stop hook")
+    )
 
     def add_fact_source(self, name: str, source: Callable[[], str]) -> None:
         """Add a line source to the turn context, after `facts` and the sources registered before
@@ -460,11 +528,24 @@ class Orchestrator:
         raises `DuplicateHookError` instead of showing the same line twice."""
         self._fact_sources.add(name, source)
 
+    def add_user_stop_hook(self, name: str, hook: Callable[[], None]) -> None:
+        """Run `hook` when the user says stop: for what outlives a turn, like a computer-use
+        session. A name registers once."""
+        self._user_stop_hooks.add(name, hook)
+
+    def _user_stopped(self) -> None:
+        for hook in self._user_stop_hooks:
+            try:
+                hook()
+            except Exception as exc:  # noqa: BLE001 - one failure never keeps the rest running
+                log.error("orchestrator.stop_hook_failed", error=type(exc).__name__)
+
     async def start(self) -> None:
         self._stopping = False
         self._unsubs = [
             self.bus.subscribe(E.VOICE_TRANSCRIPT_READY, self._on_transcript),
             self.bus.subscribe(E.VOICE_STOP_PHRASE, self._on_stop_phrase),
+            self.bus.subscribe(E.VOICE_STT_FAILED, self._on_stt_failed),
             self.bus.subscribe(E.TTS_INTERRUPTED, self._on_tts_interrupted),
             self.bus.subscribe(E.SECURITY_KILL_SWITCH, self._on_kill),
             self.bus.subscribe(E.SYSTEM_STARTED, self._on_started),
@@ -504,6 +585,7 @@ class Orchestrator:
         context_note: str = "",
         follow_up: bool = False,
         untrusted: bool = False,
+        unsure: bool = False,
     ) -> Turn:
         """Process a user utterance. Cancels an in-flight turn (barge-in semantics).
 
@@ -518,11 +600,15 @@ class Orchestrator:
         somebody else. It switches nothing, may only use tools that read, and is not counted as
         the user's words.
         `untrusted`: the words may not be the user's own, so the conversation they land in counts
-        as holding content Nox cannot read.
+        as holding content Nox cannot read, and they take no shortcut (a routine, a mode, a
+        setting, music, a memory or home command).
+        `unsure`: the recogniser hardly trusts the words, so they switch and write nothing.
 
         A bare stop phrase ("Nox, stopp") is not a turn: it ends the one that runs, whether it is
         still thinking, using a tool or speaking, and reaches no model.
         """
+        # Before every way out below (a stop, a refusal, being overtaken by newer input).
+        self._heard_in(text, channel)
         if self._safe_mode:
             raise RuntimeError("safe mode: AI requests are disabled until resume")
         language = language or self.config.default_language
@@ -565,6 +651,7 @@ class Orchestrator:
                     request_id=request_id,
                     follow_up=follow_up,
                     untrusted=untrusted,
+                    unsure=unsure,
                 )
             )
             self._active = task
@@ -590,6 +677,7 @@ class Orchestrator:
         """Answer a stop phrase: cancel what runs and what is about to take the slot. A turn that
         may not barge in (a node's satellite) stops nothing."""
         if barge_in:
+            self._user_stopped()
             running = self._active is not None and not self._active.done()
             self._barge_ticket += 1  # a barge-in still waiting for the slot steps aside
             await self.cancel(reason="user_stop")
@@ -759,14 +847,21 @@ class Orchestrator:
         # `tts.finished` the turn waits for (from the same worker) could never arrive - a deadlock
         # that killed the worker after 45 s of missed heartbeats (2026-09-15).
         language = str(ev.payload.get("language") or self.config.default_language)
+        unsure = float(ev.payload.get("confidence", 1.0)) < self.config.min_action_confidence
         self.voice_turn = asyncio.create_task(
-            self._voice_turn(text, language, follow_up), name="nox-voice-turn"
+            self._voice_turn(text, language, follow_up, unsure), name="nox-voice-turn"
         )
 
-    async def _voice_turn(self, text: str, language: str, follow_up: bool = False) -> None:
+    async def _voice_turn(
+        self, text: str, language: str, follow_up: bool = False, unsure: bool = False
+    ) -> None:
         try:
             await self.handle_text(
-                text, language=language, channel=VOICE_CHANNEL, follow_up=follow_up
+                text,
+                language=language,
+                channel=VOICE_CHANNEL,
+                follow_up=follow_up,
+                unsure=unsure,
             )
         except asyncio.CancelledError:
             raise
@@ -788,10 +883,30 @@ class Orchestrator:
         """The worker heard a stop phrase that is no request of its own: end the voice turn that
         is still at work. Only a voice turn - a word from the room does not end what somebody is
         typing. In a task of its own, like a barge-in (`_on_tts_interrupted`)."""
+        # No transcript follows: an open question ("vergiss ...") ends here.
+        self._heard_in(STOP_WORD, VOICE_CHANNEL)
+        self._user_stopped()
         turn = self._active
         if turn is None or turn.done() or self._active_request_id != self._voice_request_id:
             return
         task = asyncio.create_task(self._stop_voice_turn(turn), name="nox-stop-cancel")
+        self._barge_cancels.add(task)
+        task.add_done_callback(self._barge_cancels.discard)
+
+    async def _on_stt_failed(self, ev: Event) -> None:
+        """Words for Nox were not recognised: say so, and after three in a row what may help.
+        In a task of its own: this runs inside the delivery of the worker's event."""
+        if self._safe_mode or (self._active is not None and not self._active.done()):
+            return
+        language = str(ev.payload.get("language") or "")
+        if language in ("", "auto"):
+            language = self.config.default_language
+        failures = int(ev.payload.get("failures", 1))
+        notices = NOT_UNDERSTOOD_HELP if failures % 3 == 0 else NOT_UNDERSTOOD
+        text = notices.get(language[:2], notices["en"])
+        task = asyncio.create_task(
+            self._say_failure(text, language, "voice"), name="nox-not-understood"
+        )
         self._barge_cancels.add(task)
         task.add_done_callback(self._barge_cancels.discard)
 
@@ -872,6 +987,8 @@ class Orchestrator:
 
     async def _on_kill(self, _: Event) -> None:
         self._safe_mode = True
+        for channel, _on_stream in list(self._conversations):
+            self._heard_in(STOP_WORD, channel)
         await self.cancel(reason="kill_switch", end_tools=True)
 
     async def _on_started(self, _: Event) -> None:
@@ -894,6 +1011,7 @@ class Orchestrator:
         request_id: str | None = None,
         follow_up: bool = False,
         untrusted: bool = False,
+        unsure: bool = False,
     ) -> Turn:
         started = time.perf_counter()
         request_id = request_id or uuid.uuid4().hex
@@ -909,10 +1027,11 @@ class Orchestrator:
         # Exactly the local voice channel: typed chat, phone bridge, stream and node satellites
         # never reach the switch, whatever they say.
         if channel == VOICE_CHANNEL and self.private_command is not None:
-            spoken = await self.private_command(text, language, not follow_up)
+            spoken = await self.private_command(text, language, not (follow_up or unsure))
             if spoken is not None:
                 turn = Turn(request_id=request_id, text=text, fast_path="private_mode")
                 self._bind(turn, channel, untrusted=untrusted)
+                self._heard(text, turn.conversation)
                 turn.unrecordable = True  # the command itself is not kept either way
                 return await self._deliver_fast_path(
                     turn,
@@ -922,6 +1041,13 @@ class Orchestrator:
                     on_chunk=on_chunk,
                     started=started,
                 )
+        if unsure and not satellite and self._is_shortcut(text, channel):
+            turn = Turn(request_id=request_id, text=text, fast_path="unsure")
+            self._bind(turn, channel, untrusted=untrusted)
+            reply = UNSURE_REPLY.get(language[:2], UNSURE_REPLY["en"]).format(text=text)
+            return await self._deliver_fast_path(
+                turn, reply, language, speak=speak_enabled, on_chunk=on_chunk, started=started
+            )
         if is_new_conversation_request(text) and not satellite and not follow_up:
             self.new_conversation(channel)
             turn = Turn(request_id=request_id, text=text, fast_path="new_conversation")
@@ -930,7 +1056,7 @@ class Orchestrator:
             return await self._deliver_fast_path(
                 turn, reply, language, speak=speak_enabled, on_chunk=on_chunk, started=started
             )
-        turn = Turn(request_id=request_id, text=text, follow_up=follow_up)
+        turn = Turn(request_id=request_id, text=text, follow_up=follow_up, unsure=unsure)
         self._bind(turn, channel, untrusted=untrusted)
         #: Where this turn's tool calls are judged: a follow-up's count as untrusted, without
         #: marking the conversation itself (which would outlast the turn).
@@ -939,9 +1065,10 @@ class Orchestrator:
         # Before the first await: words said in private mode stay unrecordable even when the
         # mode is switched off while the turn is still being prepared.
         self._note_privacy(turn)
+        self._heard(text, turn.conversation)
 
         before = self.feedback.mark() if self.feedback is not None else None
-        if self.preset_gate is not None:
+        if self.preset_gate is not None and not untrusted:
             if satellite or follow_up:
                 # Only presets the owner released for words that may not be theirs.
                 from_satellite = getattr(self.preset_gate, "handle_from_satellite", None)
@@ -970,14 +1097,14 @@ class Orchestrator:
                     started=started,
                 )
 
-        if follow_up and self._is_shortcut(text):
+        if follow_up and self._is_shortcut(text, channel):
             turn.fast_path = "needs_name"
             reply = NEEDS_NAME_REPLY.get(language[:2], NEEDS_NAME_REPLY["en"])
             return await self._deliver_fast_path(
                 turn, reply, language, speak=speak_enabled, on_chunk=on_chunk, started=started
             )
 
-        if self.mode_gate is not None and not satellite and not follow_up:
+        if self.mode_gate is not None and not (satellite or follow_up or untrusted):
             spoken = await self.mode_gate.handle(text, language)
             if spoken is not None:
                 turn.fast_path = "mode"
@@ -990,7 +1117,7 @@ class Orchestrator:
                     started=started,
                 )
 
-        if self.settings_gate is not None and not satellite and not follow_up:
+        if self.settings_gate is not None and not (satellite or follow_up or untrusted):
             spoken = await self.settings_gate.handle(text, language)
             if spoken is not None:
                 turn.fast_path = "setting"
@@ -1003,10 +1130,48 @@ class Orchestrator:
                     started=started,
                 )
 
-        if self.music_gate is not None and not satellite and not follow_up:
+        if not (satellite or follow_up or untrusted):
+            for gate in self.command_gates:
+                # Over remote access a gate may only say where its command is carried out.
+                remote = channel.startswith(REMOTE_CHANNEL_PREFIX)
+                away = getattr(gate, "handle_remote", None) if remote else None
+                if away is not None:
+                    spoken = away(text, language)
+                else:
+                    spoken = await gate.handle(
+                        text, language, turn.conversation, on_air=turn.on_stream
+                    )
+                if spoken is None:
+                    continue
+                turn.fast_path = "command"
+                if isinstance(spoken, Unrecorded):
+                    turn.unrecordable = True
+                return await self._deliver_fast_path(
+                    turn,
+                    spoken,
+                    language,
+                    speak=speak_enabled,
+                    on_chunk=on_chunk,
+                    started=started,
+                )
+
+        if self.music_gate is not None and not (satellite or follow_up or untrusted):
             spoken = await self.music_gate.handle(text, language, turn.conversation)
             if spoken is not None:
                 turn.fast_path = "music"
+                return await self._deliver_fast_path(
+                    turn,
+                    spoken,
+                    language,
+                    speak=speak_enabled,
+                    on_chunk=on_chunk,
+                    started=started,
+                )
+
+        if self.home_gate is not None and not (satellite or follow_up or untrusted or unsure):
+            spoken = await self.home_gate.handle(text, language, turn.conversation)
+            if spoken is not None:
+                turn.fast_path = "home"
                 return await self._deliver_fast_path(
                     turn,
                     spoken,
@@ -1045,6 +1210,7 @@ class Orchestrator:
                 follow_up=follow_up,
                 on_air=lambda: turn.on_stream or self.on_air(),
                 refuse=self.screen_call,
+                unsure=unsure,
             )
             if self.tool_loop is not None
             else None
@@ -1055,6 +1221,8 @@ class Orchestrator:
         messages.append(Message(role="user", content=text))
         if follow_up:
             note = "\n".join(part for part in (note, FOLLOW_UP_NOTE) if part)
+        if unsure:
+            note = "\n".join(part for part in (note, UNSURE_NOTE) if part)
         turn_context = self._turn_context(
             context, with_caveats=tools is not None, note=note, on_stream=turn.on_stream
         )
@@ -1073,7 +1241,9 @@ class Orchestrator:
                 ready.update(ev.payload)
 
         unsub = self.bus.subscribe(E.AI_RESPONSE_READY, _capture_ready)
-        speech = _TurnSpeech(speak=speak_enabled and self.speaker is not None)
+        speech = _TurnSpeech(
+            speak=speak_enabled and self.speaker is not None, code=CodeSkipper(language)
+        )
         if tools is not None:
             tools.listeners.append(lambda event: self._on_tool_event(event, speech, language, turn))
         failed = False
@@ -1112,30 +1282,57 @@ class Orchestrator:
             # notice is not, so the next turn's model never reads it as something it said.
             await self._record_turn(turn, answer=not failed)
             withheld = turn.private or turn.on_stream or self.on_air()
-            if not (failed or follow_up or turn.unrecordable or withheld):
+            if not (failed or follow_up or unsure or turn.unrecordable or withheld):
                 self._notify_turn_complete(text, turn.response)
             return turn
         finally:
             unsub()
             speech.cancel_sign()
             speech.cancel_filler()
-            await run_to_completion(self._close_turn(turn, tools))
+            cut_off = asyncio.current_task() in _cancelled_turns
+            await run_to_completion(self._close_turn(turn, tools, cut_off=cut_off))
 
-    async def _close_turn(self, turn: Turn, tools: ActiveTurn | None) -> None:
+    async def _close_turn(self, turn: Turn, tools: ActiveTurn | None, *, cut_off: bool) -> None:
         """The end of every model turn, cancelled or not."""
         if not turn.recorded:
-            # The turn failed or was cancelled: the question still belongs in the history.
-            await self._record_turn(turn, answer=False)
+            # The turn failed or was cancelled: the question still belongs in the history, and
+            # of a cut-off answer what the user got of it.
+            heard = turn.heard.strip() if cut_off else ""
+            if heard:
+                turn.response = f"{heard} {INTERRUPTED_MARK}"
+            await self._record_turn(turn, answer=bool(heard))
         if tools is not None and self.tool_loop is not None:
             turn.tools_used = list(tools.used)
             await self.tool_loop.end(tools)
 
-    def _is_shortcut(self, text: str) -> bool:
+    def _heard(self, text: str, conversation: str) -> None:
+        for gate in self.command_gates:
+            gate.heard(text, conversation)
+
+    def _heard_in(self, text: str, channel: str) -> None:
+        """`_heard` for whatever conversation `channel` has, on air or off; none is opened or
+        prolonged by it."""
+        for on_stream in (False, True):
+            live = self._conversations.get((channel, on_stream))
+            if live is not None:
+                self._heard(text, live.id)
+
+    def _is_shortcut(self, text: str, channel: str) -> bool:
         """Whether `text` asks for a new conversation or is the command of a shortcut."""
-        gates = (self.preset_gate, self.mode_gate, self.settings_gate, self.music_gate)
-        return is_new_conversation_request(text) or any(
-            gate is not None and gate.claims(text) for gate in gates
+        gates = (
+            self.preset_gate,
+            self.mode_gate,
+            self.settings_gate,
+            self.music_gate,
         )
+        if is_new_conversation_request(text):
+            return True
+        if any(gate is not None and gate.claims(text) for gate in gates):
+            return True
+        if not self.command_gates:
+            return False
+        conversation = self.conversation_for(channel)
+        return any(gate.claims(text, conversation) for gate in self.command_gates)
 
     async def _history(self, conversation: str, *, follow_up: bool) -> list[RecordedTurn]:
         """What was said in this conversation: the stored turns, then private mode's. Only a
@@ -1411,6 +1608,8 @@ class Orchestrator:
                     turn.timings.first_token_ms = (time.perf_counter() - started) * 1000
                 produced += chunk.delta
                 turn.response += chunk.delta
+                if not speech.speak:
+                    turn.heard += chunk.delta  # not spoken: what is on the screen counts
                 buffer += chunk.delta
                 if chunk.delta:
                     speech.text_arrived()
@@ -1425,9 +1624,7 @@ class Orchestrator:
                     for sentence in sentences:
                         if self._overtaken(turn):
                             break
-                        self._note_first_sentence(turn, started)
-                        speech.spoken = True
-                        await self._speak(sentence, language, turn.request_id)
+                        await self._speak_answer(sentence, language, turn, speech, started)
                 elif turn.timings.first_sentence_ms == 0.0 and _SENTENCE_END.search(buffer):
                     # Not speaking, but the number still matters: it is when speech *could* start.
                     self._note_first_sentence(turn, started)
@@ -1441,10 +1638,25 @@ class Orchestrator:
         if self._overtaken(turn):
             return produced, [], True
         if speech.speak and buffer.strip():
-            self._note_first_sentence(turn, started)
-            speech.spoken = True
-            await self._speak(buffer.strip(), language, turn.request_id)
+            await self._speak_answer(buffer.strip(), language, turn, speech, started)
         return produced, calls, False
+
+    async def _speak_answer(
+        self,
+        sentence: str,
+        language: str,
+        turn: Turn,
+        speech: _TurnSpeech,
+        started: float,
+    ) -> None:
+        """Say one sentence of a model's answer; code and bare markup stay on the screen."""
+        said = speech.code.speakable(sentence)
+        if not strip_markup(said, language).strip():
+            return
+        self._note_first_sentence(turn, started)
+        speech.spoken = True
+        turn.heard += f" {said}"  # it starts to play now: cut off, it was heard in part
+        await self._speak(said, language, turn.request_id)
 
     # -- tool activity and the "let me check" filler -------------------------------------------
 

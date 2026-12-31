@@ -165,6 +165,9 @@ class VaultIndexer:
             # first scan of the vault spent its time in per-chunk round trips (2026-09-15).
             pending = await asyncio.to_thread(self._store_chunks, rel, changed)
             if self._embeddings is not None and pending:
+                # A vector of the old text must not stand for the new one if embedding fails.
+                for chunk_id, _text in pending:
+                    self._embeddings.remove("vault_chunk", chunk_id)
                 await self._embeddings.embed_and_store_many("vault_chunk", pending)
         # Drop chunks beyond the new count (note got shorter).
         for ord_, (chunk_id, _hash) in old_chunks.items():

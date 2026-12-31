@@ -48,6 +48,10 @@ REFUSED_NOT_OFFERED = "tool.not_offered"
 REFUSED_TURN_OVER = "turn.closed"
 REFUSED_BUDGET = "turn.budget"
 REFUSED_WITHDRAWN = "tool.withdrawn"
+REFUSED_UNSURE = (
+    "turn.unsure: the words may have been heard wrong, so only looking things up is allowed; "
+    "ask the user 'did you mean ...?' and wait for the answer"
+)
 REFUSED_NEEDS_NAME = (
     "turn.needs_name: these words were not addressed to you by name or key, so only looking "
     "things up is allowed; ask the user to repeat the request with your name"
@@ -121,6 +125,8 @@ class ActiveTurn:
     client: str = ""
     #: The words of this turn were a follow-up without name or key: it may only read.
     follow_up: bool = False
+    #: The words may have been heard wrong: reading only.
+    unsure: bool = False
     tasks: set[asyncio.Task[Any]] = field(default_factory=set)
     #: Whether others may be watching right now (`Orchestrator.on_air`).
     on_air: Callable[[], bool] | None = None
@@ -207,10 +213,12 @@ class ToolLoop:
         follow_up: bool = False,
         on_air: Callable[[], bool] | None = None,
         refuse: Callable[[str, Mapping[str, Any]], str | None] | None = None,
+        unsure: bool = False,
     ) -> ActiveTurn:
         """Open a turn. `conversation` keys the taint; a new turn never clears it. `user_text` is
         what the user said in this turn. A `follow_up` turn may only read, and its words are not
-        counted as the user's; its `conversation` is one that counts as untrusted from the start."""
+        counted as the user's; its `conversation` is one that counts as untrusted from the start.
+        An `unsure` turn (words the recogniser hardly trusts) may only read, too."""
         turn = ActiveTurn(
             turn_id=turn_id,
             token=secrets.token_urlsafe(32),
@@ -220,9 +228,10 @@ class ToolLoop:
             follow_up=follow_up,
             on_air=on_air,
             refuse=refuse,
+            unsure=unsure,
         )
         self._turns[turn.token] = turn
-        if self.user_message is not None and not follow_up:
+        if self.user_message is not None and not follow_up and not unsure:
             self.user_message(turn.conversation, user_text)
         return turn
 
@@ -292,6 +301,9 @@ class ToolLoop:
             # Checked here and not by offering less: the offer is part of the warm model session.
             log.info("toolloop.follow_up_refused", tool=name)
             return ToolRun(name, ok=False, error=REFUSED_NEEDS_NAME, refused=True)
+        if turn.unsure and not turn.offered[name].read_only:
+            log.info("toolloop.unsure_refused", tool=name)
+            return ToolRun(name, ok=False, error=REFUSED_UNSURE, refused=True)
         if turn.offered[name].private_content and turn.on_air is not None and turn.on_air():
             log.info("toolloop.on_air_refused", tool=name)
             return ToolRun(name, ok=False, error=REFUSED_ON_AIR, refused=True)

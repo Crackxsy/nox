@@ -130,6 +130,66 @@ def test_talking_about_a_preset_does_not_activate_it(sentence: str) -> None:
     assert match_phrase(sentence, CONFIG.items) is None
 
 
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "kein gaming mode",
+        "keinen gaming mode",
+        "nicht gaming mode",
+        "gaming mode nicht",
+        "bitte kein gaming mode",
+        "jetzt nicht zocken",
+        "nicht zocken",
+        "heute nicht zocken",
+        "ich will nicht zocken",
+        "ich mag nicht zocken",
+        "nie wieder zocken",
+        "niemals gaming mode",
+        "gaming mode lieber nicht",
+        "ohne gaming mode",
+        "gaming mode beenden",
+        "beende gaming mode",
+        "gaming mode stopp",
+        "stopp gaming mode",
+        "gaming mode abbrechen",
+        "gaming mode ausschalten",
+        "schalte gaming mode ab",
+        "mach gaming mode weg",
+        "deaktiviere gaming mode",
+        "genug gaming mode",
+        "schluss mit zocken",
+        "zocken ist vorbei",
+        "do not start gaming mode",
+        "no gaming mode",
+        "not gaming mode",
+        "stop gaming mode",
+        "gaming mode off",
+        "turn off gaming mode",
+    ],
+)
+def test_a_negation_or_a_counter_word_runs_nothing(sentence: str) -> None:
+    """Saying that a preset should not run must not run it (BEF-werkzeuge-W063)."""
+    assert match_phrase(sentence, CONFIG.items) is None
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "mach mal den gaming mode an",
+        "Nox, starte Gaming Mode",
+        "hey nox aktiviere bitte gaming mode",
+        "ich möchte jetzt zocken",
+        "turn on gaming mode please",
+        "let's go zocken",
+    ],
+)
+def test_polite_words_around_a_phrase_still_start_it(sentence: str) -> None:
+    hit = match_phrase(sentence, CONFIG.items)
+
+    assert hit is not None
+    assert hit.id == "gaming"
+
+
 def test_a_disabled_preset_never_matches() -> None:
     assert match_phrase("alles aus", CONFIG.items) is None
 

@@ -11,14 +11,18 @@ machine running the suite is guaranteed to have.
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import os
 import sys
+from pathlib import Path
 from typing import Any
 
+import psutil
 import pytest
 
 from nox.core.config.presets import PresetActionConfig
-from nox.presets.actions import _child_environment, run_action
+from nox.presets.actions import _child_environment, run_action, waits_for_end
 
 
 def action(script: str, **overrides: Any) -> PresetActionConfig:
@@ -107,3 +111,105 @@ def test_nox_own_variables_are_not_passed_to_the_program(monkeypatch: pytest.Mon
     # The rest of the environment still reaches the program: a tool that needs PATH keeps working.
     ordinary = {name for name in os.environ if not name.upper().startswith("NOX_")}
     assert set(environment) >= ordinary
+
+
+# ---- opening a program versus waiting for a script -------------------------------------------
+
+
+def _sleeper(pid_file: Path, **overrides: Any) -> PresetActionConfig:
+    script = (
+        "import os, pathlib, time; "
+        f"pathlib.Path({str(pid_file)!r}).write_text(str(os.getpid())); time.sleep(30)"
+    )
+    return action(script, **overrides)
+
+
+def _written_pid(pid_file: Path) -> int | None:
+    if pid_file.is_file() and (text := pid_file.read_text()):
+        return int(text)
+    return None
+
+
+async def _pid_from(pid_file: Path) -> int:
+    for _ in range(200):
+        if (pid := _written_pid(pid_file)) is not None:
+            return pid
+        await asyncio.sleep(0.05)
+    raise AssertionError("the program never started")
+
+
+def _alive(pid: int) -> bool:
+    try:
+        return psutil.Process(pid).status() != psutil.STATUS_ZOMBIE
+    except psutil.NoSuchProcess:
+        return False
+
+
+@pytest.mark.asyncio
+async def test_an_opened_program_keeps_running_past_its_limit(tmp_path: Path) -> None:
+    """A routine that opens a program must not end it again (BEF-werkzeuge-W062)."""
+    pid_file = tmp_path / "pid"
+
+    result = await run_action(_sleeper(pid_file, timeout_s=1.5, wait=False))
+    pid = await _pid_from(pid_file)
+    try:
+        assert result.ok
+        assert result.still_running
+        assert not result.timed_out
+        assert result.duration_ms < 5_000
+        await asyncio.sleep(2.0)
+        assert _alive(pid)
+    finally:
+        with contextlib.suppress(psutil.NoSuchProcess):
+            psutil.Process(pid).kill()
+
+
+@pytest.mark.asyncio
+async def test_an_opened_program_that_fails_at_once_is_reported() -> None:
+    result = await run_action(action("import sys; sys.exit(4)", wait=False))
+
+    assert not result.ok
+    assert result.exit_code == 4
+    assert "code 4" in result.error
+
+
+@pytest.mark.asyncio
+async def test_a_stop_while_a_program_is_opening_ends_it(tmp_path: Path) -> None:
+    pid_file = tmp_path / "pid"
+    run = asyncio.create_task(run_action(_sleeper(pid_file, wait=False)))
+    pid = await _pid_from(pid_file)
+
+    run.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await run
+
+    for _ in range(100):
+        if not _alive(pid):
+            break
+        await asyncio.sleep(0.05)
+    assert not _alive(pid)
+
+
+_ROOT = "C:/Tools" if sys.platform == "win32" else "/opt/tools"
+
+
+@pytest.mark.parametrize(
+    ("command", "waits"),
+    [
+        ([f"{_ROOT}/Game.exe"], False),
+        ([f"{_ROOT}/music-player"], False),
+        ([f"{_ROOT}/dpi.cmd"], True),
+        ([f"{_ROOT}/setup.ps1"], True),
+        ([f"{_ROOT}/powershell.exe", "-File", "x.ps1"], True),
+        ([f"{_ROOT}/python3.12", "job.py"], True),
+    ],
+)
+def test_only_scripts_are_waited_for_unless_the_entry_says_otherwise(
+    command: list[str], waits: bool
+) -> None:
+    entry = {"id": "x", "name": "X", "command": command}
+
+    assert waits_for_end(PresetActionConfig.model_validate(entry)) is waits
+    assert waits_for_end(PresetActionConfig.model_validate({**entry, "wait": not waits})) is (
+        not waits
+    )

@@ -216,6 +216,10 @@ def _no_violation(_device_id: str, _why: str) -> None:
     return None
 
 
+def _no_entry(_device_id: str) -> NodeEntry | None:
+    return None
+
+
 @dataclass(frozen=True)
 class NodeLookups:
     """What the control reads about the nodes: their latest reports, names, links and addresses."""
@@ -230,6 +234,8 @@ class NodeLookups:
     addresses: Callable[[], Mapping[str, tuple[str, Iterable[str]]]] = dict
     #: This core's own addresses (a node on one of them is this machine).
     own_addresses: Callable[[], Iterable[str]] = tuple
+    #: The registry's entry of a node, to ask it to end a session.
+    entry: Callable[[str], NodeEntry | None] = _no_entry
 
 
 @dataclass(frozen=True)
@@ -322,6 +328,8 @@ class _Device:
     #: The session this core started on the current connection (the answer to its own
     #: `computer.session_start` named it): the only session that can hold the lock.
     started: str = ""
+    #: The user said stop: no grant for this node until this core starts a session again.
+    stopped: bool = False
 
 
 class NodeControl:
@@ -351,6 +359,7 @@ class NodeControl:
         self._audit = actions.audit
         self._addresses = lookups.addresses
         self._own_addresses = lookups.own_addresses
+        self._entry = lookups.entry
         #: Where each node the lock holds for is on the network, kept while the lock holds (also
         #: while it is disconnected): the connection addresses this core saw (at most
         #: `MAX_OBSERVED_ADDRESSES`) and the private addresses it reported, oldest first (at most
@@ -431,7 +440,7 @@ class NodeControl:
         """This core sends `computer.session_start` to the node now: the lock holds from here
         (`_Attempt`), and only the outcome of this start can name a session that holds it."""
         device = self._device(device_id, label)
-        device.attempt = _Attempt(self._clock(), device.gen)
+        device.attempt, device.stopped = _Attempt(self._clock(), device.gen), False
         self._sync(device_id, device)
 
     def answered(self, device_id: str, raw: Any) -> None:
@@ -492,6 +501,19 @@ class NodeControl:
             device.active, device.attempt = False, None
             self._sync(device_id, device, reason=reason)
         return released
+
+    def stop_sessions(self) -> None:
+        """The user said stop: each session's grant goes at once and its node is asked to end
+        it. The lock stays until the node reports it over."""
+        self.pull()
+        for device_id, device in list(self.devices.items()):
+            if not self._locked(device):
+                continue
+            device.stopped = True
+            self._sync(device_id, device)
+            entry = self._entry(device_id)
+            if entry is not None:
+                self._background_end(entry)
 
     def status(self) -> list[dict[str, Any]]:
         """What the dashboard shows right now (on connect): one entry per locked device."""
@@ -676,13 +698,15 @@ class NodeControl:
     def _sync(self, device_id: str, device: _Device, *, reason: str = "") -> None:
         """Grant and notice follow the derived state, never an event."""
         is_open = self._open(device)
-        if device.grant_id and (not is_open or device.grant_session != device.session_id):
+        if device.grant_id and (
+            not is_open or device.stopped or device.grant_session != device.session_id
+        ):
             # Over, or a new session back to back: the old grant goes (a new one follows).
             if self._engine is not None:
                 with contextlib.suppress(Exception):
                     self._engine.revoke(device.grant_id)
             device.grant_id = ""
-        if is_open and not device.grant_id and self._engine is not None:
+        if is_open and not device.stopped and not device.grant_id and self._engine is not None:
             device.grant_session = device.session_id
             device.grant_id = f"computer-{uuid.uuid4().hex[:12]}"
             remaining = MAX_SESSION_MINUTES * 60.0 - (self._clock() - device.active_seen)
@@ -732,8 +756,8 @@ class NodeControl:
             outcome_of_attempt=True,
             own_start=True,
         )
-        if device.attempt is not None:
-            # No readable report in the answer: end it there to be sure.
+        if device.attempt is not None or device.stopped:
+            # No readable report in the answer, or a stop said meanwhile: end it there.
             await self._confirm_end(entry)
         return answer
 
@@ -900,6 +924,48 @@ def _routes(
     return routes
 
 
+#: The calls that type or click on a node.
+_INPUT_ROUTES = frozenset(
+    {"desktop.type_text", "computer.session_start", "computer.pointer", "computer.keys"}
+)
+#: Gives a node the user's privacy zones; False when it does not hold them.
+ShareZones = Callable[[NodeEntry], Awaitable[bool]]
+
+
+def _zones_first(share: ShareZones, inner: NodeAround | None) -> NodeAround:
+    """Nothing is typed or clicked on a node that does not hold the user's privacy zones."""
+
+    async def around(entry: NodeEntry, args: dict[str, Any], call: NodeCall) -> dict[str, Any]:
+        if not await share(entry):
+            return {
+                "ok": False,
+                "error": "privacy.zones_not_shared",
+                "detail": "this device could not be told your privacy zones, so nothing was sent; "
+                "update Nox on it",
+                "device": entry.label,
+            }
+        return await (inner(entry, args, call) if inner is not None else call())
+
+    return around
+
+
+def _current_node_only(binds: Callable[[NodeEntry], bool], inner: NodeAround) -> NodeAround:
+    """An older node would only answer "invalid arguments" to the program a session names."""
+
+    async def around(entry: NodeEntry, args: dict[str, Any], call: NodeCall) -> dict[str, Any]:
+        if not binds(entry):
+            return {
+                "ok": False,
+                "error": "node.update_required",
+                "detail": f"Nox auf dem PC {entry.label} aktualisieren: diese Version kann eine "
+                "Sitzung noch nicht an ein Programm binden. Es wurde nichts gesendet.",
+                "device": entry.label,
+            }
+        return await inner(entry, args, call)
+
+    return around
+
+
 def _fixed(risk: Risk) -> Callable[[dict[str, Any]], Risk]:
     return lambda _payload: risk
 
@@ -913,6 +979,8 @@ def world_specs(
     captures_root: Callable[[], Path],
     privacy: Callable[[], Any],
     captures_within: Path | None = None,
+    share_zones: ShareZones | None = None,
+    binds_program: Callable[[NodeEntry], bool] | None = None,
 ) -> list[ToolSpec]:
     """The routable specs of the world tools, each the core's own tool when the call stays here."""
 
@@ -923,6 +991,12 @@ def world_specs(
     for route in _routes(control, captures, privacy):
         mine = own(route.name)
         node_risk = route.node_risk
+        around = route.around
+        if share_zones is not None and route.name in _INPUT_ROUTES:
+            around = _zones_first(share_zones, around)
+        if binds_program is not None and route.name == "computer.session_start":
+            assert around is not None
+            around = _current_node_only(binds_program, around)
         specs.append(
             routed_spec(
                 name=route.name,
@@ -936,7 +1010,7 @@ def world_specs(
                 node_target=route.target,
                 node_risk=_fixed(node_risk) if node_risk is not None else None,
                 remember_on_node=route.remember,
-                around=route.around,
+                around=around,
             )
         )
     return specs
