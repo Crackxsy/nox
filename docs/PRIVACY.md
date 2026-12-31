@@ -454,6 +454,11 @@ to something unknown: no short command, scene or group moves it, and a light amo
 with `home.switch`, which asks. A cover without a device class is not moved until you name it in
 `home.blind_covers`; stopping it always works.
 
+**Sensors that warn.** A smoke, gas, carbon monoxide or water sensor that goes off becomes a
+notice on screen and, unless Nox is muted, is said aloud, also in quiet hours, with the room's name.
+This works only while Nox is connected (not in private or offline mode) and only for rooms
+`home.areas_allowed` lets Nox see. It never replaces the detector's own alarm.
+
 **The connection.** Without `home.tls`, the access token and every command cross your network
 unencrypted when Home Assistant runs on another computer. Nox says so in the connection test and on
 the health page.

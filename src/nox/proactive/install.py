@@ -22,6 +22,7 @@ from nox.proactive.dashboard import (
     make_config_effective_handler,
     make_health_history_handler,
 )
+from nox.proactive.home_alarms import HomeAlarmRelay
 from nox.proactive.safety_notices import SafetyNoticeRelay
 from nox.proactive.service import ProactiveService
 from nox.proactive.store import NotificationStore
@@ -58,10 +59,12 @@ class ProactiveRuntime:
     service: ProactiveService
     relay: AiNoticeRelay
     safety: SafetyNoticeRelay
+    alarms: HomeAlarmRelay
 
     def stop(self) -> None:
         self.relay.detach()
         self.safety.detach()
+        self.alarms.detach()
 
 
 class _TextSpeaker:
@@ -95,7 +98,9 @@ def install(core: _Core) -> ProactiveRuntime:
     relay.attach(core.bus)
     safety = SafetyNoticeRelay(service, language=lambda: str(core.config.identity.ui_language))
     safety.attach(core.bus)
-    return ProactiveRuntime(service=service, relay=relay, safety=safety)
+    alarms = HomeAlarmRelay(service, language=lambda: str(core.config.identity.ui_language))
+    alarms.attach(core.bus)
+    return ProactiveRuntime(service=service, relay=relay, safety=safety, alarms=alarms)
 
 
 def _build_service(core: _Core) -> ProactiveService:

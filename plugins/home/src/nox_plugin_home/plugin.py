@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Coroutine, Sequence
+from collections.abc import Coroutine, Mapping, Sequence
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -35,6 +35,7 @@ from nox.home.boundary import (
     domain_of,
     forbidden_reason,
     names_a_gate_light,
+    raises_alarm,
     require_allowed,
     unreleased_cover_reason,
 )
@@ -232,9 +233,38 @@ class HomePlugin:
     async def _load_inventory(self) -> None:
         """Without an inventory no change is forwarded, so it is read right away."""
         try:
-            await self._refresh_inventory(force=True)
+            inventory = await self._refresh_inventory(force=True)
         except (HomeCommandError, ConnectionError, TimeoutError) as exc:
             self.api.log.info("home.inventory_unavailable", error=str(exc))
+            return
+        # A sensor that went off before Nox was listening sends no change of its own.
+        for row in inventory.entities:
+            if raises_alarm(row.entity_id, row.state, row.attributes):
+                await self._send_alarm(row.entity_id, row.state, row.attributes)
+
+    async def _send_alarm(
+        self, entity_id: str, state: str, attributes: Mapping[str, Any]
+    ) -> None:
+        """A sensor going off is never held back by the event limit."""
+        if self._inventory.by_id(entity_id) is None:
+            await self._load_new(entity_id)
+        row = self._inventory.by_id(entity_id)
+        if self._blocked() or row is None or not self._in_bounds(entity_id, row.area):
+            return
+        self._waiting.pop(entity_id, None)
+        change = {
+            "entity_id": entity_id,
+            "state": state,
+            "attributes": filter_attributes(attributes),
+            "area": row.area,
+        }
+        await self.api.events.emit("home.state_changed", change)
+
+    async def _load_new(self, entity_id: str) -> None:
+        try:
+            await self._refresh_inventory(force=True)
+        except (HomeCommandError, ConnectionError, TimeoutError) as exc:
+            self.api.log.warning("home.alarm_unplaced", entity=entity_id, error=str(exc))
 
     def _may_forward_event(self) -> bool:
         """Token bucket over `home.state_changed`; a busy house must not flood the hub."""
@@ -256,13 +286,22 @@ class HomePlugin:
         attributes = new_state.get("attributes") or {}
         if not entity_id or forbidden_reason(entity_id, attributes) is not None:
             return
+        state = str(new_state.get("state", ""))
+        old = data.get("old_state") or {}
+        if raises_alarm(entity_id, state, attributes) and not raises_alarm(
+            entity_id, str(old.get("state", "")), old.get("attributes")
+        ):
+            # As a task: a sensor new to the inventory is looked up first, and the client reads
+            # that reply only after this hook has returned.
+            self._spawn(self._send_alarm(entity_id, state, attributes))
+            return
         row = self._inventory.by_id(entity_id)
         # An entity outside what `home.list` exposes is not forwarded either.
         if row is None or not self._in_bounds(entity_id, row.area):
             return
         change = {
             "entity_id": entity_id,
-            "state": str(new_state.get("state", "")),
+            "state": state,
             "attributes": filter_attributes(attributes),
             "area": row.area,
         }

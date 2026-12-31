@@ -32,6 +32,7 @@ from nox.home import lexicon
 
 __all__ = [
     "CONTROLLABLE_DOMAINS",
+    "ALARM_DEVICE_CLASSES",
     "DOMAIN_TOOLS",
     "FORBIDDEN_COVER_DEVICE_CLASSES",
     "FORBIDDEN_DOMAINS",
@@ -44,6 +45,7 @@ __all__ = [
     "is_exposed",
     "names_a_gate_light",
     "names_an_entrance",
+    "raises_alarm",
     "require_allowed",
     "unreleased_cover_reason",
     "without_shuttered_doors",
@@ -58,6 +60,21 @@ FORBIDDEN_DOMAINS: Final[frozenset[str]] = frozenset(
         "valve",  # water/gas valves
     }
 )
+
+#: `binary_sensor` classes that mean danger when "on": the person is told at once.
+ALARM_DEVICE_CLASSES: Final[frozenset[str]] = frozenset(
+    {"carbon_monoxide", "gas", "moisture", "smoke"}
+)
+
+
+def raises_alarm(entity_id: str, state: str, attributes: Mapping[str, Any] | None) -> bool:
+    """Whether this is a smoke, gas or water sensor that is going off."""
+    return (
+        entity_id.partition(".")[0] == "binary_sensor"
+        and state == "on"
+        and str((attributes or {}).get("device_class") or "") in ALARM_DEVICE_CLASSES
+    )
+
 
 #: `cover` carries blinds *and* garage doors. These device classes are the second kind.
 FORBIDDEN_COVER_DEVICE_CLASSES: Final[frozenset[str]] = frozenset({"garage", "gate", "door"})
