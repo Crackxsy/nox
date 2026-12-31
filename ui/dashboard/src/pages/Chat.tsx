@@ -19,6 +19,7 @@ import { type ReactNode, useEffect, useRef, useState } from 'react';
 
 import { uuid } from '../../../shared/envelope';
 import { errorText } from '../../../shared/errors';
+import { IpcError } from '../../../shared/ipc';
 import { type Key, type Lang, type T, providerByline } from '../i18n';
 import { type Envelope, type IpcClient, api } from '../ipc';
 import { type ChatMessage, type Provider, finalAnswer, providerName, streamDelta } from '../model';
@@ -48,6 +49,12 @@ export interface ChatPageProps {
 
 const EXAMPLES: Key[] = ['chat_example_1', 'chat_example_2', 'chat_example_3'];
 
+/** A stop phrase the core understands in every language: it ends what runs and asks no model. */
+const STOP_PHRASE = 'Stopp';
+
+/** The core ended the answer on purpose (stop, or newer input): that is not a failure. */
+const endedByStop = (e: unknown) => e instanceof IpcError && e.details.reason === 'stopped';
+
 export function ChatPage({
   t,
   lang,
@@ -65,6 +72,9 @@ export function ChatPage({
 }: ChatPageProps) {
   const [pending, setPending] = useState(false);
   const [announcement, setAnnouncement] = useState('');
+  const [stopError, setStopError] = useState('');
+  /** Answers the person stopped: nothing more of them is shown. */
+  const stoppedIds = useRef(new Set<string>());
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const logRef = useRef<HTMLDivElement | null>(null);
 
@@ -109,9 +119,11 @@ export function ChatPage({
     onDraft('');
     setPending(true);
     setAnnouncement('');
+    setStopError('');
     let streamed = '';
     try {
       const result = await api.chat(client, text, (env: Envelope) => {
+        if (stoppedIds.current.has(answerId)) return;
         streamed += streamDelta(env.payload);
         patch(answerId, { text: streamed });
       });
@@ -123,15 +135,45 @@ export function ChatPage({
         provider: final.provider,
         degraded: final.degraded,
         tools: final.tools,
+        // It finished before the stop reached it: this is the whole answer.
+        stopped: false,
         error: final.text === null && streamed === '' ? t('chat_failed') : null,
       });
       setAnnouncement(t('chat_answered'));
     } catch (e) {
-      patch(answerId, { streaming: false, text: streamed, error: errorText(t('chat_failed'), e) });
-      setAnnouncement(t('chat_failed'));
+      if (stoppedIds.current.has(answerId) || endedByStop(e)) {
+        patch(answerId, { streaming: false, stopped: true });
+        setAnnouncement(t('chat_stopped'));
+      } else {
+        patch(answerId, { streaming: false, text: streamed, error: errorText(t('chat_failed'), e) });
+        setAnnouncement(t('chat_failed'));
+      }
     } finally {
       setPending(false);
       inputRef.current?.focus();
+    }
+  };
+
+  // From the transcript too: an answer keeps streaming while another tab is shown.
+  const busy = pending || messages.some((m) => m.streaming);
+
+  const stop = async () => {
+    if (!client) return;
+    const open = messages.filter((m) => m.streaming).map((m) => m.id);
+    for (const id of open) {
+      stoppedIds.current.add(id);
+      patch(id, { stopped: true });
+    }
+    setStopError('');
+    try {
+      await api.chat(client, STOP_PHRASE, () => undefined);
+    } catch (e) {
+      // It still runs: show it again and say so.
+      for (const id of open) {
+        stoppedIds.current.delete(id);
+        patch(id, { stopped: false });
+      }
+      setStopError(errorText(t('chat_stop_failed'), e));
     }
   };
 
@@ -195,7 +237,8 @@ export function ChatPage({
             <article key={m.id} className={`msg ${m.role === 'user' ? 'msg--user' : 'msg--nox'}`}>
               <h3 className="msg-meta">
                 {m.role === 'user' ? t('chat_you') : t('chat_nox')}
-                {m.streaming && <span> · {t('chat_sending')}</span>}
+                {m.streaming && !m.stopped && <span> · {t('chat_sending')}</span>}
+                {m.stopped && <span> · {t('chat_stopped')}</span>}
                 {m.provider && (
                   <span>
                     {' '}
@@ -219,6 +262,11 @@ export function ChatPage({
           ))}
         </div>
         {inline}
+        {stopError && (
+          <p role="alert" className="msg-error">
+            {stopError}
+          </p>
+        )}
 
         <form
           onSubmit={(e) => {
@@ -246,6 +294,9 @@ export function ChatPage({
                 if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
                   e.preventDefault();
                   void send(draft.trim());
+                } else if (e.key === 'Escape' && busy) {
+                  e.preventDefault();
+                  void stop();
                 }
               }}
             />
@@ -259,13 +310,24 @@ export function ChatPage({
                       ? t('chat_unchecked_node')
                       : t('chat_hint')}
               </span>
-              <button
-                type="submit"
-                className="btn"
-                disabled={disabled || pending || draft.trim() === ''}
-              >
-                {pending ? t('chat_sending') : t('chat_send')}
-              </button>
+              {/* Two elements, not one that changes its type: a click must never submit by accident. */}
+              {busy ? (
+                <button
+                  key="stop"
+                  type="button"
+                  className="btn"
+                  disabled={client === null}
+                  onClick={(e) => {
+                    if (e.detail < 2) void stop(); // not the second half of a double click on "send"
+                  }}
+                >
+                  {t('chat_stop')}
+                </button>
+              ) : (
+                <button key="send" type="submit" className="btn" disabled={disabled || draft.trim() === ''}>
+                  {t('chat_send')}
+                </button>
+              )}
             </div>
           </div>
         </form>
