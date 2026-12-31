@@ -20,15 +20,24 @@ rest until the user acknowledges it, which keeps the file aside (`nox backup ack
 A restored database is older than the one it replaces. Trust that was withdrawn in between must not
 come back with it, so every paired device, node certificate, open pairing code, recording consent
 and remembered grant in the restored copy is revoked: pair again.
+
+Nor may what was deleted in between. The database notes every deletion (table, number and time of
+the row - never its content) in `deletion_log`, filled by triggers that are set up with the backups
+(`remember_deletions`). The note travels with every backup and is also kept in `deletions.json`
+next to the database, so it outlives a damaged one; all of them are applied to the copy before it
+takes the database's place.
 """
 
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 import sqlite3
+from collections.abc import Iterable
 from contextlib import closing
-from datetime import UTC, datetime
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Literal
 
@@ -52,6 +61,7 @@ from nox.ipc.tokens import restrict_to_owner
 
 __all__ = [
     "DAMAGED_DIR",
+    "DELETIONS_FILE",
     "NOTICE_FILE",
     "DatabaseUnavailableError",
     "NoticeUnreadableError",
@@ -63,6 +73,8 @@ __all__ = [
     "prepare_database",
     "purge_set_aside",
     "read_notice",
+    "record_history_cleared",
+    "remember_deletions",
     "restore_backup",
     "revoke_restored_trust",
     "save_notice",
@@ -268,6 +280,309 @@ def _columns(conn: sqlite3.Connection, table: str) -> set[str]:
     return {str(row[1]) for row in conn.execute(f"PRAGMA table_info({table})")}
 
 
+# ---- what was deleted ----------------------------------------------------------------------------
+
+DELETIONS_FILE = "deletions.json"
+_LOG_TABLE = "deletion_log"
+#: Table -> the column that numbers a row, and the one that tells two rows with the same number
+#: apart (a number can be given out again).
+_DELETABLE: dict[str, tuple[str, str]] = {
+    "turns": ("id", "ts"),
+    "memory_items": ("id", "created_at"),
+    "reminders": ("id", "created_at"),
+    "tasks": ("id", "created_at"),
+    "viewers": ("twitch_user_id", "first_seen_at"),
+    "viewer_memory": ("id", "created_at"),
+    "chat_events": ("id", "ts"),
+    "proactive_notifications": ("id", "created_at"),
+}
+#: Rows that are not removed but marked as withdrawn: table -> the column that marks it.
+_WITHDRAWABLE = {"reminders": "cancelled_at", "watchers": "deleted_at"}
+#: So many rows expire here that only deletions before their time are noted; the retention job
+#: removes an expired one from a restored copy again.
+_EXPIRING = frozenset({"chat_events"})
+#: The entry for "the history was deleted up to `row_key`".
+_HISTORY = "audit_log"
+_CLEARED = "cleared"
+#: A note is dropped once it is this much older than the oldest backup: no copy holds the row.
+_NOTE_MARGIN = timedelta(days=30)
+
+_LOG_SCHEMA = f"""CREATE TABLE IF NOT EXISTS {_LOG_TABLE} (
+    tbl TEXT NOT NULL, row_id TEXT NOT NULL, row_key TEXT NOT NULL, mark TEXT NOT NULL,
+    at TEXT NOT NULL, value TEXT NOT NULL,
+    PRIMARY KEY (tbl, row_id, row_key, mark)
+) WITHOUT ROWID"""
+_NOW_SQL = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')"
+
+
+@dataclass(slots=True)
+class _Deletions:
+    #: (table, row number, row key, mark) -> (when noted, the value of the mark)
+    rows: dict[tuple[str, str, str, str], tuple[str, str]] = field(default_factory=dict)
+    #: Digests of forgotten facts (`memory_forgotten`) -> when.
+    forgotten: dict[str, str] = field(default_factory=dict)
+
+    def add(self, other: _Deletions) -> None:
+        for key, value in other.rows.items():
+            self.rows.setdefault(key, value)
+        for digest, at in other.forgotten.items():
+            self.forgotten.setdefault(digest, at)
+
+    def __bool__(self) -> bool:
+        return bool(self.rows or self.forgotten)
+
+    def dumps(self) -> str:
+        return json.dumps(
+            {
+                "rows": sorted([*key, *value] for key, value in self.rows.items()),
+                "forgotten": sorted(self.forgotten.items()),
+            },
+            separators=(",", ":"),
+        )
+
+
+def _tables(conn: sqlite3.Connection) -> set[str]:
+    return {str(r[0]) for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+
+
+def _install_log(conn: sqlite3.Connection) -> None:
+    """The note table and its triggers, for every table there is. Safe to repeat: a migration that
+    rebuilds a table takes its triggers with it."""
+    present = _tables(conn)
+    conn.execute(_LOG_SCHEMA)
+    insert = f"INSERT OR IGNORE INTO {_LOG_TABLE} VALUES"  # noqa: S608 - constants only
+    for table, (number, key) in _DELETABLE.items():
+        if table not in present:
+            continue
+        when = (
+            "WHEN old.retain_until IS NULL OR substr(old.retain_until, 1, 19) "
+            "> strftime('%Y-%m-%dT%H:%M:%S', 'now') "
+            if table in _EXPIRING
+            else ""
+        )
+        conn.execute(
+            f"CREATE TRIGGER IF NOT EXISTS {_LOG_TABLE}_{table} AFTER DELETE ON {table} {when}"
+            f"BEGIN {insert} ('{table}', old.{number}, old.{key}, '', {_NOW_SQL}, ''); END"
+        )
+    for table, mark in _WITHDRAWABLE.items():
+        if table not in present:
+            continue
+        conn.execute(
+            f"CREATE TRIGGER IF NOT EXISTS {_LOG_TABLE}_{table}_{mark} AFTER UPDATE OF {mark} "
+            f"ON {table} WHEN old.{mark} IS NULL AND new.{mark} IS NOT NULL "
+            f"BEGIN {insert} ('{table}', old.id, old.created_at, '{mark}', {_NOW_SQL}, "
+            f"new.{mark}); END"
+        )
+
+
+def _read_log(conn: sqlite3.Connection) -> _Deletions:
+    found = _Deletions()
+    present = _tables(conn)
+    if _LOG_TABLE in present:
+        for row in conn.execute(f"SELECT tbl, row_id, row_key, mark, at, value FROM {_LOG_TABLE}"):  # noqa: S608
+            found.rows[(str(row[0]), str(row[1]), str(row[2]), str(row[3]))] = (
+                str(row[4]),
+                str(row[5]),
+            )
+    if "memory_forgotten" in present:
+        for row in conn.execute("SELECT digest, forgotten_at FROM memory_forgotten"):
+            found.forgotten[str(row[0])] = str(row[1])
+    return found
+
+
+def _read_only(path: Path) -> sqlite3.Connection:
+    return sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=5.0)
+
+
+def _log_of(path: Path) -> _Deletions:
+    """What the database at `path` noted - nothing when it is not there or cannot be read."""
+    if not path.is_file():
+        return _Deletions()
+    try:
+        with closing(_read_only(path)) as conn:
+            return _read_log(conn)
+    except sqlite3.Error as exc:
+        log.warning("db.deletions_unreadable", file=path.name, error=type(exc).__name__)
+        return _Deletions()
+
+
+def _log_file(directory: Path) -> _Deletions:
+    path = directory / DELETIONS_FILE
+    found = _Deletions()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        for tbl, row_id, row_key, mark, at, value in data["rows"]:
+            found.rows[(str(tbl), str(row_id), str(row_key), str(mark))] = (str(at), str(value))
+        for digest, at in data["forgotten"]:
+            found.forgotten[str(digest)] = str(at)
+    except FileNotFoundError:
+        return found
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        log.error("db.deletions_file_unreadable", error=type(exc).__name__)
+        return _Deletions()
+    return found
+
+
+def _save_log_file(directory: Path, deletions: _Deletions) -> None:
+    path = directory / DELETIONS_FILE
+    text = deletions.dumps()
+    with contextlib.suppress(OSError, ValueError):
+        if path.read_text(encoding="utf-8") == text:
+            return
+    if deletions or path.exists():
+        _write_atomically(path, text)
+
+
+def remember_deletions(db_path: Path, backups: list[BackupInfo]) -> None:
+    """Note deletions from now on, and keep the notes outside the database too. Notes about rows
+    that no backup in `backups` can hold are dropped.
+
+    Only for the database Nox runs on (it opens it for writing). A failure is logged and tried
+    again with the next call.
+    """
+    if not backups or not db_path.is_file():
+        return
+    oldest = min(min(info.created_at for info in backups), datetime.now(UTC))
+    limit = (oldest - _NOTE_MARGIN).strftime("%Y-%m-%dT%H:%M:%S")
+    try:
+        with closing(sqlite3.connect(str(db_path), timeout=10.0, isolation_level=None)) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            _install_log(conn)
+            conn.execute(f"DELETE FROM {_LOG_TABLE} WHERE at < ?", (limit,))  # noqa: S608
+            conn.execute("COMMIT")
+            noted = _read_log(conn)
+        noted.add(_log_file(db_path.parent))
+        noted.rows = {key: value for key, value in noted.rows.items() if value[0] >= limit}
+        _save_log_file(db_path.parent, noted)
+    except (sqlite3.Error, OSError) as exc:
+        log.warning("db.deletions_not_noted", error=f"{type(exc).__name__}: {exc}")
+
+
+def record_history_cleared(db_path: Path, before: datetime) -> None:
+    """The user deleted the history up to `before`: a restored copy loses it again."""
+    deletions = _log_file(db_path.parent)
+    stamp = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    deletions.rows[(_HISTORY, "", before.astimezone(UTC).isoformat(), _CLEARED)] = (stamp, "")
+    _save_log_file(db_path.parent, deletions)
+
+
+def _still_there(db_path: Path, deletions: _Deletions) -> None:
+    """Drop notes about rows the current database still holds: they were not deleted."""
+    try:
+        with closing(_read_only(db_path)) as conn:
+            present = _tables(conn)
+            for key in list(deletions.rows):
+                table, row_id, row_key, mark = key
+                if mark or table not in _DELETABLE or table not in present:
+                    continue
+                number, column = _DELETABLE[table]
+                query = f"SELECT 1 FROM {table} WHERE {number} = ? AND {column} = ?"  # noqa: S608
+                if conn.execute(query, (row_id, row_key)).fetchone() is not None:
+                    del deletions.rows[key]
+    except sqlite3.Error as exc:
+        log.warning("db.deletions_unreadable", file=db_path.name, error=type(exc).__name__)
+
+
+def _collect_deletions(db_path: Path, backups: Iterable[BackupInfo]) -> _Deletions:
+    """Everything known to have been deleted: from the database in place (as far as it can be
+    read), the file next to it and every backup."""
+    deletions = _log_of(db_path)
+    deletions.add(_log_file(db_path.parent))
+    for info in backups:
+        deletions.add(_log_of(info.path))
+    if db_path.is_file():
+        _still_there(db_path, deletions)
+    return deletions
+
+
+def _drop_vectors(conn: sqlite3.Connection, fact_ids: list[str]) -> None:
+    present = _tables(conn)
+    if "vec_map" not in present or not fact_ids:
+        return
+    vectors = "memory_vec" in present
+    if vectors:
+        try:
+            import sqlite_vec  # noqa: PLC0415 - optional dependency
+
+            conn.enable_load_extension(True)
+            sqlite_vec.load(conn)
+            conn.enable_load_extension(False)
+        except (ImportError, AttributeError, sqlite3.Error, OSError) as exc:
+            # Without the mapping below a vector is never found again.
+            log.warning("db.vectors_not_removed", error=type(exc).__name__)
+            vectors = False
+    for fact_id in fact_ids:
+        where = "kind = 'memory_item' AND ref_id = ?"
+        query = f"SELECT id FROM vec_map WHERE {where}"  # noqa: S608
+        for row in conn.execute(query, (fact_id,)).fetchall():
+            if vectors:
+                conn.execute("DELETE FROM memory_vec WHERE rowid = ?", (row[0],))
+        conn.execute(f"DELETE FROM vec_map WHERE {where}", (fact_id,))  # noqa: S608
+
+
+def _clear_history(conn: sqlite3.Connection, before: datetime) -> None:
+    from nox.security.audit import HistoryRefusedError, SqliteAuditLog  # noqa: PLC0415
+
+    try:
+        SqliteAuditLog(conn).clear_history(before=before)
+    except HistoryRefusedError:
+        # The copy's chain is broken: the start on it says so; nothing is destroyed here.
+        log.error("db.restored_history_not_cleared")
+
+
+def _apply_deletions(path: Path, deletions: _Deletions) -> None:
+    """Delete from the database at `path` what `deletions` names, and leave no readable trace."""
+    if not deletions:
+        return
+    with closing(sqlite3.connect(str(path), isolation_level=None)) as conn:
+        conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute("PRAGMA secure_delete = ON")
+        conn.execute("PRAGMA temp_store = MEMORY")
+        conn.execute("BEGIN IMMEDIATE")
+        _install_log(conn)
+        present = _tables(conn)
+        facts: list[str] = []
+        removed = 0
+        cleared = ""
+        for (table, row_id, row_key, mark), (at, value) in deletions.rows.items():
+            if table == _HISTORY and mark == _CLEARED:
+                cleared = max(cleared, row_key)
+            elif table not in present:
+                continue
+            elif not mark and table in _DELETABLE:
+                number, column = _DELETABLE[table]
+                gone = conn.execute(
+                    f"DELETE FROM {table} WHERE {number} = ? AND {column} = ?",  # noqa: S608
+                    (row_id, row_key),
+                ).rowcount
+                removed += gone
+                if gone and table == "memory_items":
+                    facts.append(row_id)
+            elif _WITHDRAWABLE.get(table) == mark:
+                conn.execute(
+                    f"UPDATE {table} SET {mark} = ? "  # noqa: S608
+                    f"WHERE id = ? AND created_at = ? AND {mark} IS NULL",
+                    (value, row_id, row_key),
+                )
+            conn.execute(
+                f"INSERT OR REPLACE INTO {_LOG_TABLE} VALUES (?, ?, ?, ?, ?, ?)",  # noqa: S608
+                (table, row_id, row_key, mark, at, value),
+            )
+        if "memory_forgotten" in present:
+            conn.executemany(
+                "INSERT OR IGNORE INTO memory_forgotten (digest, forgotten_at) VALUES (?, ?)",
+                list(deletions.forgotten.items()),
+            )
+        _drop_vectors(conn, facts)
+        conn.execute("COMMIT")
+        if cleared:
+            _clear_history(conn, datetime.fromisoformat(cleared))
+        if removed or cleared:
+            if "memory_items_fts" in present:
+                conn.execute("INSERT INTO memory_items_fts(memory_items_fts) VALUES ('rebuild')")
+            conn.execute("VACUUM")
+
+
 def revoke_restored_trust(path: Path, *, now: datetime | None = None) -> None:
     """Revoke everything in `path` that grants somebody access or permission."""
     stamp = (now or datetime.now(UTC)).isoformat()
@@ -302,8 +617,9 @@ def discard_staging(db_path: Path) -> None:
             staged.with_name(staged.name + suffix).unlink(missing_ok=True)
 
 
-def _stage(db_path: Path, backup: Path, now: datetime) -> Path:
-    """A checked, trust-revoked copy of `backup` next to the database, ready to be renamed."""
+def _stage(db_path: Path, backup: Path, now: datetime, deletions: _Deletions) -> Path:
+    """A checked copy of `backup` next to the database, ready to be renamed: trust revoked, and
+    without what was deleted since."""
     staged = db_path.with_name(db_path.name + _STAGING_SUFFIX)
     discard_staging(db_path)
     try:
@@ -311,6 +627,7 @@ def _stage(db_path: Path, backup: Path, now: datetime) -> Path:
         # database from coming back (the database it replaces lived there just the same).
         copy_database(backup, staged, strict=False)
         revoke_restored_trust(staged, now=now)
+        _apply_deletions(staged, deletions)
         if not is_valid_backup(staged):
             raise BackupError(f"{backup.name} did not survive the copy")
     except BaseException:
@@ -410,6 +727,7 @@ def _recover(
     now: datetime,
 ) -> RecoveryNotice:
     directory = db_path.parent
+    deletions = _collect_deletions(db_path, backups)
     for candidate in backups:
         check = check_database_file(candidate.path)
         if check.status == "unreadable":
@@ -422,7 +740,7 @@ def _recover(
             log.error("db.backup_invalid", backup=candidate.name)
             continue
         try:
-            staged = _stage(db_path, candidate.path, now)
+            staged = _stage(db_path, candidate.path, now, deletions)
         except sqlite3.Error as exc:
             if is_damage(exc):
                 log.error("db.backup_unusable", backup=candidate.name, error=str(exc))
@@ -446,6 +764,7 @@ def _recover(
         )
         try:
             save_notice(directory, notice)
+            _save_log_file(directory, deletions)
             if not _move_aside(db_path, folder):
                 notice = notice.model_copy(update={"set_aside": ""})
             os.replace(staged, db_path)
@@ -553,7 +872,9 @@ def restore_backup(
     if current.status == "ok" and database_in_use(db_path):
         raise BackupError("the database is in use - stop Nox first")
     try:
-        staged = _stage(db_path, backup, moment)
+        deletions = _collect_deletions(db_path, list_backups(backups_dir))
+        staged = _stage(db_path, backup, moment, deletions)
+        _save_log_file(db_path.parent, deletions)
         if current.status == "ok":
             create_backup(db_path, backups_dir, "pre-restore", now=moment)
         folder = _set_aside_folder(

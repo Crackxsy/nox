@@ -50,6 +50,7 @@ from nox.data.recovery import (
     load_notice,
     notice_unreadable,
     purge_set_aside,
+    remember_deletions,
 )
 
 __all__ = ["BACKUP_COMPONENT", "MIN_KEPT", "BackupManager", "BackupScheduler"]
@@ -140,8 +141,17 @@ class BackupManager:
             self.last_problem = None
             log.info("backup.created", kind=kind, backup=info.name, bytes=info.size)
             self._copy_files(info)
-            self._rotate()
+            if not self.unreadable():
+                self._rotate()
+                # Not before an update: a failed one leaves the database exactly as it was.
+                if kind != "pre-migration":
+                    self._note_deletions()
             return info
+
+    def _note_deletions(self) -> None:
+        """So that a restore does not bring back what was deleted (`remember_deletions`)."""
+        if not self.held() and not self.unreadable():
+            remember_deletions(self.db_path, self.backups())
 
     def _includes_files(self) -> bool:
         return self.files is not None and self.policy.include_files
@@ -268,7 +278,9 @@ class BackupManager:
             with contextlib.suppress(BackupError):  # recorded in `last_error`, shown in health
                 self.create("auto")
         else:
-            self.rotate()
+            with self._lock:
+                self._rotate()
+                self._note_deletions()
 
     def status(self) -> tuple[HealthStatus, str]:
         """For the health page, which needs no authentication: a fixed code
