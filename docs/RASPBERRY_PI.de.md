@@ -286,6 +286,12 @@ Update-Schnappschüsse und der Dienstbenutzer), `--delete-data` anhängen:
 sudo bash /opt/nox/current/scripts/install-linux.sh --uninstall --delete-data
 ```
 
+Schon ohne entfernt? Das Skript in `/opt/nox` ist dann weg, dafür bleibt eine Kopie liegen:
+
+```bash
+sudo bash /var/backups/nox/uninstall.sh --uninstall --delete-data
+```
+
 Eine Version, deren Skript `--uninstall` noch nicht kennt, wird von Hand entfernt:
 
 ```bash

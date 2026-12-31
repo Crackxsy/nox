@@ -31,6 +31,8 @@
 #
 # Removing a server again (no download needed):
 #   sudo bash /opt/nox/current/scripts/install-linux.sh --uninstall [--delete-data]
+# Without --delete-data a copy stays for deleting the data later:
+#   sudo bash /var/backups/nox/uninstall.sh --uninstall --delete-data
 # removes the service, the program and the `nox` command; data and snapshots stay. --delete-data
 # also deletes /var/lib/nox (vault included), the snapshots and the service user.
 #
@@ -145,6 +147,9 @@ SERVICE_USER="nox"
 HTTP_PORT="47801"
 SERVER_UNIT="/etc/systemd/system/nox.service"
 SERVER_COMMAND="/usr/local/bin/nox"
+# This file, for the copy --uninstall keeps. Empty when piped into bash; read here, because
+# inside a function bash would answer "main".
+SCRIPT_FILE="${BASH_SOURCE[0]:-}"
 #: The first release that runs on Linux. Older tags would install a Windows-only Nox.
 MIN_VERSION="0.6.0"
 UV_VERSION="0.13.4"
@@ -583,8 +588,14 @@ define node_voice_next \
   'Stimme: nox-node allow voice, dann die Modelle laden: nox-node voice setup' \
   'Voice: nox-node allow voice, then fetch the models: nox-node voice setup'
 define server_removed \
-  'Nox entfernt. Daten bleiben in %s, Schnappschüsse in %s. Alles löschen: dieselbe Zeile mit --uninstall --delete-data.' \
-  'Nox removed. The data stays in %s, the snapshots in %s. To delete everything: the same line with --uninstall --delete-data.'
+  'Nox entfernt. Daten bleiben in %s, Schnappschüsse in %s.' \
+  'Nox removed. The data stays in %s, the snapshots in %s.'
+define server_delete_later \
+  'Später auch die Daten löschen: sudo bash %s --uninstall --delete-data' \
+  'To delete the data later too: sudo bash %s --uninstall --delete-data'
+define server_delete_download \
+  'Später auch die Daten löschen: install-linux.sh neu herunterladen und mit --uninstall --delete-data starten.' \
+  'To delete the data later too: download install-linux.sh again and run it with --uninstall --delete-data.'
 define server_removed_all \
   'Nox entfernt, mit Daten (auch dem Vault), Schnappschüssen und Dienstbenutzer.' \
   'Nox removed, with its data (the vault too), snapshots and service user.'
@@ -1004,8 +1015,17 @@ verify_release() {
 #: The service, the program and the `nox` command go. Data, snapshots and the service user stay
 #: unless --delete-data asked for them: the next install finds them again.
 server_uninstall() {
+  local script="$SCRIPT_FILE" keep=""
   if [ -e "$PREFIX" ] && [ ! -d "$SRC/.git" ] && [ -n "$(find "$PREFIX" -mindepth 1 -maxdepth 1 ! -name .install.lock -print -quit 2>/dev/null)" ]; then
     fail "$(msg prefix_foreign "$PREFIX")"
+  fi
+  # The script may live in the program folder that goes now: keep a copy for a later --delete-data.
+  # The copy stays in a folder only root can write to, because root runs it later.
+  [ -f "$script" ] || script="$CURRENT/scripts/install-linux.sh"
+  if [ -z "$DELETE_DATA" ] && grep -qs -e '--delete-data)' "$script"; then
+    keep="$BACKUP_DIR/uninstall.sh"
+    mkdir -p -m 0700 "$BACKUP_DIR"
+    [ "$script" -ef "$keep" ] || install -m 0700 "$script" "$keep"
   fi
   systemctl disable --now nox >/dev/null 2>&1 || true
   rm -f -- "$SERVER_UNIT" "$SERVER_COMMAND"
@@ -1014,6 +1034,11 @@ server_uninstall() {
   rm -rf -- "$PREFIX"
   if [ -z "$DELETE_DATA" ]; then
     say "$(msg server_removed "$NOX_HOME_DIR" "$BACKUP_DIR")"
+    if [ -n "$keep" ]; then
+      say "$(msg server_delete_later "$keep")"
+    else
+      say "$(msg server_delete_download)"
+    fi
     return 0
   fi
   rm -rf --one-file-system -- "$NOX_HOME_DIR" "$NOX_HOME_DIR".vor-wiederherstellung-* "$BACKUP_DIR"

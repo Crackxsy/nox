@@ -272,6 +272,12 @@ user), add `--delete-data`:
 sudo bash /opt/nox/current/scripts/install-linux.sh --uninstall --delete-data
 ```
 
+Already removed without it? The script in `/opt/nox` is gone then, but a copy stays for this:
+
+```bash
+sudo bash /var/backups/nox/uninstall.sh --uninstall --delete-data
+```
+
 A version whose script does not know `--uninstall` yet is removed by hand:
 
 ```bash

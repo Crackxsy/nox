@@ -6,6 +6,7 @@ recording what they were asked. Nothing on the system is touched.
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
@@ -27,10 +28,41 @@ def _function(name: str) -> str:
     return match.group(0)
 
 
-def _uninstall(root: Path, *, delete_data: bool, foreign: bool = False) -> tuple[int, str]:
+def _line(start: str) -> str:
+    """One top-level line of the script."""
+    match = re.search(rf"^{re.escape(start)}.*$", _source(), re.M)
+    assert match is not None, f"{start} not found"
+    return match.group(0)
+
+
+def _bash(
+    *argv: str, stdin: str | None = None, env: dict[str, str] | None = None
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(  # noqa: S603 - fixed argv
+        [str(shutil.which("bash")), *argv],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=60,
+        check=False,
+        input=stdin,
+        env=env,
+    )
+
+
+def _uninstall(
+    root: Path,
+    *,
+    delete_data: bool,
+    foreign: bool = False,
+    script: Path | None = None,
+    piped: bool = False,
+) -> tuple[int, str]:
     paths = {
         "PREFIX": root / "opt",
         "SRC": root / "opt" / "src",
+        "CURRENT": root / "opt" / "current",
         "NOX_HOME_DIR": root / "home",
         "BACKUP_DIR": root / "backups",
         "SERVER_UNIT": root / "nox.service",
@@ -45,9 +77,10 @@ def _uninstall(root: Path, *, delete_data: bool, foreign: bool = False) -> tuple
     paths["SERVER_COMMAND"].write_text("command", encoding="utf-8")
     lines = [
         "set -euo pipefail",
+        _line("SCRIPT_FILE="),
         *(f"{name}='{path.as_posix()}'" for name, path in paths.items()),
         "SERVICE_USER=nox",
-        f"DELETE_DATA={'1' if delete_data else ''}",
+        f'DELETE_DATA="${{DELETE:-{"1" if delete_data else ""}}}"',
         # To a file: the script silences what these two print.
         f"calls='{(root / 'calls.txt').as_posix()}'",
         'systemctl() { echo "systemctl $*" >>"$calls"; }',
@@ -62,16 +95,14 @@ def _uninstall(root: Path, *, delete_data: bool, foreign: bool = False) -> tuple
         _function("server_uninstall"),
         "server_uninstall",
     ]
-    script = root / "run.sh"
-    script.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
-    result = subprocess.run(  # noqa: S603 - fixed argv
-        [str(shutil.which("bash")), script.as_posix()],
-        capture_output=True,
-        text=True,
-        errors="replace",
-        timeout=60,
-        check=False,
-    )
+    text = "\n".join(lines) + "\n"
+    if piped:
+        result = _bash("-s", stdin=text)
+    else:
+        script = script or root / "run.sh"
+        script.parent.mkdir(parents=True, exist_ok=True)
+        script.write_text(text, encoding="utf-8", newline="\n")
+        result = _bash(script.as_posix())
     calls = root / "calls.txt"
     recorded = calls.read_text("utf-8") if calls.exists() else ""
     return result.returncode, result.stdout + result.stderr + recorded
@@ -97,6 +128,32 @@ def test_delete_data_removes_data_snapshots_and_the_service_user(tmp_path: Path)
     assert code == 0, output
     assert not (tmp_path / "home").exists() and not (tmp_path / "backups").exists()
     assert "userdel nox" in output
+
+
+@needs_bash
+def test_the_data_can_still_be_deleted_after_the_program_is_gone(tmp_path: Path) -> None:
+    # The documented command runs the installed script, which goes together with the program.
+    installed = tmp_path / "opt" / "current" / "scripts" / "install-linux.sh"
+    code, output = _uninstall(tmp_path, delete_data=False, script=installed)
+    kept = tmp_path / "backups" / "uninstall.sh"
+
+    assert code == 0, output
+    assert not installed.exists()
+    assert f"server_delete_later {kept.as_posix()}" in output
+
+    second = _bash(kept.as_posix(), env={**os.environ, "DELETE": "1"})
+
+    assert second.returncode == 0, second.stdout + second.stderr
+    assert not (tmp_path / "home").exists() and not (tmp_path / "backups").exists()
+
+
+@needs_bash
+def test_piped_without_an_installed_script_it_says_to_download_one(tmp_path: Path) -> None:
+    code, output = _uninstall(tmp_path, delete_data=False, piped=True)
+
+    assert code == 0, output
+    assert "server_delete_download" in output
+    assert not (tmp_path / "backups" / "uninstall.sh").exists()
 
 
 @needs_bash
