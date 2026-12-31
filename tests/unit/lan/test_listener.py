@@ -4,6 +4,7 @@ health check says in each state. Certificates and servers are stand-ins; nothing
 from __future__ import annotations
 
 import asyncio
+import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -314,6 +315,7 @@ class Home:
         self.here = at_home
         self.remembered = known
         self.adopted = 0
+        self.several = False
 
     def known(self) -> bool:
         return self.remembered
@@ -344,7 +346,7 @@ async def test_in_a_foreign_network_nothing_listens(runtime: LanRuntime) -> None
 
     assert built == [] and runtime.server is None
     assert runtime.paused and runtime.error == ""
-    assert (await probe(runtime))[0] is HealthStatus.LIMITED
+    assert (await probe(runtime)) == (HealthStatus.LIMITED, "lan_paused")
 
 
 async def test_a_network_change_stops_the_listener_and_coming_home_starts_it(
@@ -524,3 +526,141 @@ async def test_a_pairing_whose_network_cannot_be_kept_is_refused(runtime: LanRun
             PairStartRequest(),
         )
     assert codes == []
+
+
+async def test_the_pause_says_when_more_than_one_network_is_connected(
+    runtime: LanRuntime,
+) -> None:
+    home = Home(at_home=False)
+    home.several = True
+    runtime.listener = homed(runtime, home, [])
+    await runtime.listener.start()
+    handlers: dict[str, Any] = {}
+    core = SimpleNamespace(
+        registry=SimpleNamespace(
+            register=lambda name, _model, handler, **_kw: handlers.__setitem__(name, handler)
+        ),
+        security=SimpleNamespace(gate=SimpleNamespace(is_required=lambda: False)),
+    )
+    _register_requests(core, runtime)
+
+    status = await handlers["lan.status"](SimpleNamespace(role="shell"), EmptyRequest())
+
+    assert "more than one network" in status["warning"]
+
+
+def _asked(runtime: LanRuntime) -> dict[str, Any]:
+    """The request handlers, with a person who passes the PIN check."""
+    handlers: dict[str, Any] = {}
+
+    class Pins:
+        async def admin(self, *_a: Any, **_kw: Any) -> Any:
+            return Allow()
+
+    core = SimpleNamespace(
+        registry=SimpleNamespace(
+            register=lambda name, _model, handler, **_kw: handlers.__setitem__(name, handler),
+            policy=SimpleNamespace(pins=Pins()),
+        ),
+        security=SimpleNamespace(gate=SimpleNamespace(is_required=lambda: False)),
+    )
+    _register_requests(core, runtime)
+    return handlers
+
+
+_HERE = SimpleNamespace(role="shell", client_id="terminal", client=None)
+
+
+@pytest.mark.parametrize("stopped", [True, False])
+async def test_switched_off_while_paused_pairing_neither_remembers_nor_listens(
+    runtime: LanRuntime, stopped: bool
+) -> None:
+    built: list[FakeServer] = []
+    home = Home(at_home=False)
+    runtime.listener = homed(runtime, home, built)
+    await runtime.listener.start()
+    handlers = _asked(runtime)
+
+    runtime.enabled = False  # the security PIN was removed
+    if stopped:
+        await runtime.stop()
+        assert not runtime.paused and not runtime.running
+
+    with pytest.raises(IpcError) as refused:
+        await handlers["lan.pair.start"](_HERE, PairStartRequest())
+    assert refused.value.details == {"reason": "off"}
+    await runtime.listener.adopt_network()
+    assert home.adopted == 0 and built == [] and runtime.server is None
+
+
+async def test_switched_off_while_the_network_is_being_judged_nothing_starts(
+    runtime: LanRuntime,
+) -> None:
+    built: list[FakeServer] = []
+    home = Home(at_home=False)
+    lan = homed(runtime, home, built)
+    await lan.start()
+    asked, answer = threading.Event(), threading.Event()
+
+    def slowly() -> bool:
+        asked.set()
+        assert answer.wait(5)
+        return True
+
+    home.at_home = slowly  # type: ignore[method-assign]
+    check = asyncio.create_task(lan.check_network())
+    assert await asyncio.to_thread(asked.wait, 5)
+    runtime.enabled = False
+    await runtime.stop()
+    answer.set()
+    await check
+
+    assert built == [] and runtime.server is None and not runtime.paused
+
+
+async def test_switched_off_while_the_server_is_starting_it_is_stopped_again(
+    runtime: LanRuntime,
+) -> None:
+    starting, go = asyncio.Event(), asyncio.Event()
+
+    class Slow(FakeServer):
+        async def start(self) -> None:
+            starting.set()
+            await go.wait()
+            await super().start()
+
+    built: list[FakeServer] = []
+
+    def build(m: TlsMaterial) -> FakeServer:
+        built.append(Slow(m.server_serial))
+        return built[-1]
+
+    lan = LanListener(runtime, make_tls=Certificates(material(1)), build=build)
+    start = asyncio.create_task(lan.start())
+    await starting.wait()
+    runtime.enabled = False
+    await runtime.stop()
+    go.set()
+
+    assert not await start
+    assert built[0].stopped and runtime.server is None
+
+
+async def test_a_refused_confirmation_says_why_and_how_many_networks_there_are(
+    runtime: LanRuntime,
+) -> None:
+    class Unread(Home):
+        def remember(self) -> None:
+            raise HomeNetworkError("no router", reason="router_unknown")
+
+    home = Unread(at_home=False)
+    home.several = True
+    runtime.listener = homed(runtime, home, [])
+    await runtime.listener.start()
+    handlers = _asked(runtime)
+
+    with pytest.raises(IpcError) as refused:
+        await handlers["lan.pair.start"](_HERE, PairStartRequest())
+
+    assert refused.value.details == {"reason": "router_unknown"}
+    assert (await handlers["lan.status"](_HERE, EmptyRequest()))["several"] is True

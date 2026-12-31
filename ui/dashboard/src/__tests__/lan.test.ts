@@ -50,6 +50,8 @@ describe('parseLanStatus', () => {
         ca_fingerprint: 'CC',
         ca_url: '/nox-ca.crt',
         pin_set: true,
+        paused: true,
+        several: true,
       }),
     ).toEqual({
       enabled: true,
@@ -62,6 +64,8 @@ describe('parseLanStatus', () => {
       caFingerprint: 'CC',
       caUrl: '/nox-ca.crt',
       pinSet: true,
+      paused: true,
+      several: true,
     });
   });
 

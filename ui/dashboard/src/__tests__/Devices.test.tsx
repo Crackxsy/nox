@@ -478,3 +478,32 @@ describe('the certificate on a paired device', () => {
     expect(screen.queryByText(t('lan_ca_ios_order'))).toBeNull();
   });
 });
+
+describe('paused outside a confirmed home network', () => {
+  const PAUSED = { ...RUNNING, paused: true, several: false, urls: [], warning: 'network access is paused: core words' };
+
+  it('says so in plain sight, with the step, and keeps pairing reachable', async () => {
+    await show({ answers: { 'lan.status': PAUSED }, open: false });
+    const notice = screen.getByText(t('lan_paused'), { exact: false });
+    expect(notice.closest('details')).toBeNull();
+    expect(screen.queryByText(/core words/)).toBeNull();
+    expect(screen.queryByText(t('lan_paused_several'), { exact: false })).toBeNull();
+    expect(pairButton()?.disabled).toBe(false);
+  });
+
+  it('says when confirming covers more than one network', async () => {
+    await show({ answers: { 'lan.status': { ...PAUSED, several: true } }, open: false });
+    expect(screen.getByText(t('lan_paused_several'), { exact: false })).toBeTruthy();
+  });
+
+  it.each(['router_unknown', 'home_network'] as const)('says in words why confirming was refused (%s)', async (reason) => {
+    await show({
+      answers: {
+        'lan.status': PAUSED,
+        'lan.pair.start': () => Promise.reject(new IpcError('unavailable', 'core words', true, { reason })),
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: t('lan_pair_button') }));
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain(t(`reason_${reason}`)));
+  });
+});

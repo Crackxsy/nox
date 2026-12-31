@@ -324,7 +324,7 @@ export function DevicesSection({
   const notRunning = !status.running;
   /** A paired device pairs only with the PIN, which needs one to be set. */
   const canPair = !device || status.pinSet;
-  const technical = !device && (status.error || status.warning);
+  const technical = !device && !status.paused && (status.error || status.warning);
   const lede = notRunning ? (status.error ? t('lan_failed') : t('lan_starting')) : t('lan_pair_lede');
   const copyLine =
     copy === 'copied' ? t('lan_pair_copied') : copy === 'failed' ? t('lan_pair_copy_failed') : '';
@@ -347,6 +347,14 @@ export function DevicesSection({
       <p role="status" className={banner ? 'banner banner--ok' : 'sr-only'}>
         {banner ? fill(t('lan_pair_done'), banner) : ''}
       </p>
+
+      {status.paused && (
+        // In plain sight: whoever updated to this has to learn what to do.
+        <p className="alert">
+          {t('lan_paused')}
+          {status.several && ` ${t('lan_paused_several')}`}
+        </p>
+      )}
 
       <section aria-labelledby="h-lan-devices">
         <div className="rail-head">

@@ -126,6 +126,8 @@ def register_requests(services: CoreServices, runtime: NodeRuntime, lan: LanPort
                 "nodes need network access (ipc.lan.enabled)",
                 details={"reason": "off"},
             )
+        if lan.paused:  # not a confirmed home network: nothing to invite a node into
+            raise IpcError(ERR_UNAVAILABLE, lan.pause_text(), details={"reason": "paused"})
         material = lan.tls
         if material is None or not listener.running:
             raise IpcError(

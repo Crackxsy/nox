@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from nox.lan.terminal import MESSAGES
+from nox.ipc.errors import ERR_UNAVAILABLE, IpcError
+from nox.lan.terminal import MESSAGES, _explain
 
 
 @pytest.mark.parametrize(
@@ -16,3 +17,17 @@ from nox.lan.terminal import MESSAGES
 )
 def test_network_off_points_to_the_settings_switch(language: str, setting: str) -> None:
     assert setting in MESSAGES[language]["off"].replace("\n", " ")
+
+
+@pytest.mark.parametrize("language", ["de", "en"])
+@pytest.mark.parametrize(
+    ("reason", "named"),
+    [("paused", "nox pair"), ("home_network", "Router"), ("router_unknown", "PPPoE")],
+)
+def test_a_home_network_refusal_is_said_in_the_persons_language(
+    language: str, reason: str, named: str
+) -> None:
+    error = IpcError(ERR_UNAVAILABLE, "words of the core", details={"reason": reason})
+    said = _explain(error, MESSAGES[language])
+    assert "words of the core" not in said
+    assert named.lower() in said.lower()

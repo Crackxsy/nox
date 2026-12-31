@@ -146,6 +146,8 @@ def build_core(tmp_path: Path, db: Database, *, network: bool = True) -> WiredCo
     lan = SimpleNamespace(
         tls=None,
         running=False,
+        paused=False,
+        pause_text=lambda: "paused",
         port=0,
         node_pair=None,
         devices=SimpleNamespace(get=lambda _id: None),

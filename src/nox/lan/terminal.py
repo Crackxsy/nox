@@ -67,6 +67,14 @@ MESSAGES: dict[str, dict[str, str]] = {
         "öffnen. Ohne Bildschirm: in user.yaml unter ipc: lan: enabled: true setzen.\n"
         "Danach Nox neu starten (auf dem Pi: sudo systemctl restart nox).",
         "starting": "Der Netzwerkzugriff startet gerade. Gleich noch einmal versuchen.",
+        "paused": "Der Netzwerkzugriff ist pausiert: Dieses Netz ist nicht als Heimnetz\n"
+        "bestätigt. Zuerst hier bestätigen: nox pair (ohne --node).",
+        "home_network": "Das Heimnetz ließ sich nicht bestätigen. Ist dieser Rechner mit dem\n"
+        "Router zu Hause verbunden? Dann noch einmal koppeln.",
+        "router_unknown": "Eine Verbindung dieses Rechners hat keinen erkennbaren Router, deshalb\n"
+        "lässt sich das Heimnetz nicht bestätigen. Das passiert mit VPN, direkter Einwahl\n"
+        "(PPPoE) oder Mobilfunk, oder wenn ein Router nicht antwortet. Diese Verbindung\n"
+        "trennen, über den Router zu Hause verbinden und noch einmal koppeln.",
         "bad_pin": "Die PIN stimmt nicht.",
         "failed": "Koppeln geht gerade nicht: {error}",
         "pin_prompt": "Sicherheits-PIN",
@@ -128,6 +136,14 @@ MESSAGES: dict[str, dict[str, str]] = {
         "Without a screen: set ipc: lan: enabled: true in user.yaml.\n"
         "Then restart Nox (on the Pi: sudo systemctl restart nox).",
         "starting": "Network access is starting. Try again in a few seconds.",
+        "paused": "Network access is paused: this network is not confirmed as your home\n"
+        "network. Confirm it here first: nox pair (without --node).",
+        "home_network": "The home network could not be confirmed. Is this computer connected to\n"
+        "your router at home? Then pair again.",
+        "router_unknown": "A connection of this computer has no router that can be identified, so\n"
+        "the home network cannot be confirmed. That happens with a VPN, direct dial-up (PPPoE)\n"
+        "or mobile data, or when a router does not answer. Disconnect it, connect through your\n"
+        "router at home and pair again.",
         "bad_pin": "That PIN is not right.",
         "failed": "Pairing is not possible right now: {error}",
         "pin_prompt": "Security PIN",
@@ -263,10 +279,8 @@ def render(
 def _explain(exc: IpcError, text: dict[str, str]) -> str:
     """What went wrong, decided on the core's structured reason - never on its English wording."""
     reason = str(exc.details.get("reason", ""))
-    if reason == "off":
-        return text["off"]
-    if reason == "starting":
-        return text["starting"]
+    if reason in ("off", "starting", "paused", "home_network", "router_unknown"):
+        return text[reason]
     if exc.code == ERR_PERMISSION:
         return text["bad_pin"]
     return text["failed"].format(error=exc.message)

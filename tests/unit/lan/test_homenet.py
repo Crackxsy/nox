@@ -94,24 +94,6 @@ def test_a_router_that_did_not_answer_is_not_kept_as_an_address_range(tmp_path: 
     assert not store.at_home()  # the range was never kept
 
 
-def test_a_router_that_never_answers_does_not_keep_its_owner_out(tmp_path: Path) -> None:
-    now = [Network(ranges=frozenset({"net-a"}), gateway_unread=True)]
-    seconds = [100.0]
-    store = HomeNetworks(
-        tmp_path / "lan_home.json", current=lambda: now[0], monotonic=lambda: seconds[0]
-    )
-    with pytest.raises(HomeNetworkError, match="again"):
-        store.remember()
-    seconds[0] += 5
-    with pytest.raises(HomeNetworkError):
-        store.remember()
-
-    seconds[0] += homenet.UNREAD_CONFIRM_S
-    store.remember()  # asked for again, and still no answer: it is not a passing failure
-
-    assert store.at_home()
-
-
 def test_a_network_that_cannot_be_written_down_says_so(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -183,7 +165,10 @@ def test_a_network_that_cannot_be_read_is_not_home(tmp_path: Path) -> None:
 
 
 def _adapters(
-    monkeypatch: pytest.MonkeyPatch, route: str | None, adapters: dict[str, str]
+    monkeypatch: pytest.MonkeyPatch,
+    route: str | None,
+    adapters: dict[str, str],
+    labels: dict[str, list[str]] | None = None,
 ) -> set[str]:
     """`_private_ranges` with made-up adapters: name -> address, each a /24."""
     addresses = {
@@ -194,6 +179,8 @@ def _adapters(
     monkeypatch.setattr(homenet.psutil, "net_if_addrs", lambda: addresses)
     monkeypatch.setattr(homenet.psutil, "net_if_stats", lambda: up)
     monkeypatch.setattr(homenet, "_route_address", lambda: route, raising=False)
+    named = {name: [name] for name in adapters} if labels is None else labels
+    monkeypatch.setattr(homenet, "_adapter_labels", lambda: named, raising=False)
     return homenet._private_ranges()
 
 
@@ -237,24 +224,47 @@ def _neighbour(address: str, mac: str, iface: str) -> str:
 _HOME_ARP = _neighbour("192.0.2.1", "02:00:00:00:00:01", "eth0")
 
 
-@pytest.mark.parametrize("virtual", ["tap0", "wg0", "docker0", "vmnet8"])
-def test_a_virtual_default_route_beside_a_physical_one_is_not_a_router(virtual: str) -> None:
-    routes = _ROUTE_HEADER + _route(virtual, "198.51.100.1", 50) + _route("eth0", "192.0.2.1", 100)
-    arp = _ARP_HEADER + _neighbour("198.51.100.1", "02:00:00:00:00:99", virtual) + _HOME_ARP
+@pytest.mark.parametrize("other", ["br0", "br-1a2b", "vmbr0", "tap0"])
+def test_every_router_with_a_hardware_address_counts_whatever_the_adapter(other: str) -> None:
+    """Behind a bridge or a virtual switch is where the home router is."""
+    routes = _ROUTE_HEADER + _route(other, "198.51.100.1", 50)
+    arp = _ARP_HEADER + _neighbour("198.51.100.1", "02:00:00:00:00:99", other)
+    assert homenet._linux_gateway_macs(routes, arp) == ({"02:00:00:00:00:99"}, False)
 
-    assert homenet._linux_gateway_macs(routes, arp) == ({"02:00:00:00:00:01"}, False)
-
-
-def test_only_the_router_of_the_lowest_metric_speaks_for_the_network() -> None:
-    routes = _ROUTE_HEADER + _route("eth0", "192.0.2.1", 600) + _route("wlan0", "203.0.113.1", 100)
-    other = _neighbour("203.0.113.1", "02:00:00:00:00:55", "wlan0")
-
-    assert homenet._linux_gateway_macs(routes, _ARP_HEADER + _HOME_ARP + other) == (
-        {"02:00:00:00:00:55"},
+    both = routes + _route("eth0", "192.0.2.1", 100)
+    assert homenet._linux_gateway_macs(both, arp + _HOME_ARP) == (
+        {"02:00:00:00:00:99", "02:00:00:00:00:01"},
         False,
     )
-    # That one silent: the other's answer does not stand in for it.
+
+
+@pytest.mark.parametrize("tunnel", ["wg0", "tun0", "ppp0"])
+def test_a_default_route_without_a_hardware_address_is_unread(tunnel: str) -> None:
+    alone = _ROUTE_HEADER + _route(tunnel, "0.0.0.0", 50)
+    assert homenet._linux_gateway_macs(alone, _ARP_HEADER) == (set(), True)
+    beside = alone + _route("eth0", "192.0.2.1", 100)
+    assert homenet._linux_gateway_macs(beside, _ARP_HEADER + _HOME_ARP) == (set(), True)
+
+
+def test_every_router_of_every_physical_default_route_counts(tmp_path: Path) -> None:
+    routes = _ROUTE_HEADER + _route("eth0", "192.0.2.1", 100) + _route("wlan0", "203.0.113.1", 600)
+    other = _neighbour("203.0.113.1", "02:00:00:00:00:55", "wlan0")
+    assert homenet._linux_gateway_macs(routes, _ARP_HEADER + _HOME_ARP + other) == (
+        {"02:00:00:00:00:01", "02:00:00:00:00:55"},
+        False,
+    )
+    # One of them silent, whatever its metric: the network cannot be told.
     assert homenet._linux_gateway_macs(routes, _ARP_HEADER + _HOME_ARP) == (set(), True)
+
+    now = [HOME]
+    store = _store(tmp_path, now)
+    store.remember()
+    now[0] = Network(gateways=HOME.gateways | CAFE.gateways)
+    assert not store.at_home() and store.several
+    store.remember()  # asked for by a person: every one of them
+    assert store.at_home()
+    now[0] = CAFE
+    assert store.at_home() and not store.several
 
 
 def test_an_unknown_router_among_equals_is_not_home(tmp_path: Path) -> None:
@@ -274,35 +284,53 @@ def _windows_row(interface: int, metric: int, hop: str, destination: str = "0.0.
     return struct.pack("<14L", *fields)
 
 
-def test_windows_takes_the_router_of_a_physical_adapter_only() -> None:
-    rows = [
-        _windows_row(7, 5, "198.51.100.1"),  # a tunnel with the lowest metric of all
+def _windows_table(*rows: bytes) -> bytes:
+    return struct.pack("<L", len(rows)) + b"".join(rows)
+
+
+def test_windows_counts_every_router_with_a_hardware_address() -> None:
+    table = _windows_table(
+        _windows_row(7, 5, "198.51.100.1"),  # an external virtual switch, say
         _windows_row(3, 25, "192.0.2.1"),
         _windows_row(4, 70, "203.0.113.1"),
         _windows_row(3, 1, "192.0.2.254", destination="203.0.113.0"),  # not a default route
-    ]
-    table = struct.pack("<L", len(rows)) + b"".join(rows)
-    names = {
-        3: ["Ethernet", "Example PCIe Controller"],
-        4: ["WLAN", "Example Wireless Adapter"],
-        7: ["Ethernet 3", "TAP-Windows Adapter V9"],  # only the description gives it away
-    }
+    )
     asked: list[int] = []
 
     def mac_of(interface: int, _hop: int) -> str:
         asked.append(interface)
         return f"02:00:00:00:00:{interface:02x}"
 
-    found = homenet._windows_primary(
-        homenet._windows_default_routes(table), lambda i: names.get(i, []), mac_of
+    found = homenet._windows_routers(homenet._windows_default_routes(table), mac_of)
+
+    assert asked == [7, 3, 4]
+    assert found == ({f"02:00:00:00:00:{i:02x}" for i in (3, 4, 7)}, False)
+
+
+def test_windows_counts_a_route_without_a_router_as_unread() -> None:
+    table = _windows_table(_windows_row(7, 5, "0.0.0.0"), _windows_row(3, 25, "192.0.2.1"))
+    found = homenet._windows_routers(
+        homenet._windows_default_routes(table), lambda _i, _h: "02:00:00:00:00:03"
     )
+    assert found == (set(), True)
 
-    assert found == ({"02:00:00:00:00:03"}, False) and asked == [3]
+
+def test_an_unread_router_is_named_as_the_reason(tmp_path: Path) -> None:
+    with pytest.raises(HomeNetworkError, match=r"VPN.*PPPoE") as refused:
+        _store(tmp_path, [Network(gateway_unread=True)]).remember()
+    assert refused.value.reason == "router_unknown"
 
 
-def test_windows_counts_an_adapter_it_cannot_name_as_virtual() -> None:
-    table = struct.pack("<L", 1) + _windows_row(9, 1, "192.0.2.1")
-    found = homenet._windows_primary(
-        homenet._windows_default_routes(table), lambda _i: [], lambda _i, _h: "02:00:00:00:00:09"
-    )
-    assert found == (set(), False)
+def test_more_than_one_network_is_noticed_before_any_was_remembered(tmp_path: Path) -> None:
+    store = _store(tmp_path, [Network(gateways=HOME.gateways | CAFE.gateways)])
+    assert store.at_home() and store.several
+
+
+def test_the_range_sorts_adapters_like_the_routers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A tunnel only its driver description gives away, or an adapter nobody can name."""
+    adapters = {"Ethernet 3": "198.51.100.7"}
+    tunnel = {"Ethernet 3": ["Ethernet 3", "TAP-Windows Adapter V9"]}
+    assert _adapters(monkeypatch, "198.51.100.7", adapters, tunnel) == set()
+    assert _adapters(monkeypatch, "198.51.100.7", adapters, {}) == set()
+    plain = {"Ethernet 3": ["Ethernet 3", "Example PCIe Controller"]}
+    assert _adapters(monkeypatch, "198.51.100.7", adapters, plain) == {"198.51.100.0/24"}

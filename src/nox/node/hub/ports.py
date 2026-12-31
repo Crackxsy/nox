@@ -173,6 +173,11 @@ class LanPort(Protocol):
     @property
     def running(self) -> bool: ...
 
+    #: Closed because this is not a home network.
+    paused: bool
+
+    def pause_text(self) -> str: ...
+
     @property
     def port(self) -> int: ...
 

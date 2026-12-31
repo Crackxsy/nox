@@ -154,6 +154,7 @@ REASON_CODES: Final[Mapping[str, str]] = {
     # -- lan
     "lan_failed": "network access could not start",
     "lan_cert_check_failed": "the last certificate check failed",
+    "lan_paused": "network access is paused until this network is confirmed as home by pairing",
     # -- memory.embeddings
     "embeddings_unavailable": "semantic search is not available",
     "vault_scan_failed": "the first scan of the notes failed",

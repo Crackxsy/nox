@@ -85,6 +85,9 @@ PAUSED_TEXT = (
     "network access is paused: this is not a confirmed home network. To confirm it, on this "
     "computer: open Devices in the dashboard and pair a device, or run `nox pair`."
 )
+SEVERAL_TEXT = (
+    " This computer is connected to more than one network: confirming makes all of them home."
+)
 
 
 class PairStartRequest(BaseModel):
@@ -154,6 +157,8 @@ class LanRuntime:
     warning: str = ""
     #: Closed because this is not a home network.
     paused: bool = False
+    #: More than one router is connected (said with the pause: confirming covers all of them).
+    several: bool = False
     listener: LanListener | None = None
     tasks: set[asyncio.Task[None]] = field(default_factory=set)
     #: Set by `nox.node.hub.install`: redeems `POST /api/node/pair`. None: no such route.
@@ -167,6 +172,9 @@ class LanRuntime:
         of its own and must not give up waiting, and pairing at this computer stays possible."""
         return self.server is not None or self.paused
 
+    def pause_text(self) -> str:
+        return PAUSED_TEXT + (SEVERAL_TEXT if self.several else "")
+
     def urls(self) -> list[str]:
         return lan_urls(self.tls, self.port) if self.tls is not None else []
 
@@ -177,6 +185,7 @@ class LanRuntime:
         if self.server is not None:
             await self.server.stop()
             self.server = None
+        self.paused = False
         tokens = getattr(self._core, "tokens", None)
         if tokens is not None:
             tokens.use_device_verifier(None)
@@ -232,6 +241,9 @@ class LanListener:
             runtime.error = f"{type(exc).__name__}: {exc}"
             log.error("lan.start_failed", error=runtime.error)
             return False
+        if not runtime.enabled:  # switched off while it was starting
+            await server.stop()
+            return False
         runtime.server, runtime.error, runtime.warning = server, "", ""
         runtime.port = server.port
         log.info("lan.ready", urls=runtime.urls(), fingerprint=material.fingerprint)
@@ -241,13 +253,17 @@ class LanListener:
         assert self._home is not None
         # Devices paired before networks were kept: the first network seen afterwards could be
         # anybody's, so none is home until a person says so (`adopt_network`).
+        here = self._home.at_home()
         if not self._home.known() and self._paired():
             return False
-        return self._home.at_home()
+        return here
 
     async def _hold_if_away(self) -> bool:
-        """Outside the home networks there is no listener. True while that is so."""
+        """Outside the home networks, and once network access is switched off, there is no
+        listener. True while that is so."""
         runtime = self._runtime
+        if not runtime.enabled:
+            return True
         if self._home is None:
             return False
         try:
@@ -255,6 +271,9 @@ class LanListener:
         except Exception as exc:  # noqa: BLE001 - not knowing where we are is not being home
             log.error("lan.network_unknown", error=f"{type(exc).__name__}: {exc}")
             here = False
+        if not runtime.enabled:  # switched off while the network was being looked at
+            return True
+        runtime.several = self._home.several
         if here:
             runtime.paused = False
             return False
@@ -296,7 +315,7 @@ class LanListener:
     async def adopt_network(self) -> None:
         """Its owner, at this computer, pairs a device here: this network is home from now on.
         Raises `HomeNetworkError` when it cannot be kept."""
-        if self._home is None:
+        if self._home is None or not self._runtime.enabled:
             return
         await asyncio.to_thread(self._home.remember)
         await self.check_network()
@@ -507,7 +526,7 @@ def _add_health_check(core: Any, runtime: LanRuntime) -> None:
     async def probe() -> tuple[HealthStatus, str]:
         # Codes only (`nox.core.health_reasons`); the error texts go to the local log.
         if runtime.paused:
-            return HealthStatus.LIMITED, note_detail("lan", "detail_in_log", PAUSED_TEXT)
+            return HealthStatus.LIMITED, "lan_paused"
         if runtime.server is None:
             if runtime.error:
                 return HealthStatus.UNAVAILABLE, note_detail("lan", "lan_failed", runtime.error)
@@ -547,7 +566,7 @@ def _register_requests(core: Any, runtime: LanRuntime) -> None:
                 details={"reason": "off"},
             )
         if runtime.paused:
-            raise IpcError(ERR_UNAVAILABLE, PAUSED_TEXT, details={"reason": "paused"})
+            raise IpcError(ERR_UNAVAILABLE, runtime.pause_text(), details={"reason": "paused"})
         if runtime.tls is None or runtime.server is None:
             failed = bool(runtime.error)
             raise IpcError(
@@ -565,8 +584,11 @@ def _register_requests(core: Any, runtime: LanRuntime) -> None:
             "enabled": runtime.enabled,
             "running": runtime.running,
             "paused": runtime.paused,
+            "several": runtime.paused and runtime.several,
             "error": runtime.error if local else ("unavailable" if runtime.error else ""),
-            "warning": (PAUSED_TEXT if runtime.paused else runtime.warning) if local else "",
+            "warning": (runtime.pause_text() if runtime.paused else runtime.warning)
+            if local
+            else "",
             "port": runtime.port,
             "urls": [] if runtime.paused else runtime.urls(),
             "fingerprint": runtime.tls.server_fingerprint if runtime.tls else "",
@@ -595,7 +617,7 @@ def _register_requests(core: Any, runtime: LanRuntime) -> None:
         # Only someone at this computer says which network is home; that is also the way out
         # of a pause (a new router, say).
         local = ctx.role != DEVICE_ROLE
-        if not (local and runtime.paused):
+        if not (local and runtime.enabled and runtime.paused):
             require_running()
         await authorize(ctx, p.pin, "lan.pair", local_needs_pin=True)
         if local and runtime.listener is not None:
@@ -604,7 +626,7 @@ def _register_requests(core: Any, runtime: LanRuntime) -> None:
             except HomeNetworkError as exc:
                 # No code without it: pairing would look done and the network stay unconfirmed.
                 raise IpcError(
-                    ERR_UNAVAILABLE, str(exc), retryable=True, details={"reason": "home_network"}
+                    ERR_UNAVAILABLE, str(exc), retryable=True, details={"reason": exc.reason}
                 ) from exc
         material = require_running()
         start = await devices.start(name=p.name)
