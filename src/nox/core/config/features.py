@@ -428,8 +428,12 @@ class HomeConfig(StrictSection):
     port: int = Field(default=8123, ge=1, le=65535)
     #: `wss://`/`https://` instead of `ws://`/`http://`. Only turn this on for an instance that
     #: actually serves TLS; a plain instance behind `tls: true` is a connection error, not a
-    #: fallback.
+    #: fallback. Towards another computer TLS is used even when this is off (`cleartext_host`).
     tls: bool = False
+    #: The one address the token may be sent to unencrypted: the owner's consent, given by naming
+    #: it. It counts only while it equals `host`, so a changed address is asked about again.
+    #: Empty = none. This computer itself (loopback) needs no consent.
+    cleartext_host: str = Field(default="", max_length=255)
     #: Rooms Nox may act in. Empty = every area Home Assistant reports. A non-empty list is
     #: enforced in the plugin worker before a service call is built, so it is a real restriction
     #: and not a hint to the model.

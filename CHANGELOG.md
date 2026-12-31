@@ -8,6 +8,12 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 
 ## [Unreleased]
 
+### Changed (Home Assistant connection)
+
+- The access token no longer goes unencrypted to another computer by itself: Nox tries TLS. A
+  Home Assistant on your network without HTTPS stays disconnected until you enter its address
+  under Settings, Home, "Unencrypted allowed for" (`home.cleartext_host`).
+
 ### Added (work mode)
 
 - A work mode, chosen in the dashboard or by voice: only the local model, nothing is stored.

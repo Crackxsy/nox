@@ -348,6 +348,7 @@ export const en: Record<CoreKey, string> = {
   setting_home_host: 'Address',
   setting_home_port: 'Port',
   setting_home_tls: 'Use HTTPS',
+  setting_home_cleartext_host: 'Unencrypted allowed for (enter the address)',
   setting_home_areas_allowed: 'Allowed rooms (empty = all)',
   device_lan_off: 'Nox is not letting devices in right now. Your pairing stays; this page reconnects on its own once it works again.',
   device_reconnect: 'Reconnect now',

@@ -23,6 +23,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from nox.core.config import HomeConfig
+from nox.home.probe import uses_tls
 from nox.plugins.api import PluginApi
 
 #: Manifest keys that override the configuration when they carry a value.
@@ -63,5 +64,5 @@ def resolve_settings(api: PluginApi) -> HomeConfig:
 
 
 def websocket_url(settings: HomeConfig) -> str:
-    scheme = "wss" if settings.tls else "ws"
+    scheme = "wss" if uses_tls(settings) else "ws"
     return f"{scheme}://{settings.host}:{settings.port}/api/websocket"

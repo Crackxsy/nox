@@ -507,6 +507,8 @@ export const enMore: Record<MoreKey, string> = {
   home_test_unreachable: 'Nothing answers at that address.',
   home_test_blocked: 'The current privacy mode or profile blocks that address.',
   home_test_http_error: 'Unexpected answer from that address.',
+  home_test_cleartext_refused:
+    'Nothing here answers over TLS, and Nox does not send the token unencrypted to another computer. Set up HTTPS or enter the address under "Unencrypted allowed for".',
   home_step_1: 'Open Home Assistant and click your name in the bottom left.',
   home_step_2: 'The "Security" tab → at the very bottom "Long-lived access tokens" → "Create token".',
   home_step_3: 'Paste the token here and save it.',

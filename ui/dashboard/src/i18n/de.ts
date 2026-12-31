@@ -365,6 +365,7 @@ export const de = {
   setting_home_host: 'Adresse',
   setting_home_port: 'Port',
   setting_home_tls: 'HTTPS verwenden',
+  setting_home_cleartext_host: 'Unverschlüsselt erlaubt für (Adresse eintragen)',
   setting_home_areas_allowed: 'Erlaubte Räume (leer = alle)',
   device_lan_off: 'Nox lässt gerade keine Geräte herein. Deine Kopplung bleibt bestehen; sobald es wieder geht, verbindet sich diese Seite von selbst.',
   device_reconnect: 'Jetzt neu verbinden',

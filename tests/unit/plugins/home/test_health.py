@@ -159,3 +159,16 @@ async def test_panic_drops_the_session_without_touching_a_single_device(
         assert ha_server.service_calls == []
     finally:
         await plugin.stop()
+
+
+async def test_a_refused_clear_text_address_is_said_with_the_way_out(
+    fake_client: FakeClient, home_config: Path
+) -> None:
+    """Health of a plugin that never started: nothing is dialled here."""
+    from nox_plugin_home import create
+
+    write_home_settings(home_config, host="ha.example.invalid", port=8123)
+    plugin = create(make_api(fake_client, port=8123))
+    status, reason = await plugin.health()
+    assert status is HealthStatus.UNAVAILABLE
+    assert "home.cleartext_host" in reason

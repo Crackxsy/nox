@@ -497,9 +497,10 @@ and again every 30 minutes while it stays on.
 This works only while Nox is connected (not in private or offline mode) and only for rooms
 `home.areas_allowed` lets Nox see. It never replaces the detector's own alarm.
 
-**The connection.** Without `home.tls`, the access token and every command cross your network
-unencrypted when Home Assistant runs on another computer. Nox says so in the connection test and on
-the health page.
+**The connection.** Towards another computer Nox uses TLS, also when `home.tls` is off. The access
+token and every command cross your network unencrypted only when you enter that computer's address
+as `home.cleartext_host`; a changed `home.host` needs a new entry. Nox then says so in the
+connection test and on the health page. A Home Assistant on this computer needs neither.
 
 ## Questions this document does not answer on its own
 

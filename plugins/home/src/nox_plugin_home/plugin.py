@@ -39,7 +39,7 @@ from nox.home.boundary import (
     require_allowed,
     unreleased_cover_reason,
 )
-from nox.home.probe import cleartext_warning
+from nox.home.probe import CLEARTEXT_HINT, cleartext_warning, uses_tls
 from nox.plugins.api import PluginApi
 from nox.security.model import Risk
 
@@ -210,10 +210,10 @@ class HomePlugin:
         if not self.client.authenticated:
             if await self._token() is None:
                 return HealthStatus.UNAVAILABLE, "no access token stored: " + ACCESS_TOKEN_SECRET
-            return (
-                HealthStatus.UNAVAILABLE,
-                self.client.last_error or "not connected to Home Assistant",
-            )
+            reason = self.client.last_error or "not connected to Home Assistant"
+            if uses_tls(self.settings) and not self.settings.tls:
+                reason = f"{reason}; {CLEARTEXT_HINT}"
+            return HealthStatus.UNAVAILABLE, reason
         if not self._inventory.areas_available:
             return HealthStatus.LIMITED, "connected, but the area registry is not readable"
         return HealthStatus.AVAILABLE, f"connected (Home Assistant {self.client.ha_version})"
