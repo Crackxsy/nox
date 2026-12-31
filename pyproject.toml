@@ -21,28 +21,28 @@ classifiers = [
     "Topic :: Multimedia :: Sound/Audio :: Speech",
 ]
 dependencies = [
-    "pydantic>=2.13.5",
-    "pyyaml>=6.0.3",
+    "pydantic>=2.14.4",
+    "pyyaml>=6.0.5",
     # Round-trip YAML writer for `user.yaml` (#22): keeps the user's comments, key order and
     # quoting. MIT, compatible with Apache-2.0 (docs/THIRD_PARTY_LICENSES.md).
     "ruamel.yaml>=0.18",
     "structlog>=24.4",
-    "websockets>=13.0",
-    "starlette>=1.10.0",
+    "websockets>=17.4",
+    "starlette>=1.11.2",
     "uvicorn[standard]>=0.32",
-    "httpx>=0.27",
+    "httpx>=0.29.0",
     "psutil>=7.2.2",
     "sqlite-vec>=0.1.9",
     "keyring>=25.7.0",
     "watchdog>=6.0.0",
     "numpy>=2.5.5",
-    "typer>=0.27.3",
+    "typer>=0.30.1",
     # Argon2id for the PIN hash (`nox.security.secrets`). Without it the PIN falls back to
     # PBKDF2-SHA256 and the log says so on every start. MIT.
     "argon2-cffi>=25.1.0",
     # Calendar feeds (`nox.day`): iCalendar parsing and RRULE expansion. BSD-2-Clause and
     # BSD-3-Clause/Apache-2.0 - chosen over recurring-ical-events, which is LGPL.
-    "icalendar>=7.3.2",
+    "icalendar>=7.3.3",
     "python-dateutil>=2.9",
     # Network access (`nox.lan`): the per-install certificate authority and the server
     # certificate the home network sees. Apache-2.0 OR BSD-3-Clause.
@@ -59,36 +59,36 @@ shell = ["PySide6>=6.11.2", "pynput>=1.8.2"]
 voice = [
     "faster-whisper>=1.2.1",
     "sounddevice>=0.5.6",
-    "piper-tts>=1.9.0",
+    "piper-tts>=1.9.2",
     "openwakeword>=0.6",
-    "onnxruntime>=1.31.0",
+    "onnxruntime>=1.32.0",
 ]
 # Kokoro TTS (#21): permissively licensed model + ONNX runtime, but `kokoro-onnx` still pulls
 # GPL-3.0 `phonemizer`/espeak-ng for grapheme-to-phoneme - see NOTICE and
 # docs/license_policy.yaml before shipping a bundled build with this extra.
-voice-kokoro = ["kokoro-onnx>=0.6.1", "onnxruntime>=1.31.0"]
+voice-kokoro = ["kokoro-onnx>=0.7.0", "onnxruntime>=1.32.0"]
 # Supertonic 3 TTS: natural German on the CPU. MIT package, no phonemizer (no espeak-ng/GPL in this
 # extra). The model weights are OpenRAIL-M with use-based restrictions - see NOTICE.
-voice-supertonic = ["supertonic>=1.3.1", "onnxruntime>=1.31.0"]
+voice-supertonic = ["supertonic>=1.3.1", "onnxruntime>=1.32.0"]
 dev = [
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
     "pytest-cov>=7.1.0",
     "pytest-timeout>=2.4.0",
-    "hypothesis>=6.140.0",
+    "hypothesis>=6.179.0",
     "ruff>=0.17.6",
     "mypy>=2.4.1",
     "types-PyYAML",
     "types-psutil",
-    "import-linter>=2.3",
+    "import-linter>=2.18",
 ]
-e2e = ["playwright>=1.64.0", "pytest-playwright>=0.10.0"]
+e2e = ["playwright>=1.66.1", "pytest-playwright>=0.10.0"]
 # `browser.*`: Nox's own headless Chromium. Apache-2.0. After installing, `playwright install
 # chromium` fetches the browser (on a Pi: `playwright install --with-deps chromium`).
-browser = ["playwright>=1.64.0"]
+browser = ["playwright>=1.66.1"]
 # `screen.capture` (mss, MIT) and `camera.snapshot` (OpenCV, Apache-2.0).
-senses = ["mss>=10.2.0", "opencv-python-headless>=5.0.0.93"]
-rl = ["mss>=10.2.0", "opencv-python-headless>=5.0.0.93", "numpy>=2.5.5"]
+senses = ["mss>=10.2.0", "opencv-python-headless>=5.1.0.95"]
+rl = ["mss>=10.2.0", "opencv-python-headless>=5.1.0.95", "numpy>=2.5.5"]
 
 [project.scripts]
 nox = "nox.cli:main"
