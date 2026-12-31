@@ -18,6 +18,7 @@ Two boundaries are enforced in this module rather than left to the caller:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, Field, StrictBool
@@ -29,7 +30,13 @@ from nox.core.health_reasons import provider_reason_code, shown_plugin_id
 from nox.core.logging import get_logger
 from nox.core.modes import DEFAULT_PROFILE as MODE_DEFAULT_PROFILE
 from nox.core.modes import PROFILE_FOR_MODE as MODE_PROFILES
-from nox.core.modes import switch_mode
+from nox.core.modes import (
+    ModeSwitchError,
+    guard_for,
+    profile_for,
+    refusal_sentence,
+    switch_mode,
+)
 from nox.core.state import Mode, PrivacyMode, SystemLevel
 from nox.ipc import pet_view
 from nox.ipc.dispatch import EmptyPayload, RequestContext
@@ -97,6 +104,9 @@ DEFAULT_PROFILE = MODE_DEFAULT_PROFILE
 
 # ---- payload models -----------------------------------------------------------------------------
 
+#: Longest chat message, in characters: it goes into the model's context and the stored history.
+CHAT_TEXT_MAX = 16_000
+
 
 class StateGet(BaseModel):
     path: str | None = None
@@ -104,6 +114,8 @@ class StateGet(BaseModel):
 
 class ModeSet(BaseModel):
     mode: Mode
+    #: Needed only when the mode allows more than the current and the configured profile.
+    pin: str | None = Field(default=None, max_length=128)
 
 
 class PrivacySet(BaseModel):
@@ -156,10 +168,10 @@ class VoiceMute(BaseModel):
 
 
 class ChatSend(BaseModel):
-    text: str
-    session_id: str | None = None
+    text: str = Field(max_length=CHAT_TEXT_MAX)
+    session_id: str | None = Field(default=None, max_length=128)
     speak: bool = True
-    language: str | None = None
+    language: str | None = Field(default=None, max_length=35)
 
 
 class PetInteract(BaseModel):
@@ -210,6 +222,12 @@ def _capture_for_worker(core: NoxCore) -> dict[str, Any]:
         "capture"
     ]
     return capture
+
+
+def _muted(core: NoxCore) -> bool:
+    """A worker starts unmuted, also one that is started again while Nox is muted."""
+    state = getattr(core, "state", None)
+    return state is not None and bool(state.get("assistant.muted"))
 
 
 def _capture_in_force(core: NoxCore, snapshot: dict[str, Any]) -> None:
@@ -356,13 +374,38 @@ class CoreHandlers:
     async def mode_set(self, ctx: RequestContext, p: ModeSet) -> dict[str, Any]:
         """Switch the assistant mode and the permission profile that belongs to it.
 
-        The profile comes from a vetted file and every mode is meant to be one click away, so this
-        is not PIN-gated. It reports the profile the engine actually ended up on: telling the UI a
+        Every mode is meant to be one click away; the PIN is asked only when the profile would
+        allow more than the current and the configured one (`nox.core.modes`). It reports
+        the profile the engine actually ended up on: telling the UI a
         profile changed when it did not is the kind of small lie that costs trust later.
         """
         core = self._core
         assert core.state is not None and core.security is not None and core.bus is not None
-        active = await switch_mode(core.state, core.security.engine, core.bus, p.mode, by=ctx.role)
+        engine = core.security.engine
+        guard = guard_for(core.security, core.config)
+        try:
+            pin_verified = False
+            # A check that fails verifies nothing: `switch_mode` asks the guard again, still
+            # requires the PIN where it says so, and reports a profile it cannot load.
+            with contextlib.suppress(ModeSwitchError):
+                if guard.needs_pin(engine, profile_for(p.mode)):
+                    try:
+                        await core.security.gate.require(p.pin, action="mode.set", by=ctx.role)
+                    except PinRequiredError as exc:
+                        raise IpcError(ERR_PERMISSION, exc.reason) from exc
+                    pin_verified = True
+            active = await switch_mode(
+                core.state,
+                engine,
+                core.bus,
+                p.mode,
+                by=ctx.role,
+                guard=guard,
+                authorised=pin_verified,
+            )
+        except ModeSwitchError as exc:
+            language = core.config.identity.ui_language
+            raise IpcError(ERR_UNAVAILABLE, refusal_sentence(exc, language)) from exc
         return {"ok": True, "mode": p.mode.value, "profile": active}
 
     async def privacy_set(self, ctx: RequestContext, p: PrivacySet) -> dict[str, Any]:
@@ -421,6 +464,8 @@ class CoreHandlers:
         assert self._core.security is not None
         origin = p.origin if p.origin in USER_KILL_ORIGINS else ctx.role
         report = await self._core.security.killswitch.engage(origin, p.reason)
+        if ctx.role != "shell":  # the shell reads this answer and warns itself
+            self._core.report_incomplete_stop(report)
         return {"ok": True, "report": report.model_dump(mode="json")}
 
     async def panic(self, ctx: RequestContext, p: SecurityPanic) -> dict[str, Any]:
@@ -465,6 +510,8 @@ class CoreHandlers:
         pin = self._core.security.pin
         if pin.is_set():
             status = await pin.verify_pin_async(p.current_pin, by=ctx.role)
+            if status.not_in_store:  # no entry can be right: say what helps instead
+                raise IpcError(ERR_PERMISSION, status.reason, details={"reason": "not_in_store"})
             if not status.ok:
                 reason = "locked" if status.locked else "wrong_pin"
                 raise IpcError(
@@ -664,6 +711,7 @@ class CoreHandlers:
             "ok": True,
             "config": voice_section_for_worker(core.config),
             "capture": _capture_for_worker(core),
+            "muted": _muted(core),
         }
 
     async def worker_ready(self, ctx: RequestContext, p: WorkerReady) -> dict[str, Any]:
@@ -676,7 +724,8 @@ class CoreHandlers:
         worker.registered.set()
         log.info("worker.ready", service=p.service, client=ctx.client_id)
         core.spawn_task(core.health.run_once())
-        return {"ok": True}
+        # A mute set while the engines loaded reached no worker: it was not ready yet.
+        return {"ok": True, "muted": _muted(core)}
 
     async def worker_heartbeat(self, ctx: RequestContext, p: WorkerHeartbeat) -> dict[str, Any]:
         core = self._core

@@ -183,6 +183,9 @@ class VoiceWorker:
         # Built only inside run(), after `worker.register` has returned the core's merged config:
         # register first, apply the config, only then build and load engines - never before.
         self.pipeline: VoicePipeline | None = None
+        #: How many `voice.mute` requests arrived, and what the last one asked for.
+        self._mute_requests = 0
+        self._mute_wanted: bool | None = None
         self._pipeline_started = False
         self.register_response: dict[str, Any] = {}
 
@@ -294,7 +297,10 @@ class VoiceWorker:
         return {"ok": True}
 
     async def _on_voice_mute(self, payload: dict[str, Any], _req: Any = None) -> dict[str, Any]:
-        await self._pipeline_ready().set_muted(bool(payload.get("muted", True)))
+        self._mute_requests += 1
+        self._mute_wanted = bool(payload.get("muted", True))
+        if self.pipeline is not None:  # still loading: `run` applies it before the start
+            await self.pipeline.set_muted(self._mute_wanted)
         return {"ok": True}
 
     async def _on_voice_latency(self, _payload: dict[str, Any], _req: Any = None) -> dict[str, Any]:
@@ -482,6 +488,11 @@ class VoiceWorker:
             self.stt, self.tts = await self._component_loader(self.voice_config)
         self.pipeline = self._pipeline_factory(self.emit, self.capture_allowed, self.voice_config)
         self.status.status = "running"
+        # A `voice.mute` that came while the engines loaded is newer than the registration reply,
+        # and either must be in force before the start opens the microphone.
+        await self._apply_mute(self.register_response, 0)
+        if self._mute_wanted is not None:
+            await self.pipeline.set_muted(self._mute_wanted)
         await self.pipeline.start()
         self._pipeline_started = True
         await self._report_ready()
@@ -528,7 +539,18 @@ class VoiceWorker:
         task.add_done_callback(self._emit_tasks.discard)
 
     async def _report_ready(self) -> None:
-        await self.client.request("worker.ready", {"service": self.service, **self.engine_report})
+        asked = self._mute_requests
+        answer = await self.client.request(
+            "worker.ready", {"service": self.service, **self.engine_report}
+        )
+        await self._apply_mute(answer, asked)
+
+    async def _apply_mute(self, reply: Mapping[str, Any], asked: int) -> None:
+        """The core's mute state from a `worker.register` or `worker.ready` reply. A `voice.mute`
+        that arrived since `asked` is newer than the reply and stays."""
+        muted = reply.get("muted")
+        if isinstance(muted, bool) and self.pipeline is not None and asked == self._mute_requests:
+            await self.pipeline.set_muted(muted)
 
     async def _reregister(self) -> None:
         """Register again after a reconnect, a few times with backoff if the core does not answer.
@@ -564,6 +586,7 @@ class VoiceWorker:
                 continue
             try:
                 if self.pipeline is not None:
+                    await self._apply_mute(self.register_response, self._mute_requests)
                     await self.pipeline.refresh_gate()  # the capture state the new session sent
                 if self.status.status == "running":
                     await self._report_ready()

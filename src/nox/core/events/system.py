@@ -195,6 +195,8 @@ class CaptureChanged(BaseModel):
 class KillSwitch(BaseModel):
     by: str  # hotkey | tray | ui | telegram | voice | supervisor
     reason: str = ""
+    #: The stop is a panic: whoever has to act before it ends does so now.
+    panic: bool = False
 
 
 class PermissionRequested(BaseModel):
@@ -231,6 +233,16 @@ class PermissionDecided(BaseModel):
     rule_id: str
     by: str  # policy (no answer in time, or a rule) | the answering client's id | pin
     reason: str = ""
+
+
+class ProfileSwitchFailed(BaseModel):
+    """A mode switch could not apply the security profile `target`."""
+
+    target: str
+    #: The profile in force now.
+    active: str
+    #: Nox fell back to a stricter profile than the one it was in.
+    closed: bool = False
 
 
 class AuditEntry(BaseModel):

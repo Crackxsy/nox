@@ -426,3 +426,57 @@ def test_no_root_unit_or_setup_program_runs_noxs_python() -> None:
 def test_o3_is_checked_by_the_workflow() -> None:
     steps = {s.get("name"): s for s in _workflow()["jobs"]["check"]["steps"]}
     assert "04-firstboot/files/*.py" in steps["Python tools compile"]["run"]
+
+
+# ---- security updates of the operating system ----------------------------------------------------
+
+UPDATES_CONF = "52nox-os-updates"
+
+
+def _apt_settings() -> list[str]:
+    text = (HARDENING_STAGE / "files" / UPDATES_CONF).read_text("utf-8")
+    lines = [line.strip() for line in text.splitlines()]
+    return [line for line in lines if line and not line.startswith("//")]
+
+
+def test_the_image_installs_and_runs_unattended_upgrades() -> None:
+    packages = (HARDENING_STAGE / "00-packages").read_text("utf-8").split()
+    assert "unattended-upgrades" in packages
+    run = (HARDENING_STAGE / "00-run.sh").read_text("utf-8")
+    assert f'install -m 0644 files/{UPDATES_CONF} "${{ROOTFS_DIR}}/etc/apt/apt.conf.d/' in run
+    enable = run.replace("\\\n", " ")
+    for unit in ("apt-daily.timer", "apt-daily-upgrade.timer", "unattended-upgrades.service"):
+        assert re.search(rf"systemctl enable [^\n]*\b{re.escape(unit)}", enable), unit
+    settings = _apt_settings()
+    assert 'APT::Periodic::Update-Package-Lists "1";' in settings
+    assert 'APT::Periodic::Unattended-Upgrade "1";' in settings
+
+
+def test_only_security_updates_are_installed_by_themselves() -> None:
+    settings = _apt_settings()
+    # The package ships a wider list; apt appends lists across files, so it is cleared first.
+    start = settings.index("Unattended-Upgrade::Origins-Pattern {")
+    for name in ("Origins-Pattern", "Allowed-Origins"):
+        assert settings.index(f"#clear Unattended-Upgrade::{name};") < start
+    end = settings.index("};", start)
+    origins = settings[start + 1 : end]
+    assert origins and all("label=Debian-Security" in origin for origin in origins)
+
+
+def test_an_update_that_needs_a_restart_gets_one_at_night() -> None:
+    settings = _apt_settings()
+    assert 'Unattended-Upgrade::Automatic-Reboot "true";' in settings
+    assert 'Unattended-Upgrade::Automatic-Reboot-Time "04:00";' in settings
+
+
+def test_no_stage_switches_the_updates_off_again() -> None:
+    for script in (PIGEN / "stage-nox").rglob("*.sh"):
+        for line in script.read_text("utf-8").replace("\\\n", " ").splitlines():
+            if re.search(r"systemctl (disable|mask)\b", line):
+                assert "apt-daily" not in line and "unattended" not in line, script.name
+
+
+def test_the_finished_image_is_checked_for_security_updates() -> None:
+    check = (REPO / "os" / "tools" / "check-image.sh").read_text("utf-8")
+    assert re.search(r"^security_updates_on\(\) \{$", check, re.M)
+    assert re.search(r'^\s*check "[^"]+" security_updates_on$', check, re.M)

@@ -66,6 +66,9 @@ class _Kept(BaseModel):
     mode: PrivacyMode | None = None
     capture: dict[CaptureKind, bool] = Field(default_factory=dict)
     private_session: bool = False
+    #: A new installation whose owner has not said yes or no to the microphone. Not their choice:
+    #: their own word on the microphone ends it, and so does an answer in `user.yaml`.
+    awaiting_microphone: bool = False
     #: This is the strictest state taken for an unreadable file, not yet replaced by the owner.
     unreadable: bool = False
 
@@ -98,6 +101,13 @@ def _read_kept(path: Path) -> _Kept:
     except (OSError, ValidationError) as exc:
         log.error("privacy.state_unreadable", error=type(exc).__name__)
     return _strictest()
+
+
+def kept_microphone(path: Path) -> tuple[bool | None, bool]:
+    """For `nox onboard`: what `path` says about the microphone, and whether the question of a new
+    installation is still open. An unreadable file says no."""
+    kept = _read_kept(path)
+    return kept.capture.get("microphone"), kept.awaiting_microphone
 
 
 def _writable(path: Path) -> None:
@@ -357,6 +367,8 @@ class PrivacyService:
             self._mode = max(self._mode, kept.mode, key=_STRICTNESS.index)
         for kind, allowed in kept.capture.items():
             self._capture[kind] = self._capture[kind] and allowed
+        if kept.awaiting_microphone:
+            self._capture["microphone"] = False
         if kept.private_session:
             self._private_session = True
             set_private_logging(True)
@@ -379,8 +391,12 @@ class PrivacyService:
     async def _write(self, path: Path) -> None:
         async with self._write_lock:  # one at a time, each with the newest choice
             unreadable = self._kept.unreadable
+            # Left out once answered: an older Nox reads an unknown field as a damaged file.
+            unused = None if self._kept.awaiting_microphone else {"awaiting_microphone"}
             try:
-                await asyncio.to_thread(_write_kept, path, self._kept.model_dump_json())
+                await asyncio.to_thread(
+                    _write_kept, path, self._kept.model_dump_json(exclude=unused)
+                )
             except PrivacyNotSavedError as exc:
                 self._unsaved = exc  # for whoever asks in `flush`; already logged
             else:
@@ -633,6 +649,8 @@ class PrivacyService:
             {kind: bool(changes[kind]) for kind in CAPTURE_KINDS if changes[kind] is not None}
         )
         self._chosen_by(by)
+        if microphone is not None and by not in _NOT_THE_OWNER:
+            self._kept.awaiting_microphone = False
         self._keep()
         self._audit.append(
             actor=by,
@@ -645,6 +663,30 @@ class PrivacyService:
         current = self.effective_capture()
         await publish(self._bus, E.PRIVACY_CAPTURE_CHANGED, current)
         return current
+
+    @property
+    def microphone_choice(self) -> bool | None:
+        """What was chosen for the microphone while Nox ran; None when nothing was."""
+        return self._kept.capture.get("microphone")
+
+    @property
+    def awaiting_microphone(self) -> bool:
+        return self._kept.awaiting_microphone
+
+    async def await_microphone_answer(self) -> None:
+        """Keep the microphone closed until the owner answers; on disk when this returns.
+        Raises `PrivacyNotSavedError`."""
+        self._capture["microphone"] = False
+        self._kept.awaiting_microphone = True
+        self._keep()
+        await self.flush()
+
+    async def microphone_answered(self, allowed: bool) -> None:
+        """`user.yaml` says yes to the open question; an off chosen in Nox itself stays."""
+        self._kept.awaiting_microphone = False
+        self._capture["microphone"] = allowed and self._kept.capture.get("microphone", True)
+        self._keep()
+        await publish(self._bus, E.PRIVACY_CAPTURE_CHANGED, self.effective_capture())
 
     async def set_private_session(self, active: bool, *, by: str) -> bool:
         """Switch private mode; True when it changed.

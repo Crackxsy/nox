@@ -2,12 +2,14 @@
  * The first start: full-screen steps - the person's name, what Nox thinks with (recognised, or a
  * local model set up on request), which voice engine speaks, the two
  * downloads (voice and speech recognition) it needs to talk and listen, each with its size and its
- * own button, how private Nox should be (Standard preselected), an optional security PIN, and how to talk to Nox. Privacy
+ * own button, how private Nox should be (Standard preselected), whether it may use the microphone,
+ * what it remembers, an optional security PIN, and how to talk to Nox. Privacy
  * comes after the downloads because a strict level allows none. Every step can be skipped and everything can be
  * changed later in Einstellungen; nothing is written or fetched before a click.
  *
- * Shown once, on the machine Nox runs on, while no name is set; finishing or skipping remembers
- * that in this browser (`nox.firstRun`), so it never comes back uninvited.
+ * Shown on the machine Nox runs on, while no name is set, and again after a reload until it is
+ * finished or put off; that is remembered in this browser (`nox.firstRun`), so it never comes back
+ * uninvited.
  */
 
 import { Suspense, lazy, useEffect, useId, useRef, useState } from 'react';
@@ -15,12 +17,15 @@ import { Suspense, lazy, useEffect, useId, useRef, useState } from 'react';
 import { errorText } from '../../../shared/errors';
 import { type Key, type Lang, type T, fill, optionLabel, privacyLabel, withPinCopy } from '../i18n';
 import { type IpcClient, api } from '../ipc';
-import { PRIVACY_MODES, parseEditableConfig, parseVoiceModelStatus } from '../model';
+import { PRIVACY_MODES, parseConfigSetResult, parseEditableConfig, parseVoiceModelStatus } from '../model';
 import { VoiceModelTile } from '../pages/settings/VoiceModelTile';
+import { PinCancelled } from '../shell/pinCancelled';
+import { usePinGate } from '../shell/pinGate';
 import { StopButton } from '../shell/stop';
+import { LEARN_PATH, MIC_PATH, MemoryStep, MicStep } from './FirstRunConsent';
 import { TalkStep } from './FirstRunTalk';
 import { ThinkStep, useThinking } from './FirstRunThinking';
-import { markFirstRunDone } from './firstRunFlag';
+import { markFirstRunDone, markFirstRunOpen } from './firstRunFlag';
 
 const PinManage = lazy(() => withPinCopy(() => import('../pages/settings/PinManage')));
 
@@ -34,7 +39,7 @@ const PRIVACY_DESC: Record<string, Key> = {
 /** The levels in which the core downloads nothing and uses no cloud model. */
 const NO_DOWNLOADS: readonly string[] = ['private', 'offline'];
 
-const STEPS = ['name', 'think', 'voice', 'download', 'privacy', 'pin', 'talk'] as const;
+const STEPS = ['name', 'think', 'voice', 'download', 'privacy', 'mic', 'memory', 'pin', 'talk'] as const;
 
 const TITLES: Record<(typeof STEPS)[number], Key> = {
   name: 'ux_first_name_title',
@@ -42,6 +47,8 @@ const TITLES: Record<(typeof STEPS)[number], Key> = {
   voice: 'ux_first_voice_title',
   download: 'ux_first_download_title',
   privacy: 'ux_first_privacy_title',
+  mic: 'first_mic_title',
+  memory: 'first_mem_title',
   pin: 'first_pin_title',
   talk: 'first_talk_title',
 };
@@ -130,6 +137,10 @@ export default function FirstRun({ t, lang, client, currentPrivacy, onDone }: Fi
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [pinPending, setPinPending] = useState(false);
+  // The two consent answers; null until the person gives one, and nothing is written without it.
+  const [mic, setMic] = useState<boolean | null>(null);
+  const [learn, setLearn] = useState<boolean | null>(null);
+  const pinGate = usePinGate(t);
   const headingRef = useRef<HTMLHeadingElement | null>(null);
 
   useEffect(() => {
@@ -154,12 +165,23 @@ export default function FirstRun({ t, lang, client, currentPrivacy, onDone }: Fi
     headingRef.current?.focus();
   }, [index]);
 
+  useEffect(() => {
+    markFirstRunOpen();
+  }, []);
+
   const finish = () => {
     markFirstRunDone();
     onDone();
   };
 
   const last = index === STEPS.length - 1;
+
+  /** A consent switch has to hold at once: saved but not in force counts as a failure. */
+  const setSwitch = async (core: IpcClient, path: string, value: boolean) => {
+    const reply = await pinGate.withPin((pin) => api.configSet(core, { [path]: value }, pin));
+    const result = parseConfigSetResult(reply);
+    if (!result.ok || result.restartRequired.includes(path)) throw new Error(t('first_not_applied'));
+  };
 
   /** Saves this step's answer, then moves on; a failure stays on the step and says why. */
   const next = async (save: boolean) => {
@@ -170,8 +192,10 @@ export default function FirstRun({ t, lang, client, currentPrivacy, onDone }: Fi
         if (step === 'name' && name.trim()) await api.configSet(client, { 'identity.user_display_name': name.trim() });
         if (step === 'privacy' && tightens) await api.setPrivacy(client, privacy, '', false);
         if (step === 'voice' && engine) await api.configSet(client, { 'voice.tts.engine': engine });
+        if (step === 'mic' && mic !== null) await setSwitch(client, MIC_PATH, mic);
+        if (step === 'memory' && learn !== null) await setSwitch(client, LEARN_PATH, learn);
       } catch (e) {
-        setError(errorText(t('error_prefix'), e));
+        if (!(e instanceof PinCancelled)) setError(errorText(t('error_prefix'), e));
         setBusy(false);
         return;
       }
@@ -270,6 +294,8 @@ export default function FirstRun({ t, lang, client, currentPrivacy, onDone }: Fi
           {step === 'think' && (
             <ThinkStep t={t} lang={lang} client={client} cloudBlocked={NO_DOWNLOADS.includes(livePrivacy)} />
           )}
+          {step === 'mic' && <MicStep t={t} client={client} name={`${base}-mic`} choice={mic} onChoose={setMic} />}
+          {step === 'memory' && <MemoryStep t={t} client={client} choice={learn} onChoose={setLearn} />}
           {step === 'pin' && (
             <Suspense fallback={null}>
               <PinManage t={t} client={client} setupOnly onPending={setPinPending} />
@@ -291,7 +317,11 @@ export default function FirstRun({ t, lang, client, currentPrivacy, onDone }: Fi
             </p>
           )}
           <div className="btns first-btns">
-            <button type="submit" className="btn btn--primary" disabled={busy || !client || (step === 'pin' && pinPending)}>
+            <button
+              type="submit"
+              className="btn btn--primary"
+              disabled={busy || !client || (step === 'pin' && pinPending) || (step === 'mic' && mic === null)}
+            >
               {last ? t('ux_first_done') : t('ux_first_next')}
             </button>
             <button type="button" className="btn btn--plain" disabled={busy} onClick={() => void next(false)}>
@@ -302,6 +332,7 @@ export default function FirstRun({ t, lang, client, currentPrivacy, onDone }: Fi
             </button>
           </div>
         </form>
+        {pinGate.dialog}
       </div>
     </div>
   );

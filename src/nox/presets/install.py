@@ -17,7 +17,7 @@ from uuid import uuid4
 
 from nox.core.config import NoxConfig
 from nox.core.logging import get_logger
-from nox.core.modes import switch_mode
+from nox.core.modes import guard_for, switch_mode
 from nox.core.state import Mode
 from nox.presets.engine import PresetRunner
 from nox.presets.gate import FROM_SATELLITE, SATELLITE_AGENT, VoicePresetGate
@@ -99,7 +99,10 @@ def install(core: CoreLike) -> PresetsRuntime:
             return
         # The mode and its profile together: changing the mode alone left the profile in force,
         # so a preset's "stream" could never start Twitch or OBS.
-        await switch_mode(core.state, core.security.engine, core.bus, Mode(mode), by="preset")
+        guard = guard_for(core.security, core.config)
+        await switch_mode(
+            core.state, core.security.engine, core.bus, Mode(mode), by="preset", guard=guard
+        )
 
     async def say(text: str) -> None:
         if core.speaker is None:

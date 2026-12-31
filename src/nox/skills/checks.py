@@ -122,7 +122,12 @@ def _check_files(root: Path, report: CheckReport) -> list[Path]:
 
 
 def _private_host(host: str) -> bool:
-    if is_loopback(host) or host.endswith((".local", ".lan", ".home", ".internal")):
+    # `127.` names too: a skill has no business with a host that poses as this machine.
+    if (
+        is_loopback(host)
+        or host.startswith("127.")
+        or host.endswith((".local", ".lan", ".home", ".internal"))
+    ):
         return True
     try:
         address = ipaddress.ip_address(host)

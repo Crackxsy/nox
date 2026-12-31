@@ -20,7 +20,9 @@ keyring and never makes a network or subprocess call.
 
 from __future__ import annotations
 
+import contextlib
 import shutil
+import sqlite3
 import sys
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -30,9 +32,12 @@ from typing import Any, Protocol
 import typer
 
 from nox.ai.config import AiConfig, load_ai_config
+from nox.core.config import DATA_SUBDIRECTORIES
 from nox.core.config.speech import system_language
+from nox.core.config.types import expand_path
 from nox.core.events import HealthStatus
 from nox.paths import DEFAULTS_PATH, nox_home
+from nox.security.privacy import PRIVACY_STATE_FILE, kept_microphone
 
 # The user-layer reader and writer live in `nox.settings.layers`, so this wizard and the
 # dashboard's `config.set` write the very same file the very same way. Re-exported below, because
@@ -488,6 +493,37 @@ def _ask_twitch(t: dict[str, str], answers: OnboardingAnswers) -> None:
     )
 
 
+def _microphone_default(capture: dict[str, Any], paths: dict[str, Any]) -> bool:
+    """What Enter answers: never yes where the microphone is not already open."""
+    if "microphone" in capture:
+        return capture["microphone"] is True
+    data_dir = expand_path(str(paths.get("data_dir") or nox_home()))
+    kept, awaiting = kept_microphone(data_dir / PRIVACY_STATE_FILE)
+    if awaiting:
+        return False
+    if kept is not None:
+        return kept
+    database = paths.get("database_dir")
+    folder = (
+        expand_path(str(database)) if database else data_dir / DATA_SUBDIRECTORIES["database_dir"]
+    )
+    # An installation that has run listens as the shipped configuration says.
+    return _has_run(folder / "nox.db")
+
+
+def _has_run(database: Path) -> bool:
+    """Whether a start got as far as its session; the database alone exists much earlier. Reads
+    only, and an unreadable database is a no."""
+    if not database.is_file():
+        return False
+    try:
+        uri = f"{database.resolve().as_uri()}?mode=ro"
+        with contextlib.closing(sqlite3.connect(uri, uri=True)) as connection:
+            return connection.execute("SELECT 1 FROM sessions LIMIT 1").fetchone() is not None
+    except sqlite3.Error:
+        return False
+
+
 def _prompt_answers() -> OnboardingAnswers:
     """Ask every question, in one language, and collect the answers.
 
@@ -497,6 +533,10 @@ def _prompt_answers() -> OnboardingAnswers:
     existing = load_existing_user_layer(default_user_config_path())
     existing_identity = existing.get("identity", {}) if isinstance(existing, dict) else {}
     existing_paths = existing.get("paths", {}) if isinstance(existing, dict) else {}
+    existing_privacy = existing.get("privacy", {}) if isinstance(existing, dict) else {}
+    existing_capture = (
+        existing_privacy.get("capture", {}) if isinstance(existing_privacy, dict) else {}
+    )
 
     answers = OnboardingAnswers()
     answers.ui_language = _ask_language(existing_identity)
@@ -527,7 +567,8 @@ def _prompt_answers() -> OnboardingAnswers:
     if typer.confirm(t["telegram_ask"], default=False):
         answers.telegram_bot_token = typer.prompt(t["telegram_value"], hide_input=True)
 
-    answers.microphone_enabled = typer.confirm(t["microphone"], default=True)
+    default = _microphone_default(existing_capture, existing_paths)
+    answers.microphone_enabled = typer.confirm(t["microphone"], default=default)
     answers.camera_enabled = typer.confirm(t["camera"], default=False)
 
     if typer.confirm(t["probe_ask"], default=True):

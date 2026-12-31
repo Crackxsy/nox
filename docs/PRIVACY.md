@@ -15,7 +15,9 @@ the dashboard.
 Depending on what you enabled at onboarding (`nox onboard`) or later:
 
 - **Microphone audio** — only while actively listening (push-to-talk held, or after the wake word
-  fires), never persisted as raw audio (see "What is stored" below).
+  fires), never persisted as raw audio (see "What is stored" below). A new installation keeps the
+  microphone off until you say yes - in the first start, in Settings or in `nox onboard`; an
+  installation that has run before keeps what it had.
 - **Screen / HUD** — only for features that need it (e.g. Rocket League observation), and never
   while a privacy zone is active (see below).
 - **Camera** — off by default; only if you explicitly enable it.
@@ -42,6 +44,9 @@ cannot be hidden or disabled by configuration.
   chose, under the rules below.
 - **Logs** — local, JSON-structured, filtered for personally-identifying content and secrets
   before being written, rotated (14 days by default).
+- **Facts about you** — short sentences Nox picks up from conversations, kept until you delete
+  them (Settings › About you). The learning switch beside them (`memory.capture_enabled`) takes
+  effect at once; off, nothing new is noted on its own, while "remember this" still works.
 - **Memory / vault notes** — local files in your chosen vault folder, meant to be yours: readable,
   portable, and never written to while a privacy zone is active for the thing being discussed.
 - **The database** (`nox.db`, SQLite, in the `database` folder of the data folder) — conversation
@@ -94,16 +99,17 @@ allows it (otherwise they keep the database folder's protection, which they had 
 copy is made nothing of the database is written outside the backup folder - not even to the
 system's temporary folder.
 
-- **What you delete does not live on in backups.** A backup made after a deletion does not contain
-  the deleted rows (its search indexes are rebuilt and the file is compacted). Backups made before
-  are deleted by rotation: at most 7 are kept (`backup.keep_count`) and none older than 14 days
-  (`backup.max_age_days`); the newest one always stays. With automatic backups on, something you
-  delete is therefore gone from the backups **within 14 days** of Nox running. With
-  `backup.enabled: false` the newest existing copy stays until you delete it.
-- **One exception to the 14 days:** while Nox runs in safe mode on an empty stand-in database
-  (the real one was lost or damaged beyond repair), it makes and deletes no backups, so that
-  nothing displaces the last good copy. This ends when you restore or leave safe mode;
-  `nox backup purge` deletes the copies at any time.
+- **What you delete leaves the backups after a while, not at once.** A backup made after a
+  deletion does not contain the deleted rows (its search indexes are rebuilt and the file is
+  compacted). Backups made before are deleted by rotation: at most 7 are kept
+  (`backup.keep_count`) and none older than 14 days (`backup.max_age_days`); the newest one always
+  stays. With automatic backups on, something you delete is therefore usually gone from the backups
+  within 14 days of Nox running. It can stay longer: in the last complete zip while no newer one
+  holds the vault (see above), with `backup.enabled: false`, where the newest existing copy stays
+  until you delete it, and in the case below. `nox backup purge` deletes the copies at any time.
+- **Safe mode:** while Nox runs in safe mode on an empty stand-in database (the real one was lost
+  or damaged beyond repair), it makes and deletes no backups, so that nothing displaces the last
+  good copy. This ends when you restore or leave safe mode.
 - **Forgetting everything** includes the backups: `nox backup purge --damaged` deletes all of them
   and the set-aside databases at once.
 - **A damaged database is never deleted.** It is moved to `database/damaged/` and stays there until
@@ -268,6 +274,42 @@ banking, password managers, email, private chats, personal documents, and Discor
 default. While a zone is the foreground window: no capture, no screenshot, no clipboard read, and
 no memory write referencing it. Zone detection happens locally (it only looks at the foreground
 window's title/process name) and that detection itself never leaves the machine.
+
+## Screenshots and camera pictures
+
+Both are off until you turn them on (`privacy.capture.screen`, `privacy.capture.camera`). What
+happens to a picture depends on who takes it.
+
+- **This computer** (`screen.capture`, `camera.snapshot`, browser screenshots): on Windows,
+  `screen.capture` blanks every visible window that belongs to a zone, not only the foreground one.
+  On Linux the other windows are not detected yet, so close them before you allow a screenshot.
+  The pictures are kept in a folder that Nox restricts to your account before each picture; if
+  that does not work (a drive without permissions, for example), the picture is not taken or not
+  kept, and the request fails. While Nox runs, pictures older than one hour are deleted, also with
+  these tools switched off; what was left when Nox stopped goes at the next start. With the tools
+  on, you can ask Nox to show or delete them (`captures.list`, `captures.delete`). Nox only removes
+  files it named itself, and it does not use a captures folder that is a symlink or junction.
+- **A paired device** (a screen or camera picture taken on another computer): **zones are not
+  blanked.** The core checks its privacy mode and capture switches, the device shows a notice, and
+  the whole screen is sent to the core, where it is kept and deleted like a local capture.
+- **Creative apps** (screenshots the creative extension asks for): **zones are not blanked**; only
+  the creative app's own window is checked against the zones. The picture shows the whole main
+  screen. It is saved under `runtime/creative/screenshots/`, is **not** deleted after an hour, and
+  `captures.list` and `captures.delete` do not cover it. Delete those files yourself.
+
+## Window titles
+
+Nox looks at the title of the window in front to recognise privacy zones. The database keeps the
+last 200 snapshots of Nox's state, and a snapshot holds that title and the program's name. The
+title is left empty while a zone is in front. In PRIVATE and OFFLINE (private mode and panic
+included) no title is kept: switching to them empties the current one and removes the titles from
+all older snapshots, overwriting them on disk (while another program is reading the database, the
+overwriting is tried again with a later write). A stop (kill switch) empties the current title
+within about a second; older snapshots keep theirs unless the mode is PRIVATE or OFFLINE.
+
+This covers what Nox records on its own. A title that became part of a conversation or of a tool's
+record is stored as described under "What is stored". Backups made before the switch keep the
+titles until they are rotated out (see [Backups](#backups)).
 
 ## How to inspect or delete your data
 

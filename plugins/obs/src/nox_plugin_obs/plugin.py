@@ -26,6 +26,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
+import contextlib
 import ipaddress
 import json
 import tempfile
@@ -93,6 +94,10 @@ class ReplayBufferSaveInput(BaseModel):
 
 #: An `obs.request` answer larger than this is cut: the model gets a preview, not megabytes.
 MAX_RESPONSE_CHARS = 24_000
+#: How long a panic waits for OBS to switch, and then to say whether it has the scene. Together
+#: they stay below what the plugin worker grants a panic (`PANIC_ACTION_TIMEOUT_S`).
+PANIC_SWITCH_TIMEOUT_S = 0.6
+PANIC_CHECK_TIMEOUT_S = 0.2
 #: How many `obs.screenshot` files are kept; older ones are deleted.
 SCREENSHOTS_KEPT = 5
 #: How deep `obs.request` follows nested scenes and groups inside the privacy scene.
@@ -308,15 +313,29 @@ class ObsPlugin:
         live = {s.get("sceneName", "") for s in result.get("scenes", [])}
         return self._privacy_scene() not in live
 
+    async def _report_privacy_scene(self, *, missing: bool, panic_failed: bool = False) -> None:
+        payload = {
+            "scene": self._privacy_scene(),
+            "missing": missing,
+            "panic_failed": panic_failed,
+        }
+        try:
+            await self.api.events.emit("obs.privacy_scene_checked", payload)
+        except Exception as exc:  # noqa: BLE001 - the health report still says it
+            self.api.log.warning("obs.privacy_scene_unreported", error=type(exc).__name__)
+
     async def _sync_stream_state(self) -> None:
-        if await self._privacy_scene_missing():
+        missing = await self._privacy_scene_missing()
+        if missing:
             self.api.log.error("obs.privacy_scene_missing", scene=self._privacy_scene())
         try:
             status = await self.client.request("GetStreamStatus")
         except (ConnectionError, ObsRequestError, TimeoutError) as exc:
             self.api.log.warning("obs.stream_status_unavailable", error=str(exc))
-            return
-        await self._on_stream_state(bool(status.get("outputActive", False)))
+        else:
+            await self._on_stream_state(bool(status.get("outputActive", False)))
+        if missing is not None:
+            await self._report_privacy_scene(missing=missing)
 
     async def _on_obs_auth_failed(self, reason: str) -> None:
         """Tell the core once per run of failures; it reports it to the user (health, notice)."""
@@ -382,21 +401,34 @@ class ObsPlugin:
     # -- security.panic --------------------------------------------------------------------------
 
     async def _on_panic(self, _name: str, _payload: dict[str, Any]) -> None:
-        """: switch to the privacy scene without the normal `confirm` step. Never
-        touches the stream output itself - if OBS is unreachable this only logs and reports on the
-        private channel via the plugin log; `stream.stop`/`recording.delete` are hard prohibitions
-        and are never attempted, here or anywhere else in this plugin."""
+        await self.before_panic_stop()
+
+    async def before_panic_stop(self) -> bool:
+        """Switch to the privacy scene without the normal `confirm` step; False when that did not
+        work, which is then reported. The plugin worker calls this before the stop of a panic ends
+        the plugin. Never touches the stream output itself - `stream.stop`/`recording.delete` are
+        hard prohibitions and are never attempted, here or anywhere else in this plugin."""
         # From now on obs.request changes nothing, whatever the core decided: the panic scene
         # stays on until a person moves away from it in OBS (or Nox restarts the plugin).
         self._panicked = True
-        scene = str(self.api.config.get("privacy_scene", ""))
+        scene = self._privacy_scene()
         if not scene:
             self.api.log.warning("obs.panic_no_privacy_scene")
-            return
+            await self._report_privacy_scene(missing=True, panic_failed=True)
+            return False
         try:
-            await self.client.request("SetCurrentProgramScene", {"sceneName": scene})
+            async with asyncio.timeout(PANIC_SWITCH_TIMEOUT_S):
+                await self.client.request("SetCurrentProgramScene", {"sceneName": scene})
         except Exception as exc:  # noqa: BLE001 - panic must never raise into the event bus
-            self.api.log.warning("obs.panic_scene_switch_failed", error=str(exc))
+            self.api.log.warning("obs.panic_scene_switch_failed", error=type(exc).__name__)
+            # Not `missing` unless OBS said so: an unreachable OBS may well have the scene.
+            missing = False
+            with contextlib.suppress(TimeoutError):
+                async with asyncio.timeout(PANIC_CHECK_TIMEOUT_S):
+                    missing = bool(await self._privacy_scene_missing())
+            await self._report_privacy_scene(missing=missing, panic_failed=True)
+            return False
+        return True
 
     # -- tools -------------------------------------------------------------------------------------
 
@@ -433,6 +465,7 @@ class ObsPlugin:
         scene_set = [str(s) for s in self.api.config.get("scene_set", [])]
         if scene_set and data.target not in scene_set:
             raise ValueError(f"{data.target!r} is not in the configured Nox scene set")
+        self._refuse_after_panic()
         await self.client.request("SetCurrentProgramScene", {"sceneName": data.target})
         return {"target": data.target, "ok": True}
 
@@ -567,6 +600,10 @@ class ObsPlugin:
                 f"not connected to OBS ({self.client.last_error or 'unavailable'})"
             )
 
+    def _refuse_after_panic(self) -> None:
+        if self._panicked:
+            raise PermissionError("the panic button was pressed; OBS stays as it is")
+
     def _privacy_scene(self) -> str:
         return str(self.api.config.get("privacy_scene", "") or "")
 
@@ -580,9 +617,9 @@ class ObsPlugin:
         self._require_connection()
         scope = classify(data.request_type, data.request_data, privacy_scene=self._privacy_scene())
         if scope.risk is not Risk.READ:
-            if self._panicked:
-                raise PermissionError("the panic button was pressed; OBS stays as it is")
+            self._refuse_after_panic()
             await self._check_privacy_scene(data)
+            self._refuse_after_panic()  # it may have been pressed while OBS was being asked
         try:
             raw = await self.client.request(data.request_type, data.request_data)
         except ObsRequestError as exc:

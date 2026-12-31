@@ -22,6 +22,7 @@ from nox.proactive.dashboard import (
     make_config_effective_handler,
     make_health_history_handler,
 )
+from nox.proactive.safety_notices import SafetyNoticeRelay
 from nox.proactive.service import ProactiveService
 from nox.proactive.store import NotificationStore
 from nox.security.model import Risk
@@ -56,9 +57,11 @@ class ProactiveRuntime:
 
     service: ProactiveService
     relay: AiNoticeRelay
+    safety: SafetyNoticeRelay
 
     def stop(self) -> None:
         self.relay.detach()
+        self.safety.detach()
 
 
 class _TextSpeaker:
@@ -90,7 +93,9 @@ def install(core: _Core) -> ProactiveRuntime:
         mode=lambda: str(core.state.get("assistant.mode")),
     )
     relay.attach(core.bus)
-    return ProactiveRuntime(service=service, relay=relay)
+    safety = SafetyNoticeRelay(service, language=lambda: str(core.config.identity.ui_language))
+    safety.attach(core.bus)
+    return ProactiveRuntime(service=service, relay=relay, safety=safety)
 
 
 def _build_service(core: _Core) -> ProactiveService:
@@ -153,13 +158,20 @@ def _register_tools(core: _Core, service: ProactiveService) -> None:
     )
 
     async def dismiss_handler(arguments: dict[str, Any]) -> dict[str, Any]:
-        dismissed = await service.dismiss(str(arguments.get("id", "")))
+        notification_id = str(arguments.get("id", ""))
+        if service.only_the_person_dismisses(notification_id):
+            reason = "only the person can dismiss a security or data-loss notice"
+            return {"ok": False, "reason": reason}
+        dismissed = await service.dismiss(notification_id)
         return {"ok": dismissed}
 
     core.tool_registry.register(
         ToolSpec(
             name="proactive.notification.dismiss",
-            description="Dismiss a notification by id so it stops showing as active/unread.",
+            description=(
+                "Dismiss a notification by id so it stops showing as active/unread. Security "
+                "and data-loss notices are only dismissed by the person."
+            ),
             input_model=NotificationDismissRequest,
             risk=Risk.LOW,
             side_effects=True,

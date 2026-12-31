@@ -53,6 +53,7 @@ OBS_MANIFEST: dict[str, Any] = {
             "stream.ended",
             "obs.recording_changed",
             "obs.auth_failed",
+            "obs.privacy_scene_checked",
         ],
         "listens": ["security.panic"],
     },

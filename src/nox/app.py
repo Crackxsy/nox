@@ -51,7 +51,12 @@ from nox.core.boot.health import core_health_checks
 from nox.core.boot.persistence import DbTurnStore, open_database
 from nox.core.boot.recovery import announce_recovery, apply_recovery
 from nox.core.boot.retention import keep_purging
-from nox.core.boot.workers import WorkerProcess, WorkerSpeaker, WorkerSupervisor
+from nox.core.boot.workers import (
+    WorkerProcess,
+    WorkerRestarter,
+    WorkerSpeaker,
+    WorkerSupervisor,
+)
 from nox.core.bus import AsyncEventBus
 from nox.core.config import NoxConfig
 from nox.core.events import E, Event
@@ -62,7 +67,7 @@ from nox.core.jobobject import JobObject
 from nox.core.logging import configure_logging, get_logger, shutdown_logging
 from nox.core.loopwatch import LoopWatch
 from nox.core.mode_intents import ModeGate, PluginStatus
-from nox.core.modes import switch_mode
+from nox.core.modes import guard_for, switch_mode
 from nox.core.orchestrator import Orchestrator, OrchestratorConfig
 from nox.core.speech_policy import SpeechPolicy
 from nox.core.state import Mode, PetFunctional, SystemLevel
@@ -113,6 +118,7 @@ from nox.security.killswitch import KillReport
 from nox.security.privacy import PRIVACY_STATE_FILE, privacy_state_for_workers
 from nox.security.service import SecurityContext
 from nox.settings.devices import voice_worker_request
+from nox.settings.first_start import keep_microphone_closed_until_asked
 from nox.skills.worker_launch import SkillWorkerLauncher, sandbox_factory_for
 from nox.stream.booking import FunkenBooking
 from nox.stream.funken import FunkenService
@@ -237,6 +243,8 @@ class NoxCore:
         self._booting = True
         self._loop_watch: LoopWatch | None = None
         self._tasks: set[asyncio.Task[Any]] = set()
+        self._voice_restarter: WorkerRestarter | None = None
+        self._voice_watch: asyncio.Task[None] | None = None
 
     # ---- boot ------------------------------------------------------------------------------------
 
@@ -365,6 +373,8 @@ class NoxCore:
             kill_state_path=Path(self.config.paths.data_dir) / KILL_STATE_FILE,
             privacy_state_path=Path(self.config.paths.data_dir) / PRIVACY_STATE_FILE,
         )
+        # Before the hub is up (it could write a privacy choice) and before this start's session.
+        await keep_microphone_closed_until_asked(self)
         await self.security.killswitch.restore_privacy()
         verification = await asyncio.to_thread(self.security.verify_boot)
         await self.state.update("privacy.mode", self.security.privacy.mode.value, reason="boot")
@@ -629,7 +639,10 @@ class NoxCore:
 
     async def _switch_mode(self, mode: Mode) -> str:
         assert self.state is not None and self.security is not None and self.bus is not None
-        return await switch_mode(self.state, self.security.engine, self.bus, mode, by="voice")
+        guard = guard_for(self.security, self.config)
+        return await switch_mode(
+            self.state, self.security.engine, self.bus, mode, by="voice", guard=guard
+        )
 
     def _stream_plugin_statuses(self) -> list[PluginStatus]:
         """The enabled plugins the stream profile runs, each running or with its reason."""
@@ -709,8 +722,47 @@ class NoxCore:
     def _start_voice_worker(self) -> None:
         assert self.security is not None
         # Stopped: resume starts it (`ensure_voice_worker`).
-        if self.voice_enabled and not self.security.killswitch.is_engaged():
+        if not self.voice_enabled:
+            return
+        if not self.security.killswitch.is_engaged():
             self.workers.spawn("voice")
+        killswitch = self.security.killswitch
+        self._voice_restarter = WorkerRestarter(
+            self.workers,
+            "voice",
+            may_start=lambda: not killswitch.is_engaged(),
+            report=self._report_voice_worker,
+        )
+        self._voice_watch = asyncio.create_task(self._voice_restarter.run())
+        self.spawn_task(self._voice_watch)
+
+    async def _report_voice_worker(self, what: str) -> None:
+        """The voice worker ended on its own (`"exited"`) or stays down (`"gave_up"`)."""
+        proactive: Any = self.extensions.get("proactive")
+        if proactive is not None:
+            await proactive.service.notify(
+                "urgent", "resources", self._voice_worker_notice(what), speak=False
+            )
+        if self.health is not None:
+            await self.health.run_once()
+
+    def _voice_worker_notice(self, what: str) -> str:
+        german = self.config.identity.ui_language.lower().startswith("de")
+        if what == "gave_up":
+            return (
+                "Der Sprachdienst stürzt immer wieder ab und bleibt aus. Starte Nox neu; hilft "
+                "das nicht, sieh in die Protokolle."
+                if german
+                else "The voice service keeps stopping and stays off. Restart Nox; if that does "
+                "not help, look at the logs."
+            )
+        return (
+            "Der Sprachdienst ist abgestürzt. Nox startet ihn neu; bis dahin hört und "
+            "spricht es nicht."
+            if german
+            else "The voice service stopped unexpectedly. Nox is starting it again; until "
+            "then it neither hears nor speaks."
+        )
 
     def _start_text_retention(self) -> None:
         """Delete expired conversation and chat text: now, then every hour until shutdown."""
@@ -791,6 +843,9 @@ class NoxCore:
             return
         self._needs_stop = False
         log.info("core.stopping", reason=reason)
+        if self._voice_watch is not None:
+            # First: the voice worker ends itself on `system.stopping`, which is no crash.
+            self._voice_watch.cancel()
         if self.state is not None and self._state_restored:
             level = SystemLevel.STOPPING.value
             await self._release("state", self.state.update("system.level", level, reason="stop"))
@@ -917,7 +972,15 @@ class NoxCore:
 
     def ensure_voice_worker(self) -> None:
         """Spawn the voice worker if it is enabled and not running (used when resuming)."""
-        if self.voice_enabled and "voice" not in self.workers:
+        if not self.voice_enabled:
+            return
+        if self.security is not None and self.security.killswitch.is_engaged():
+            return  # stopped again while the resume was still under way
+        if self.workers.exit_code("voice") is not None:
+            self.workers.forget("voice")
+        if self._voice_restarter is not None:
+            self._voice_restarter.reset()
+        if "voice" not in self.workers:
             self.workers.spawn("voice")
 
     def _current_mode(self) -> str:
@@ -939,8 +1002,30 @@ class NoxCore:
         return await self.router.providers() if self.router is not None else []
 
     async def _stop_plugins_for_kill(self) -> None:
-        if self.plugins is not None:
-            await self.plugins.stop_all("kill_switch", ack_timeout_s=1.5)
+        if self.plugins is None:
+            return
+        panic = self.security is not None and self.security.killswitch.stopping_for_panic
+        answers: dict[str, str] = {}  # this stop's own: an earlier panic answers for nothing
+        try:
+            await self.plugins.stop_all(
+                "panic" if panic else "kill_switch", ack_timeout_s=1.5, panic_answers=answers
+            )
+        finally:
+            if panic:
+                self._report_unswitched_privacy_scene(answers.get("obs", ""))
+
+    def _report_unswitched_privacy_scene(self, answer: str) -> None:
+        """A panic for which the OBS plugin gave no `answer` - not running, or hung: say that OBS
+        was not switched. A failure the plugin met itself it has reported itself."""
+        if answer in ("ok", "failed") or "obs" not in self.config.plugins.enabled:
+            return
+        if self.plugins is None or self.bus is None:
+            return
+        record = self.plugins.records().get("obs")
+        manifest = None if record is None else record.manifest
+        scene = "" if manifest is None else str(manifest.config.get("privacy_scene", ""))
+        payload = {"scene": scene, "missing": False, "panic_failed": True}
+        self.spawn_task(self.bus.publish(Event(name=E.OBS_PRIVACY_SCENE_CHECKED, payload=payload)))
 
     def _system_prompt(self) -> str:
         """The stable part of the assistant's prompt: personality, rules, answer shape, tools.
@@ -1090,9 +1175,20 @@ class NoxCore:
 
     async def _on_kill_phrase(self, event: Event) -> None:
         if self.security is not None:
-            await self.security.killswitch.engage(
-                "voice", str(event.payload.get("reason", "kill phrase"))
+            self.report_incomplete_stop(
+                await self.security.killswitch.engage(
+                    "voice", str(event.payload.get("reason", "kill phrase"))
+                )
             )
+
+    def report_incomplete_stop(self, report: KillReport) -> None:
+        """Say so when a stop did not end everything. For every way to stop but the shell, which
+        reads the answer to its own stop and warns itself."""
+        if not report.partial_failure and all(state == "ok" for state in report.hooks.values()):
+            return
+        proactive: Any = self.extensions.get("proactive")
+        if proactive is not None:
+            self.spawn_task(proactive.safety.stop_incomplete())
 
     async def _on_kill_event(self, _: Event) -> None:
         if self.state is not None:
@@ -1103,7 +1199,9 @@ class NoxCore:
     async def panic_report(self, *, by: str) -> KillReport:
         """`security.panic`: engage the kill switch, force privacy offline and hide the pet."""
         assert self.security is not None
-        return await self.security.killswitch.panic(by=by)
+        report = await self.security.killswitch.panic(by=by)
+        self.report_incomplete_stop(report)
+        return report
 
     async def _on_supervisor_kill(self, reason: str, by: str) -> None:
         """`sup.kill` in any mode but `restart`: the kill switch, panic, safe mode.

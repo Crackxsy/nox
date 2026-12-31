@@ -67,7 +67,9 @@ async def test_a_satellite_preset_runs_its_steps_as_the_satellite_agent_through_
             calls.append((agent, name, current_conversation()))
             return SimpleNamespace(ok=True, data={}, error=None)
 
-    async def switch_mode(_state: Any, _engine: Any, _bus: Any, mode: Any, *, by: str) -> None:
+    async def switch_mode(
+        _state: Any, _engine: Any, _bus: Any, mode: Any, *, by: str, guard: Any
+    ) -> None:
         switched.append(str(mode.value))
 
     monkeypatch.setattr(presets_install, "switch_mode", switch_mode)

@@ -7,7 +7,8 @@ the hooks run, so a hook that fails cannot cost us the record that the kill happ
 results are appended in a second entry. `engage()` never raises.
 
 `panic()` is `engage()` plus privacy offline, the panic flag and `security.panic`, which hides the
-pet.
+pet. The stop hooks end what listens for `security.panic`, so the kill event and
+`stopping_for_panic` already say that it is a panic.
 
 `resume()` needs `pin_ok=True` after a security-path kill - tamper, a broken audit chain, panic.
 After a user-initiated kill (tray, hotkey, UI, dashboard, voice) the explicit request is enough.
@@ -22,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable, Coroutine
+from contextvars import ContextVar
 from datetime import UTC, datetime
 from typing import Any
 
@@ -39,6 +41,10 @@ from nox.security.model import AuditLog
 from nox.security.privacy import PrivacyService
 
 log = get_logger(__name__)
+
+#: Whether the stop this task belongs to is a panic. Set inside the task that carries a stop out,
+#: so its hooks see their own stop's answer, whatever other stops run beside it.
+_FOR_PANIC: ContextVar[bool] = ContextVar("nox_stop_for_panic", default=False)
 
 #: How long past its budget a cancelled stop hook may take to clean up before the switch moves on.
 HOOK_CLEANUP_S = 1.0
@@ -146,6 +152,11 @@ class KillSwitchService:
         return self._stops
 
     @property
+    def stopping_for_panic(self) -> bool:
+        """For a stop hook: whether the stop it runs for is a panic."""
+        return _FOR_PANIC.get()
+
+    @property
     def engaged_at(self) -> datetime | None:
         return self._engaged_at
 
@@ -187,7 +198,8 @@ class KillSwitchService:
         )
         # Written first, without awaiting anything: a crash in the lines below must not lose it.
         failure = self._keep()
-        return await self._outliving_the_caller(self._stop_everything(report, failure))
+        stop = self._stop_everything(report, failure, panic=panic)
+        return await self._outliving_the_caller(stop)
 
     async def _outliving_the_caller(self, stop: Coroutine[Any, Any, KillReport]) -> KillReport:
         """Run a stop in its own task. One of the hooks may end whoever asked - a plugin that
@@ -197,15 +209,17 @@ class KillSwitchService:
         task.add_done_callback(self._running.discard)
         return await asyncio.shield(task)
 
-    async def _stop_everything(self, report: KillReport, failure: str) -> KillReport:
+    async def _stop_everything(
+        self, report: KillReport, failure: str, *, panic: bool
+    ) -> KillReport:
+        _FOR_PANIC.set(panic)
         origin, reason = report.origin, report.reason
         already = report.already_engaged
         # The event goes out first: the permission engine, the UI and the workers all react to it,
         # and every millisecond here is a millisecond in which something may still act.
         try:
-            await publish(
-                self._bus, E.SECURITY_KILL_SWITCH, KillSwitchPayload(by=origin, reason=reason)
-            )
+            payload = _kill_event(origin, reason, panic=panic)
+            await publish(self._bus, E.SECURITY_KILL_SWITCH, payload)
         except Exception as exc:  # noqa: BLE001 - the kill switch must never raise
             failure = f"{failure}; {type(exc).__name__}: {exc}".lstrip("; ")
             log.exception("security.kill_switch_publish_error")
@@ -282,11 +296,14 @@ class KillSwitchService:
 
     async def _reassert_now(self) -> None:
         self._keep()
+        # A panic read from disk was acted on when it was pressed: nobody has to do that again.
+        panic = self._panic and not self._restored
+        _FOR_PANIC.set(panic)
         try:
             await publish(
                 self._bus,
                 E.SECURITY_KILL_SWITCH,
-                KillSwitchPayload(by=self._origin, reason=self._reason),
+                _kill_event(self._origin, self._reason, panic=panic),
             )
             if self._panic:
                 await publish(
@@ -455,6 +472,12 @@ class KillSwitchService:
             task.result()
         except Exception:  # noqa: BLE001
             log.exception("security.panic_error")
+
+
+def _kill_event(by: str, reason: str, *, panic: bool) -> dict[str, Any]:
+    """The payload of `security.kill_switch`; `panic` is named only when it is one."""
+    event = KillSwitchPayload(by=by, reason=reason, panic=panic)
+    return event.model_dump(mode="json", exclude=None if panic else {"panic"})
 
 
 def _parsed(stamp: str) -> datetime | None:

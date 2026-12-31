@@ -48,6 +48,7 @@ from nox.ipc.errors import (
 )
 from nox.paths import PLUGINS_DIR
 from nox.plugins.manifest import (
+    PANIC_ACTION_ENV,
     ManifestError,
     PluginManifest,
     check_egress,
@@ -400,6 +401,11 @@ class PluginState(StrEnum):
 #: States in which a plugin worker process is expected to exist.
 #: How long a stop waits for a sandbox start under way; the stop hook it runs in has 2 s.
 START_WAIT_S = 1.0
+#: A panic pressed again this soon after a worker answered one counts as the same press: that
+#: worker is gone or going by then and cannot be asked twice.
+PANIC_REPEAT_S = 2.0
+#: The plugins Nox ships that may act on a panic before they end; OBS switches the scene.
+PANIC_ACTION_PLUGINS = frozenset({"obs"})
 _LIVE_STATES = frozenset(
     {PluginState.SPAWNED, PluginState.REGISTERED, PluginState.RUNNING, PluginState.STOPPING}
 )
@@ -457,6 +463,8 @@ class PluginRecord:
     restarts: int = 0
     restart_times: list[float] = field(default_factory=list)
     stopping: bool = False
+    #: The last answer to a panic and when it came (event loop time); see `PANIC_REPEAT_S`.
+    panic_answer: tuple[float, str] | None = None
     monitor: asyncio.Task[None] | None = None
     registered: asyncio.Event = field(default_factory=asyncio.Event)
 
@@ -803,15 +811,37 @@ class PluginManager:
                 rec.monitor = None
 
     async def stop_all(
-        self, reason: str = "kill_switch", *, ack_timeout_s: float | None = None
+        self,
+        reason: str = "kill_switch",
+        *,
+        ack_timeout_s: float | None = None,
+        panic_answers: dict[str, str] | None = None,
     ) -> None:
         """Kill-switch hook: `plugin.stop` to every worker, then terminate what has not stopped.
-        Every plugin is tried; `PluginStopError` when one failed or its process still runs."""
+        Every plugin is tried; `PluginStopError` when one failed or its process still runs.
+        `panic_answers` is filled, also when this call fails or is cancelled, with what each
+        plugin answered about a panic: to this call, or to one just before it."""
+        called = asyncio.get_running_loop().time()
+        try:
+            await self._stop_every(reason, ack_timeout_s, panic_answers)
+        finally:
+            if panic_answers is not None:
+                for rec in self._records.values():
+                    at, answer = rec.panic_answer or (0.0, "")
+                    if answer and at >= called - PANIC_REPEAT_S:
+                        panic_answers.setdefault(rec.plugin_id, answer)
+
+    async def _stop_every(
+        self,
+        reason: str,
+        ack_timeout_s: float | None,
+        panic_answers: dict[str, str] | None,
+    ) -> None:
         self._halts += 1
         starting = dict(self._starting)
         live = [rec for rec in self._records.values() if rec.state in _LIVE_STATES or _alive(rec)]
         results = await asyncio.gather(
-            *(self._end(rec, reason, ack_timeout_s) for rec in live),
+            *(self._end(rec, reason, ack_timeout_s, panic_answers) for rec in live),
             return_exceptions=True,
         )
         left = {
@@ -985,6 +1015,10 @@ class PluginManager:
         )
         return cast(ProcessLike, proc)
 
+    def _is_shipped(self, rec: PluginRecord) -> bool:
+        """Whether this is Nox's own code: told by where it is installed, not by its manifest."""
+        return rec.path.parent.resolve() == self.shipped_dir.resolve()
+
     async def _spawn(self, rec: PluginRecord) -> None:
         manifest = rec.manifest
         if manifest is None:
@@ -1001,8 +1035,11 @@ class PluginManager:
         env.update(self._tokens.worker_env(client_id))
         env["NOX_HUB_URL"] = self._hub.url
         env["NOX_PLUGINS_DIR"] = str(rec.path.parent)
+        if rec.plugin_id in PANIC_ACTION_PLUGINS and self._is_shipped(rec):
+            env[PANIC_ACTION_ENV] = "1"
         command = [*self._worker_command, "--plugin", rec.plugin_id]
         rec.stopping = False
+        rec.panic_answer = None
         rec.registered = asyncio.Event()
         if rec.origin == ORIGIN_SELF_BUILT:
             # Code a model wrote: only ever inside the sandbox, never as a user-rights process.
@@ -1083,10 +1120,16 @@ class PluginManager:
             self._records.setdefault(rec.plugin_id, rec)  # never lose a running process
         self._transition(rec, PluginState.STOPPED, reason)
 
-    async def _end(self, rec: PluginRecord, reason: str, ack_timeout_s: float | None) -> None:
+    async def _end(
+        self,
+        rec: PluginRecord,
+        reason: str,
+        ack_timeout_s: float | None,
+        panic_answers: dict[str, str] | None = None,
+    ) -> None:
         """Stop a live plugin; end a process left behind by one that is not (a failed one)."""
         if rec.state in _LIVE_STATES:
-            await self._stop_plugin(rec, reason, ack_timeout_s)
+            await self._stop_plugin(rec, reason, ack_timeout_s, panic_answers)
         else:
             await self._terminate(rec)
 
@@ -1145,19 +1188,27 @@ class PluginManager:
         await self._spawn(rec)
 
     async def _stop_plugin(
-        self, rec: PluginRecord, reason: str, ack_timeout_s: float | None
+        self,
+        rec: PluginRecord,
+        reason: str,
+        ack_timeout_s: float | None,
+        panic_answers: dict[str, str] | None = None,
     ) -> None:
         rec.stopping = True
         self._transition(rec, PluginState.STOPPING, reason)
         timeout = ack_timeout_s or self.settings.stop_ack_timeout_s
         if rec.client_id is not None:
             try:
-                await asyncio.wait_for(
+                answer = await asyncio.wait_for(
                     self._hub.request(
                         rec.client_id, WORKER_STOP_REQUEST, {"reason": reason}, timeout=timeout
                     ),
                     timeout=timeout,
                 )
+                if outcome := str(answer.get("panic") or ""):
+                    rec.panic_answer = (asyncio.get_running_loop().time(), outcome)
+                    if panic_answers is not None:
+                        panic_answers[rec.plugin_id] = outcome
             except (TimeoutError, IpcError, asyncio.CancelledError, OSError) as exc:
                 log.warning("plugin.stop_not_acked", plugin=rec.plugin_id, error=type(exc).__name__)
         await self._terminate(rec)
@@ -1292,7 +1343,7 @@ class PluginManager:
                 description = untrusted(description, f"skill:{rec.plugin_id}")
             # Core's knowledge by name (effects, per-call risk) is about Nox's own code. Where the
             # plugin is installed says whose code it is; nothing in its manifest does.
-            shipped = rec.path.parent.resolve() == self.shipped_dir.resolve()
+            shipped = self._is_shipped(rec)
             row = TOOL_EFFECTS.get(declaration.name)
             network: bool | None = None
             persists: bool | None = None

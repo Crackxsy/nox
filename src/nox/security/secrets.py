@@ -13,6 +13,11 @@ to live in process memory only, so restarting the core - which the supervisor wi
 reset it and made the PIN brute-forceable one restart at a time. Verification itself is
 deliberately slow, so `verify_pin_async` runs it in a thread; only a synchronous caller, a CLI or
 a test, should use `verify_pin` directly.
+
+Two things are not taken at their word. That a PIN exists is also noted next to the counter, so a
+secret store without the PIN in it (another `security.secret_store`, an emptied keyring) counts as
+"set and unverifiable", not as "no PIN"; `nox pin reset` is the way out. And a lockout ends only
+when both the date and the running time of the computer say it has passed.
 """
 
 from __future__ import annotations
@@ -29,6 +34,7 @@ import threading
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from time import monotonic
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
@@ -51,6 +57,10 @@ KEYRING_SERVICE = "nox"
 PIN_SECRET_NAME = "nox/security/pin"  # noqa: S105 - keyring entry name, not a value
 PBKDF2_ITERATIONS = 600_000
 Clock = Callable[[], datetime]
+_PIN_NOT_IN_STORE = (
+    "the PIN was set, but the secret store in use does not have it (check "
+    "security.secret_store, or run nox pin reset)"
+)
 
 
 class InMemorySecretStore:
@@ -289,6 +299,8 @@ class PinStatus(BaseModel):
     locked_until: datetime | None = None
     remaining_attempts: int = 0
     reason: str = ""
+    #: A PIN was set, but the secret store in use does not have it: no entry can be right.
+    not_in_store: bool = False
 
 
 #: Why Argon2id is unavailable, for health and for the message the user sees. Empty means it is
@@ -316,6 +328,7 @@ class PinManager:
         *,
         audit: AuditLog | None = None,
         clock: Clock | None = None,
+        monotonic_clock: Callable[[], float] | None = None,
         max_attempts: int = 5,
         lockout_s: float = 15 * 60,
         min_length: int = 6,
@@ -325,6 +338,11 @@ class PinManager:
         self._store = store
         self._audit = SafeAuditLog(audit)
         self._clock: Clock = clock or (lambda: datetime.now(UTC))
+        #: The running time a lockout is measured in. A caller that brings its own clock and no
+        #: running time gets one derived from that clock.
+        self._monotonic = monotonic_clock or (
+            monotonic if clock is None else lambda: self._clock().timestamp()
+        )
         self._max_attempts = max_attempts
         self._lockout = timedelta(seconds=lockout_s)
         self._min_length = min_length
@@ -340,6 +358,21 @@ class PinManager:
         #: One PIN operation at a time: verifications run in threads, and reading the count,
         #: checking and writing it back must not interleave - nor a rehash with a new PIN.
         self._lock = threading.RLock()
+        #: The PIN in the store and the note that it exists change together. Its own lock, never
+        #: held while a hash is computed: `is_set` is asked from the event loop.
+        self._record_lock = threading.Lock()
+        try:
+            self._stored()  # notes a PIN that was set before there was such a note
+        except SecretStoreError as exc:
+            log.error("security.pin_store_unreadable", error=str(exc))
+
+    def _stored(self) -> str | None:
+        """The stored PIN hash, noting that a PIN exists."""
+        with self._record_lock:
+            value = self._store.get(PIN_SECRET_NAME)
+            if value is not None and not self._attempts.pin_recorded():
+                self._attempts.record_pin(True)
+            return value
 
     @property
     def algorithm(self) -> str:
@@ -351,19 +384,21 @@ class PinManager:
         return self._argon2_reason
 
     def is_set(self) -> bool:
-        """Whether a PIN exists. Fail-closed: a store that cannot be read counts as "set", so a
-        gate that asks for the PIN keeps asking - and `verify_pin` then says why it cannot."""
+        """Whether a PIN exists. Fail-closed: a store that cannot be read, or that lacks a PIN
+        which was set, counts as "set", so a gate that asks for the PIN keeps asking - and
+        `verify_pin` then says why it cannot."""
         try:
-            return self._store.get(PIN_SECRET_NAME) is not None
+            stored = self._stored()
         except SecretStoreError as exc:
             log.error("security.pin_store_unreadable", error=str(exc))
             return True
+        return stored is not None or self._attempts.pin_recorded()
 
     def is_proven(self) -> bool:
         """Whether the store was read and holds a PIN hash. The strict twin of `is_set`, for
         what only a PIN that is known to exist may open."""
         try:
-            stored = self._store.get(PIN_SECRET_NAME)
+            stored = self._stored()
         except SecretStoreError as exc:
             log.error("security.pin_store_unreadable", error=str(exc))
             return False
@@ -374,16 +409,29 @@ class PinManager:
             state = self._attempts.load()
             if state.locked_until is None:
                 return False
-            if self._clock() >= state.locked_until:
+            if self._clock() >= state.locked_until and self._running_time_left(state) <= 0:
                 self._attempts.clear()
                 return False
             return True
+
+    def _running_time_left(self, state: PinAttemptState) -> float:
+        """Seconds of running time the lockout still lasts. 0 after the computer was restarted:
+        the running time began again then, and only the date is left to go by."""
+        if state.locked_mono is None:
+            return 0.0
+        elapsed = self._monotonic() - state.locked_mono
+        if elapsed < 0:
+            return 0.0
+        return max(self._lockout.total_seconds() - elapsed, 0.0)
 
     def set_pin(self, pin: str, *, by: str = "user") -> None:
         if len(pin) < self._min_length:
             raise ValueError(f"PIN must have at least {self._min_length} characters")
         with self._lock:
-            self._store.set(PIN_SECRET_NAME, self._hash(pin))
+            hashed = self._hash(pin)
+            with self._record_lock:
+                self._store.set(PIN_SECRET_NAME, hashed)
+                self._attempts.record_pin(True)
             self._attempts.clear()
             self.weak_pin_seen = False
         self._audit.append(
@@ -392,8 +440,16 @@ class PinManager:
         log.info("security.pin_set", algorithm=self.algorithm)
 
     def clear_pin(self, *, by: str = "user") -> None:
-        with self._lock:
-            self._store.delete(PIN_SECRET_NAME)
+        with self._lock, self._record_lock:
+            recorded = self._attempts.pin_recorded()
+            # The note first: ended between the two, the next start reads the store and notes it
+            # again - rather than asking for a PIN that is gone.
+            self._attempts.record_pin(False)
+            try:
+                self._store.delete(PIN_SECRET_NAME)
+            except BaseException:
+                self._attempts.record_pin(recorded)
+                raise
         self._audit.append(actor=by, action="pin.clear", target="pin")
 
     async def verify_pin_async(self, pin: str, *, by: str = "user") -> PinStatus:
@@ -412,15 +468,16 @@ class PinManager:
         locked = self.is_locked()
         state = self._attempts.load()  # after `is_locked`, which forgets a lockout that passed
         if locked:
+            left = timedelta(seconds=self._running_time_left(state))
             return PinStatus(
                 ok=False,
                 locked=True,
-                locked_until=state.locked_until,
+                locked_until=max(state.locked_until or self._clock(), self._clock() + left),
                 remaining_attempts=0,
                 reason="locked out",
             )
         try:
-            stored = self._store.get(PIN_SECRET_NAME)
+            stored = self._stored()
         except SecretStoreError as exc:
             return PinStatus(
                 ok=False,
@@ -428,8 +485,14 @@ class PinManager:
                 reason=f"secret store unavailable: {exc}",
             )
         if stored is None:
+            missing = self._attempts.pin_recorded()
+            if missing:
+                log.error("security.pin_missing_from_store")
             return PinStatus(
-                ok=False, remaining_attempts=self._remaining(state), reason="no PIN set"
+                ok=False,
+                remaining_attempts=self._remaining(state),
+                reason=_PIN_NOT_IN_STORE if missing else "no PIN set",
+                not_in_store=missing,
             )
         if stored.startswith("argon2id$") and self._argon2 is None:
             # Not "wrong PIN": the stored hash is fine and the entered PIN may be too. Saying so
@@ -443,7 +506,10 @@ class PinManager:
         # Counted before it is checked, so a process ended meanwhile has had no free guess.
         failed = state.failed + 1
         locked_until = self._clock() + self._lockout if failed >= self._max_attempts else None
-        self._attempts.save(PinAttemptState(failed=failed, locked_until=locked_until))
+        locked_mono = None if locked_until is None else self._monotonic()
+        self._attempts.save(
+            PinAttemptState(failed=failed, locked_until=locked_until, locked_mono=locked_mono)
+        )
         if self._verify(stored, pin):
             self._attempts.clear()
             self._audit.append(actor=by, action="pin.verify", target="pin")

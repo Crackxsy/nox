@@ -143,7 +143,7 @@ class MemoryRuntime:
     retention: RetentionJob
     #: What Nox knows about the user, for the prompt and the dashboard.
     profile: UserProfile | None = None
-    #: Learns facts about the user from finished turns; None when capture is switched off.
+    #: Learns facts about the user from finished turns, while `memory.capture_enabled` is on.
     capture: FactCapture | None = None
     #: Empty while embeddings work; otherwise why they do not, for the health check and the user.
     embeddings_unavailable: str = ""
@@ -293,6 +293,7 @@ def install(core: _Core) -> MemoryRuntime:
         vault_dir=vault_dir,
         zones=privacy,
         indexer=indexer,
+        learning=lambda: core.config.memory.capture_enabled,
     )
 
     adapter = _PromptAdapter(core.orchestrator, retrieval, k=cfg.retrieval_k)
@@ -302,18 +303,18 @@ def install(core: _Core) -> MemoryRuntime:
     user_name = core.config.identity.user_display_name or "the user"
     runtime.profile = UserProfile(memory_repo, user_name=user_name, max_chars=cfg.profile_max_chars)
     core.orchestrator.profile_block = runtime.profile.block
-    if cfg.capture_enabled:
-        runtime.capture = FactCapture(
-            memory=runtime.memory,
-            profile=runtime.profile,
-            complete=core.router.complete,
-            user_name=user_name,
-            allowed=privacy.allows_memory_write,
-            embeddings=embeddings if not embeddings_unavailable else None,
-            settle_s=cfg.capture_settle_s,
-            batch_turns=cfg.capture_batch_turns,
-        )
-        core.orchestrator.on_turn_complete = runtime.capture.observe
+    runtime.capture = FactCapture(
+        memory=runtime.memory,
+        profile=runtime.profile,
+        complete=core.router.complete,
+        user_name=user_name,
+        allowed=privacy.allows_memory_write,
+        enabled=lambda: core.config.memory.capture_enabled,
+        embeddings=embeddings if not embeddings_unavailable else None,
+        settle_s=cfg.capture_settle_s,
+        batch_turns=cfg.capture_batch_turns,
+    )
+    core.orchestrator.on_turn_complete = runtime.capture.observe
     register_memory_ipc(core.registry, runtime.profile, runtime.memory, audit=core.security.audit)
     runtime.retention_task = asyncio.get_running_loop().create_task(
         keep_forgetting(runtime.retention), name="nox-memory-retention"

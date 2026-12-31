@@ -14,6 +14,8 @@ from typer.testing import CliRunner
 
 import nox.onboarding.wizard as wizard
 from nox.core.events import HealthStatus
+from nox.data.db import Database
+from nox.data.repos import SessionRepository
 from nox.onboarding.wizard import (
     AiProbeResult,
     OnboardingAnswers,
@@ -195,7 +197,7 @@ def test_onboard_cli_skip_everything_writes_only_confirmed_defaults(
     written = load_existing_user_layer(default_user_config_path(tmp_path / "AppData" / "Roaming"))
     assert written["identity"]["name"] == "Nox"
     assert written["identity"]["ui_language"] == "de"
-    assert written["privacy"]["capture"] == {"microphone": True, "camera": False}
+    assert written["privacy"]["capture"] == {"microphone": False, "camera": False}
     assert "ai" not in written  # the probe was declined, so the defaults layer's choice applies
     assert "Zugangsdaten    : keine" in output
 
@@ -256,7 +258,7 @@ def test_onboard_cli_full_flow_stores_secrets_and_chosen_backend(
         "\n"  # twitch client id (skipped)
         "n\n"  # obs
         "n\n"  # telegram
-        "\n"  # microphone (default yes)
+        "y\n"  # microphone: only a yes opens it
         "y\n"  # camera enabled
         "y\n"  # probe the AI backends
         "ollama\n"  # explicit backend choice
@@ -292,6 +294,67 @@ def test_onboard_cli_is_re_runnable_and_merges(
     written = load_existing_user_layer(default_user_config_path(tmp_path / "AppData" / "Roaming"))
     assert written["identity"]["name"] == "Kumo"  # kept from the first run
     assert written["identity"]["ui_language"] == "en"  # updated by the second run
+
+
+_OFF = '{"capture": {"microphone": false}}'
+_ON = '{"capture": {"microphone": true}}'
+_WAITING = '{"awaiting_microphone": true}'
+_NAMED = "identity:\n  name: Kumo\n"
+_ODD = "privacy:\n  capture:\n    microphone: maybe\n"
+_WAITING_ON = '{"awaiting_microphone": true, "capture": {"microphone": true}}'
+
+
+def _database(folder: Path, *, session: bool) -> None:
+    """`nox.db` as a start leaves it: the session row comes after the database."""
+    folder.mkdir()
+    db = Database(folder / "nox.db")
+    db.migrate()
+    if session:
+        SessionRepository(db).create("companion", "balanced")
+    db.close()
+
+
+@pytest.mark.parametrize(
+    ("user_yaml", "privacy_json", "has_run", "kept"),
+    [
+        ("privacy:\n  capture:\n    microphone: true\n", _OFF, False, True),  # said yes here
+        ("privacy:\n  capture:\n    microphone: false\n", _ON, True, False),
+        (_NAMED, _OFF, True, False),  # switched off while Nox ran
+        (_NAMED, _ON, False, True),
+        (_NAMED, None, True, True),  # has run: what is in force stays
+        (_NAMED, None, False, False),  # set up, never started: nobody said yes
+        ("plugins:\n  enabled: []\n", None, False, False),  # written by the Linux installer
+        (_NAMED, _WAITING, True, False),  # started, the question still open
+        (_NAMED, "not json", True, False),
+        (_NAMED, None, "database only", False),  # interrupted before the first session
+        (_NAMED, "not a database", "broken", False),
+        (_NAMED, _WAITING_ON, True, False),
+        (_ODD, None, False, False),
+    ],
+)
+def test_onboard_cli_enter_opens_the_microphone_only_if_it_is_open(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    user_yaml: str,
+    privacy_json: str | None,
+    has_run: bool | str,
+    kept: bool,
+) -> None:
+    path = default_user_config_path(tmp_path / "AppData" / "Roaming")
+    path.parent.mkdir(parents=True)
+    path.write_text(user_yaml, encoding="utf-8")
+    if privacy_json is not None:
+        (path.parent / "privacy.json").write_text(privacy_json, encoding="utf-8")
+    if has_run == "broken":
+        (path.parent / "database").mkdir()
+        (path.parent / "database" / "nox.db").write_bytes(b"no longer a database" * 100)
+    elif has_run:
+        _database(path.parent / "database", session=has_run is True)
+
+    exit_code, output = _run_onboard(monkeypatch, tmp_path, SKIP_EVERYTHING)
+
+    assert exit_code == 0, output
+    assert load_existing_user_layer(path)["privacy"]["capture"]["microphone"] is kept
 
 
 def test_onboard_cli_local_model_step_is_skipped_by_default(

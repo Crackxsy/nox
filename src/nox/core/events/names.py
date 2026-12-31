@@ -71,6 +71,8 @@ class E:
     SECURITY_PERMISSION_REQUESTED = "security.permission_requested"
     SECURITY_PERMISSION_DECIDED = "security.permission_decided"
     SECURITY_AUDIT = "security.audit"
+    #: A mode switch could not apply its security profile (`nox.core.modes`).
+    SECURITY_PROFILE_SWITCH_FAILED = "security.profile_switch_failed"
 
     PLUGIN_STARTED = "plugin.started"
     PLUGIN_STOPPED = "plugin.stopped"
@@ -109,6 +111,9 @@ class E:
     OBS_RECORDING_CHANGED = "obs.recording_changed"
     # OBS refused the websocket login (wrong or missing password). Once per run of failures.
     OBS_AUTH_FAILED = "obs.auth_failed"
+    # Whether OBS has the privacy scene the panic button switches to, and whether a panic could
+    # not switch to it.
+    OBS_PRIVACY_SCENE_CHECKED = "obs.privacy_scene_checked"
 
     TWITCH_CONNECTED = "twitch.connected"
     TWITCH_DISCONNECTED = "twitch.disconnected"

@@ -233,3 +233,61 @@ async def test_without_marker_the_file_is_damaged_where_it_lies(
         await first.flush()
 
     assert path.read_bytes() == b""  # noqa: ASYNC240
+
+
+async def test_the_open_question_is_written_down_and_closes_the_microphone(path: Path) -> None:
+    await _service(path).await_microphone_answer()
+
+    again = _service(path)
+
+    assert again.awaiting_microphone is True
+    assert again.capture_flags["microphone"] is False
+
+
+@pytest.mark.parametrize(
+    ("by", "switches", "open_"),
+    [
+        ("dashboard", {"microphone": True}, False),
+        ("voice", {"microphone": False}, False),
+        ("dashboard", {"screen": False}, True),
+        ("telegram", {"microphone": False}, True),
+        ("system", {"microphone": False}, True),
+    ],
+)
+async def test_only_the_owners_word_on_the_microphone_ends_the_question(
+    path: Path, by: str, switches: dict[str, bool], open_: bool
+) -> None:
+    service = _service(path)
+    await service.await_microphone_answer()
+
+    await service.set_capture(**switches, by=by)
+
+    assert service.awaiting_microphone is open_
+
+
+@pytest.mark.parametrize(
+    ("configured", "off_in_nox"), [(True, False), (False, False), (True, True)]
+)
+async def test_an_answer_at_setup_ends_the_question_but_not_an_off(
+    path: Path, configured: bool, off_in_nox: bool
+) -> None:
+    first = _service(path)
+    await first.await_microphone_answer()
+    if off_in_nox:
+        await first.set_capture(microphone=False, by="telegram")
+    await first.flush()
+
+    again = _service(path, microphone=configured)
+    await again.microphone_answered(configured)
+    await again.flush()
+
+    assert again.awaiting_microphone is False
+    assert again.capture_flags["microphone"] is (configured and not off_in_nox)
+
+
+async def test_a_file_without_an_open_question_stays_readable_by_an_older_nox(path: Path) -> None:
+    service = _service(path)
+    await service.set_capture(screen=False)
+    await service.flush()
+
+    assert "awaiting_microphone" not in await asyncio.to_thread(path.read_text, "utf-8")

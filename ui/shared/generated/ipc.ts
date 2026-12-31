@@ -410,6 +410,7 @@ export interface CaptureChanged {
 export interface KillSwitch {
   by: string;
   reason?: string;
+  panic?: boolean;
 }
 
 export interface PermissionRequested {
@@ -449,6 +450,12 @@ export interface AuditEntry {
   task_id?: string | null;
   prev_hash: string;
   hash: string;
+}
+
+export interface ProfileSwitchFailed {
+  target: string;
+  active: string;
+  closed?: boolean;
 }
 
 export interface PluginLifecycle {
@@ -534,6 +541,12 @@ export interface ObsDisconnected {
 
 export interface ObsAuthFailed {
   reason?: string;
+}
+
+export interface ObsPrivacySceneChecked {
+  scene?: string;
+  missing: boolean;
+  panic_failed?: boolean;
 }
 
 export interface ObsSceneChanged {

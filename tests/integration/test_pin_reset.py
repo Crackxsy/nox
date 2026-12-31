@@ -10,7 +10,9 @@ import yaml
 
 from nox.app import DEFAULTS_PATH
 from nox.core.config import NoxConfig, load_config
+from nox.data.db import Database
 from nox.pin_reset import CONFIRM_WORD, PinResetError, nox_is_running, reset_pin
+from nox.security.pin_attempts import SqlitePinAttemptStore
 from nox.security.secrets import InMemorySecretStore, PinManager
 from tests._ports import free_port_base
 from tests.integration.test_stop_survives_restart import (
@@ -134,6 +136,29 @@ def test_without_an_audit_entry_the_pin_stays(tmp_path: Path) -> None:
         _reset(_config(tmp_path), secrets)
 
     assert PinManager(secrets, prefer_argon2=False).is_set()
+
+
+def test_the_reset_is_the_way_out_after_the_secret_store_changed(tmp_path: Path) -> None:
+    config = _config(tmp_path)
+    path = Path(config.paths.database_dir) / "nox.db"
+
+    def with_manager(secrets: InMemorySecretStore, *, set_pin: bool = False) -> bool:
+        database = Database(path)
+        try:
+            attempts = SqlitePinAttemptStore(database.connection, lock=database.lock)
+            pin = PinManager(secrets, attempts=attempts, prefer_argon2=False)
+            if set_pin:
+                pin.set_pin(PIN, by="test")
+            return pin.is_set()
+        finally:
+            database.close()
+
+    with_manager(InMemorySecretStore(), set_pin=True)
+
+    said = _reset(config, InMemorySecretStore())  # a store without the PIN in it
+
+    assert any("WARNING" in line for line in said)
+    assert not with_manager(InMemorySecretStore())
 
 
 async def test_a_running_nox_is_noticed(tmp_path: Path) -> None:

@@ -58,6 +58,7 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, Field
 
 from nox.core.logging import get_logger
+from nox.hands.capture_files import CaptureFolderError, capture_files, protected_folder
 from nox.sandbox.netguard import BlockedAddress, NetGuard, resolve_all
 from nox.sandbox.proxy import EgressProxy, Resolver, StreamPair
 from nox.security.model import Risk
@@ -150,6 +151,8 @@ class BrowserSettings:
     enabled: bool = True
     profile_dir: str = ""
     screenshots_dir: str = ""
+    #: The folder of Nox's own data the screenshots live in; nothing below it may be a link.
+    screenshots_within: str = ""
     max_text_chars: int = 20_000
     navigation_timeout_s: float = 20.0
     keep_screenshots: int = 50
@@ -430,11 +433,19 @@ class BrowserSession:
         async with self._lock:
             if self._page is None:
                 return {"ok": False, "error": "browser.no_page", "detail": "open a page first"}
+            if not cfg.screenshots_dir:
+                return _no_capture("no captures folder is configured")
             folder = Path(cfg.screenshots_dir)
-            await asyncio.to_thread(folder.mkdir, parents=True, exist_ok=True)
+            within = Path(cfg.screenshots_within) if cfg.screenshots_within else folder.parent
+            try:
+                await asyncio.to_thread(protected_folder, folder.parent, folder.name, within)
+            except CaptureFolderError as exc:
+                return _no_capture(str(exc))
+            except OSError:
+                return _no_capture("the captures folder could not be protected")
             path = folder / f"browser-{int(time.time())}-{uuid.uuid4().hex[:8]}.png"
             await self._page.screenshot(path=str(path), full_page=full_page)
-            await asyncio.to_thread(_prune, folder, "browser-*.png", cfg.keep_screenshots)
+            await asyncio.to_thread(_prune, folder, cfg.keep_screenshots, within)
             return {"ok": True, "path": str(path), "url": self._page.url, "stays_local": True}
 
     async def is_secret_field(self, selector: str) -> bool:
@@ -543,9 +554,12 @@ class BrowserUnavailable(RuntimeError):  # noqa: N818 - a state, like SandboxUna
     """Playwright or its Chromium is not installed (or cannot start) on this machine."""
 
 
-def _prune(folder: Path, pattern: str, keep: int) -> None:
-    files = sorted(folder.glob(pattern), key=lambda p: p.stat().st_mtime, reverse=True)
-    for old in files[max(keep, 1) :]:
+def _no_capture(detail: str) -> dict[str, Any]:
+    return {"ok": False, "error": "capture.unavailable", "detail": detail}
+
+
+def _prune(folder: Path, keep: int, within: Path) -> None:
+    for _, old in capture_files(folder, "browser", within)[max(keep, 1) :]:
         with contextlib.suppress(OSError):
             old.unlink()
 

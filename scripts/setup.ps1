@@ -43,15 +43,35 @@ if (-not $python) {
     exit 1
 }
 if ($python.Source -like '*WindowsApps*') {
-    Write-Host "Warning: this is Microsoft Store Python. Nox will run, but %APPDATA% writes are" -ForegroundColor Yellow
-    Write-Host "redirected into the package cache. python.org Python is the supported one." -ForegroundColor Yellow
+    Write-Host "This is Microsoft Store Python. Nox does not start with it: %APPDATA% writes are" -ForegroundColor Red
+    Write-Host "redirected into the package cache (startup fails with token_acl_failed)." -ForegroundColor Red
+    Write-Host "Install Python 3.13 from https://www.python.org/downloads/ and run this again." -ForegroundColor Red
+    exit 1
 }
 
-Step "uv" { python -m pip install --quiet --upgrade uv }
+# Windows on ARM64 needs the x86-64 Python, which Windows runs emulated: some packages Nox depends
+# on (sqlite-vec, and ctranslate2 for voice) publish nothing for ARM64, and the hashes uv is checked
+# against do not include an ARM64 one. Said here, before anything is installed.
+$pythonPlatform = & python -c "import sysconfig; print(sysconfig.get_platform())"
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "python could not be started. Install Python 3.13 from python.org." -ForegroundColor Red
+    exit 1
+}
+if ("$pythonPlatform".Trim() -eq 'win-arm64') {
+    Write-Host "This is the ARM64 build of Python. Nox cannot be set up with it: some packages it" -ForegroundColor Red
+    Write-Host "needs are not published for Windows on ARM64. Install the x86-64 build of Python 3.13" -ForegroundColor Red
+    Write-Host "(`"Windows installer (64-bit)`" on https://www.python.org/downloads/windows/), put it" -ForegroundColor Red
+    Write-Host "first on PATH, delete a .venv folder left in the checkout and run this again." -ForegroundColor Red
+    exit 1
+}
+
+# The uv that CI and the releases use, checked against the hashes in the file.
+$uvLock = Join-Path $PSScriptRoot 'uv-requirements.txt'
+Step "uv" { python -m pip install --quiet --require-hashes --no-deps --only-binary :all: -r $uvLock }
 
 $extras = @('--extra', 'dev', '--extra', 'shell')
 if (-not $NoVoice) { $extras += @('--extra', 'voice', '--extra', 'voice-supertonic') }
-Step "dependencies" { python -m uv sync @extras }
+Step "dependencies" { python -m uv sync --locked --project $repo @extras }
 
 foreach ($ui in @('pet', 'dashboard')) {
     Step "ui/$ui" {

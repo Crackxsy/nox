@@ -69,6 +69,9 @@ export const de = {
   setting_pet_subtitles_private: 'Untertitel auch für Kopfhörer-Antworten',
   setting_pet_subtitles_private_hint:
     'Zeigt auch, was nur auf deinen Kopfhörern läuft. Die Figur ist bei Bildschirmfreigabe und Aufnahmen sichtbar. Wirkt nur zusammen mit „Untertitel an der Figur“.',
+  setting_memory_capture_enabled: 'Aus Gesprächen Dinge über mich lernen',
+  setting_memory_capture_enabled_hint:
+    'Aus: Nox merkt sich von selbst nichts Neues über dich. „Merk dir …“ gilt weiter.',
   setting_memory_full_scan_on_boot: 'Notizen beim Start komplett indexieren',
   setting_plugins_enabled: 'Aktive Plugins',
   setting_remote_enabled: 'Fernzugriff (Telegram) aktiv',

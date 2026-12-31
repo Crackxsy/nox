@@ -13,22 +13,23 @@ Scope: every installed Python package (`importlib.metadata` against the project 
 | anyio | 4.15.1 | MIT | allow | MIT |
 | argon2-cffi | 25.1.0 | MIT | allow | MIT |
 | argon2-cffi-bindings | 26.1.0 | MIT | allow | MIT |
-| ast_serialize | 0.11.1 | MIT | allow | MIT |
+| ast_serialize | 0.13.1 | MIT | allow | MIT |
 | av | 18.1.1 | BSD-3-Clause | allow | BSD-3-Clause |
-| certifi | 2026.7.22 | MPL-2.0 | allow | [package exception] MPL-2.0 (Mozilla Public License, file-level copyleft). Used unmodified as an httpx/requests CA-bundle dependency; MPL-2.0 imposes no obligation on code that merely depends on an unmodified MPL file, only on modifications to MPL-licensed files themselves. |
+| certifi | 2026.10.19 | MPL-2.0 | allow | [package exception] MPL-2.0 (Mozilla Public License, file-level copyleft). Used unmodified as an httpx/requests CA-bundle dependency; MPL-2.0 imposes no obligation on code that merely depends on an unmodified MPL file, only on modifications to MPL-licensed files themselves. |
 | cffi | 2.1.1 | MIT-0 | allow | MIT-0 |
 | charset-normalizer | 3.5.1 | MIT | allow | MIT |
 | click | 8.5.0 | BSD-3-Clause | allow | BSD-3-Clause |
 | cloudpickle | 3.1.2 | BSD-3-Clause | allow | BSD-3-Clause |
 | colorama | 0.4.6 | BSD License | allow | BSD License |
 | coverage | 7.16.0 | Apache-2.0 | allow | Apache-2.0 |
-| cryptography | 50.0.1 | Apache-2.0 OR BSD-3-Clause | allow | OR expression, using the 'Apache-2.0' alternative (Apache-2.0 OR BSD-3-Clause) |
+| cryptography | 50.0.2 | Apache-2.0 OR BSD-3-Clause | allow | OR expression, using the 'Apache-2.0' alternative (Apache-2.0 OR BSD-3-Clause) |
 | ctranslate2 | 4.8.2 | MIT | allow | MIT |
 | faster-whisper | 1.2.1 | MIT | allow | MIT |
-| filelock | 3.32.6 | MIT | allow | MIT |
+| filelock | 4.3.0 | MIT | allow | MIT |
 | flatbuffers | 25.12.19 | Apache 2.0 | allow | Apache 2.0 |
 | fsspec | 2026.7.0 | BSD-3-Clause | allow | BSD-3-Clause |
 | greenlet | 3.5.5 | MIT AND PSF-2.0 | allow | AND expression, all components required (MIT AND PSF-2.0) |
+| grimp | 3.20 | BSD 2-Clause License | allow | BSD 2-Clause License |
 | h11 | 0.16.0 | MIT | allow | MIT |
 | hf-xet | 1.6.0 | Apache-2.0 | allow | Apache-2.0 |
 | httpcore | 1.0.9 | BSD-3-Clause | allow | BSD-3-Clause |
@@ -38,18 +39,18 @@ Scope: every installed Python package (`importlib.metadata` against the project 
 | hypothesis | 6.170.2 | MPL-2.0 | allow | [package exception] MPL-2.0, dev-only test dependency (property-based tests), never imported by or shipped with the product; not redistributed to end users. |
 | icalendar | 7.3.0 | BSD-2-Clause | allow | BSD-2-Clause |
 | idna | 3.19 | BSD-3-Clause | allow | BSD-3-Clause |
+| import-linter | 2.17 | BSD 2-Clause License | allow | BSD 2-Clause License |
 | iniconfig | 2.3.0 | MIT | allow | MIT |
 | jaraco.classes | 3.4.0 | MIT License | allow | MIT License |
 | jaraco.context | 6.1.2 | MIT | allow | MIT |
 | jaraco.functools | 4.6.0 | MIT | allow | MIT |
 | joblib | 1.6.0 | BSD-3-Clause | allow | BSD-3-Clause |
 | keyring | 25.7.0 | MIT | allow | MIT |
-| librt | 0.15.0 | MIT | allow | MIT |
+| librt | 0.16.0 | MIT | allow | MIT |
 | markdown-it-py | 4.2.0 | MIT License | allow | MIT License |
 | mdurl | 0.1.2 | MIT License | allow | MIT License |
 | more-itertools | 11.1.0 | MIT | allow | MIT |
 | mss | 10.2.0 | MIT License
-| segno | 1.6.6 | BSD License | allow | BSD License |
 Copyright (c) 2013-2026, Mickaël 'Tiger-222' Schoentgen
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
@@ -64,10 +65,10 @@ Permission is hereby granted, free of charge, to any person obtaining a copy of 
 The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.) |
-| mypy | 2.3.1 | MIT | allow | MIT |
+| mypy | 2.4.1 | MIT | allow | MIT |
 | mypy_extensions | 1.1.0 | MIT | allow | MIT |
 | narwhals | 2.26.0 | MIT | allow | MIT |
-| nox | 0.5.0 | Apache-2.0 | allow | Apache-2.0 |
+| nox | 0.6.0.dev0 | Apache-2.0 | allow | Apache-2.0 |
 | numpy | 2.5.3 | BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0 | allow | [package exception] Declared license expression is an SPDX AND of BSD-3-Clause, 0BSD, MIT, Zlib and CC0-1.0 for numpy's own code plus small vendored components; every component is permissive. Verified against numpy's LICENSE.txt (2026-09-14). |
 | onnxruntime | 1.31.0 | MIT License | allow | [package exception] MIT (Microsoft). Inference runtime for the Kokoro and Supertonic TTS models (`voice-kokoro` and `voice-supertonic` extras), for openWakeWord and the Silero speech detector (`voice` extra); used unmodified as a PyPI wheel. |
 | opencv-python-headless | 5.0.0.93 | Apache 2.0 | allow | Apache 2.0 |
@@ -76,7 +77,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | pathspec | 1.1.1 | Mozilla Public License 2.0 (MPL 2.0) | allow | [package exception] MPL-2.0, transitive dev-tooling dependency, unmodified - same reasoning as certifi. |
 | pathvalidate | 3.3.1 | MIT License | allow | MIT License |
 | piper-tts | 1.8.0 | GPL-3.0-or-later | allow_with_note | [package exception] GPL-3.0-or-later, and it is an optional dependency of the `voice` extra only - it is never imported by, linked into or shipped with the Apache-2.0 core. Decision, 2026-09-16: Nox's own code is Apache-2.0, which is one-way compatible with GPL-3.0, so any distribution that bundles the voice extra (e.g. the Inno Setup installer) is a combined work that must be distributed under GPL-3.0 terms as a whole; `NOTICE` states this. A checkout without `--extra voice`, and the source distribution of Nox itself, stay pure Apache-2.0. Replacing Piper with a permissively licensed engine (Kokoro/ONNX) is tracked for wave 2. |
-| playwright | 1.62.0 | Apache-2.0 | allow | Apache-2.0 |
+| playwright | 1.64.0 | Apache-2.0 | allow | Apache-2.0 |
 | pluggy | 1.6.0 | MIT | allow | MIT |
 | protobuf | 7.36.1 | 3-Clause BSD License | allow | 3-Clause BSD License |
 | psutil | 7.2.2 | BSD-3-Clause | allow | BSD-3-Clause |
@@ -89,11 +90,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | PySide6 | 6.11.2 | LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only | allow_with_note | [package exception] SPDX expression "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only" (Qt for open source). Nox uses the LGPL-3.0 alternative and installs PySide6 as an unmodified PyPI wheel dependency (dynamic linking, no static link, no PySide6 source modification) - the common LGPL-compatible path (see `NOTICE`). OPEN POINT: a named person must sign off that Nox's actual packaging (embedded-Python installer) preserves the user's LGPL right to replace the PySide6/Qt libraries; this is flagged, not resolved, by this audit. |
 | PySide6_Addons | 6.11.2 | LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only | allow_with_note | OR expression, using the 'LGPL-3.0-only' alternative (LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only) |
 | PySide6_Essentials | 6.11.2 | LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only | allow_with_note | OR expression, using the 'LGPL-3.0-only' alternative (LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only) |
-| pytest | 9.1.1 | MIT | allow | MIT |
-| pytest-asyncio | 1.4.0 | Apache-2.0 | allow | Apache-2.0 |
-| pytest-base-url | 2.1.0 | MPL-2.0 | allow | [package exception] MPL-2.0, dev-only test dependency (pytest-playwright), never imported by or shipped with the product; not redistributed to end users. |
+| pytest | 9.2.0 | MIT | allow | MIT |
+| pytest-asyncio | 1.5.0 | Apache-2.0 | allow | Apache-2.0 |
 | pytest-cov | 7.1.0 | MIT | allow | MIT |
-| pytest-playwright | 0.9.0 | Apache License
+| pytest-playwright | 0.10.0 | Apache License
                            Version 2.0, January 2004
                         http://www.apache.org/licenses/
 
@@ -506,7 +506,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | requests | 2.34.2 | Apache-2.0 | allow | Apache-2.0 |
 | rich | 15.0.0 | MIT | allow | MIT |
 | ruamel.yaml | 0.19.1 | MIT | allow | MIT |
-| ruff | 0.16.10 | MIT | allow | MIT |
+| ruff | 0.17.6 | MIT | allow | MIT |
 | scikit-learn | 1.9.1 | BSD-3-Clause | allow | BSD-3-Clause |
 | scipy | 1.18.1 | Copyright (c) 2001-2002 Enthought, Inc. 2003, SciPy Developers.
  All rights reserved.
@@ -2338,6 +2338,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
  the library.  If this is what you want to do, use the GNU Lesser General
  Public License instead of this License.  But first, please read
  <http://www.gnu.org/philosophy/why-not-lgpl.html>.) |
+| segno | 1.6.6 | BSD License | allow | BSD License |
 | shellingham | 1.5.4 | ISC License | allow | ISC License |
 | shiboken6 | 6.11.2 | LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only | allow_with_note | OR expression, using the 'LGPL-3.0-only' alternative (LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only) |
 | six | 1.17.0 | MIT | allow | MIT |
@@ -2352,7 +2353,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | threadpoolctl | 3.7.0 | BSD-3-Clause | allow | BSD-3-Clause |
 | tokenizers | 0.23.2 | Apache Software License | allow | Apache Software License |
 | tqdm | 4.70.0 | MPL-2.0 AND MIT | allow | [package exception] SPDX expression "MPL-2.0 AND MIT" (tqdm dual-licenses its own code MPLv2.0, with an MIT option for the Windows CLI wrapper only); used unmodified as a progress-bar dependency of faster-whisper - same MPL-on-an-unmodified-dependency reasoning as certifi. |
-| typer | 0.27.2 | MIT | allow | MIT |
+| typer | 0.27.3 | MIT | allow | MIT |
 | types-psutil | 7.2.2.20260906 | Apache-2.0 | allow | Apache-2.0 |
 | types-PyYAML | 6.0.12.20260906 | Apache-2.0 | allow | Apache-2.0 |
 | typing-inspection | 0.4.4 | MIT | allow | MIT |
@@ -2368,8 +2369,6 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 | Package | Version | Declared license | Category | Note |
 |---|---|---|---|---|
-| @asamuzakjp/css-color | 7.1.2 | MIT | allow | MIT |
-| @asamuzakjp/dom-selector | 9.2.2 | MIT | allow | MIT |
 | @babel/code-frame | 7.29.7 | MIT | allow | MIT |
 | @babel/compat-data | 7.29.7 | MIT | allow | MIT |
 | @babel/core | 7.29.7 | MIT | allow | MIT |
@@ -2387,13 +2386,6 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | @babel/template | 7.29.7 | MIT | allow | MIT |
 | @babel/traverse | 7.29.8 | MIT | allow | MIT |
 | @babel/types | 7.29.8 | MIT | allow | MIT |
-| @bramus/specificity | 2.4.2 | MIT | allow | MIT |
-| @csstools/color-helpers | 6.1.2 | MIT-0 | allow | MIT-0 |
-| @csstools/css-calc | 3.4.1 | MIT | allow | MIT |
-| @csstools/css-color-parser | 4.2.4 | MIT | allow | MIT |
-| @csstools/css-parser-algorithms | 4.0.1 | MIT | allow | MIT |
-| @csstools/css-syntax-patches-for-csstree | 1.1.14 | MIT-0 | allow | MIT-0 |
-| @csstools/css-tokenizer | 4.0.2 | MIT | allow | MIT |
 | @dimforge/rapier3d-compat | 0.12.0 | Apache-2.0 | allow | Apache-2.0 |
 | @eslint-community/eslint-utils | 4.10.1 | MIT | allow | MIT |
 | @eslint-community/regexpp | 4.12.2 | MIT | allow | MIT |
@@ -2404,33 +2396,35 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | @eslint/js | 9.39.5 | MIT | allow | MIT |
 | @eslint/object-schema | 2.1.7 | Apache-2.0 | allow | Apache-2.0 |
 | @eslint/plugin-kit | 0.4.1 | Apache-2.0 | allow | Apache-2.0 |
-| @exodus/bytes | 1.15.1 | MIT | allow | MIT |
+| @exodus/bytes | 1.16.0 | MIT | allow | MIT |
 | @humanfs/core | 0.19.2 | Apache-2.0 | allow | Apache-2.0 |
 | @humanfs/node | 0.16.8 | Apache-2.0 | allow | Apache-2.0 |
 | @humanfs/types | 0.15.0 | Apache-2.0 | allow | Apache-2.0 |
 | @humanwhocodes/module-importer | 1.0.1 | Apache-2.0 | allow | Apache-2.0 |
 | @humanwhocodes/retry | 0.4.3 | Apache-2.0 | allow | Apache-2.0 |
+| @isaacs/nonrecursive-glob-match | 1.1.14 | BlueOak-1.0.0 | allow | BlueOak-1.0.0 |
 | @jridgewell/gen-mapping | 0.3.13 | MIT | allow | MIT |
 | @jridgewell/remapping | 2.3.5 | MIT | allow | MIT |
 | @jridgewell/resolve-uri | 3.1.2 | MIT | allow | MIT |
 | @jridgewell/sourcemap-codec | 1.6.0 | MIT | allow | MIT |
 | @jridgewell/trace-mapping | 0.3.31 | MIT | allow | MIT |
-| @oxc-project/types | 0.152.0 | MIT | allow | MIT |
-| @rolldown/binding-android-arm-eabi | 1.2.12 | MIT | allow | MIT |
-| @rolldown/binding-android-arm64 | 1.2.12 | MIT | allow | MIT |
-| @rolldown/binding-darwin-arm64 | 1.2.12 | MIT | allow | MIT |
-| @rolldown/binding-darwin-x64 | 1.2.12 | MIT | allow | MIT |
-| @rolldown/binding-freebsd-x64 | 1.2.12 | MIT | allow | MIT |
-| @rolldown/binding-linux-arm-gnueabihf | 1.2.12 | MIT | allow | MIT |
-| @rolldown/binding-linux-arm64-gnu | 1.2.12 | MIT | allow | MIT |
-| @rolldown/binding-linux-arm64-musl | 1.2.12 | MIT | allow | MIT |
-| @rolldown/binding-linux-ppc64-gnu | 1.2.12 | MIT | allow | MIT |
-| @rolldown/binding-linux-s390x-gnu | 1.2.12 | MIT | allow | MIT |
-| @rolldown/binding-linux-x64-gnu | 1.2.12 | MIT | allow | MIT |
-| @rolldown/binding-linux-x64-musl | 1.2.12 | MIT | allow | MIT |
-| @rolldown/binding-openharmony-arm64 | 1.2.12 | MIT | allow | MIT |
-| @rolldown/binding-win32-arm64-msvc | 1.2.12 | MIT | allow | MIT |
-| @rolldown/binding-win32-x64-msvc | 1.2.12 | MIT | allow | MIT |
+| @oxc-project/types | 0.160.0 | MIT | allow | MIT |
+| @rolldown/binding-android-arm-eabi | 1.3.4 | MIT | allow | MIT |
+| @rolldown/binding-android-arm64 | 1.3.4 | MIT | allow | MIT |
+| @rolldown/binding-darwin-arm64 | 1.3.4 | MIT | allow | MIT |
+| @rolldown/binding-darwin-x64 | 1.3.4 | MIT | allow | MIT |
+| @rolldown/binding-freebsd-x64 | 1.3.4 | MIT | allow | MIT |
+| @rolldown/binding-linux-arm-gnueabihf | 1.3.4 | MIT | allow | MIT |
+| @rolldown/binding-linux-arm64-gnu | 1.3.4 | MIT | allow | MIT |
+| @rolldown/binding-linux-arm64-musl | 1.3.4 | MIT | allow | MIT |
+| @rolldown/binding-linux-ppc64-gnu | 1.3.4 | MIT | allow | MIT |
+| @rolldown/binding-linux-s390x-gnu | 1.3.4 | MIT | allow | MIT |
+| @rolldown/binding-linux-x64-gnu | 1.3.4 | MIT | allow | MIT |
+| @rolldown/binding-linux-x64-musl | 1.3.4 | MIT | allow | MIT |
+| @rolldown/binding-openharmony-arm64 | 1.3.4 | MIT | allow | MIT |
+| @rolldown/binding-wasm32-wasi | 1.3.4 | MIT | allow | MIT |
+| @rolldown/binding-win32-arm64-msvc | 1.3.4 | MIT | allow | MIT |
+| @rolldown/binding-win32-x64-msvc | 1.3.4 | MIT | allow | MIT |
 | @rolldown/pluginutils | 1.0.1 | MIT | allow | MIT |
 | @testing-library/dom | 10.4.2 | MIT | allow | MIT |
 | @testing-library/react | 16.3.3 | MIT | allow | MIT |
@@ -2440,25 +2434,25 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | @types/deep-eql | 4.0.2 | MIT | allow | MIT |
 | @types/estree | 1.0.9 | MIT | allow | MIT |
 | @types/json-schema | 7.0.15 | MIT | allow | MIT |
-| @types/node | 22.20.4 | MIT | allow | MIT |
-| @types/react | 19.3.0 | MIT | allow | MIT |
+| @types/node | 22.20.7 | MIT | allow | MIT |
+| @types/react | 19.3.3 | MIT | allow | MIT |
 | @types/react-dom | 19.3.0 | MIT | allow | MIT |
 | @types/stats.js | 0.17.4 | MIT | allow | MIT |
 | @types/three | 0.187.0 | MIT | allow | MIT |
 | @types/webxr | 0.5.24 | MIT | allow | MIT |
-| @typescript-eslint/eslint-plugin | 8.71.0 | MIT | allow | MIT |
-| @typescript-eslint/parser | 8.71.0 | MIT | allow | MIT |
-| @typescript-eslint/project-service | 8.71.0 | MIT | allow | MIT |
-| @typescript-eslint/scope-manager | 8.71.0 | MIT | allow | MIT |
-| @typescript-eslint/tsconfig-utils | 8.71.0 | MIT | allow | MIT |
-| @typescript-eslint/type-utils | 8.71.0 | MIT | allow | MIT |
-| @typescript-eslint/types | 8.71.0 | MIT | allow | MIT |
-| @typescript-eslint/typescript-estree | 8.71.0 | MIT | allow | MIT |
-| @typescript-eslint/utils | 8.71.0 | MIT | allow | MIT |
-| @typescript-eslint/visitor-keys | 8.71.0 | MIT | allow | MIT |
-| @vitejs/plugin-react | 6.1.1 | MIT | allow | MIT |
-| @vitest/mocker | 5.0.3 | MIT | allow | MIT |
-| @vitest/spy | 5.0.3 | MIT | allow | MIT |
+| @typescript-eslint/eslint-plugin | 8.74.0 | MIT | allow | MIT |
+| @typescript-eslint/parser | 8.74.0 | MIT | allow | MIT |
+| @typescript-eslint/project-service | 8.74.0 | MIT | allow | MIT |
+| @typescript-eslint/scope-manager | 8.74.0 | MIT | allow | MIT |
+| @typescript-eslint/tsconfig-utils | 8.74.0 | MIT | allow | MIT |
+| @typescript-eslint/type-utils | 8.74.0 | MIT | allow | MIT |
+| @typescript-eslint/types | 8.74.0 | MIT | allow | MIT |
+| @typescript-eslint/typescript-estree | 8.74.0 | MIT | allow | MIT |
+| @typescript-eslint/utils | 8.74.0 | MIT | allow | MIT |
+| @typescript-eslint/visitor-keys | 8.74.0 | MIT | allow | MIT |
+| @vitejs/plugin-react | 6.3.0 | MIT | allow | MIT |
+| @vitest/mocker | 5.1.2 | MIT | allow | MIT |
+| @vitest/spy | 5.1.2 | MIT | allow | MIT |
 | acorn | 8.18.0 | MIT | allow | MIT |
 | acorn-jsx | 5.3.2 | MIT | allow | MIT |
 | ajv | 6.15.0 | MIT | allow | MIT |
@@ -2482,8 +2476,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | balanced-match | 4.0.4 | MIT | allow | MIT |
 | balanced-match | 1.0.2 | MIT | allow | MIT |
 | baseline-browser-mapping | 2.11.22 | Apache-2.0 | allow | Apache-2.0 |
-| bidi-js | 1.1.0 | MIT | allow | MIT |
-| brace-expansion | 5.0.12 | MIT | allow | MIT |
+| bcp-47 | 2.1.2 | MIT | allow | MIT |
+| bcp-47-match | 2.0.3 | MIT | allow | MIT |
+| brace-expansion | 5.1.6 | MIT | allow | MIT |
 | brace-expansion | 1.1.21 | MIT | allow | MIT |
 | browserslist | 4.28.9 | MIT | allow | MIT |
 | call-bind | 1.0.9 | MIT | allow | MIT |
@@ -2491,17 +2486,16 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | call-bound | 1.0.4 | MIT | allow | MIT |
 | callsites | 3.1.0 | MIT | allow | MIT |
 | caniuse-lite | 1.0.30001810 | CC-BY-4.0 | allow | [package exception] CC-BY-4.0 data package (browser compatibility data consumed by browserslist/autoprefixer at build time only); not code, and not included in the built `dist/` bundle shipped to users. |
-| chai | 6.2.2 | MIT | allow | MIT |
+| chai | 6.3.0 | MIT | allow | MIT |
 | chalk | 4.1.2 | MIT | allow | MIT |
 | color-convert | 2.0.1 | MIT | allow | MIT |
 | color-name | 1.1.4 | MIT | allow | MIT |
 | concat-map | 0.0.1 | MIT | allow | MIT |
 | convert-source-map | 2.0.0 | MIT | allow | MIT |
-| cross-spawn | 7.0.6 | MIT | allow | MIT |
-| css-tree | 3.2.1 | MIT | allow | MIT |
+| cross-spawn | 7.1.2 | MIT | allow | MIT |
 | csstype | 3.2.3 | MIT | allow | MIT |
 | damerau-levenshtein | 1.0.8 | BSD-2-Clause | allow | BSD-2-Clause |
-| data-urls | 7.0.0 | MIT | allow | MIT |
+| data-urls | 8.0.0 | MIT | allow | MIT |
 | data-view-buffer | 1.0.2 | MIT | allow | MIT |
 | data-view-byte-length | 1.0.2 | MIT | allow | MIT |
 | data-view-byte-offset | 1.0.1 | MIT | allow | MIT |
@@ -2516,7 +2510,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | dunder-proto | 1.0.1 | MIT | allow | MIT |
 | electron-to-chromium | 1.5.427 | ISC | allow | ISC |
 | emoji-regex | 9.2.2 | MIT | allow | MIT |
-| entities | 8.1.0 | BSD-2-Clause | allow | BSD-2-Clause |
+| entities | 9.0.0 | BSD-2-Clause | allow | BSD-2-Clause |
 | es-abstract | 1.24.2 | MIT | allow | MIT |
 | es-abstract-get | 1.0.0 | MIT | allow | MIT |
 | es-define-property | 1.0.1 | MIT | allow | MIT |
@@ -2531,7 +2525,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | eslint | 9.39.5 | MIT | allow | MIT |
 | eslint-plugin-jsx-a11y | 6.10.2 | MIT | allow | MIT |
 | eslint-plugin-react-hooks | 7.1.1 | MIT | allow | MIT |
-| eslint-plugin-react-refresh | 0.5.7 | MIT | allow | MIT |
+| eslint-plugin-react-refresh | 0.5.8 | MIT | allow | MIT |
 | eslint-scope | 8.4.0 | BSD-2-Clause | allow | BSD-2-Clause |
 | eslint-visitor-keys | 3.4.3 | Apache-2.0 | allow | Apache-2.0 |
 | eslint-visitor-keys | 5.0.1 | Apache-2.0 | allow | Apache-2.0 |
@@ -2564,7 +2558,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | get-symbol-description | 1.1.0 | MIT | allow | MIT |
 | glob-parent | 6.0.2 | ISC | allow | ISC |
 | globals | 14.0.0 | MIT | allow | MIT |
-| globals | 17.12.0 | MIT | allow | MIT |
+| globals | 17.14.0 | MIT | allow | MIT |
 | globalthis | 1.0.4 | MIT | allow | MIT |
 | gopd | 1.2.0 | MIT | allow | MIT |
 | has-bigints | 1.1.0 | MIT | allow | MIT |
@@ -2577,11 +2571,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | hermes-estree | 0.25.1 | MIT | allow | MIT |
 | hermes-parser | 0.25.1 | MIT | allow | MIT |
 | html-encoding-sniffer | 7.0.0 | MIT | allow | MIT |
-| ignore | 7.0.10 | MIT | allow | MIT |
+| ignore | 7.0.17 | MIT | allow | MIT |
 | ignore | 5.3.2 | MIT | allow | MIT |
 | import-fresh | 3.3.1 | MIT | allow | MIT |
 | imurmurhash | 0.1.4 | MIT | allow | MIT |
 | internal-slot | 1.1.0 | MIT | allow | MIT |
+| is-alphabetical | 2.0.1 | MIT | allow | MIT |
+| is-alphanumerical | 2.0.1 | MIT | allow | MIT |
 | is-array-buffer | 3.0.5 | MIT | allow | MIT |
 | is-async-function | 2.1.1 | MIT | allow | MIT |
 | is-bigint | 1.1.0 | MIT | allow | MIT |
@@ -2589,6 +2585,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | is-callable | 1.2.7 | MIT | allow | MIT |
 | is-data-view | 1.0.2 | MIT | allow | MIT |
 | is-date-object | 1.1.0 | MIT | allow | MIT |
+| is-decimal | 2.0.1 | MIT | allow | MIT |
 | is-document.all | 1.0.0 | MIT | allow | MIT |
 | is-extglob | 2.1.1 | MIT | allow | MIT |
 | is-finalizationregistry | 1.1.1 | MIT | allow | MIT |
@@ -2610,8 +2607,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | isarray | 2.0.5 | MIT | allow | MIT |
 | isexe | 2.0.0 | ISC | allow | ISC |
 | js-tokens | 4.0.0 | MIT | allow | MIT |
-| js-yaml | 4.3.2 | MIT | allow | MIT |
-| jsdom | 30.1.1 | MIT | allow | MIT |
+| js-yaml | 4.3.3 | MIT | allow | MIT |
+| jsdom | 31.0.1 | MIT | allow | MIT |
 | jsesc | 3.1.0 | MIT | allow | MIT |
 | json-buffer | 3.0.1 | MIT | allow | MIT |
 | json-schema-traverse | 0.4.1 | MIT | allow | MIT |
@@ -2637,18 +2634,16 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | locate-path | 6.0.0 | MIT | allow | MIT |
 | lodash.merge | 4.6.2 | MIT | allow | MIT |
 | lru-cache | 11.5.3 | BlueOak-1.0.0 | allow | BlueOak-1.0.0 |
-| lru-cache | 11.5.3 | BlueOak-1.0.0 | allow | BlueOak-1.0.0 |
-| lru-cache | 11.5.2 | BlueOak-1.0.0 | allow | BlueOak-1.0.0 |
 | lru-cache | 5.1.1 | ISC | allow | ISC |
 | lz-string | 1.5.0 | MIT | allow | MIT |
-| magic-string | 1.4.2 | MIT | allow | MIT |
+| magic-string | 1.4.5 | MIT | allow | MIT |
 | math-intrinsics | 1.1.0 | MIT | allow | MIT |
-| mdn-data | 2.27.1 | CC0-1.0 | allow | CC0-1.0 |
 | meshoptimizer | 1.1.1 | MIT | allow | MIT |
-| minimatch | 10.2.6 | BlueOak-1.0.0 | allow | BlueOak-1.0.0 |
+| minimatch | 11.0.31 | BlueOak-1.0.0 | allow | BlueOak-1.0.0 |
 | minimatch | 3.1.5 | ISC | allow | ISC |
 | ms | 2.1.3 | MIT | allow | MIT |
-| nanoid | 3.3.19 | MIT | allow | MIT |
+| nanoid | 3.3.20 | MIT | allow | MIT |
+| napi-windows-process-start-time | 0.1.0 | MIT | allow | MIT |
 | natural-compare | 1.4.0 | MIT | allow | MIT |
 | node-releases | 2.0.55 | MIT | allow | MIT |
 | object-inspect | 1.13.4 | MIT | allow | MIT |
@@ -2656,37 +2651,37 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | object.assign | 4.1.7 | MIT | allow | MIT |
 | object.fromentries | 2.0.8 | MIT | allow | MIT |
 | object.values | 1.2.1 | MIT | allow | MIT |
-| obug | 2.2.1 | MIT | allow | MIT |
+| obug | 3.0.0 | MIT | allow | MIT |
 | optionator | 0.9.4 | MIT | allow | MIT |
 | own-keys | 1.0.2 | MIT | allow | MIT |
 | p-limit | 3.1.0 | MIT | allow | MIT |
 | p-locate | 5.0.0 | MIT | allow | MIT |
 | parent-module | 1.0.1 | MIT | allow | MIT |
-| parse5 | 8.0.1 | MIT | allow | MIT |
+| parse5 | 8.1.1 | MIT | allow | MIT |
+| parse5-parser-stream | 8.1.1 | MIT | allow | MIT |
 | path-exists | 4.0.0 | MIT | allow | MIT |
 | path-key | 3.1.1 | MIT | allow | MIT |
 | picocolors | 1.1.1 | ISC | allow | ISC |
 | picomatch | 4.0.7 | MIT | allow | MIT |
 | possible-typed-array-names | 1.1.0 | MIT | allow | MIT |
-| postcss | 8.5.28 | MIT | allow | MIT |
+| postcss | 8.5.33 | MIT | allow | MIT |
 | prelude-ls | 1.2.1 | MIT | allow | MIT |
 | pretty-format | 27.5.1 | MIT | allow | MIT |
 | punycode | 2.3.1 | MIT | allow | MIT |
-| react | 19.3.0 | MIT | allow | MIT |
-| react-dom | 19.3.0 | MIT | allow | MIT |
+| react | 19.3.1 | MIT | allow | MIT |
+| react-dom | 19.3.1 | MIT | allow | MIT |
 | react-is | 17.0.2 | MIT | allow | MIT |
 | reflect.getprototypeof | 1.0.10 | MIT | allow | MIT |
 | regexp.prototype.flags | 1.5.4 | MIT | allow | MIT |
-| require-from-string | 2.0.2 | MIT | allow | MIT |
 | resolve-from | 4.0.0 | MIT | allow | MIT |
-| rolldown | 1.2.12 | MIT | allow | MIT |
+| rolldown | 1.3.4 | MIT | allow | MIT |
 | safe-array-concat | 1.1.4 | MIT | allow | MIT |
 | safe-push-apply | 1.0.0 | MIT | allow | MIT |
 | safe-regex-test | 1.1.0 | MIT | allow | MIT |
 | saxes | 6.0.0 | ISC | allow | ISC |
 | scheduler | 0.28.0 | MIT | allow | MIT |
-| semver | 7.8.5 | ISC | allow | ISC |
-| semver | 6.3.1 | ISC | allow | ISC |
+| semver | 7.8.6 | ISC | allow | ISC |
+| semver | 6.3.2 | ISC | allow | ISC |
 | set-function-length | 1.2.2 | MIT | allow | MIT |
 | set-function-name | 2.0.2 | MIT | allow | MIT |
 | set-proto | 1.0.0 | MIT | allow | MIT |
@@ -2697,7 +2692,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | side-channel-map | 1.0.1 | MIT | allow | MIT |
 | side-channel-weakmap | 1.0.2 | MIT | allow | MIT |
 | source-map-js | 1.2.2 | BSD-3-Clause | allow | BSD-3-Clause |
-| std-env | 4.2.0 | MIT | allow | MIT |
+| std-env | 4.3.0 | MIT | allow | MIT |
 | stop-iteration-iterator | 1.1.0 | MIT | allow | MIT |
 | string.prototype.includes | 2.0.1 | MIT | allow | MIT |
 | string.prototype.trim | 1.2.11 | MIT | allow | MIT |
@@ -2706,13 +2701,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | strip-json-comments | 3.1.1 | MIT | allow | MIT |
 | supports-color | 7.2.0 | MIT | allow | MIT |
 | three | 0.187.0 | MIT | allow | MIT |
-| tinybench | 6.1.4 | MIT | allow | MIT |
-| tinyexec | 1.3.0 | MIT | allow | MIT |
+| tinybench | 6.2.5 | MIT | allow | MIT |
+| tinyexec | 1.3.1 | MIT | allow | MIT |
 | tinyglobby | 0.2.17 | MIT | allow | MIT |
 | tldts | 7.4.13 | MIT | allow | MIT |
 | tldts-core | 7.4.13 | MIT | allow | MIT |
 | tough-cookie | 6.0.2 | BSD-3-Clause | allow | BSD-3-Clause |
-| tr46 | 6.0.0 | MIT | allow | MIT |
+| tr46 | 7.0.0 | MIT | allow | MIT |
 | ts-api-utils | 2.5.0 | MIT | allow | MIT |
 | type-check | 0.4.0 | MIT | allow | MIT |
 | typed-array-buffer | 1.0.3 | MIT | allow | MIT |
@@ -2720,19 +2715,18 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | typed-array-byte-offset | 1.0.4 | MIT | allow | MIT |
 | typed-array-length | 1.0.8 | MIT | allow | MIT |
 | typescript | 6.0.3 | Apache-2.0 | allow | Apache-2.0 |
-| typescript-eslint | 8.71.0 | MIT | allow | MIT |
+| typescript-eslint | 8.74.0 | MIT | allow | MIT |
 | unbox-primitive | 1.1.0 | MIT | allow | MIT |
-| undici | 8.10.2 | MIT | allow | MIT |
+| undici | 8.12.4 | MIT | allow | MIT |
 | undici-types | 6.21.0 | MIT | allow | MIT |
 | update-browserslist-db | 1.3.3 | MIT | allow | MIT |
 | uri-js | 4.4.1 | BSD-2-Clause | allow | BSD-2-Clause |
-| vite | 8.3.2 | MIT | allow | MIT |
-| vitest | 5.0.3 | MIT | allow | MIT |
+| vite | 8.4.0 | MIT | allow | MIT |
+| vitest | 5.1.2 | MIT | allow | MIT |
 | w3c-xmlserializer | 6.0.0 | MIT | allow | MIT |
 | webidl-conversions | 8.0.1 | BSD-2-Clause | allow | BSD-2-Clause |
 | whatwg-mimetype | 5.0.0 | MIT | allow | MIT |
-| whatwg-url | 16.0.1 | MIT | allow | MIT |
-| whatwg-url | 17.1.1 | MIT | allow | MIT |
+| whatwg-url | 17.3.0 | MIT | allow | MIT |
 | which | 2.0.2 | ISC | allow | ISC |
 | which-boxed-primitive | 1.1.1 | MIT | allow | MIT |
 | which-builtin-type | 1.2.1 | MIT | allow | MIT |
@@ -2744,15 +2738,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | xmlchars | 2.2.0 | MIT | allow | MIT |
 | yallist | 3.1.1 | ISC | allow | ISC |
 | yocto-queue | 0.1.0 | MIT | allow | MIT |
-| zod | 4.6.5 | MIT | allow | MIT |
+| zod | 4.6.7 | MIT | allow | MIT |
 | zod-validation-error | 4.0.2 | MIT | allow | MIT |
 
 ## ui/dashboard (npm)
 
 | Package | Version | Declared license | Category | Note |
 |---|---|---|---|---|
-| @asamuzakjp/css-color | 7.1.2 | MIT | allow | MIT |
-| @asamuzakjp/dom-selector | 9.2.2 | MIT | allow | MIT |
 | @babel/code-frame | 7.29.7 | MIT | allow | MIT |
 | @babel/compat-data | 7.29.7 | MIT | allow | MIT |
 | @babel/core | 7.29.7 | MIT | allow | MIT |
@@ -2770,13 +2762,6 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | @babel/template | 7.29.7 | MIT | allow | MIT |
 | @babel/traverse | 7.29.8 | MIT | allow | MIT |
 | @babel/types | 7.29.8 | MIT | allow | MIT |
-| @bramus/specificity | 2.4.2 | MIT | allow | MIT |
-| @csstools/color-helpers | 6.1.2 | MIT-0 | allow | MIT-0 |
-| @csstools/css-calc | 3.4.1 | MIT | allow | MIT |
-| @csstools/css-color-parser | 4.2.4 | MIT | allow | MIT |
-| @csstools/css-parser-algorithms | 4.0.1 | MIT | allow | MIT |
-| @csstools/css-syntax-patches-for-csstree | 1.1.14 | MIT-0 | allow | MIT-0 |
-| @csstools/css-tokenizer | 4.0.2 | MIT | allow | MIT |
 | @eslint-community/eslint-utils | 4.10.1 | MIT | allow | MIT |
 | @eslint-community/regexpp | 4.12.2 | MIT | allow | MIT |
 | @eslint/config-array | 0.21.2 | Apache-2.0 | allow | Apache-2.0 |
@@ -2786,58 +2771,60 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | @eslint/js | 9.39.5 | MIT | allow | MIT |
 | @eslint/object-schema | 2.1.7 | Apache-2.0 | allow | Apache-2.0 |
 | @eslint/plugin-kit | 0.4.1 | Apache-2.0 | allow | Apache-2.0 |
-| @exodus/bytes | 1.15.1 | MIT | allow | MIT |
+| @exodus/bytes | 1.16.0 | MIT | allow | MIT |
 | @humanfs/core | 0.19.2 | Apache-2.0 | allow | Apache-2.0 |
 | @humanfs/node | 0.16.8 | Apache-2.0 | allow | Apache-2.0 |
 | @humanfs/types | 0.15.0 | Apache-2.0 | allow | Apache-2.0 |
 | @humanwhocodes/module-importer | 1.0.1 | Apache-2.0 | allow | Apache-2.0 |
 | @humanwhocodes/retry | 0.4.3 | Apache-2.0 | allow | Apache-2.0 |
+| @isaacs/nonrecursive-glob-match | 1.1.14 | BlueOak-1.0.0 | allow | BlueOak-1.0.0 |
 | @jridgewell/gen-mapping | 0.3.13 | MIT | allow | MIT |
 | @jridgewell/remapping | 2.3.5 | MIT | allow | MIT |
 | @jridgewell/resolve-uri | 3.1.2 | MIT | allow | MIT |
 | @jridgewell/sourcemap-codec | 1.6.0 | MIT | allow | MIT |
 | @jridgewell/trace-mapping | 0.3.31 | MIT | allow | MIT |
-| @oxc-project/types | 0.152.0 | MIT | allow | MIT |
-| @rolldown/binding-android-arm-eabi | 1.2.12 | MIT | allow | MIT |
-| @rolldown/binding-android-arm64 | 1.2.12 | MIT | allow | MIT |
-| @rolldown/binding-darwin-arm64 | 1.2.12 | MIT | allow | MIT |
-| @rolldown/binding-darwin-x64 | 1.2.12 | MIT | allow | MIT |
-| @rolldown/binding-freebsd-x64 | 1.2.12 | MIT | allow | MIT |
-| @rolldown/binding-linux-arm-gnueabihf | 1.2.12 | MIT | allow | MIT |
-| @rolldown/binding-linux-arm64-gnu | 1.2.12 | MIT | allow | MIT |
-| @rolldown/binding-linux-arm64-musl | 1.2.12 | MIT | allow | MIT |
-| @rolldown/binding-linux-ppc64-gnu | 1.2.12 | MIT | allow | MIT |
-| @rolldown/binding-linux-s390x-gnu | 1.2.12 | MIT | allow | MIT |
-| @rolldown/binding-linux-x64-gnu | 1.2.12 | MIT | allow | MIT |
-| @rolldown/binding-linux-x64-musl | 1.2.12 | MIT | allow | MIT |
-| @rolldown/binding-openharmony-arm64 | 1.2.12 | MIT | allow | MIT |
-| @rolldown/binding-win32-arm64-msvc | 1.2.12 | MIT | allow | MIT |
-| @rolldown/binding-win32-x64-msvc | 1.2.12 | MIT | allow | MIT |
+| @oxc-project/types | 0.160.0 | MIT | allow | MIT |
+| @rolldown/binding-android-arm-eabi | 1.3.4 | MIT | allow | MIT |
+| @rolldown/binding-android-arm64 | 1.3.4 | MIT | allow | MIT |
+| @rolldown/binding-darwin-arm64 | 1.3.4 | MIT | allow | MIT |
+| @rolldown/binding-darwin-x64 | 1.3.4 | MIT | allow | MIT |
+| @rolldown/binding-freebsd-x64 | 1.3.4 | MIT | allow | MIT |
+| @rolldown/binding-linux-arm-gnueabihf | 1.3.4 | MIT | allow | MIT |
+| @rolldown/binding-linux-arm64-gnu | 1.3.4 | MIT | allow | MIT |
+| @rolldown/binding-linux-arm64-musl | 1.3.4 | MIT | allow | MIT |
+| @rolldown/binding-linux-ppc64-gnu | 1.3.4 | MIT | allow | MIT |
+| @rolldown/binding-linux-s390x-gnu | 1.3.4 | MIT | allow | MIT |
+| @rolldown/binding-linux-x64-gnu | 1.3.4 | MIT | allow | MIT |
+| @rolldown/binding-linux-x64-musl | 1.3.4 | MIT | allow | MIT |
+| @rolldown/binding-openharmony-arm64 | 1.3.4 | MIT | allow | MIT |
+| @rolldown/binding-wasm32-wasi | 1.3.4 | MIT | allow | MIT |
+| @rolldown/binding-win32-arm64-msvc | 1.3.4 | MIT | allow | MIT |
+| @rolldown/binding-win32-x64-msvc | 1.3.4 | MIT | allow | MIT |
 | @rolldown/pluginutils | 1.0.1 | MIT | allow | MIT |
 | @testing-library/dom | 10.4.2 | MIT | allow | MIT |
 | @testing-library/react | 16.3.3 | MIT | allow | MIT |
-| @testing-library/user-event | 14.6.7 | MIT | allow | MIT |
+| @testing-library/user-event | 14.6.13 | MIT | allow | MIT |
 | @types/aria-query | 5.0.4 | MIT | allow | MIT |
 | @types/chai | 5.2.3 | MIT | allow | MIT |
 | @types/deep-eql | 4.0.2 | MIT | allow | MIT |
 | @types/estree | 1.0.9 | MIT | allow | MIT |
 | @types/json-schema | 7.0.15 | MIT | allow | MIT |
-| @types/node | 22.20.4 | MIT | allow | MIT |
-| @types/react | 19.3.0 | MIT | allow | MIT |
+| @types/node | 22.20.7 | MIT | allow | MIT |
+| @types/react | 19.3.3 | MIT | allow | MIT |
 | @types/react-dom | 19.3.0 | MIT | allow | MIT |
-| @typescript-eslint/eslint-plugin | 8.71.0 | MIT | allow | MIT |
-| @typescript-eslint/parser | 8.71.0 | MIT | allow | MIT |
-| @typescript-eslint/project-service | 8.71.0 | MIT | allow | MIT |
-| @typescript-eslint/scope-manager | 8.71.0 | MIT | allow | MIT |
-| @typescript-eslint/tsconfig-utils | 8.71.0 | MIT | allow | MIT |
-| @typescript-eslint/type-utils | 8.71.0 | MIT | allow | MIT |
-| @typescript-eslint/types | 8.71.0 | MIT | allow | MIT |
-| @typescript-eslint/typescript-estree | 8.71.0 | MIT | allow | MIT |
-| @typescript-eslint/utils | 8.71.0 | MIT | allow | MIT |
-| @typescript-eslint/visitor-keys | 8.71.0 | MIT | allow | MIT |
-| @vitejs/plugin-react | 6.1.1 | MIT | allow | MIT |
-| @vitest/mocker | 5.0.3 | MIT | allow | MIT |
-| @vitest/spy | 5.0.3 | MIT | allow | MIT |
+| @typescript-eslint/eslint-plugin | 8.74.0 | MIT | allow | MIT |
+| @typescript-eslint/parser | 8.74.0 | MIT | allow | MIT |
+| @typescript-eslint/project-service | 8.74.0 | MIT | allow | MIT |
+| @typescript-eslint/scope-manager | 8.74.0 | MIT | allow | MIT |
+| @typescript-eslint/tsconfig-utils | 8.74.0 | MIT | allow | MIT |
+| @typescript-eslint/type-utils | 8.74.0 | MIT | allow | MIT |
+| @typescript-eslint/types | 8.74.0 | MIT | allow | MIT |
+| @typescript-eslint/typescript-estree | 8.74.0 | MIT | allow | MIT |
+| @typescript-eslint/utils | 8.74.0 | MIT | allow | MIT |
+| @typescript-eslint/visitor-keys | 8.74.0 | MIT | allow | MIT |
+| @vitejs/plugin-react | 6.3.0 | MIT | allow | MIT |
+| @vitest/mocker | 5.1.2 | MIT | allow | MIT |
+| @vitest/spy | 5.1.2 | MIT | allow | MIT |
 | acorn | 8.18.0 | MIT | allow | MIT |
 | acorn-jsx | 5.3.2 | MIT | allow | MIT |
 | ajv | 6.15.0 | MIT | allow | MIT |
@@ -2856,13 +2843,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | ast-types-flow | 0.0.8 | MIT | allow | MIT |
 | async-function | 1.0.0 | MIT | allow | MIT |
 | available-typed-arrays | 1.0.7 | MIT | allow | MIT |
-| axe-core | 4.13.0 | MPL-2.0 | allow | [package exception] Same as ui/pet/axe-core - test-only devDependency, never shipped in dist/. |
+| axe-core | 4.14.1 | MPL-2.0 | allow | [package exception] Same as ui/pet/axe-core - test-only devDependency, never shipped in dist/. |
 | axobject-query | 4.1.0 | Apache-2.0 | allow | Apache-2.0 |
 | balanced-match | 4.0.4 | MIT | allow | MIT |
 | balanced-match | 1.0.2 | MIT | allow | MIT |
 | baseline-browser-mapping | 2.11.22 | Apache-2.0 | allow | Apache-2.0 |
-| bidi-js | 1.1.0 | MIT | allow | MIT |
-| brace-expansion | 5.0.12 | MIT | allow | MIT |
+| bcp-47 | 2.1.2 | MIT | allow | MIT |
+| bcp-47-match | 2.0.3 | MIT | allow | MIT |
+| brace-expansion | 5.1.6 | MIT | allow | MIT |
 | brace-expansion | 1.1.21 | MIT | allow | MIT |
 | browserslist | 4.28.9 | MIT | allow | MIT |
 | call-bind | 1.0.9 | MIT | allow | MIT |
@@ -2870,17 +2858,16 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | call-bound | 1.0.4 | MIT | allow | MIT |
 | callsites | 3.1.0 | MIT | allow | MIT |
 | caniuse-lite | 1.0.30001810 | CC-BY-4.0 | allow | [package exception] Same as ui/pet/caniuse-lite - build-time-only browserslist data, not shipped in dist/. |
-| chai | 6.2.2 | MIT | allow | MIT |
+| chai | 6.3.0 | MIT | allow | MIT |
 | chalk | 4.1.2 | MIT | allow | MIT |
 | color-convert | 2.0.1 | MIT | allow | MIT |
 | color-name | 1.1.4 | MIT | allow | MIT |
 | concat-map | 0.0.1 | MIT | allow | MIT |
 | convert-source-map | 2.0.0 | MIT | allow | MIT |
-| cross-spawn | 7.0.6 | MIT | allow | MIT |
-| css-tree | 3.2.1 | MIT | allow | MIT |
+| cross-spawn | 7.1.2 | MIT | allow | MIT |
 | csstype | 3.2.3 | MIT | allow | MIT |
 | damerau-levenshtein | 1.0.8 | BSD-2-Clause | allow | BSD-2-Clause |
-| data-urls | 7.0.0 | MIT | allow | MIT |
+| data-urls | 8.0.0 | MIT | allow | MIT |
 | data-view-buffer | 1.0.2 | MIT | allow | MIT |
 | data-view-byte-length | 1.0.2 | MIT | allow | MIT |
 | data-view-byte-offset | 1.0.1 | MIT | allow | MIT |
@@ -2895,7 +2882,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | dunder-proto | 1.0.1 | MIT | allow | MIT |
 | electron-to-chromium | 1.5.427 | ISC | allow | ISC |
 | emoji-regex | 9.2.2 | MIT | allow | MIT |
-| entities | 8.1.0 | BSD-2-Clause | allow | BSD-2-Clause |
+| entities | 9.0.0 | BSD-2-Clause | allow | BSD-2-Clause |
 | es-abstract | 1.24.2 | MIT | allow | MIT |
 | es-abstract-get | 1.0.0 | MIT | allow | MIT |
 | es-define-property | 1.0.1 | MIT | allow | MIT |
@@ -2910,7 +2897,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | eslint | 9.39.5 | MIT | allow | MIT |
 | eslint-plugin-jsx-a11y | 6.10.2 | MIT | allow | MIT |
 | eslint-plugin-react-hooks | 7.1.1 | MIT | allow | MIT |
-| eslint-plugin-react-refresh | 0.5.7 | MIT | allow | MIT |
+| eslint-plugin-react-refresh | 0.5.8 | MIT | allow | MIT |
 | eslint-scope | 8.4.0 | BSD-2-Clause | allow | BSD-2-Clause |
 | eslint-visitor-keys | 3.4.3 | Apache-2.0 | allow | Apache-2.0 |
 | eslint-visitor-keys | 5.0.1 | Apache-2.0 | allow | Apache-2.0 |
@@ -2942,7 +2929,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | get-symbol-description | 1.1.0 | MIT | allow | MIT |
 | glob-parent | 6.0.2 | ISC | allow | ISC |
 | globals | 14.0.0 | MIT | allow | MIT |
-| globals | 17.12.0 | MIT | allow | MIT |
+| globals | 17.14.0 | MIT | allow | MIT |
 | globalthis | 1.0.4 | MIT | allow | MIT |
 | gopd | 1.2.0 | MIT | allow | MIT |
 | has-bigints | 1.1.0 | MIT | allow | MIT |
@@ -2955,11 +2942,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | hermes-estree | 0.25.1 | MIT | allow | MIT |
 | hermes-parser | 0.25.1 | MIT | allow | MIT |
 | html-encoding-sniffer | 7.0.0 | MIT | allow | MIT |
-| ignore | 7.0.10 | MIT | allow | MIT |
+| ignore | 7.0.17 | MIT | allow | MIT |
 | ignore | 5.3.2 | MIT | allow | MIT |
 | import-fresh | 3.3.1 | MIT | allow | MIT |
 | imurmurhash | 0.1.4 | MIT | allow | MIT |
 | internal-slot | 1.1.0 | MIT | allow | MIT |
+| is-alphabetical | 2.0.1 | MIT | allow | MIT |
+| is-alphanumerical | 2.0.1 | MIT | allow | MIT |
 | is-array-buffer | 3.0.5 | MIT | allow | MIT |
 | is-async-function | 2.1.1 | MIT | allow | MIT |
 | is-bigint | 1.1.0 | MIT | allow | MIT |
@@ -2967,6 +2956,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | is-callable | 1.2.7 | MIT | allow | MIT |
 | is-data-view | 1.0.2 | MIT | allow | MIT |
 | is-date-object | 1.1.0 | MIT | allow | MIT |
+| is-decimal | 2.0.1 | MIT | allow | MIT |
 | is-document.all | 1.0.0 | MIT | allow | MIT |
 | is-extglob | 2.1.1 | MIT | allow | MIT |
 | is-finalizationregistry | 1.1.1 | MIT | allow | MIT |
@@ -2988,8 +2978,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | isarray | 2.0.5 | MIT | allow | MIT |
 | isexe | 2.0.0 | ISC | allow | ISC |
 | js-tokens | 4.0.0 | MIT | allow | MIT |
-| js-yaml | 4.3.2 | MIT | allow | MIT |
-| jsdom | 30.1.1 | MIT | allow | MIT |
+| js-yaml | 4.3.3 | MIT | allow | MIT |
+| jsdom | 31.0.1 | MIT | allow | MIT |
 | jsesc | 3.1.0 | MIT | allow | MIT |
 | json-buffer | 3.0.1 | MIT | allow | MIT |
 | json-schema-traverse | 0.4.1 | MIT | allow | MIT |
@@ -3015,17 +3005,15 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | locate-path | 6.0.0 | MIT | allow | MIT |
 | lodash.merge | 4.6.2 | MIT | allow | MIT |
 | lru-cache | 11.5.3 | BlueOak-1.0.0 | allow | BlueOak-1.0.0 |
-| lru-cache | 11.5.3 | BlueOak-1.0.0 | allow | BlueOak-1.0.0 |
-| lru-cache | 11.5.2 | BlueOak-1.0.0 | allow | BlueOak-1.0.0 |
 | lru-cache | 5.1.1 | ISC | allow | ISC |
 | lz-string | 1.5.0 | MIT | allow | MIT |
-| magic-string | 1.4.2 | MIT | allow | MIT |
+| magic-string | 1.4.5 | MIT | allow | MIT |
 | math-intrinsics | 1.1.0 | MIT | allow | MIT |
-| mdn-data | 2.27.1 | CC0-1.0 | allow | CC0-1.0 |
-| minimatch | 10.2.6 | BlueOak-1.0.0 | allow | BlueOak-1.0.0 |
+| minimatch | 11.0.31 | BlueOak-1.0.0 | allow | BlueOak-1.0.0 |
 | minimatch | 3.1.5 | ISC | allow | ISC |
 | ms | 2.1.3 | MIT | allow | MIT |
-| nanoid | 3.3.19 | MIT | allow | MIT |
+| nanoid | 3.3.20 | MIT | allow | MIT |
+| napi-windows-process-start-time | 0.1.0 | MIT | allow | MIT |
 | natural-compare | 1.4.0 | MIT | allow | MIT |
 | node-releases | 2.0.55 | MIT | allow | MIT |
 | object-inspect | 1.13.4 | MIT | allow | MIT |
@@ -3033,37 +3021,37 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | object.assign | 4.1.7 | MIT | allow | MIT |
 | object.fromentries | 2.0.8 | MIT | allow | MIT |
 | object.values | 1.2.1 | MIT | allow | MIT |
-| obug | 2.2.1 | MIT | allow | MIT |
+| obug | 3.0.0 | MIT | allow | MIT |
 | optionator | 0.9.4 | MIT | allow | MIT |
 | own-keys | 1.0.2 | MIT | allow | MIT |
 | p-limit | 3.1.0 | MIT | allow | MIT |
 | p-locate | 5.0.0 | MIT | allow | MIT |
 | parent-module | 1.0.1 | MIT | allow | MIT |
-| parse5 | 8.0.1 | MIT | allow | MIT |
+| parse5 | 8.1.1 | MIT | allow | MIT |
+| parse5-parser-stream | 8.1.1 | MIT | allow | MIT |
 | path-exists | 4.0.0 | MIT | allow | MIT |
 | path-key | 3.1.1 | MIT | allow | MIT |
 | picocolors | 1.1.1 | ISC | allow | ISC |
 | picomatch | 4.0.7 | MIT | allow | MIT |
 | possible-typed-array-names | 1.1.0 | MIT | allow | MIT |
-| postcss | 8.5.28 | MIT | allow | MIT |
+| postcss | 8.5.33 | MIT | allow | MIT |
 | prelude-ls | 1.2.1 | MIT | allow | MIT |
 | pretty-format | 27.5.1 | MIT | allow | MIT |
 | punycode | 2.3.1 | MIT | allow | MIT |
-| react | 19.3.0 | MIT | allow | MIT |
-| react-dom | 19.3.0 | MIT | allow | MIT |
+| react | 19.3.1 | MIT | allow | MIT |
+| react-dom | 19.3.1 | MIT | allow | MIT |
 | react-is | 17.0.2 | MIT | allow | MIT |
 | reflect.getprototypeof | 1.0.10 | MIT | allow | MIT |
 | regexp.prototype.flags | 1.5.4 | MIT | allow | MIT |
-| require-from-string | 2.0.2 | MIT | allow | MIT |
 | resolve-from | 4.0.0 | MIT | allow | MIT |
-| rolldown | 1.2.12 | MIT | allow | MIT |
+| rolldown | 1.3.4 | MIT | allow | MIT |
 | safe-array-concat | 1.1.4 | MIT | allow | MIT |
 | safe-push-apply | 1.0.0 | MIT | allow | MIT |
 | safe-regex-test | 1.1.0 | MIT | allow | MIT |
 | saxes | 6.0.0 | ISC | allow | ISC |
 | scheduler | 0.28.0 | MIT | allow | MIT |
-| semver | 7.8.5 | ISC | allow | ISC |
-| semver | 6.3.1 | ISC | allow | ISC |
+| semver | 7.8.6 | ISC | allow | ISC |
+| semver | 6.3.2 | ISC | allow | ISC |
 | set-function-length | 1.2.2 | MIT | allow | MIT |
 | set-function-name | 2.0.2 | MIT | allow | MIT |
 | set-proto | 1.0.0 | MIT | allow | MIT |
@@ -3074,7 +3062,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | side-channel-map | 1.0.1 | MIT | allow | MIT |
 | side-channel-weakmap | 1.0.2 | MIT | allow | MIT |
 | source-map-js | 1.2.2 | BSD-3-Clause | allow | BSD-3-Clause |
-| std-env | 4.2.0 | MIT | allow | MIT |
+| std-env | 4.3.0 | MIT | allow | MIT |
 | stop-iteration-iterator | 1.1.0 | MIT | allow | MIT |
 | string.prototype.includes | 2.0.1 | MIT | allow | MIT |
 | string.prototype.trim | 1.2.11 | MIT | allow | MIT |
@@ -3082,13 +3070,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | string.prototype.trimstart | 1.0.8 | MIT | allow | MIT |
 | strip-json-comments | 3.1.1 | MIT | allow | MIT |
 | supports-color | 7.2.0 | MIT | allow | MIT |
-| tinybench | 6.1.4 | MIT | allow | MIT |
-| tinyexec | 1.3.0 | MIT | allow | MIT |
+| tinybench | 6.2.5 | MIT | allow | MIT |
+| tinyexec | 1.3.1 | MIT | allow | MIT |
 | tinyglobby | 0.2.17 | MIT | allow | MIT |
 | tldts | 7.4.13 | MIT | allow | MIT |
 | tldts-core | 7.4.13 | MIT | allow | MIT |
 | tough-cookie | 6.0.2 | BSD-3-Clause | allow | BSD-3-Clause |
-| tr46 | 6.0.0 | MIT | allow | MIT |
+| tr46 | 7.0.0 | MIT | allow | MIT |
 | ts-api-utils | 2.5.0 | MIT | allow | MIT |
 | type-check | 0.4.0 | MIT | allow | MIT |
 | typed-array-buffer | 1.0.3 | MIT | allow | MIT |
@@ -3096,19 +3084,18 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | typed-array-byte-offset | 1.0.4 | MIT | allow | MIT |
 | typed-array-length | 1.0.8 | MIT | allow | MIT |
 | typescript | 6.0.3 | Apache-2.0 | allow | Apache-2.0 |
-| typescript-eslint | 8.71.0 | MIT | allow | MIT |
+| typescript-eslint | 8.74.0 | MIT | allow | MIT |
 | unbox-primitive | 1.1.0 | MIT | allow | MIT |
-| undici | 8.10.2 | MIT | allow | MIT |
+| undici | 8.12.4 | MIT | allow | MIT |
 | undici-types | 6.21.0 | MIT | allow | MIT |
 | update-browserslist-db | 1.3.3 | MIT | allow | MIT |
 | uri-js | 4.4.1 | BSD-2-Clause | allow | BSD-2-Clause |
-| vite | 8.3.2 | MIT | allow | MIT |
-| vitest | 5.0.3 | MIT | allow | MIT |
+| vite | 8.4.0 | MIT | allow | MIT |
+| vitest | 5.1.2 | MIT | allow | MIT |
 | w3c-xmlserializer | 6.0.0 | MIT | allow | MIT |
 | webidl-conversions | 8.0.1 | BSD-2-Clause | allow | BSD-2-Clause |
 | whatwg-mimetype | 5.0.0 | MIT | allow | MIT |
-| whatwg-url | 16.0.1 | MIT | allow | MIT |
-| whatwg-url | 17.1.1 | MIT | allow | MIT |
+| whatwg-url | 17.3.0 | MIT | allow | MIT |
 | which | 2.0.2 | ISC | allow | ISC |
 | which-boxed-primitive | 1.1.1 | MIT | allow | MIT |
 | which-builtin-type | 1.2.1 | MIT | allow | MIT |
@@ -3120,13 +3107,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | xmlchars | 2.2.0 | MIT | allow | MIT |
 | yallist | 3.1.1 | ISC | allow | ISC |
 | yocto-queue | 0.1.0 | MIT | allow | MIT |
-| zod | 4.6.5 | MIT | allow | MIT |
+| zod | 4.6.7 | MIT | allow | MIT |
 | zod-validation-error | 4.0.2 | MIT | allow | MIT |
 
 ## Summary
 
-- Total packages scanned: 856
-- `allow`: 824
+- Total packages scanned: 845
+- `allow`: 813
 - `allow_with_note`: 32
 - `deny`: 0
 - `unknown`: 0
@@ -3138,7 +3125,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - **python/PySide6** 6.11.2: [package exception] SPDX expression "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only" (Qt for open source). Nox uses the LGPL-3.0 alternative and installs PySide6 as an unmodified PyPI wheel dependency (dynamic linking, no static link, no PySide6 source modification) - the common LGPL-compatible path (see `NOTICE`). OPEN POINT: a named person must sign off that Nox's actual packaging (embedded-Python installer) preserves the user's LGPL right to replace the PySide6/Qt libraries; this is flagged, not resolved, by this audit.
 - **python/PySide6_Addons** 6.11.2: OR expression, using the 'LGPL-3.0-only' alternative (LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only)
 - **python/PySide6_Essentials** 6.11.2: OR expression, using the 'LGPL-3.0-only' alternative (LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only)
-- **python/pytest-playwright** 0.9.0: OR expression, using the 'Apache License\n                           Version 2.0, January 2004\n                        http://www.apache.org/licenses/\n\n   TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION\n\n   1. Definitions.\n\n      "License" shall mean the terms and conditions for use, reproduction,\n      and distribution as defined by Sections 1 through 9 of this document.\n\n      "Licensor" shall mean the copyright owner or entity authorized by\n      the copyright owner that is granting the License.\n\n      "Legal Entity" shall mean the union of the acting entity and all\n      other entities that control, are controlled by, or are under common\n      control with that entity. For the purposes of this definition,\n      "control" means (i) the power, direct or indirect, to cause the\n      direction or management of such entity, whether by contract or\n      otherwise, or (ii) ownership of fifty percent (50%) or more of the\n      outstanding shares, or (iii) beneficial ownership of such entity.\n\n      "You" (or "Your") shall mean an individual or Legal Entity\n      exercising permissions granted by this License.\n\n      "Source" form shall mean the preferred form for making modifications,\n      including but not limited to software source code, documentation\n      source, and configuration files.\n\n      "Object" form shall mean any form resulting from mechanical\n      transformation or translation of a Source form, including but\n      not limited to compiled object code, generated documentation,\n      and conversions to other media types.\n\n      "Work" shall mean the work of authorship, whether in Source or\n      Object form, made available under the License, as indicated by a\n      copyright notice that is included in or attached to the work\n      (an example is provided in the Appendix below).\n\n      "Derivative Works" shall mean any work, whether in Source or Object\n      form, that is based on (or derived from) the Work and for which the\n      editorial revisions, annotations, elaborations, or other modifications\n      represent, as a whole, an original work of authorship. For the purposes\n      of this License, Derivative Works shall not include works that remain\n      separable from, or merely link (or bind by name) to the interfaces of,\n      the Work and Derivative Works thereof.\n\n      "Contribution" shall mean any work of authorship, including\n      the original version of the Work and any modifications or additions\n      to that Work or Derivative Works thereof, that is intentionally\n      submitted to Licensor for inclusion in the Work by the copyright owner\n      or by an individual or Legal Entity authorized to submit on behalf of\n      the copyright owner. For the purposes of this definition, "submitted"\n      means any form of electronic, verbal, or written communication sent\n      to the Licensor or its representatives, including but not limited to\n      communication on electronic mailing lists, source code control systems,\n      and issue tracking systems that are managed by, or on behalf of, the\n      Licensor for the purpose of discussing and improving the Work, but\n      excluding communication that is conspicuously marked or otherwise\n      designated in writing by the copyright owner as "Not a Contribution."\n\n      "Contributor" shall mean Licensor and any individual or Legal Entity\n      on behalf of whom a Contribution has been received by Licensor and\n      subsequently incorporated within the Work.\n\n   2. Grant of Copyright License. Subject to the terms and conditions of\n      this License, each Contributor hereby grants to You a perpetual,\n      worldwide, non-exclusive, no-charge, royalty-free, irrevocable\n      copyright license to reproduce, prepare Derivative Works of,\n      publicly display, publicly perform, sublicense, and distribute the\n      Work and such Derivative Works in Source or Object form.\n\n   3. Grant of Patent License. Subject to the terms and conditions of\n      this License, each Contributor hereby grants to You a perpetual,\n      worldwide, non-exclusive, no-charge, royalty-free, irrevocable\n      (except as stated in this section) patent license to make, have made,\n      use, offer to sell, sell, import, and otherwise transfer the Work,\n      where such license applies only to those patent claims licensable\n      by such Contributor that are necessarily infringed by their\n      Contribution(s) alone or by combination of their Contribution(s)\n      with the Work to which such Contribution(s) was submitted. If You\n      institute patent litigation against any entity (including a\n      cross-claim or counterclaim in a lawsuit) alleging that the Work\n      or a Contribution incorporated within the Work constitutes direct\n      or contributory patent infringement, then any patent licenses\n      granted to You under this License for that Work shall terminate\n      as of the date such litigation is filed.\n\n   4. Redistribution. You may reproduce and distribute copies of the\n      Work or Derivative Works thereof in any medium, with or without\n      modifications, and in Source or Object form, provided that You\n      meet the following conditions:\n\n      (a) You must give any other recipients of the Work or\n          Derivative Works a copy of this License; and\n\n      (b) You must cause any modified files to carry prominent notices\n          stating that You changed the files; and\n\n      (c) You must retain, in the Source form of any Derivative Works\n          that You distribute, all copyright, patent, trademark, and\n          attribution notices from the Source form of the Work,\n          excluding those notices that do not pertain to any part of\n          the Derivative Works; and\n\n      (d) If the Work includes a "NOTICE" text file as part of its\n          distribution, then any Derivative Works that You distribute must\n          include a readable copy of the attribution notices contained\n          within such NOTICE file, excluding those notices that do not\n          pertain to any part of the Derivative Works, in at least one\n          of the following places: within a NOTICE text file distributed\n          as part of the Derivative Works; within the Source form or\n          documentation, if provided along with the Derivative Works; or,\n          within a display generated by the Derivative Works, if and\n          wherever such third-party notices normally appear. The contents\n          of the NOTICE file are for informational purposes only and\n          do not modify the License. You may add Your own attribution\n          notices within Derivative Works that You distribute, alongside\n          or as an addendum to the NOTICE text from the Work, provided\n          that such additional attribution notices cannot be construed\n          as modifying the License.\n\n      You may add Your own copyright statement to Your modifications and\n      may provide additional or different license terms and conditions\n      for use, reproduction, or distribution of Your modifications, or\n      for any such Derivative Works as a whole, provided Your use,\n      reproduction, and distribution of the Work otherwise complies with\n      the conditions stated in this License.\n\n   5. Submission of Contributions. Unless You explicitly state otherwise,\n      any Contribution intentionally submitted for inclusion in the Work\n      by You to the Licensor shall be under the terms and conditions of\n      this License, without any additional terms or conditions.\n      Notwithstanding the above, nothing herein shall supersede or modify\n      the terms of any separate license agreement you may have executed\n      with Licensor regarding such Contributions.\n\n   6. Trademarks. This License does not grant permission to use the trade\n      names, trademarks, service marks, or product names of the Licensor,\n      except as required for reasonable and customary use in describing the\n      origin of the Work and reproducing the content of the NOTICE file.\n\n   7. Disclaimer of Warranty. Unless required by applicable law or\n      agreed to in writing, Licensor provides the Work (and each\n      Contributor provides its Contributions) on an "AS IS" BASIS,\n      WITHOUT WARRANTIES' alternative (Apache License
+- **python/pytest-playwright** 0.10.0: OR expression, using the 'Apache License\n                           Version 2.0, January 2004\n                        http://www.apache.org/licenses/\n\n   TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION\n\n   1. Definitions.\n\n      "License" shall mean the terms and conditions for use, reproduction,\n      and distribution as defined by Sections 1 through 9 of this document.\n\n      "Licensor" shall mean the copyright owner or entity authorized by\n      the copyright owner that is granting the License.\n\n      "Legal Entity" shall mean the union of the acting entity and all\n      other entities that control, are controlled by, or are under common\n      control with that entity. For the purposes of this definition,\n      "control" means (i) the power, direct or indirect, to cause the\n      direction or management of such entity, whether by contract or\n      otherwise, or (ii) ownership of fifty percent (50%) or more of the\n      outstanding shares, or (iii) beneficial ownership of such entity.\n\n      "You" (or "Your") shall mean an individual or Legal Entity\n      exercising permissions granted by this License.\n\n      "Source" form shall mean the preferred form for making modifications,\n      including but not limited to software source code, documentation\n      source, and configuration files.\n\n      "Object" form shall mean any form resulting from mechanical\n      transformation or translation of a Source form, including but\n      not limited to compiled object code, generated documentation,\n      and conversions to other media types.\n\n      "Work" shall mean the work of authorship, whether in Source or\n      Object form, made available under the License, as indicated by a\n      copyright notice that is included in or attached to the work\n      (an example is provided in the Appendix below).\n\n      "Derivative Works" shall mean any work, whether in Source or Object\n      form, that is based on (or derived from) the Work and for which the\n      editorial revisions, annotations, elaborations, or other modifications\n      represent, as a whole, an original work of authorship. For the purposes\n      of this License, Derivative Works shall not include works that remain\n      separable from, or merely link (or bind by name) to the interfaces of,\n      the Work and Derivative Works thereof.\n\n      "Contribution" shall mean any work of authorship, including\n      the original version of the Work and any modifications or additions\n      to that Work or Derivative Works thereof, that is intentionally\n      submitted to Licensor for inclusion in the Work by the copyright owner\n      or by an individual or Legal Entity authorized to submit on behalf of\n      the copyright owner. For the purposes of this definition, "submitted"\n      means any form of electronic, verbal, or written communication sent\n      to the Licensor or its representatives, including but not limited to\n      communication on electronic mailing lists, source code control systems,\n      and issue tracking systems that are managed by, or on behalf of, the\n      Licensor for the purpose of discussing and improving the Work, but\n      excluding communication that is conspicuously marked or otherwise\n      designated in writing by the copyright owner as "Not a Contribution."\n\n      "Contributor" shall mean Licensor and any individual or Legal Entity\n      on behalf of whom a Contribution has been received by Licensor and\n      subsequently incorporated within the Work.\n\n   2. Grant of Copyright License. Subject to the terms and conditions of\n      this License, each Contributor hereby grants to You a perpetual,\n      worldwide, non-exclusive, no-charge, royalty-free, irrevocable\n      copyright license to reproduce, prepare Derivative Works of,\n      publicly display, publicly perform, sublicense, and distribute the\n      Work and such Derivative Works in Source or Object form.\n\n   3. Grant of Patent License. Subject to the terms and conditions of\n      this License, each Contributor hereby grants to You a perpetual,\n      worldwide, non-exclusive, no-charge, royalty-free, irrevocable\n      (except as stated in this section) patent license to make, have made,\n      use, offer to sell, sell, import, and otherwise transfer the Work,\n      where such license applies only to those patent claims licensable\n      by such Contributor that are necessarily infringed by their\n      Contribution(s) alone or by combination of their Contribution(s)\n      with the Work to which such Contribution(s) was submitted. If You\n      institute patent litigation against any entity (including a\n      cross-claim or counterclaim in a lawsuit) alleging that the Work\n      or a Contribution incorporated within the Work constitutes direct\n      or contributory patent infringement, then any patent licenses\n      granted to You under this License for that Work shall terminate\n      as of the date such litigation is filed.\n\n   4. Redistribution. You may reproduce and distribute copies of the\n      Work or Derivative Works thereof in any medium, with or without\n      modifications, and in Source or Object form, provided that You\n      meet the following conditions:\n\n      (a) You must give any other recipients of the Work or\n          Derivative Works a copy of this License; and\n\n      (b) You must cause any modified files to carry prominent notices\n          stating that You changed the files; and\n\n      (c) You must retain, in the Source form of any Derivative Works\n          that You distribute, all copyright, patent, trademark, and\n          attribution notices from the Source form of the Work,\n          excluding those notices that do not pertain to any part of\n          the Derivative Works; and\n\n      (d) If the Work includes a "NOTICE" text file as part of its\n          distribution, then any Derivative Works that You distribute must\n          include a readable copy of the attribution notices contained\n          within such NOTICE file, excluding those notices that do not\n          pertain to any part of the Derivative Works, in at least one\n          of the following places: within a NOTICE text file distributed\n          as part of the Derivative Works; within the Source form or\n          documentation, if provided along with the Derivative Works; or,\n          within a display generated by the Derivative Works, if and\n          wherever such third-party notices normally appear. The contents\n          of the NOTICE file are for informational purposes only and\n          do not modify the License. You may add Your own attribution\n          notices within Derivative Works that You distribute, alongside\n          or as an addendum to the NOTICE text from the Work, provided\n          that such additional attribution notices cannot be construed\n          as modifying the License.\n\n      You may add Your own copyright statement to Your modifications and\n      may provide additional or different license terms and conditions\n      for use, reproduction, or distribution of Your modifications, or\n      for any such Derivative Works as a whole, provided Your use,\n      reproduction, and distribution of the Work otherwise complies with\n      the conditions stated in this License.\n\n   5. Submission of Contributions. Unless You explicitly state otherwise,\n      any Contribution intentionally submitted for inclusion in the Work\n      by You to the Licensor shall be under the terms and conditions of\n      this License, without any additional terms or conditions.\n      Notwithstanding the above, nothing herein shall supersede or modify\n      the terms of any separate license agreement you may have executed\n      with Licensor regarding such Contributions.\n\n   6. Trademarks. This License does not grant permission to use the trade\n      names, trademarks, service marks, or product names of the Licensor,\n      except as required for reasonable and customary use in describing the\n      origin of the Work and reproducing the content of the NOTICE file.\n\n   7. Disclaimer of Warranty. Unless required by applicable law or\n      agreed to in writing, Licensor provides the Work (and each\n      Contributor provides its Contributions) on an "AS IS" BASIS,\n      WITHOUT WARRANTIES' alternative (Apache License
                            Version 2.0, January 2004
                         http://www.apache.org/licenses/
 

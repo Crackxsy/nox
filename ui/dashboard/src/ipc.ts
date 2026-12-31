@@ -101,7 +101,9 @@ export const api = {
   /** Private mode on or off; local dashboard only. */
   setPrivateSession: (c: IpcClient, active: boolean) =>
     c.request('privacy.private_session', { active }),
-  setMode: (c: IpcClient, mode: string) => c.request('mode.set', { mode }),
+  /** The PIN only when the core asks for it: a mode that allows more than the configured setup. */
+  setMode: (c: IpcClient, mode: string, pin = '') =>
+    c.request('mode.set', pin ? { mode, pin } : { mode }),
   setMuted: (c: IpcClient, muted: boolean) => c.request('voice.mute', { muted }),
   kill: (c: IpcClient, reason: string) => c.request('security.kill', { reason, origin: 'ui' }),
   /**

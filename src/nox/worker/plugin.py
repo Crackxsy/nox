@@ -26,7 +26,12 @@ from nox.core.events import E
 from nox.core.logging import get_logger
 from nox.ipc.protocol import Envelope
 from nox.plugins.api import PluginApi, PluginApiError, PrivacyView
-from nox.plugins.manifest import MANIFEST_FILE, PluginManifest, load_manifest
+from nox.plugins.manifest import (
+    MANIFEST_FILE,
+    PANIC_ACTION_ENV,
+    PluginManifest,
+    load_manifest,
+)
 from nox.util.aio import maybe_await
 from nox.voice.engine_status import loggable_error
 from nox.worker.heartbeat import heartbeat_loop
@@ -40,6 +45,11 @@ HEARTBEAT_S = 2.0
 REREGISTER_ATTEMPTS = 5
 REREGISTER_BACKOFF_S = 0.5
 REREGISTER_BACKOFF_MAX_S = 8.0
+#: How long a plugin's `before_panic_stop` may take; the core waits longer than that for the
+#: acknowledgement of `plugin.stop` before it terminates the worker.
+PANIC_ACTION_TIMEOUT_S = 1.0
+#: A panicked worker waits this long for `plugin.stop` after its action, then ends by itself.
+PANIC_STOP_GRACE_S = 5.0
 REPO_ROOT = paths.REPO_ROOT
 
 
@@ -84,6 +94,7 @@ class PluginWorker:
         heartbeat_s: float = HEARTBEAT_S,
         api: PluginApi | None = None,
         reregister_backoff_s: float = REREGISTER_BACKOFF_S,
+        panic_action: bool = False,
     ) -> None:
         self.client = client
         self.manifest = manifest
@@ -95,6 +106,10 @@ class PluginWorker:
         self.plugin: Any = None
         self.status = "starting"
         self._stop = asyncio.Event()
+        #: Whether the core lets this plugin act on a panic (`PANIC_ACTION_ENV`).
+        self._may_act_on_panic = panic_action
+        #: What the plugin does about a panic before it is stopped; its outcome.
+        self._panic_action: asyncio.Task[str] | None = None
         self._heartbeat_task: asyncio.Task[None] | None = None
         self._registered_once = False
         self._reregister_task: asyncio.Task[None] | None = None
@@ -122,8 +137,36 @@ class PluginWorker:
         reason = str(payload.get("reason", "stop"))
         log.warning("plugin.stop_requested", plugin=self.manifest.id, reason=reason)
         self.status = "stopping"
+        if reason == "panic" and self._may_act_on_panic:
+            self._start_panic_action()
+        outcome = ""
+        if self._panic_action is not None:  # acknowledged only once it is over
+            outcome = await asyncio.shield(self._panic_action)
         self._stop.set()
-        return {"ok": True, "plugin_id": self.manifest.id}
+        return {"ok": True, "plugin_id": self.manifest.id, "panic": outcome}
+
+    def _start_panic_action(self) -> None:
+        if self._panic_action is None:
+            self._panic_action = asyncio.create_task(self._run_panic_action())
+
+    async def _run_panic_action(self) -> str:
+        """The plugin's last word on a panic: "ok", "failed" (which it has reported itself),
+        "timeout", "error", or "" when it has none."""
+        action = getattr(self.plugin, "before_panic_stop", None)
+        if action is None:
+            return ""
+        try:
+            async with asyncio.timeout(PANIC_ACTION_TIMEOUT_S):
+                done = await maybe_await(action())
+        except TimeoutError:
+            log.warning("plugin.panic_action_timeout", plugin=self.manifest.id)
+            return "timeout"
+        except Exception as exc:  # noqa: BLE001 - the stop goes on whatever the plugin does
+            log.warning(
+                "plugin.panic_action_failed", plugin=self.manifest.id, error=loggable_error(exc)
+            )
+            return "error"
+        return "ok" if done else "failed"
 
     async def _on_privacy_mode(self, env: Envelope) -> None:
         if not self.privacy.apply_mode_event(env.payload):
@@ -133,9 +176,18 @@ class PluginWorker:
         if not self.privacy.apply_capture_event(env.payload):
             log.info("plugin.capture_event_overtaken", plugin=self.manifest.id)
 
-    async def _on_kill_switch(self, _env: Envelope) -> None:
+    async def _on_kill_switch(self, env: Envelope) -> None:
         self.status = "safe_mode"
-        self._stop.set()
+        if env.payload.get("panic") is not True or not self._may_act_on_panic:
+            self._stop.set()
+            return
+        # `plugin.stop` ends the worker; the timer only if the core never sends it.
+        self._start_panic_action()
+        assert self._panic_action is not None
+        loop = asyncio.get_running_loop()
+        self._panic_action.add_done_callback(
+            lambda _: loop.call_later(PANIC_STOP_GRACE_S, self._stop.set)
+        )
 
     async def _on_system_stopping(self, _env: Envelope) -> None:
         self._stop.set()
@@ -273,6 +325,8 @@ class PluginWorker:
     async def shutdown(self) -> None:
         self.status = "stopping"
         self._stop.set()
+        if self._panic_action is not None:
+            await asyncio.wait({self._panic_action})
         if self.plugin is not None:
             try:
                 await self._call_plugin(self.plugin, "stop")
@@ -298,6 +352,7 @@ async def run_plugin_worker(plugin_id: str, hub_url: str, token: str) -> int:
     from nox.ipc.client import IpcClient
 
     directory = plugins_dir() / plugin_id
+    panic_action = os.environ.get(PANIC_ACTION_ENV) == "1"  # read before the plugin's code runs
     manifest = load_manifest(directory / MANIFEST_FILE, expected_id=plugin_id)
     factory = load_entry(manifest, directory)
     client = IpcClient(
@@ -312,7 +367,9 @@ async def run_plugin_worker(plugin_id: str, hub_url: str, token: str) -> int:
         reconnect=True,
         on_connection_change=lambda connected: worker.on_connection_change(connected),
     )
-    worker = PluginWorker(client=client, manifest=manifest, factory=factory)
+    worker = PluginWorker(
+        client=client, manifest=manifest, factory=factory, panic_action=panic_action
+    )
     try:
         await worker.run()
     except (KeyboardInterrupt, asyncio.CancelledError):

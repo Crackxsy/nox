@@ -13,6 +13,8 @@ import yaml
 from nox.core.config import NoxConfig
 from nox.ipc.errors import ERR_PERMISSION, ERR_VALIDATION, IpcError
 from nox.ipc.handlers.core import CoreHandlers, SecurityPinSet
+from nox.lan import terminal
+from nox.lan.terminal import PairingError
 from nox.security.secrets import InMemorySecretStore, PinManager
 
 CTX = cast("Any", SimpleNamespace(role="shell"))
@@ -108,3 +110,34 @@ async def test_the_pin_stays_when_the_switches_cannot_be_saved(user_yaml: Path) 
         await call(handlers, "first-111")
     assert caught.value.details["reason"] == "not_saved"
     assert pin.verify_pin("first-111").ok
+
+
+async def test_a_pin_missing_from_the_secret_store_names_the_way_out() -> None:
+    handlers, pin = setup()
+    await call(handlers, new="first-111")
+    pin._store = InMemorySecretStore()  # the configured secret store changed
+
+    for current, new in (("first-111", "other-222"), ("first-111", ""), ("", "other-222")):
+        with pytest.raises(IpcError) as caught:
+            await call(handlers, current, new)
+        assert caught.value.code == ERR_PERMISSION
+        assert caught.value.details["reason"] == "not_in_store"
+        assert "nox pin reset" in caught.value.message
+    assert pin.is_set()
+
+
+@pytest.mark.parametrize("language", ["de", "en"])
+def test_the_command_line_passes_the_way_out_on(
+    language: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def core(_dir: Path, method: str, _payload: Any, _text: Any) -> dict[str, Any]:
+        if method == "security.pin.status":
+            return {"configured": True}
+        raise IpcError(ERR_PERMISSION, "English from the core", details={"reason": "not_in_store"})
+
+    monkeypatch.setattr(terminal, "_call", core)
+    with pytest.raises(PairingError, match="nox pin reset") as caught:
+        terminal.pin_in_terminal(
+            tmp_path, remove=True, ask_pin=lambda _prompt: "first-111", language=language
+        )
+    assert "English from the core" not in str(caught.value)

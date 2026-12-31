@@ -10,7 +10,8 @@ package tools only when the user turned them on, `web.*` whenever the web is all
 store whenever the database is present (`mic` only once a recording backend exists), `browser.*`
 and the senses (`screen.capture`, `camera.snapshot`, `vision.describe`) unless switched off. The
 returned runtime closes the browser on shutdown and lets a test or the benchmark swap the capture
-backends (`runtime.senses`).
+backends (`runtime.senses`). Old pictures are deleted even with the senses switched off: the
+browser and paired devices store them too, and earlier runs may have left some.
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ from nox.core.config import NoxConfig
 from nox.core.extension import ExtensionRuntime
 from nox.core.logging import get_logger
 from nox.hands.browser import BrowserSession, BrowserSettings, register_browser_tools
+from nox.hands.capture_files import CaptureRetention, trusted_folder
 from nox.hands.consent_tools import register_consent_ipc, register_consent_tools
 from nox.hands.consents import ConsentRepository
 from nox.hands.mic import Indicator, Transcriber, register_mic_tool
@@ -65,8 +67,14 @@ class HandsRuntime:
 
     browser: BrowserSession | None = None
     senses: Senses | None = None
+    #: The age limit on stored pictures, where the senses are not there to enforce it.
+    retention: CaptureRetention | None = None
 
     async def stop(self) -> None:
+        if self.senses is not None:
+            self.senses.close()
+        if self.retention is not None:
+            self.retention.close()
         if self.browser is not None:
             await self.browser.close()
 
@@ -151,19 +159,23 @@ def install(core: CoreLike) -> ExtensionRuntime:
         _maybe_register_mic(
             registry, consents, getattr(getattr(core, "security", None), "privacy", None)
         )
-        register_consent_tools(registry, consents)
+        register_consent_tools(
+            registry, consents, getattr(getattr(core, "security", None), "gate", None)
+        )
         ipc = getattr(core, "registry", None)
         if ipc is not None:
             register_consent_ipc(ipc, consents, getattr(core.security, "gate", None))
 
     runtime = HandsRuntime()
     captures = Path(config.paths.runtime_dir) / "hands" / "captures"
+    data = trusted_folder(config.paths)
     if config.hands.browser_enabled:
         runtime.browser = BrowserSession(
             lambda: BrowserSettings(
                 enabled=config.hands.browser_enabled,
                 profile_dir=str(nox_home() / "browser" / "profile"),
                 screenshots_dir=str(captures / "browser"),
+                screenshots_within=str(data),
             ),
             guard,
         )
@@ -173,8 +185,11 @@ def install(core: CoreLike) -> ExtensionRuntime:
             killswitch.register_stop_hook("hands.browser", runtime.browser.close)
     privacy = getattr(getattr(core, "security", None), "privacy", None)
     if config.hands.senses_enabled and privacy is not None:
-        runtime.senses = _build_senses(core, captures, privacy)
+        runtime.senses = _build_senses(core, captures, data, privacy)
         register_sense_tools(registry, runtime.senses)
+    else:
+        runtime.retention = CaptureRetention(captures, data)
+        runtime.retention.start()
 
     log.info(
         "hands.installed",
@@ -188,7 +203,7 @@ def install(core: CoreLike) -> ExtensionRuntime:
     return runtime
 
 
-def _build_senses(core: CoreLike, captures: Path, privacy: Any) -> Senses:
+def _build_senses(core: CoreLike, captures: Path, within: Path, privacy: Any) -> Senses:
     """The senses with their real backends: mss/OpenCV grabbers, Ollama and Claude vision."""
     config = core.config
     ollama_cfg = config.ai.providers.ollama
@@ -199,7 +214,7 @@ def _build_senses(core: CoreLike, captures: Path, privacy: Any) -> Senses:
         mode = getattr(getattr(state, "assistant", None), "mode", None)
         return mode is None or str(getattr(mode, "value", mode)) in ollama_cfg.gpu_allowed_modes
 
-    senses = Senses(captures_root=captures, privacy=privacy)
+    senses = Senses(captures_root=captures, within=within, privacy=privacy)
     if egress is not None and ollama_cfg.enabled:
         local = OllamaVision(
             lambda: egress.client(timeout=30.0),

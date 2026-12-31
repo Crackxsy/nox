@@ -69,6 +69,10 @@ class StateCheckpointRow(Row):
     state_json: str = Field(alias="json")  # column `json`
 
 
+#: How long `forget_window_titles` waits for readers of the write-ahead log.
+_ERASE_WAIT_MS = 100
+
+
 class StateCheckpointRepository:
     KEEP = 200
 
@@ -77,13 +81,39 @@ class StateCheckpointRepository:
         self._keep = keep
 
     def save(self, version: int, reason: str, state_json: str) -> int:
-        with self._db.transaction() as conn:
+        # A row holds a window title: what the history limit drops is overwritten on disk.
+        with _erasing(self._db), self._db.transaction() as conn:
             cur = conn.execute(
                 "INSERT INTO state_checkpoints (version, ts, reason, json) VALUES (?, ?, ?, ?)",
                 (version, _iso(_now()), reason, state_json),
             )
             self._prune(conn)
         return int(cur.lastrowid or 0)
+
+    def forget_window_titles(self) -> int:
+        """Take the window title out of the whole history; return how many rows changed. A row
+        that is no JSON cannot be searched for one and is dropped. The old pages are overwritten
+        and the write-ahead log is emptied. Raises `sqlite3.Error` when that did not happen (the
+        rows, or only the log with the old pages in it): call again later."""
+        with _erasing(self._db):
+            with self._db.transaction() as conn:
+                dropped = conn.execute(
+                    "DELETE FROM state_checkpoints WHERE NOT json_valid(json)"
+                ).rowcount
+                changed = conn.execute(
+                    "UPDATE state_checkpoints SET json = json_set(json, '$.user.window_title', '')"
+                    " WHERE json_extract(json, '$.user.window_title') != ''"
+                ).rowcount
+            # A short wait only: this runs on the core's loop, and the caller tries again.
+            patience = self._db.execute("PRAGMA busy_timeout").fetchone()[0]
+            self._db.execute(f"PRAGMA busy_timeout={_ERASE_WAIT_MS}")
+            try:
+                busy = self._db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]
+            finally:
+                self._db.execute(f"PRAGMA busy_timeout={int(patience)}")
+        if busy:
+            raise sqlite3.OperationalError("the write-ahead log is busy")
+        return int(dropped) + int(changed)
 
     def latest(self) -> StateCheckpointRow | None:
         row = self._db.fetch_one("SELECT * FROM state_checkpoints ORDER BY id DESC LIMIT 1")

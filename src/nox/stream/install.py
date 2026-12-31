@@ -25,7 +25,7 @@ import httpx
 
 from nox.core.health import Check
 from nox.core.logging import get_logger
-from nox.core.modes import switch_mode
+from nox.core.modes import guard_for, switch_mode
 from nox.core.state import Mode
 from nox.ipc.dispatch import EmptyPayload, RequestContext
 from nox.ipc.overlay_tokens import OverlayTokenStore
@@ -135,7 +135,10 @@ def install(core: Any) -> StreamControlRuntime:
     auto_cfg = config.stream.auto_session
 
     async def switch(target: Mode, by: str) -> Any:
-        return await switch_mode(core.state, core.security.engine, core.bus, target, by=by)
+        guard = guard_for(core.security, core.config)
+        return await switch_mode(
+            core.state, core.security.engine, core.bus, target, by=by, guard=guard
+        )
 
     async def not_switched(current: str) -> None:
         await notify(

@@ -18,11 +18,11 @@ from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import QObject, QTimer, Signal
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QMessageBox
 
 from nox.core.state import PrivacyMode, SystemLevel
 from nox.shell.control_banner import ControlBanner
-from nox.shell.dialogs import PermissionDialog
+from nox.shell.dialogs import PermissionDialog, stop_failure_box, stop_failure_text
 from nox.shell.hotkeys import GlobalHotkeys, HotkeyTracker
 from nox.shell.ipc_bridge import BridgeFactory, BridgeUnavailableError, IpcBridge, create_bridge
 from nox.shell.logic import (
@@ -33,6 +33,7 @@ from nox.shell.logic import (
     hotkey_map,
     kill_path,
     pet_url,
+    stop_complete,
     toggle_privacy,
     voice_problem,
     voice_problem_text,
@@ -85,6 +86,8 @@ SUBSCRIPTIONS = [
     #: `config.set pet.variant` publishes this; the shell reloads the pet page with the new
     # variant so the setting takes effect without restarting Nox.
     "settings.changed",
+    #: Safety notices go to the tray as well: a panic hides the pet, and the dashboard may be shut.
+    "proactive.notification",
 ]
 #: The answer to `node.computer.status`, fed through the event path (`_on_status`).
 NODE_STATUS = "node.computer.status"
@@ -117,6 +120,7 @@ class _Signals(QObject):
     hotkey = Signal(object, bool)  # (HotkeyAction, pressed), emitted from pynput thread
     ping = Signal(bool)
     kill_unanswered = Signal()  # the core did not take a stop, from the bridge thread
+    kill_incomplete = Signal()  # the core could not stop everything, from the bridge thread
     reconnected = Signal()  # the client came back on its own, emitted from the bridge thread
     observed = Signal(object)  # an `Observed`, emitted from the observer thread
 
@@ -170,6 +174,9 @@ class ShellApp:
         self._signals.hotkey.connect(self._on_hotkey_main)
         self._signals.ping.connect(self._on_ping_result)
         self._signals.kill_unanswered.connect(self._kill_via_supervisor)
+        self._signals.kill_incomplete.connect(partial(self._stop_failed, "unfinished"))
+        #: The warning about a stop that did not work, while the person has not closed it.
+        self.stop_failure_box: QMessageBox | None = None
         self._signals.observed.connect(self._on_observed)
         # The pet steps aside and slows down around games (`pet_quiet`). `_quiet_hidden` is only
         # the automatic part: the user's own show/hide choice stays in `model.pet_visible`.
@@ -269,6 +276,8 @@ class ShellApp:
         self._persist_state()
         if self.control_banner is not None:
             self.control_banner.hide()
+        if self.stop_failure_box is not None:
+            self.stop_failure_box.hide()
         self.tray.hide()
         app = QApplication.instance()
         if app is not None:
@@ -464,6 +473,8 @@ class ShellApp:
             self._apply_settings_changed(payload)
         if name == "health.report":
             self._watch_voice(payload)
+        if name == "proactive.notification" and payload.get("priority") == "security":
+            self.tray.notify("Nox", str(payload.get("text", "")), critical=True)
         changed = self.model.apply_event(name, payload)
         if changed:
             self.tray.refresh(self.model)
@@ -674,10 +685,11 @@ class ShellApp:
         A core that looks connected and does not answer is stopped by the supervisor."""
         path = kill_path(self.model)
         if path == "core":
+            de = self.language.startswith("de")
             fut = self._request(
                 "security.kill",
                 {"reason": "user", "origin": origin},
-                failure_text="Stopp nicht ausgelöst",
+                failure_text="Stopp nicht ausgelöst" if de else "Stop not sent",
             )
             if fut is None:
                 return self._kill_via_supervisor()
@@ -689,6 +701,18 @@ class ShellApp:
         """Bridge thread, like `_on_status`."""
         if fut.cancelled() or fut.exception() is not None:
             self._signals.kill_unanswered.emit()
+        elif not stop_complete(fut.result()):
+            log.error("shell.kill_incomplete")
+            self._signals.kill_incomplete.emit()
+
+    def _stop_failed(self, cause: str) -> None:
+        """Say it in the tray and in a warning that stays until it is closed."""
+        text = stop_failure_text(cause, self.language)
+        self.tray.notify("Nox", text, critical=True)
+        if self.stop_failure_box is None:
+            self.stop_failure_box = stop_failure_box(text)
+        self.stop_failure_box.setText(text)
+        self.stop_failure_box.show()
 
     def _kill_via_supervisor(self) -> str:
         sup_token = read_supervisor_token(self.runtime_dir)
@@ -700,24 +724,25 @@ class ShellApp:
         )
         if sup_token is None:
             log.error("shell.kill_no_supervisor_token")
-            self.tray.notify("Nox", "Kill switch failed: no supervisor token", critical=True)
+            self._stop_failed("no_token")
             return "failed"
         try:
             reply = self._supervisor_kill(host, port, sup_token)
         except SupervisorUnavailableError as exc:
             log.error("shell.kill_supervisor_unreachable", reason=str(exc))
-            self.tray.notify("Nox", "Kill switch failed: supervisor unreachable", critical=True)
+            self._stop_failed("unreachable")
             return "failed"
         if not kill_confirmed(reply):
             log.error("shell.kill_not_confirmed")
-            self.tray.notify(
-                "Nox", "Kill switch failed: not confirmed by the supervisor", critical=True
-            )
+            self._stop_failed("refused")
             return "failed"
         # The core that held this PC's session is stopped and sends no notice about it.
         self.model.own_control = False
         self._sync_control_banner()
         self.tray.refresh(self.model)
+        if self.stop_failure_box is not None:
+            self.stop_failure_box.hide()
+        self._notify_stopped()
         return "supervisor"
 
     def _kill_from_tray(self) -> None:
@@ -850,13 +875,16 @@ class ShellApp:
         self.calls.append((name, payload))
         if self.bridge is None:
             log.warning("shell.request_dropped_offline", name=name)
-            self._notify_failure(failure_text, "Kern nicht erreichbar")
+            de = self.language.startswith("de")
+            self._notify_failure(failure_text, "Kern nicht erreichbar" if de else "no core")
             return None
         try:
             fut = self.bridge.call(name, payload)
         except Exception:
             log.exception("shell.request_failed", name=name)
-            self._notify_failure(failure_text, "Anfrage nicht möglich")
+            de = self.language.startswith("de")
+            detail = "Anfrage nicht möglich" if de else "the request could not be sent"
+            self._notify_failure(failure_text, detail)
             return None
         fut.add_done_callback(lambda f: self._on_result(name, f, failure_text))
         return fut

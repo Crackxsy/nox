@@ -4,7 +4,7 @@
  * PIN included), the command palette from the keyboard, and what a paired device may not do.
  */
 
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Auth } from '../auth';
@@ -404,5 +404,36 @@ describe('Stopp is always reachable', () => {
     await act(async () => within(first).getByRole('button', { name: t('ux_stop') }).click());
     expect(called('security.kill')).toHaveLength(1);
     window.localStorage.setItem('nox.firstRun', 'done');
+  });
+});
+
+describe('the first run across a reload', () => {
+  const named = (name: string) => ({ values: { 'identity.user_display_name': name }, schema: [] });
+  const dialog = () => screen.queryByRole('dialog', { name: t('ux_first_name_title') });
+
+  it('comes back until it is finished, although its first step has set the name', async () => {
+    window.localStorage.removeItem('nox.firstRun');
+    harness.answers['config.get'] = named('');
+    await start();
+    await screen.findByRole('dialog', { name: t('ux_first_name_title') });
+
+    cleanup();
+    harness.answers['config.get'] = named('Mila');
+    await start();
+    const again = await screen.findByRole('dialog', { name: t('ux_first_name_title') });
+    await act(async () => within(again).getByRole('button', { name: t('ux_first_skip_all') }).click());
+
+    cleanup();
+    await start();
+    await act(async () => new Promise((r) => setTimeout(r, 5)));
+    expect(dialog()).toBeNull();
+  });
+
+  it('does not appear for a person with a name who never had it open', async () => {
+    window.localStorage.removeItem('nox.firstRun');
+    harness.answers['config.get'] = named('Mila');
+    await start();
+    await act(async () => new Promise((r) => setTimeout(r, 5)));
+    expect(dialog()).toBeNull();
   });
 });

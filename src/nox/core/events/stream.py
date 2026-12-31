@@ -96,6 +96,12 @@ class ObsAuthFailed(BaseModel):
     reason: str = ""
 
 
+class ObsPrivacySceneChecked(BaseModel):
+    scene: str = ""
+    missing: bool
+    panic_failed: bool = False
+
+
 class ObsDisconnected(BaseModel):
     reason: str = ""
     backoff_s: float = 0.0

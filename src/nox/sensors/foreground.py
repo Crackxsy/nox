@@ -11,7 +11,11 @@ write and the zone becoming active. This sensor checks the zone itself
 (`PrivacyService.match_zone`, a pure/sync lookup) *before* deciding what to persist: while zoned,
 `user.window_title` and the `sensor.foreground_changed` payload carry an empty string - only
 `user.application` (the process/app identity, "an app was open") and the zone id ever persist, the
-title text never does, in or out of a zone check. `PrivacyService.observe_foreground` still gets
+title text never does, in or out of a zone check. In privacy mode private (private mode
+included) and offline no title is persisted or published at all; switching into one of them takes
+the current title out at once (`NoxStateManager` also removes it from the checkpoint history). A
+stop (kill switch) takes the current title out at the next poll.
+`PrivacyService.observe_foreground` still gets
 the real title (it needs it to match), but never stores or forwards it either.
 """
 
@@ -21,7 +25,7 @@ import asyncio
 from collections.abc import Callable
 
 from nox.core.events import E, Event, EventBus
-from nox.core.state import StateManager
+from nox.core.state import PrivacyMode, StateManager
 from nox.security.privacy import PrivacyService
 from nox.sensors.history import SensorHistoryStore
 from nox.sensors.win32 import ForegroundInfo, Win32Probe
@@ -48,6 +52,7 @@ class ForegroundSensor:
         self._interval = poll_interval_s
         self._safe_mode = safe_mode
         self._last: ForegroundInfo | None = None
+        self._last_local_only = False
         self._task: asyncio.Task[None] | None = None
         self.last_error = ""
 
@@ -79,12 +84,15 @@ class ForegroundSensor:
     async def poll(self) -> ForegroundInfo | None:
         """One sampling cycle; also callable directly (tests, `sensors.status.read` warm-up)."""
         if self._safe_mode():
+            await self._drop_title()
             return self._last
         info = self._probe.foreground()
         if self._history is not None:
             self._history.record("foreground", {"process": info.process_name, "changed": False})
+        local_only = self._privacy.mode in (PrivacyMode.PRIVATE, PrivacyMode.OFFLINE)
         if (
             self._last is not None
+            and local_only == self._last_local_only
             and info.title == self._last.title
             and (info.process_name == self._last.process_name)
         ):
@@ -101,10 +109,15 @@ class ForegroundSensor:
         # SQLite, so a zoned title must never reach it even for one write. `match_zone` is a pure
         # lookup (no side effects), safe to call ahead of the actual `observe_foreground()`.
         zoned = self._privacy.match_zone(info.title, info.process_name) is not None
-        visible_title = "" if zoned else info.title
-
         await self._state.update("user.application", info.process_name, reason="sensor.foreground")
+        # Asked again: the mode may have been switched while this sample was taken.
+        local_only = self._privacy.mode in (PrivacyMode.PRIVATE, PrivacyMode.OFFLINE)
+        visible_title = "" if zoned or local_only else info.title
         await self._state.update("user.window_title", visible_title, reason="sensor.foreground")
+        if visible_title and self._privacy.mode in (PrivacyMode.PRIVATE, PrivacyMode.OFFLINE):
+            # Switched while the title was being written: it goes out with neither.
+            local_only, visible_title = True, ""
+            await self._state.update("user.window_title", "", reason="sensor.foreground")
         await self._bus.publish(
             Event(
                 name=E.SENSOR_FOREGROUND_CHANGED,
@@ -122,4 +135,12 @@ class ForegroundSensor:
                 },
             )
         self._last = info
+        self._last_local_only = local_only
         return info
+
+    async def _drop_title(self) -> None:
+        """While Nox is stopped the last title does not stay, neither in the state nor here. The
+        next sample after the stop is taken in full again."""
+        if self._state.state.user.window_title:
+            await self._state.update("user.window_title", "", reason="privacy.stop")
+        self._last = None

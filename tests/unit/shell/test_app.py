@@ -578,6 +578,31 @@ def test_the_tray_offers_resume_only_while_stopped(
     app.quit()
 
 
+def test_a_security_notice_is_shown_in_the_tray(
+    qapp: Any, tmp_path: Path, fake_bridge_factory: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    factory, created = fake_bridge_factory
+    app = make_app(make_runtime(tmp_path), factory)
+    app.start()
+    qapp.processEvents()
+    said: list[tuple[str, bool]] = []
+
+    def record(_title: str, text: str, critical: bool = False) -> None:
+        said.append((text, critical))
+
+    monkeypatch.setattr(app.tray, "notify", record)
+    for priority, text in (("security", "OBS wurde nicht umgeschaltet"), ("resources", "voll")):
+        created[0].emit(
+            "proactive.notification", {"kind": "urgent", "priority": priority, "text": text}
+        )
+    qapp.processEvents()
+
+    assert said == [("OBS wurde nicht umgeschaltet", True)]
+    subscribed = [p["patterns"] for n, p in created[0].calls if n == "ipc.subscribe"]
+    assert "proactive.notification" in subscribed[-1]
+    app.quit()
+
+
 def test_a_resume_that_needs_the_pin_opens_the_dashboard(
     qapp: Any, tmp_path: Path, fake_bridge_factory: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -8,6 +8,10 @@ checkpoint is either written immediately (mode, privacy, kill/level, task paths 
 `reason` prefix) or scheduled with a debounce of `checkpoint_interval_s` (default 5 s) into a
 `StateCheckpointRepository`. Checkpoint writes call the repository directly (sub-millisecond
 SQLite insert, see nox.data.db).
+
+In the privacy modes PRIVATE and OFFLINE no window title is kept: it is emptied in the live state
+and taken out of the whole checkpoint history, on the state path `privacy.mode` as well as on the
+event `privacy.mode_changed` (panic and the phone bridge change the mode without the state).
 """
 
 from __future__ import annotations
@@ -20,7 +24,7 @@ from pydantic import ValidationError
 
 from nox.core.events import E, Event, EventBus, StateChanged
 from nox.core.logging import get_logger
-from nox.core.state import NoxState
+from nox.core.state import NoxState, PrivacyMode
 from nox.data.repos import StateCheckpointRepository
 
 IMMEDIATE_PATH_PREFIXES: tuple[str, ...] = (
@@ -32,6 +36,8 @@ IMMEDIATE_PATH_PREFIXES: tuple[str, ...] = (
     "privacy.panic",
 )
 IMMEDIATE_REASON_PREFIXES: tuple[str, ...] = ("mode", "kill", "privacy", "task", "panic", "safe")
+#: Privacy modes in which no window title is kept.
+NO_TITLE_MODES: tuple[PrivacyMode, ...] = (PrivacyMode.PRIVATE, PrivacyMode.OFFLINE)
 
 
 class StatePathError(KeyError):
@@ -84,6 +90,10 @@ class NoxStateManager:
         self._pending_reason = ""
         self._last_checkpoint_version = -1
         self._lock = asyncio.Lock()
+        self._no_titles = self._state.privacy.mode in NO_TITLE_MODES
+        #: True while the history may still hold a title that has to go.
+        self._titles_to_forget = False
+        bus.subscribe(E.PRIVACY_MODE_CHANGED, self._on_privacy_mode)
 
     # ---- read --------------------------------------------------------------------------------
 
@@ -125,6 +135,14 @@ class NoxStateManager:
             data["updated_at"] = datetime.now(UTC)
             try:
                 new_state = NoxState.model_validate(data)
+                no_titles = self._no_titles
+                if path == "privacy.mode":
+                    no_titles = new_state.privacy.mode in NO_TITLE_MODES
+                dropped_title = ""
+                if no_titles and new_state.user.window_title:
+                    dropped_title = new_state.user.window_title
+                    data["user"]["window_title"] = ""
+                    new_state = NoxState.model_validate(data)
             except ValidationError as exc:
                 errors = "; ".join(
                     ".".join(str(p) for p in err["loc"]) + ": " + err["msg"] for err in exc.errors()
@@ -133,7 +151,12 @@ class NoxStateManager:
             self._state = new_state
             new = _walk(new_state.model_dump(mode="json"), parts, path)
             version = new_state.version
+            self._no_titles = no_titles
+            if path == "privacy.mode" and no_titles:
+                self._forget_titles()
 
+        if dropped_title and path != "user.window_title":
+            await self._publish_title_dropped(dropped_title, version)
         payload = StateChanged(path=path, old=old, new=new, version=version).model_dump(mode="json")
         await self._bus.publish(Event(name=E.STATE_CHANGED, payload=payload, source="statemgr"))
 
@@ -142,6 +165,35 @@ class NoxStateManager:
         )
         await self.checkpoint(immediate=immediate, reason=reason or path)
         return version
+
+    # ---- window titles -----------------------------------------------------------------------
+
+    async def _on_privacy_mode(self, event: Event) -> None:
+        self._no_titles = event.payload.get("current") in NO_TITLE_MODES
+        if not self._no_titles:
+            return
+        if self._state.user.window_title:
+            # `update` empties it itself; the immediate checkpoint writes the state without it.
+            await self.update("user.window_title", "", reason="privacy.titles")
+        self._forget_titles()
+
+    async def _publish_title_dropped(self, old: str, version: int) -> None:
+        payload = StateChanged(path="user.window_title", old=old, new="", version=version)
+        await self._bus.publish(
+            Event(name=E.STATE_CHANGED, payload=payload.model_dump(mode="json"), source="statemgr")
+        )
+
+    def _forget_titles(self) -> None:
+        """Take the titles out of the history. A failure is tried again with the next write."""
+        if self._repo is None:
+            return
+        self._titles_to_forget = True
+        try:
+            self._repo.forget_window_titles()
+        except Exception as exc:  # noqa: BLE001 - a busy database must not stop the mode change
+            self._log.error("state.titles_not_forgotten", error=type(exc).__name__)
+        else:
+            self._titles_to_forget = False
 
     # ---- checkpoints -------------------------------------------------------------------------
 
@@ -163,6 +215,8 @@ class NoxStateManager:
         self._pending_reason = ""
 
     def _write(self, reason: str) -> None:
+        if self._titles_to_forget:
+            self._forget_titles()
         if self._repo is None or self._state.version == self._last_checkpoint_version:
             return
         try:
@@ -204,6 +258,7 @@ class NoxStateManager:
         async with self._lock:
             self._state = restored
             self._last_checkpoint_version = restored.version
+            self._no_titles = restored.privacy.mode in NO_TITLE_MODES
         self._log.info("state.restored", version=restored.version, checkpoint_id=row.id)
         return True
 

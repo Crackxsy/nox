@@ -167,13 +167,14 @@ _ANYONE: Mapping[str, Rules] = {
     E.PRIVACY_MODE_CHANGED: _fields("previous current by seq epoch"),
     E.PRIVACY_CAPTURE_CHANGED: _fields("microphone camera screen cloud seq epoch"),
     E.PRIVACY_ZONE_CHANGED: _fields("active zone"),
-    E.SECURITY_KILL_SWITCH: _fields("by"),
+    E.SECURITY_KILL_SWITCH: _fields("by panic"),
     E.SECURITY_PANIC: _fields("by hide_pet"),
     E.SECURITY_PERMISSION_REQUESTED: _fields(
         "request_id tool action mode risk expires_at remember_ttl_s detail_truncated detail_masked"
     ),
     E.SECURITY_PERMISSION_DECIDED: _fields("request_id decision rule_id by"),
     E.SECURITY_AUDIT: _fields("seq decision result task_id prev_hash hash"),
+    E.SECURITY_PROFILE_SWITCH_FAILED: _fields("target active closed"),
     E.PLUGIN_STARTED: _PLUGIN_LIFECYCLE,
     E.PLUGIN_STOPPED: _PLUGIN_LIFECYCLE,
     E.PLUGIN_FAILED: _PLUGIN_LIFECYCLE,
@@ -196,6 +197,7 @@ _ANYONE: Mapping[str, Rules] = {
     E.OBS_CONNECTED: _CONNECTION,
     E.OBS_DISCONNECTED: _CONNECTION,
     E.OBS_AUTH_FAILED: _fields(),
+    E.OBS_PRIVACY_SCENE_CHECKED: _fields("missing panic_failed"),
     E.OBS_SCENE_CHANGED: _fields("by"),
     E.OBS_HEALTH_CHANGED: _fields("mic_level_ok camera_ok render_lag_pct dropped_frames_pct"),
     E.OBS_CRASH_DETECTED: _fields("detected_at"),

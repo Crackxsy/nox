@@ -5,19 +5,23 @@ behavior."""
 from __future__ import annotations
 
 from collections.abc import Iterator
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from nox.core.bus import AsyncEventBus
 from nox.core.events import E, Event
+from nox.core.modes import ModeGuard, guard_for
 from nox.core.state import NoxState
 from nox.core.statemgr import NoxStateManager
 from nox.data.db import Database
 from nox.data.repos import StateCheckpointRepository
 from nox.data.rl_repos import RlEventRepository, RlMatchRepository, RlReplayRepository
+from nox.paths import PROFILES_DIR
 from nox.rl.services import (
     RlCalloutService,
     RlMatchAnnouncer,
@@ -25,6 +29,7 @@ from nox.rl.services import (
     RlPersistenceService,
     RlSessionSummaryService,
 )
+from nox.security.profiles import YamlProfileProvider
 from nox.voice.base import Channel, TtsRequest
 
 
@@ -41,12 +46,33 @@ def bus() -> AsyncEventBus:
     return AsyncEventBus()
 
 
+PROFILES = YamlProfileProvider(PROFILES_DIR)
+
+
 class FakeSecurityEngine:
-    def __init__(self) -> None:
+    def __init__(self, active: str = "companion") -> None:
+        self.active = active
         self.calls: list[tuple[str, str]] = []
 
     def set_profile(self, profile_id: str, *, by: str) -> None:
         self.calls.append((profile_id, by))
+        self.active = profile_id
+
+    def active_profile(self) -> Any:
+        return PROFILES.get(self.active)
+
+
+def _guard(baseline: str = "companion", *, pin: bool = True) -> ModeGuard:
+    """The guard of a core with the shipped profiles and `baseline` configured."""
+    security = SimpleNamespace(profiles=PROFILES, gate=SimpleNamespace(is_required=lambda: pin))
+    config = SimpleNamespace(
+        security=SimpleNamespace(
+            profile=baseline,
+            egress_allowlist=["api.anthropic.com:443"],
+            loopback_allowlist=["127.0.0.1:11434"],
+        )
+    )
+    return guard_for(security, config)
 
 
 class FakeSpeaker:
@@ -76,7 +102,7 @@ async def test_mode_bridge_transitions_to_rocket_league_on_game_detected(
 ) -> None:
     state = NoxStateManager(bus, StateCheckpointRepository(Database(":memory:")), state=NoxState())
     engine = FakeSecurityEngine()
-    bridge = RlModeBridge(bus, state, engine)
+    bridge = RlModeBridge(bus, state, engine, _guard())
     bridge.start()
     seen: list[Event] = []
     bus.subscribe(E.SYSTEM_MODE_CHANGED, lambda ev: seen.append(ev))
@@ -277,7 +303,7 @@ async def test_session_summary_writes_a_templated_summary_without_fabricating_pa
 # -- fail-closed security -------------------------------------------------------------------------
 
 
-class BrokenSecurityEngine:
+class BrokenSecurityEngine(FakeSecurityEngine):
     """A security engine whose profile switch fails, as a misconfigured profile set would."""
 
     def set_profile(self, profile_id: str, *, by: str) -> None:
@@ -287,7 +313,7 @@ class BrokenSecurityEngine:
 async def test_failed_profile_switch_is_reported_on_the_mode_event(bus: AsyncEventBus) -> None:
     """The mode may still change, but nobody is told the game-mode permissions are in force."""
     state = NoxStateManager(bus, StateCheckpointRepository(Database(":memory:")), state=NoxState())
-    bridge = RlModeBridge(bus, state, BrokenSecurityEngine())
+    bridge = RlModeBridge(bus, state, BrokenSecurityEngine(), _guard())
     bridge.start()
     seen: list[Event] = []
     bus.subscribe(E.SYSTEM_MODE_CHANGED, lambda ev: seen.append(ev))
@@ -300,7 +326,7 @@ async def test_failed_profile_switch_is_reported_on_the_mode_event(bus: AsyncEve
 
 async def test_successful_profile_switch_says_so(bus: AsyncEventBus) -> None:
     state = NoxStateManager(bus, StateCheckpointRepository(Database(":memory:")), state=NoxState())
-    bridge = RlModeBridge(bus, state, FakeSecurityEngine())
+    bridge = RlModeBridge(bus, state, FakeSecurityEngine(), _guard())
     bridge.start()
     seen: list[Event] = []
     bus.subscribe(E.SYSTEM_MODE_CHANGED, lambda ev: seen.append(ev))
@@ -308,6 +334,76 @@ async def test_successful_profile_switch_says_so(bus: AsyncEventBus) -> None:
     await bus.publish(Event(name=E.GAME_DETECTED, payload={"game": "rocket_league"}))
 
     assert seen[-1].payload["reason"] == "game.detected"
+
+
+GAME = {"game": "rocket_league"}
+
+
+def _bridge(
+    bus: AsyncEventBus, engine: FakeSecurityEngine, baseline: str, *, pin: bool = True
+) -> tuple[NoxStateManager, list[Event]]:
+    state = NoxStateManager(bus, StateCheckpointRepository(Database(":memory:")), state=NoxState())
+    RlModeBridge(bus, state, engine, _guard(baseline, pin=pin)).start()
+    seen: list[Event] = []
+    bus.subscribe(E.SYSTEM_MODE_CHANGED, lambda ev: seen.append(ev))
+    return state, seen
+
+
+@pytest.mark.parametrize(
+    ("configured", "during_game"),
+    [("offline", "offline"), ("work", "work"), ("companion", "rocket_league")],
+)
+async def test_a_game_never_loosens_the_configured_profile(
+    bus: AsyncEventBus, configured: str, during_game: str
+) -> None:
+    engine = FakeSecurityEngine(configured)
+    state, seen = _bridge(bus, engine, configured)
+
+    await bus.publish(Event(name=E.GAME_DETECTED, payload=GAME))
+    assert (state.get("assistant.mode"), engine.active) == ("rocket_league", during_game)
+    unchanged = "; security profile unchanged" if during_game == configured else ""
+    assert seen[-1].payload["reason"] == f"game.detected{unchanged}"
+
+    await bus.publish(Event(name=E.GAME_ENDED, payload=GAME))
+    assert engine.active == configured
+    assert seen[-1].payload["game_running"] is False
+
+
+async def test_the_game_end_restores_the_profile_that_was_active(bus: AsyncEventBus) -> None:
+    engine = FakeSecurityEngine("stream")
+    _bridge(bus, engine, "companion")
+
+    await bus.publish(Event(name=E.GAME_DETECTED, payload=GAME))
+    await bus.publish(Event(name=E.GAME_DETECTED, payload=GAME))
+    assert engine.active == "rocket_league"
+
+    await bus.publish(Event(name=E.GAME_ENDED, payload=GAME))
+    assert engine.active == "stream"
+
+
+async def test_the_game_end_restores_a_strict_profile_where_no_pin_is_in_force(
+    bus: AsyncEventBus,
+) -> None:
+    engine = FakeSecurityEngine("offline")
+    _bridge(bus, engine, "offline", pin=False)
+
+    await bus.publish(Event(name=E.GAME_DETECTED, payload=GAME))
+    await bus.publish(Event(name=E.GAME_ENDED, payload=GAME))
+    assert engine.active == "offline"
+
+
+async def test_the_game_end_keeps_a_mode_chosen_during_the_game(bus: AsyncEventBus) -> None:
+    engine = FakeSecurityEngine("companion")
+    state, seen = _bridge(bus, engine, "companion")
+
+    await bus.publish(Event(name=E.GAME_DETECTED, payload=GAME))
+    await state.update("assistant.mode", "stream", reason="test")
+    engine.active = "stream"
+    await bus.publish(Event(name=E.GAME_ENDED, payload=GAME))
+
+    assert (state.get("assistant.mode"), engine.active) == ("stream", "stream")
+    assert seen[-1].payload["previous"] == seen[-1].payload["current"] == "stream"
+    assert seen[-1].payload["game_running"] is False
 
 
 class SilentSpeaker:
@@ -359,3 +455,56 @@ async def test_a_muted_nox_says_no_callout(bus: AsyncEventBus) -> None:
     allowed[0] = True
     await bus.publish(event)
     assert len(speaker.said) == 1
+
+
+class NoWayBack(FakeSecurityEngine):
+    def set_profile(self, profile_id: str, *, by: str) -> None:
+        if profile_id == "companion":
+            raise KeyError(profile_id)
+        super().set_profile(profile_id, by=by)
+
+
+async def _play_one_game(bus: AsyncEventBus, engine: FakeSecurityEngine, guard: ModeGuard) -> Any:
+    state = NoxStateManager(bus, StateCheckpointRepository(Database(":memory:")), state=NoxState())
+    RlModeBridge(bus, state, engine, guard).start()
+    seen: list[Event] = []
+    failed: list[Event] = []
+    bus.subscribe(E.SYSTEM_MODE_CHANGED, lambda ev: seen.append(ev))
+    bus.subscribe(E.SECURITY_PROFILE_SWITCH_FAILED, lambda ev: failed.append(ev))
+    await bus.publish(Event(name=E.GAME_DETECTED, payload=GAME))
+    await bus.publish(Event(name=E.GAME_ENDED, payload=GAME))
+    return seen[-1].payload["reason"], [ev.payload for ev in failed]
+
+
+async def test_a_game_end_that_cannot_restore_adds_no_permission(bus: AsyncEventBus) -> None:
+    engine = NoWayBack("companion")
+
+    reason, failed = await _play_one_game(bus, engine, _guard())
+
+    # offline allows more than the game profile, so it stays
+    assert engine.active == "rocket_league"
+    assert reason == "game.ended; security profile unchanged"
+    assert failed == [{"target": "companion", "active": "rocket_league", "closed": False}]
+
+
+async def test_a_game_end_that_cannot_restore_closes_where_that_adds_nothing(
+    bus: AsyncEventBus,
+) -> None:
+    shipped = {name: PROFILES.get(name) for name in PROFILES.available()}
+    shipped["offline"] = shipped["rocket_league"].model_copy(
+        update={"id": "offline", "memory_writes_allowed": False}
+    )
+
+    class Own(NoWayBack):
+        def active_profile(self) -> Any:
+            return shipped[self.active]
+
+    engine = Own("companion")
+
+    reason, failed = await _play_one_game(
+        bus, engine, replace(_guard(), profile=shipped.__getitem__)
+    )
+
+    assert engine.active == "offline"
+    assert reason == "game.ended; security profile restricted"
+    assert failed == [{"target": "companion", "active": "offline", "closed": True}]

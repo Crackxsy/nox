@@ -158,6 +158,12 @@ describe('the first run', () => {
     expect((screen.getByRole('radio', { name: /^Standard/ }) as HTMLInputElement).checked).toBe(true);
     await act(async () => screen.getByRole('button', { name: t('ux_first_next') }).click());
     expect(calls.some((c) => c.name === 'privacy.set')).toBe(false);
+    // The microphone is asked for, then what Nox remembers is said; unanswered, nothing is written.
+    expect(screen.getByRole('heading', { name: t('first_mic_title') })).toBeTruthy();
+    await act(async () => screen.getByRole('button', { name: t('ux_first_skip') }).click());
+    expect(screen.getByRole('heading', { name: t('first_mem_title') })).toBeTruthy();
+    await act(async () => screen.getByRole('button', { name: t('ux_first_next') }).click());
+    expect(calls.filter((c) => c.name === 'config.set')).toHaveLength(2);
     // The PIN is voluntary: skipping it sets none.
     expect(screen.getByRole('heading', { name: t('first_pin_title') })).toBeTruthy();
     expect(await screen.findByLabelText(t('pinmanage_new'))).toBeTruthy();
