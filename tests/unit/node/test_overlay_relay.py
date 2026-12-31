@@ -6,12 +6,13 @@ from __future__ import annotations
 
 import asyncio
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from nox.ipc import overlay_tokens
 from nox.ipc.overlay_tokens import OverlayTokenStore
 from nox.ipc.tokens import TokenStore
 from nox.lan.tls import TlsMaterial
@@ -243,6 +244,23 @@ async def test_a_restarted_core_sweeps_stale_node_credentials(tmp_path: Path) ->
     hub._overlay_allowed = lambda _device: 1 / 0  # type: ignore[assignment,return-value]
     assert await hub.sweep() == 1  # cannot tell: revoked (fail closed)
     assert {c.label for c in reopened.credentials()} == {"obs"}
+
+
+async def test_an_expired_node_credential_is_still_swept_and_its_connections_closed(
+    tmp_path: Path,
+) -> None:
+    """Expiry hides it from the display, never from what closes connections."""
+    now = [datetime(2026, 1, 1, tzinfo=UTC)]
+    store = OverlayTokenStore(tmp_path / "overlay_tokens.json", clock=lambda: now[0])
+    credential, _token = store.issue(node_overlay_label(PC))
+    now[0] += overlay_tokens.MAX_IDLE + timedelta(days=1)
+    closed: list[list[str]] = []
+    hub, _ = voice_hub(overlay=store, may_hold={PI}, disconnected=closed)
+
+    assert await hub.sweep() == 1
+
+    assert closed == [[credential.credential_id]]
+    assert store.credentials() == []
 
 
 async def test_narrowing_obs_or_removing_the_node_revokes_its_overlay_while_offline(

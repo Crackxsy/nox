@@ -32,6 +32,11 @@ both at once, or any other transfer coding, is refused as a smuggling attempt), 
 relayed back with `Connection: close` - then both sides are closed. Nothing the client sends after
 its first request is ever read, so a pipelined second request to another host goes nowhere.
 
+**Ceilings.** Each proxy serves at most `MAX_CONNECTIONS` connections at once (further ones get
+`503`), closes one on which nothing moved for `IDLE_TIMEOUT_S`, and passes `MAX_BYTES` in both
+directions over its lifetime - the run's byte budget; after that every connection ends and new
+ones get `403`. Each of these is audited like a refused host, and `stop()` cuts what is open.
+
 Each decision is handed to an audit callback. The listener binds `127.0.0.1` on an ephemeral port,
 or - for the Linux sandbox, whose child has no route to the host's loopback - a Unix domain socket
 in a private directory (`start_unix`).
@@ -66,7 +71,7 @@ StreamPair = tuple[asyncio.StreamReader, asyncio.StreamWriter]
 
 log = get_logger(__name__)
 
-__all__ = ["EgressProxy", "ProxyDecision", "allow_entry_matches"]
+__all__ = ["MAX_CONNECTIONS", "EgressProxy", "ProxyDecision", "allow_entry_matches"]
 
 _CRLF = b"\r\n"
 #: Request headers that belong to the hop between client and proxy, never forwarded upstream.
@@ -88,6 +93,21 @@ _MAX_HEADER_LINES = 200
 #: Largest request body the browser proxy forwards (a form post, an upload).
 MAX_BODY_BYTES = 32 * 1024 * 1024
 _IDLE_S = 60.0
+#: Connections one proxy serves at once.
+MAX_CONNECTIONS = 64
+#: A tunnel on which nothing moves in either direction for this long is closed.
+IDLE_TIMEOUT_S = 300.0
+#: Bytes one proxy passes on, both directions together.
+MAX_BYTES = 2 * 1024 * 1024 * 1024
+#: The whole request line and headers, however slowly they arrive.
+_HEAD_TIMEOUT_S = 10.0
+#: How long a close may wait for what is still buffered before the connection is cut.
+_CLOSE_S = 5.0
+_BUDGET_USED = "the run's byte budget is used up"
+
+
+class _OverBudgetError(Exception):
+    pass
 
 
 class _BadRequestError(ValueError):
@@ -126,6 +146,9 @@ class EgressProxy:
         open_connection: Callable[[str, int], Awaitable[StreamPair]] | None = None,
         forward_plain_http: bool = False,
         credentials: tuple[str, str] | None = None,
+        max_connections: int = MAX_CONNECTIONS,
+        idle_timeout_s: float = IDLE_TIMEOUT_S,
+        max_bytes: int = MAX_BYTES,
     ) -> None:
         self._allow = tuple(allow)
         self._guard = guard
@@ -133,6 +156,13 @@ class EgressProxy:
         self._resolver = resolver
         self._open = open_connection or self._open_upstream
         self._forward_plain = forward_plain_http
+        self._max_connections = max_connections
+        self._idle_s = idle_timeout_s
+        self._max_bytes = max_bytes
+        self._spent = 0
+        self._over_budget = False
+        #: The connections being served, so that `stop()` can cut them.
+        self._clients: dict[asyncio.Task[None], asyncio.StreamWriter] = {}
         self.credentials = credentials
         self._expected_auth = (
             base64.b64encode(f"{credentials[0]}:{credentials[1]}".encode()) if credentials else None
@@ -201,13 +231,20 @@ class EgressProxy:
         return path
 
     async def stop(self) -> None:
+        if self._server is not None:
+            self._server.close()  # nothing new while the open ones are cut
+        clients = list(self._clients.items())
+        for task, writer in clients:
+            writer.transport.abort()
+            task.cancel()
+        if clients:
+            await asyncio.wait([task for task, _writer in clients], timeout=_CLOSE_S)
         if self._pipe is not None:
             await self._pipe.close()
             self._pipe = None
         if self._server is not None:
-            self._server.close()
             with contextlib.suppress(Exception):
-                await self._server.wait_closed()
+                await asyncio.wait_for(self._server.wait_closed(), _CLOSE_S)
             self._server = None
         if self._unix_dir:
             shutil.rmtree(self._unix_dir, ignore_errors=True)
@@ -219,6 +256,8 @@ class EgressProxy:
     def authorize(self, host: str, port: int) -> ProxyDecision:
         """The decision for one `CONNECT host:port`, without opening anything."""
         host_l = host.strip().lower().rstrip(".")
+        if self._over_budget:
+            return ProxyDecision(False, host_l, port, _BUDGET_USED)
         if not any(allow_entry_matches(entry, host_l, port) for entry in self._allow):
             return ProxyDecision(False, host_l, port, "not in the run's egress declaration")
         try:
@@ -245,12 +284,43 @@ class EgressProxy:
                 return True
         return False
 
+    # -- ceilings ------------------------------------------------------------------------------
+
+    def _limit_reached(self, host: str, port: int, reason: str) -> None:
+        log.warning("sandbox.proxy_limit", host=host, port=port, reason=reason)
+        if self._audit is not None:
+            self._audit(ProxyDecision(False, host, port, reason))
+
+    def _spend(self, count: int, host: str, port: int) -> bool:
+        """Count `count` bytes against the budget; False when they no longer fit."""
+        if not self._over_budget and self._spent + count <= self._max_bytes:
+            self._spent += count
+            return True
+        if not self._over_budget:
+            self._over_budget = True
+            self._limit_reached(host, port, _BUDGET_USED)
+        return False
+
     # -- connection handling -------------------------------------------------------------------
 
     async def _handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        task = asyncio.current_task()
+        assert task is not None
+        if len(self._clients) >= self._max_connections:
+            self._limit_reached("", 0, f"more than {self._max_connections} connections at once")
+            await _respond(writer, 503, "Service Unavailable")
+            return
+        self._clients[task] = writer
         try:
-            request = await asyncio.wait_for(reader.readuntil(_CRLF), timeout=10.0)
-            headers = await _read_headers(reader)
+            await self._serve(reader, writer)
+        finally:
+            del self._clients[task]
+
+    async def _serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        try:
+            async with asyncio.timeout(_HEAD_TIMEOUT_S):
+                request = await reader.readuntil(_CRLF)
+                headers = await _read_headers(reader)
         except (
             TimeoutError,
             asyncio.IncompleteReadError,
@@ -320,7 +390,13 @@ class EgressProxy:
             await _close(writer)
             await _close(up_writer)
             return
-        await _tunnel(reader, writer, up_reader, up_writer)
+
+        def spend(count: int) -> bool:
+            return self._spend(count, host, port)
+
+        cut = await _tunnel(reader, writer, up_reader, up_writer, idle_s=self._idle_s, spend=spend)
+        if cut == "idle":
+            self._limit_reached(host, port, f"idle for {self._idle_s:g}s")
 
     async def _forward(
         self,
@@ -355,10 +431,20 @@ class EgressProxy:
         if body or method.upper() in ("POST", "PUT", "PATCH"):
             head += f"Content-Length: {len(body)}\r\n".encode("latin-1")
         head += b"Connection: close\r\n\r\n"
+
+        def spend(count: int) -> bool:
+            return self._spend(count, host, port)
+
         try:
+            if not spend(len(head) + len(body)):
+                raise _OverBudgetError
             up_writer.write(head + body)
-            await up_writer.drain()
-            await _relay_one_response(up_reader, writer, head_only=method.upper() == "HEAD")
+            await asyncio.wait_for(up_writer.drain(), _IDLE_S)
+            await _relay_one_response(
+                up_reader, writer, head_only=method.upper() == "HEAD", spend=spend
+            )
+        except _OverBudgetError:
+            writer.transport.abort()  # a cut answer must not look like a complete one
         except (OSError, TimeoutError, asyncio.IncompleteReadError, asyncio.LimitOverrunError):
             with contextlib.suppress(Exception):
                 await _respond(writer, 502, "Bad Gateway")
@@ -433,14 +519,21 @@ async def _read_chunked(reader: asyncio.StreamReader) -> bytes:
 
 
 async def _relay_one_response(
-    up_reader: asyncio.StreamReader, writer: asyncio.StreamWriter, *, head_only: bool
+    up_reader: asyncio.StreamReader,
+    writer: asyncio.StreamWriter,
+    *,
+    head_only: bool,
+    spend: Callable[[int], bool],
 ) -> None:
     """Relay one response, rewritten to `Connection: close`, then stop."""
     status = await asyncio.wait_for(up_reader.readuntil(_CRLF), timeout=_IDLE_S)
     headers = await _read_headers(up_reader)
     kept = [h for h in headers if h.partition(b":")[0].strip().lower() not in _RESPONSE_HOP_HEADERS]
-    writer.write(status + b"".join(kept) + b"Connection: close\r\n\r\n")
-    await writer.drain()
+    head = status + b"".join(kept) + b"Connection: close\r\n\r\n"
+    if not spend(len(head)):
+        raise _OverBudgetError
+    writer.write(head)
+    await asyncio.wait_for(writer.drain(), _IDLE_S)
     if head_only:
         return
     lengths = _header(headers, b"content-length")
@@ -451,8 +544,10 @@ async def _relay_one_response(
         chunk = await asyncio.wait_for(up_reader.read(want), timeout=_IDLE_S)
         if not chunk:
             return
+        if not spend(len(chunk)):
+            raise _OverBudgetError
         writer.write(chunk)
-        await writer.drain()
+        await asyncio.wait_for(writer.drain(), _IDLE_S)
         if remaining is not None:
             remaining -= len(chunk)
 
@@ -476,7 +571,10 @@ async def _respond_open(writer: asyncio.StreamWriter, code: int, text: str) -> N
 async def _close(writer: asyncio.StreamWriter) -> None:
     with contextlib.suppress(Exception):
         writer.close()
-        await writer.wait_closed()
+        try:
+            await asyncio.wait_for(writer.wait_closed(), _CLOSE_S)
+        except TimeoutError:  # the other side does not take what is left
+            writer.transport.abort()
 
 
 async def _tunnel(
@@ -484,20 +582,57 @@ async def _tunnel(
     c_writer: asyncio.StreamWriter,
     u_reader: asyncio.StreamReader,
     u_writer: asyncio.StreamWriter,
-) -> None:
-    """Bytes both ways - only ever for a vetted `CONNECT` (an opaque, usually TLS, stream)."""
+    *,
+    idle_s: float,
+    spend: Callable[[int], bool],
+) -> str:
+    """Bytes both ways - only ever for a vetted `CONNECT` (an opaque, usually TLS, stream).
+
+    Returns why the tunnel was cut ("idle", "budget"), or "" when both sides ended it.
+    """
+    loop = asyncio.get_running_loop()
+    moved = loop.time()
+    cut = ""
 
     async def pipe(src: asyncio.StreamReader, dst: asyncio.StreamWriter) -> None:
+        nonlocal moved, cut
         with contextlib.suppress(Exception):
             while True:
                 chunk = await src.read(65536)
                 if not chunk:
                     break
+                if not spend(len(chunk)):
+                    cut = "budget"
+                    return
+                moved = loop.time()
                 dst.write(chunk)
-                await dst.drain()
+                await dst.drain()  # a side that stops reading stops the clock being reset
+                moved = loop.time()
         with contextlib.suppress(Exception):
             dst.write_eof()
 
-    await asyncio.gather(pipe(c_reader, u_writer), pipe(u_reader, c_writer))
+    pending = {
+        asyncio.create_task(pipe(c_reader, u_writer)),
+        asyncio.create_task(pipe(u_reader, c_writer)),
+    }
+    finished = False
+    try:
+        while pending and not cut:
+            _done, pending = await asyncio.wait(
+                pending,
+                timeout=max(moved + idle_s - loop.time(), 0.01),
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            if pending and not cut and loop.time() - moved >= idle_s:
+                cut = "idle"
+        finished = not cut
+    finally:
+        for task in pending:
+            task.cancel()
+        if not finished:  # cut or cancelled: nothing buffered is waited for
+            c_writer.transport.abort()
+            u_writer.transport.abort()
+    await asyncio.gather(*pending, return_exceptions=True)
     await _close(c_writer)
     await _close(u_writer)
+    return cut

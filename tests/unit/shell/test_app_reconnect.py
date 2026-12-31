@@ -6,6 +6,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from nox.ipc.tokens import role_token
 from tests.unit.shell.test_app import make_app, make_runtime
 
 
@@ -89,12 +90,13 @@ def test_pet_page_is_reloaded_when_the_session_token_changed(
     loads: list[str] = []
     app.pet = SimpleNamespace(load=loads.append, show_offline_page=lambda: loads.append("offline"))
     app._load_pet_page()  # what start() does first, with the token read at construction
-    assert len(loads) == 1 and "session-token-1234567890" in loads[0]
+    assert len(loads) == 1 and role_token("session-token-1234567890", "pet") in loads[0]
+    assert "session-token-1234567890" not in loads[0]
 
     # the core (re)started in the meantime and wrote a new token
     (tmp_path / "session.token").write_text("session-token-2-abcdefghij", encoding="utf-8")
     app._connect_bridge()
-    assert len(loads) == 2 and "session-token-2-abcdefghij" in loads[1]
+    assert len(loads) == 2 and role_token("session-token-2-abcdefghij", "pet") in loads[1]
     app.bridge = None
     app._connect_bridge()
     assert len(loads) == 2

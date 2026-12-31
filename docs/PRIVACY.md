@@ -43,7 +43,16 @@ cannot be hidden or disabled by configuration.
   configurable) — never uploaded anywhere except as part of a request to whichever AI provider you
   chose, under the rules below.
 - **Logs** — local, JSON-structured, filtered for personally-identifying content and secrets
-  before being written, rotated (14 days by default).
+  before being written, rotated (14 days by default). Masked are secrets, e-mail addresses, IBANs,
+  phone numbers, IP addresses, street addresses and your account name in paths; times, dates,
+  version numbers and this computer's own loopback address stay. The filter works by patterns, so
+  it does not catch everything, a person's name in a sentence for example.
+- **Rocket League data** — match events are kept 180 days and matches 365 days
+  (`rl.retention.events_days`, `rl.retention.matches_days`), on-screen detections 6 hours
+  (`rl.vision.detections_retain_hours`). What has expired is deleted at the start and every hour.
+- **Protocol of the phone bridge** — one line per message and what became of it, kept 30 days and
+  at most 5,000 lines. Of senders that are not paired, 20 messages an hour are written down (at
+  most 500 lines); the rest are only counted.
 - **Facts about you** — short sentences Nox picks up from conversations, kept until you delete
   them (Settings › About you). The learning switch beside them (`memory.capture_enabled`) takes
   effect at once; off, nothing new is noted on its own, while "remember this" still works.
@@ -102,21 +111,43 @@ system's temporary folder.
 - **What you delete leaves the backups after a while, not at once.** A backup made after a
   deletion does not contain the deleted rows (its search indexes are rebuilt and the file is
   compacted). Backups made before are deleted by rotation: at most 7 are kept
-  (`backup.keep_count`) and none older than 14 days (`backup.max_age_days`); the newest one always
-  stays. With automatic backups on, something you delete is therefore usually gone from the backups
-  within 14 days of Nox running. It can stay longer: in the last complete zip while no newer one
-  holds the vault (see above), with `backup.enabled: false`, where the newest existing copy stays
-  until you delete it, and in the case below. `nox backup purge` deletes the copies at any time.
+  (`backup.keep_count`) and none older than 14 days (`backup.max_age_days`). With automatic backups
+  on, the newest copy and the three newest ones Nox made by itself (never more than `keep_count`)
+  stay past that age until newer ones take their place, so a long pause does not leave a single
+  state to go back to; something you delete is therefore gone from the backups after about 14 days
+  of Nox running. With `backup.enabled: false` no newer copy follows, so every copy Nox made
+  expires after 14 days, the newest too. It can stay longer in the last complete zip while no newer
+  one holds the vault (see above), in the newest backup you made yourself and in the two cases
+  below.
+- **The newest backup you made yourself** (`nox backup create`) is never deleted by rotation,
+  with automatic backups on or off. It still holds what you delete later, until you make a newer
+  one or delete it: the dashboard (Settings, privacy, with your PIN) and `nox backup purge` delete
+  the copies at any time.
+- **A recovery notice Nox cannot read** (`database/recovery.json`) pauses backups and rotation: it
+  may say that the current database is only a stand-in. `nox backup acknowledge` keeps the file
+  aside and resumes them. The copy before an update is still made.
 - **Safe mode:** while Nox runs in safe mode on an empty stand-in database (the real one was lost
   or damaged beyond repair), it makes and deletes no backups, so that nothing displaces the last
   good copy. This ends when you restore or leave safe mode.
 - **Forgetting everything** includes the backups: `nox backup purge --damaged` deletes all of them
-  and the set-aside databases at once.
+  and the set-aside databases at once; so does "delete backups" in the dashboard.
 - **A damaged database is never deleted.** It is moved to `database/damaged/` and stays there until
   you delete it (`nox backup purge --damaged`, or by hand). It may hold anything the database held.
-- **Restoring** brings back older data, including facts you deleted after that backup. Device
-  pairings, node certificates, open pairing codes, recording consents and remembered permissions in
-  the restored copy are revoked, so access you withdrew does not come back.
+- **Restoring does not bring back what you deleted.** Nox notes each deletion - which table, which
+  row and when, never the content (for a Twitch viewer, and for what was noted about one, their
+  numeric user ID is part of it) - in the database, in every later backup and in
+  `database/deletions.json`, and applies the notes to the copy before it takes the database's place.
+  This covers conversations, learned facts, tasks, stream chat and viewers, cancelled reminders,
+  withdrawn watchers and a deleted history. What Nox removes by itself - text and viewers past their
+  expiry date, old fired reminders and notifications - is not noted, so a wrong computer clock
+  cannot delete from your good backups; an older backup can bring such rows back, and the next
+  cleanup removes what has expired again. A `deletions.json` that cannot be read is kept aside,
+  never written over. So restoring is no way to get back something deleted by mistake. It does not
+  cover deletions made before the first backup of a Nox version that keeps these notes, a change to
+  a row (an edited fact comes back as it was), or files (the vault and your settings are not
+  restored). Device pairings, node certificates, open pairing codes, recording consents and
+  remembered permissions in the restored copy are revoked, so access you withdrew does not come
+  back.
 - **`user.yaml` copies:** before Nox changes your settings file it keeps up to ten earlier versions
   in `config-backups/` beside it.
 
@@ -275,6 +306,10 @@ default. While a zone is the foreground window: no capture, no screenshot, no cl
 no memory write referencing it. Zone detection happens locally (it only looks at the foreground
 window's title/process name) and that detection itself never leaves the machine.
 
+You can add your own programs and words from window titles under Settings › Privacy and security,
+or as entries in `privacy.zones`. Adding needs no PIN; taking a zone away needs it when a PIN is
+set.
+
 ## Screenshots and camera pictures
 
 Both are off until you turn them on (`privacy.capture.screen`, `privacy.capture.camera`). What
@@ -307,6 +342,9 @@ all older snapshots, overwriting them on disk (while another program is reading 
 overwriting is tried again with a later write). A stop (kill switch) empties the current title
 within about a second; older snapshots keep theirs unless the mode is PRIVATE or OFFLINE.
 
+Changing the privacy zones does the same to the current title and the older snapshots, because a
+title taken before may belong to a new zone.
+
 This covers what Nox records on its own. A title that became part of a conversation or of a tool's
 record is stored as described under "What is stored". Backups made before the switch keep the
 titles until they are rotated out (see [Backups](#backups)).
@@ -330,6 +368,12 @@ titles until they are rotated out (see [Backups](#backups)).
   (14 and 7 days by default). To delete everything Nox keeps, stop Nox and delete the data folder
   (vault moved out first, see above): that also removes your settings, the audit log, the pairings
   and the downloaded voice models (about 400 MB to fetch again), and Nox starts as new.
+- **Uninstalling (Windows)** asks whether to keep or remove the data; keeping is the default, and a
+  silent uninstall keeps it. Removing deletes what Nox made - settings, memory, backups, logs,
+  models and its entries in the Credential Manager - and never the vault, the clips or files Nox
+  does not know. Folders you moved outside the data folder lose only the database and backup files.
+- **Removed self-built skills** are moved to `skills/.trash` in the data folder, which keeps the
+  last 20. Delete that folder to be rid of them.
 - **Database backups:** see [Backups](#backups) above. Deleting the data folder removes them,
   unless you moved `paths.backups_dir` elsewhere - then run `nox backup purge --damaged` first.
 - **Update snapshots** (Linux server): `/var/backups/nox` holds a compressed copy of the data folder from
@@ -341,8 +385,11 @@ titles until they are rotated out (see [Backups](#backups)).
 - **Secrets**: `nox secrets delete <name>`, or remove them directly from Windows Credential
   Manager (entries of the service `nox`). Deleting the data folder does **not** remove secrets
   that live in the Credential Manager.
-- **Audit log**: inspectable from the dashboard; resetting it requires your PIN (it is a security
-  control, not a convenience feature).
+- **Audit log (history)**: inspectable from the dashboard. Deleting it there requires your PIN (it
+  is a security control, not a convenience feature). What remains is the entry saying that it was
+  deleted, the state of the kill switch and hashes that keep the chain checkable - no content.
+  Existing backups still hold the old entries until they expire, unless you delete them in the same
+  step; restoring one removes them again.
 
 ## Your home
 
@@ -393,9 +440,20 @@ add its entity id to `home.quick_targets`. A release never covers a door, gate, 
 light whose name or id reads like a gate relay is left out too ("Garagenlicht" is a lamp). For a
 cover that is clearly a blind, "Terrassentür" and "Balkontür" only say where it hangs.
 
-**Which rooms.** `home.areas_allowed` limits Nox to the rooms you name (empty = every room). It is
-checked in the plugin worker before a service call is built, so it is a real restriction rather
-than a hint to the model.
+**Which rooms.** `home.areas_allowed` limits Nox to the rooms you name (empty = every room):
+what is in another room, or in none, is not listed, read or switched. `home.roomless_allowed`
+releases single entries without a room, such as scenes. It is checked in the plugin worker before
+a service call is built, so it is a real restriction rather than a hint to the model.
+
+**Devices you mark.** A device on `home.never_bulk` (a freezer, a router) is only switched when it
+is named alone, and no scene or group takes it along. A light or switch on `home.relays` is wired
+to something unknown: no short command, scene or group moves it, and a light among them is switched
+with `home.switch`, which asks. A cover without a device class is not moved until you name it in
+`home.blind_covers`; stopping it always works.
+
+**The connection.** Without `home.tls`, the access token and every command cross your network
+unencrypted when Home Assistant runs on another computer. Nox says so in the connection test and on
+the health page.
 
 ## Questions this document does not answer on its own
 

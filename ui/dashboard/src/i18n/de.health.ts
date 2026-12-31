@@ -84,6 +84,7 @@ export const deHealth = {
   health_reason_no_calendar: 'Kein Kalender verbunden. Erinnerungen funktionieren',
   health_reason_lan_failed: 'Der Netzwerkzugriff konnte nicht starten',
   health_reason_lan_cert_check_failed: 'Die letzte Zertifikatsprüfung ist fehlgeschlagen',
+  health_reason_lan_paused: 'Netzwerkzugriff pausiert: unter Geräte ein Gerät neu koppeln (oder „nox pair“)',
   health_reason_embeddings_unavailable: 'Die Suche nach Bedeutung ist nicht verfügbar',
   health_reason_vault_scan_failed: 'Das erste Durchsuchen der Notizen ist fehlgeschlagen',
   health_reason_pm_indexing: 'Die Notizen werden gerade erfasst',

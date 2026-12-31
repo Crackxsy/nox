@@ -91,6 +91,8 @@ CLOSE_POLICY_VIOLATION = 1008
 #: A paired device signed itself out: its dashboard says "signed out", not "removed".
 CLOSE_SIGNED_OUT = 4001
 CLOSE_GOING_AWAY = 1001
+#: How often open overlay connections are noted as use of their credential.
+OVERLAY_NOTE_S = 3600.0
 
 #: Requests the in-flight cap never refuses: stopping, muting and answering a permission prompt
 #: (which is what lets waiting requests finish).
@@ -515,6 +517,7 @@ class IpcHub:
         #: Hub-owned background tasks. A task nobody holds a reference to can be garbage-collected
         #: mid-flight, and its exception is then never retrieved.
         self._tasks: set[asyncio.Task[None]] = set()
+        self._overlay_noter: asyncio.Task[None] | None = None
         self._lan_secret = generate_token()
         #: Connections still to authenticate, oldest first.
         self._pending_auth: dict[ServerConnection, None] = {}
@@ -607,6 +610,8 @@ class IpcHub:
             pid=os.getpid(),
         )
         self._unsubscribe = self._bus.subscribe("**", self._on_bus_event)
+        if self._tokens.overlay is not None:
+            self._overlay_noter = asyncio.create_task(self._note_overlay_use())
         log.info("ipc_hub_started", url=self.url)
 
     async def stop(self) -> None:
@@ -615,6 +620,10 @@ class IpcHub:
         if self._unsubscribe is not None:
             self._unsubscribe()
             self._unsubscribe = None
+        if self._overlay_noter is not None:
+            self._overlay_noter.cancel()
+            await asyncio.gather(self._overlay_noter, return_exceptions=True)
+            self._overlay_noter = None
         for client in list(self._clients.values()):
             await self._close_client(client, CLOSE_GOING_AWAY, "core stopping")
         server, self._server = self._server, None
@@ -752,6 +761,17 @@ class IpcHub:
             await self._close_client(c, CLOSE_POLICY_VIOLATION, reason)
         return len(doomed)
 
+    async def _note_overlay_use(self) -> None:
+        """A connection that stays open is use: its credential must not run out meanwhile."""
+        while True:
+            await asyncio.sleep(OVERLAY_NOTE_S)
+            self._note_in_use(self._clients.values())
+
+    def _note_in_use(self, clients: Iterable[ClientSession]) -> None:
+        store = self._tokens.overlay
+        if store is not None:
+            store.note_in_use([c.credential_id for c in clients if c.credential_id])
+
     # -- connection handling ---------------------------------------------------------------------
 
     def _find(self, client_id: str) -> ClientSession | None:
@@ -832,6 +852,7 @@ class IpcHub:
         finally:
             client.closing = True
             self._clients.pop(client.session_id, None)
+            self._note_in_use([client])  # "last used" is when it went, not when it came
             for task in list(client.tasks):
                 task.cancel()
             for fut in client.pending.values():

@@ -170,22 +170,37 @@ async def test_the_kill_switch_ends_an_action_tried_from_the_dashboard(tree: Tre
 
 def _runner(config: Any) -> Any:
     from nox.extend.runner import ProposalRunner
+    from tests._fake_sandbox import StandInSandbox
 
-    return ProposalRunner(settings=lambda: config, call_tool=None, tool_known=lambda _n: True)
+    return ProposalRunner(
+        settings=lambda: config,
+        call_tool=None,
+        tool_known=lambda _n: True,
+        sandbox=StandInSandbox,
+    )
+
+
+def _checkout(folder: Path) -> Path:
+    place = folder / "checkout"
+    place.mkdir()
+    git = ["git", "-C", str(place), "-c", "user.name=Test", "-c", "user.email=t@example.invalid"]
+    subprocess.run(["git", "init", "-q", str(place)], check=True, capture_output=True)
+    subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "start"], check=True)
+    return place
 
 
 async def test_cancel_ends_the_test_run_of_a_proposal(tree: Tree, tmp_path: Path) -> None:
     from nox.core.config.extend import ExtendConfig
 
     config = ExtendConfig(test_command=tree.argv)
-    await cancel_when_started(tree, _runner(config)._tests(config, tmp_path))
+    await cancel_when_started(tree, _runner(config)._tests(config, _checkout(tmp_path)))
 
 
 async def test_a_test_run_over_time_ends_with_its_children(tree: Tree, tmp_path: Path) -> None:
     from nox.core.config.extend import ExtendConfig
 
     config = ExtendConfig(test_command=tree.argv, test_timeout_s=3.0)
-    run = asyncio.ensure_future(_runner(config)._tests(config, tmp_path))
+    run = asyncio.ensure_future(_runner(config)._tests(config, _checkout(tmp_path)))
     await tree.started()
     _, passed = await run
     assert not passed

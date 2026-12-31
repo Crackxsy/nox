@@ -410,7 +410,8 @@ All of this is under Settings → *Voice* (in German: *Stimme*), and most of it 
 
 Nox backs up its database (what it knows about you, conversations, reminders, the audit log,
 pairings) by itself: once a day and before an update changes the database format. By default seven
-copies are kept and none longer than 14 days, in the `backups` folder of the data folder (`backup:`
+copies are kept and none longer than 14 days (the newest few and the newest one you made yourself
+stay longer, see [`PRIVACY.md`](PRIVACY.md#backups)), in the `backups` folder of the data folder (`backup:`
 in `user.yaml` changes this). Next to each copy lies a zip with the vault, `user.yaml` and your own
 profiles (`backup.include_files`), up to 500 MB (`backup.files_max_mb`). The last complete zip is
 not removed by number, and it stays past 14 days while no newer zip holds the vault at all (for

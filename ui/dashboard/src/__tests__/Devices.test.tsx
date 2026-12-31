@@ -478,3 +478,66 @@ describe('the certificate on a paired device', () => {
     expect(screen.queryByText(t('lan_ca_ios_order'))).toBeNull();
   });
 });
+
+describe('paused outside a confirmed home network', () => {
+  const PAUSED = { ...RUNNING, paused: true, several: false, urls: [], warning: 'network access is paused: core words' };
+
+  it('says so in plain sight, with the step, and keeps pairing reachable', async () => {
+    await show({ answers: { 'lan.status': PAUSED }, open: false });
+    const notice = screen.getByText(t('lan_paused'), { exact: false });
+    expect(notice.closest('details')).toBeNull();
+    expect(screen.queryByText(/core words/)).toBeNull();
+    expect(screen.queryByText(t('lan_several'))).toBeNull();
+    expect(pairButton()?.disabled).toBe(false);
+  });
+
+  it.each([
+    ['paused', { ...PAUSED, several: true }],
+    ['running', { ...RUNNING, several: true }],
+  ])('says before pairing that every connected network becomes home (%s)', async (_state, status) => {
+    const { calls } = await show({ answers: { 'lan.status': { ...status, networks: 'set-1' } }, open: false });
+    expect(screen.getByText(t('lan_several')).closest('details')).toBeNull();
+    fireEvent.click(pairButton()!);
+    const sheet = screen.getByRole('dialog');
+    expect(within(sheet).getByText(t('lan_several'))).toBeTruthy();
+    fireEvent.click(within(sheet).getByRole('button', { name: t('lan_pair_button') }));
+    await waitFor(() => expect(calls.some((c) => c.name === 'lan.pair.start')).toBe(true));
+    expect(calls.find((c) => c.name === 'lan.pair.start')?.payload).toEqual({ name: '', confirmed_networks: 'set-1' });
+  });
+
+  it('shows the warning after a refusal for a network that joined meanwhile', async () => {
+    let asked = 0;
+    let several = false;
+    const sent: unknown[] = [];
+    await show({
+      answers: {
+        'lan.status': () => Promise.resolve({ ...RUNNING, several, networks: several ? 'set-2' : '' }),
+        'lan.pair.start': (payload: unknown) => {
+          sent.push(payload);
+          asked += 1;
+          if (asked > 1) return Promise.resolve(PAIRING);
+          several = true;
+          return Promise.reject(new IpcError('unavailable', 'core words', true, { reason: 'several_networks' }));
+        },
+      },
+    });
+    const sheet = screen.getByRole('dialog');
+    fireEvent.click(within(sheet).getByRole('button', { name: t('lan_pair_button') }));
+    await waitFor(() => expect(within(sheet).getByText(t('lan_several'))).toBeTruthy());
+    expect(within(sheet).getByRole('alert').textContent).toContain(t('reason_several_networks'));
+    fireEvent.click(within(sheet).getByRole('button', { name: t('lan_pair_button') }));
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent).toEqual([{ name: '' }, { name: '', confirmed_networks: 'set-2' }]);
+  });
+
+  it.each(['router_unknown', 'home_network'] as const)('says in words why confirming was refused (%s)', async (reason) => {
+    await show({
+      answers: {
+        'lan.status': PAUSED,
+        'lan.pair.start': () => Promise.reject(new IpcError('unavailable', 'core words', true, { reason })),
+      },
+    });
+    fireEvent.click(screen.getByRole('button', { name: t('lan_pair_button') }));
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain(t(`reason_${reason}`)));
+  });
+});

@@ -105,6 +105,9 @@ DEVICE_SURFACE = frozenset(
 #: Administration that must stay on the machine Nox runs on. Each one is its own negative test.
 ADMINISTRATION = (
     "config.set",
+    "data.status",
+    "data.backups.delete",
+    "data.history.delete",
     "node.computer.release",  # only on the computer Nox runs on, with the PIN
     "secrets.set",
     "secrets.delete",
@@ -125,6 +128,7 @@ ADMINISTRATION = (
     "skills.activate",
     "skills.deactivate",
     "skills.forget",
+    "skills.restore",
     "mcp.servers.list",
     "mcp.servers.add",
     "mcp.servers.approve",
@@ -860,6 +864,7 @@ CALM_SNAPSHOT = frozenset(
         "config.effective",
         "config.get",
         "consent.list",
+        "data.status",
         "day.today",
         "extend.list",
         "health.get",
@@ -918,6 +923,8 @@ LOCKED_SNAPSHOT = frozenset(
         "clip.tag",
         "clip.trim",
         "config.set",
+        "data.backups.delete",
+        "data.history.delete",
         "consent.grant",
         "consent.revoke",
         "day.reminder.add",
@@ -969,6 +976,7 @@ LOCKED_SNAPSHOT = frozenset(
         "skills.activate",
         "skills.deactivate",
         "skills.forget",
+        "skills.restore",
         "stream.audio_track.setup",
         "stream.funken.top",
         "stream.overlay.revoke",

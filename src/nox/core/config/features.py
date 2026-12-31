@@ -26,6 +26,7 @@ __all__ = [
     "CLIP_ROOTS",
     "DEFAULT_CLIPS_ROOT",
     "DEFAULT_CREATIVE_APP_PATTERNS",
+    "ENTITY_ID",
     "AppPattern",
     "ClipsConfig",
     "CreativeConfig",
@@ -38,6 +39,7 @@ __all__ = [
     "RlBudgetConfig",
     "RlCalloutConfig",
     "RlConfig",
+    "UNREADABLE_ENTITIES",
     "RlDetectionConfig",
     "RlReplayConfig",
     "RlRetentionConfig",
@@ -396,6 +398,13 @@ class ClipsConfig(StrictSection):
 # ---- smart home ---------------------------------------------------------------------------------
 
 
+#: Stands in `home.never_bulk` or `home.relays` for entries that could not be read
+#: (`nox.core.config.safety`): nobody knows what was marked, so the home is strict with all of it.
+UNREADABLE_ENTITIES = "(setting unreadable: all)"
+#: One Home Assistant entity id, as it is compared (lower case).
+ENTITY_ID = re.compile(r"[a-z_]+\.[a-z0-9_]+")
+
+
 class HomeConfig(StrictSection):
     """Where the user's own Home Assistant instance lives, and how far Nox may reach into it.
 
@@ -423,6 +432,17 @@ class HomeConfig(StrictSection):
     #: Entity ids a short command (`home.command`) may move although they do not say that they are
     #: harmless. It releases no door, gate, garage or lock. Empty = none.
     quick_targets: list[str] = Field(default_factory=list)
+    #: Covers without a device class that the user confirmed to be blinds. Any other cover without
+    #: one is listed but not moved. A name that says gate, door or garage stays refused.
+    blind_covers: list[str] = Field(default_factory=list)
+    #: Entity ids never switched together with others (freezer, router): only when named alone,
+    #: and no scene or group takes them along.
+    never_bulk: list[str] = Field(default_factory=list)
+    #: Lights and switches wired to something unknown: no short command, no `home.light` and no
+    #: scene or group moves them. A light among them is switched with `home.switch`, which asks.
+    relays: list[str] = Field(default_factory=list)
+    #: Entities without a room (usually scenes) that may be used although `areas_allowed` is set.
+    roomless_allowed: list[str] = Field(default_factory=list)
     #: Reconnect backoff, doubled from `min` up to `max` between two connection attempts.
     min_backoff_s: float = Field(default=1.0, gt=0.0)
     max_backoff_s: float = Field(default=30.0, gt=0.0)
@@ -435,6 +455,23 @@ class HomeConfig(StrictSection):
     @model_validator(mode="after")
     def _backoff_ordered(self) -> HomeConfig:
         return require_ordered(self, "min_backoff_s", "max_backoff_s")
+
+    @field_validator("never_bulk", "relays")
+    @classmethod
+    def _every_mark_counts(cls, value: list[str]) -> list[str]:
+        """A mark that names no entity would protect nothing, so it is refused; the loader then
+        makes the home strict (`nox.core.config.safety`)."""
+        for item in value:
+            entry = item.strip().lower()
+            if entry != UNREADABLE_ENTITIES and not ENTITY_ID.fullmatch(entry):
+                raise ValueError("every entry must be one entity id, such as switch.freezer")
+        return value
+
+    @field_validator("blind_covers", "never_bulk", "relays", "roomless_allowed")
+    @classmethod
+    def _entity_ids(cls, value: list[str]) -> list[str]:
+        """Compared as Home Assistant spells an id: a stray space or capital must not unmark one."""
+        return [item.strip().lower() for item in value if item.strip()]
 
 
 # ---- the user's day: calendar feeds and reminders -----------------------------------------------

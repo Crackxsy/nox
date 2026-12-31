@@ -411,6 +411,12 @@ _LIVE_STATES = frozenset(
 )
 
 
+async def _wait_briefly(starts: Iterable[asyncio.Future[None]]) -> None:
+    """Up to `START_WAIT_S` for the starts under way to end."""
+    if pending := set(starts):
+        await asyncio.wait(pending, timeout=START_WAIT_S)
+
+
 def _unavailable_code(rec: PluginRecord) -> str:
     """Why a plugin that is not running is not running, as a health code."""
     if rec.state is PluginState.FAILED:
@@ -615,6 +621,8 @@ class PluginManager:
         self._halts = 0
         #: Sandbox starts under way, one entry per start.
         self._starting: dict[asyncio.Future[None], PluginRecord] = {}
+        #: The sandbox starts themselves, for a stop to cancel.
+        self._spawns: set[asyncio.Future[Any]] = set()
         self._handlers_registered = False
         self._unsubscribe: Callable[[], None] | None = None
         self._unsubscribe_resume: Callable[[], None] | None = None
@@ -839,6 +847,11 @@ class PluginManager:
     ) -> None:
         self._halts += 1
         starting = dict(self._starting)
+        # A start still under way has no process yet: it is told to give up, and waited for
+        # beside the workers, not after them, so that the two waits do not add up.
+        for spawn in self._spawns:
+            spawn.cancel()
+        given_up = asyncio.ensure_future(_wait_briefly(starting))
         live = [rec for rec in self._records.values() if rec.state in _LIVE_STATES or _alive(rec)]
         results = await asyncio.gather(
             *(self._end(rec, reason, ack_timeout_s, panic_answers) for rec in live),
@@ -849,10 +862,8 @@ class PluginManager:
             for rec, result in zip(live, results, strict=True)
             if isinstance(result, BaseException)
         }
-        # A start still under way has no process yet: wait a moment for it to give up.
-        if starting:
-            await asyncio.wait(starting, timeout=START_WAIT_S)
-            left |= {rec.plugin_id for done, rec in starting.items() if not done.done()}
+        await given_up
+        left |= {rec.plugin_id for done, rec in starting.items() if not done.done()}
         left |= {rec.plugin_id for rec in self._records.values() if _alive(rec)}
         if left:
             raise PluginStopError(f"not stopped: {', '.join(sorted(left))}")
@@ -1051,22 +1062,37 @@ class PluginManager:
             halts = self._halts
             done: asyncio.Future[None] = asyncio.get_running_loop().create_future()
             self._starting[done] = rec
+            spawn: asyncio.Future[Any] | None = None
             try:
-                rec.process = await spawner.spawn(
-                    plugin_id=rec.plugin_id,
-                    plugin_dir=rec.path,
-                    manifest=manifest,
-                    hub_url=self._hub.url,
-                    token=self._tokens.worker_env(client_id)[WORKER_TOKEN_ENV],
+                # A task of its own, so that a stop can give the start up.
+                spawn = asyncio.ensure_future(
+                    spawner.spawn(
+                        plugin_id=rec.plugin_id,
+                        plugin_dir=rec.path,
+                        manifest=manifest,
+                        hub_url=self._hub.url,
+                        token=self._tokens.worker_env(client_id)[WORKER_TOKEN_ENV],
+                    )
                 )
+                self._spawns.add(spawn)
+                rec.process = await spawn
                 # What held when the start began is checked again now that the process exists.
                 if unwanted := self._no_longer_wanted(rec, manifest, halts):
                     await self._abandon(rec, unwanted)
                     return
+            except asyncio.CancelledError:
+                this = asyncio.current_task()
+                given_up = spawn is not None and spawn.cancelled()
+                if not given_up or (this is not None and this.cancelling()):
+                    raise  # this start itself is being cancelled, not just the sandbox's
+                self._transition(rec, PluginState.STOPPED, reason="stopped while starting")
+                return
             except Exception as exc:  # noqa: BLE001 - nothing runs; the record says why
                 await self._fail(rec, f"sandboxed spawn failed: {type(exc).__name__}: {exc}")
                 return
             finally:
+                if spawn is not None:
+                    self._spawns.discard(spawn)
                 done.set_result(None)
                 self._starting.pop(done, None)
             self._transition(rec, PluginState.SPAWNED)

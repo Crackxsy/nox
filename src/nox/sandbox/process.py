@@ -26,19 +26,171 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import os
+import threading
+import time
 from collections import deque
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from pathlib import Path
+from typing import NamedTuple
 
 from nox.core.logging import get_logger
 
 log = get_logger(__name__)
 
-__all__ = ["MessageTooLarge", "ProcessIo", "RestartPolicy", "SandboxProcess"]
+__all__ = [
+    "DiskWatch",
+    "FolderSize",
+    "MessageTooLarge",
+    "ProcessIo",
+    "RestartPolicy",
+    "SandboxProcess",
+    "measure_folder",
+]
 
 _CHUNK = 64 * 1024
 #: Chunks the stdout queue holds before the pump stops reading (and the child blocks on write).
 _QUEUE_CHUNKS = 64
+#: Pause between two measurements of a work directory: longer when one takes long, but not past
+#: the second value.
+_DISK_INTERVAL_S = 0.25
+_DISK_MAX_INTERVAL_S = 2.0
+#: A run may add this many entries to its work directory, however small they are.
+_DISK_MAX_NEW_ENTRIES = 200_000
+#: One measurement may take this long, or this many times as long as the one before the run.
+_DISK_SCAN_S = 10.0
+_SCAN_ALLOWANCE = 3.0
+
+
+class FolderSize(NamedTuple):
+    """One walk over a folder."""
+
+    bytes: int
+    entries: int
+    #: Entries that are there but could not be looked at.
+    unreadable: int
+    seconds: float
+    #: False when the walk was given up: too many entries, too long, or told to stop.
+    complete: bool
+
+
+def measure_folder(
+    folder: str | Path,
+    *,
+    max_entries: int | None = None,
+    max_seconds: float | None = None,
+    stop: threading.Event | None = None,
+) -> FolderSize:
+    """The files below `folder`. Links and junctions are not followed."""
+    started = time.monotonic()
+    root = os.path.abspath(folder)
+    if os.name == "nt" and root[1:2] == ":":
+        root = f"\\\\?\\{root}"  # also what lies deeper than the classic path length
+    total = entries = unreadable = 0
+    pending = [root]
+    complete = True
+
+    def enough() -> bool:
+        return (
+            (stop is not None and stop.is_set())
+            or (max_entries is not None and entries >= max_entries)
+            or (max_seconds is not None and time.monotonic() - started > max_seconds)
+        )
+
+    while pending and complete:
+        try:
+            with os.scandir(pending.pop()) as listing:
+                for entry in listing:
+                    if enough():
+                        complete = False
+                        break
+                    entries += 1
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            if not entry.is_junction():
+                                pending.append(entry.path)
+                            continue
+                        if entry.is_symlink():  # not followed, and its target path is no content
+                            continue
+                        # Not `entry.stat()`: on NTFS the listing keeps the old size of a file
+                        # that is still being written.
+                        total += os.lstat(entry.path).st_size
+                    except FileNotFoundError:  # gone since it was listed
+                        continue
+                    except OSError:
+                        unreadable += 1
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        except OSError:
+            unreadable += 1
+    return FolderSize(total, entries, unreadable, time.monotonic() - started, complete)
+
+
+def _pause(scan_s: float) -> float:
+    return min(_DISK_MAX_INTERVAL_S, max(_DISK_INTERVAL_S, 10 * scan_s))
+
+
+class DiskWatch:
+    """Calls `kill` once a run has grown `folder` past `limit` bytes beyond what it was `before`.
+
+    Too many new entries, a walk that takes too long and entries that cannot be read count as the
+    limit too: what cannot be measured is not assumed to be small. A file that was deleted while
+    still open, and an alternate data stream, are not seen; only a quota of the kernel would.
+    """
+
+    def __init__(
+        self, folder: str | Path, before: FolderSize, limit: int, kill: Callable[[], object]
+    ) -> None:
+        self.exceeded = False
+        self._folder = folder
+        self._before = before
+        self._limit = limit
+        self._kill = kill
+        self._done = threading.Event()
+        self._thread = threading.Thread(target=self._watch, name="nox-sandbox-disk", daemon=True)
+        self._thread.start()
+
+    def _look(self, stop: threading.Event | None) -> bool:
+        """Measure once; True when that is the limit passed."""
+        before = self._before
+        size = measure_folder(
+            self._folder,
+            max_entries=before.entries + _DISK_MAX_NEW_ENTRIES,
+            max_seconds=max(_DISK_SCAN_S, _SCAN_ALLOWANCE * before.seconds),
+            stop=stop,
+        )
+        if size.bytes - before.bytes > self._limit:
+            reason = "bytes"
+        elif size.unreadable > before.unreadable:
+            reason = "unreadable entries"
+        elif not size.complete and not (stop is not None and stop.is_set()):
+            reason = "too many entries or too long to measure"
+        else:
+            return False
+        self.exceeded = True
+        log.warning("sandbox.disk_limit", limit_bytes=self._limit, reason=reason)
+        return True
+
+    def _watch(self) -> None:
+        pause = min(_DISK_INTERVAL_S, _DISK_MAX_INTERVAL_S)
+        while not self._done.wait(pause):
+            started = time.monotonic()
+            if self._look(self._done):
+                with contextlib.suppress(OSError, RuntimeError):  # already gone
+                    self._kill()
+                return
+            pause = _pause(time.monotonic() - started)
+
+    def close(self) -> None:
+        """Stop watching; blocks until a walk that is under way has noticed."""
+        self._done.set()
+        self._thread.join(timeout=10.0)
+
+    def finish(self) -> bool:
+        """Stop watching and look once more; True when the limit was passed."""
+        self.close()
+        return self.exceeded or self._look(None)
 
 
 class MessageTooLarge(ValueError):  # noqa: N818 - parallels SandboxUnavailable

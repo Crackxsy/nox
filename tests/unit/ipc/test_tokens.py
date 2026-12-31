@@ -15,6 +15,7 @@ from nox.ipc.tokens import (
     constant_time_equals,
     generate_token,
     read_session_token,
+    role_token,
 )
 
 
@@ -69,6 +70,25 @@ def test_session_roles_use_session_token() -> None:
     for role in ("shell", "pet", "dashboard"):
         assert store.authenticate(store.session_token, role, f"{role}:1").ok
         assert not store.authenticate(generate_token(), role, f"{role}:1").ok
+
+
+@pytest.mark.parametrize("role", ["pet", "dashboard"])
+def test_a_page_token_is_good_for_its_own_role_only(role: str) -> None:
+    """What ends up in a page's address cannot become the shell, or the other page."""
+    store = TokenStore()
+    token = role_token(store.session_token, role)
+
+    assert token != store.session_token and len(token) >= 40
+    assert store.authenticate(token, role, f"{role}:1").ok
+    for other in {"shell", "pet", "dashboard"} - {role}:
+        assert not store.authenticate(token, other, f"{other}:1").ok
+    assert not store.authenticate(token, role, f"{role}:1", via_lan=True).ok
+    assert not TokenStore().authenticate(token, role, f"{role}:1").ok  # another start
+
+
+def test_no_role_token_stands_in_for_the_shell() -> None:
+    store = TokenStore()
+    assert not store.authenticate(role_token(store.session_token, "shell"), "shell", "shell:1").ok
 
 
 def test_worker_cannot_use_session_token_and_shell_cannot_use_worker_token() -> None:

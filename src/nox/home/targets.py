@@ -29,6 +29,7 @@ from difflib import SequenceMatcher
 from functools import lru_cache
 from typing import Any, Final
 
+from nox.core.config.features import UNREADABLE_ENTITIES
 from nox.home import lexicon
 from nox.home.boundary import (
     CONTROLLABLE_DOMAINS,
@@ -148,6 +149,15 @@ class IntentSnapshot:
     areas: tuple[str, ...] = ()
     #: Entity ids the user released for short commands (`home.quick_targets`).
     released: frozenset[str] = frozenset()
+    #: Entity ids only switched when named alone (`home.never_bulk`).
+    never_bulk: frozenset[str] = frozenset()
+    #: Entity ids no short command moves (`home.relays`).
+    relays: frozenset[str] = frozenset()
+
+    @property
+    def marks_unreadable(self) -> bool:
+        """Whether nobody can tell what the user marked: no lights, nothing for many."""
+        return UNREADABLE_ENTITIES in self.never_bulk | self.relays
 
     @classmethod
     def from_payload(
@@ -170,6 +180,8 @@ class IntentSnapshot:
             entities=entities,
             areas=areas or _areas_of(entities),
             released=frozenset(released),
+            never_bulk=frozenset(map(str, payload.get("never_bulk", ()))),
+            relays=frozenset(map(str, payload.get("relays", ()))),
         )
 
 
@@ -633,8 +645,13 @@ def _opens_a_way_in(entity: KnownEntity) -> bool:
     return names_an_entrance(*texts)
 
 
-def _quick(entity: KnownEntity, released: frozenset[str]) -> bool:
+def _quick(entity: KnownEntity, snapshot: IntentSnapshot) -> bool:
     """Whether a short command may move this without a question. In doubt: no."""
+    released = snapshot.released
+    if entity.entity_id in snapshot.relays or (
+        entity.domain == "light" and snapshot.marks_unreadable
+    ):
+        return False
     if entity.entity_id in released or entity.domain in _QUICK_DOMAINS:
         return True
     if entity.domain == "switch":
@@ -682,13 +699,23 @@ def resolve_targets(
         for entity in chosen
         if entity.entity_id not in left_out and entity.area not in mentions.excluded_rooms
     ]
+    # More than the one thing called by its own name is a command for many.
+    for_many = not mentions.named or len(chosen) > 1
+    if snapshot.marks_unreadable and (for_many or domain == "light"):
+        return None
+    protected: set[str] = set()
+    if for_many:
+        protected = {e.entity_id for e in chosen if e.entity_id in snapshot.never_bulk}
+    if protected:
+        chosen = [entity for entity in chosen if entity.entity_id not in protected]
+        if not chosen:
+            return None
+        label = f"{label} (ohne {len(protected)} geschützte)"
     # The sentence need not say "Garage" for the thing it means to be in one, so every chosen
     # cover and socket is judged by its own words, and then by what it says it is.
     entrances = [entity for entity in chosen if _opens_a_way_in(entity)]
     asking = [
-        entity
-        for entity in chosen
-        if entity not in entrances and not _quick(entity, snapshot.released)
+        entity for entity in chosen if entity not in entrances and not _quick(entity, snapshot)
     ]
     if entrances or asking:
         if not mentions.everything:
@@ -725,7 +752,7 @@ def best_entity(
     if mentions is None or mentions.joined or len(mentions.named) != 1 or mentions.excluded:
         return None
     entity = mentions.named[0]
-    if mentions.excluded_rooms or _opens_a_way_in(entity) or not _quick(entity, snapshot.released):
+    if mentions.excluded_rooms or _opens_a_way_in(entity) or not _quick(entity, snapshot):
         return None
     if forbidden_reason(entity.entity_id, entity.attributes) is not None:
         return None

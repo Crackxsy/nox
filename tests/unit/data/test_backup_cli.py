@@ -12,6 +12,7 @@ from nox.core.config import BackupConfig
 from nox.data import backup_cli
 from nox.data.backup_service import BackupManager
 from nox.data.db import Database
+from nox.data.repos import MemoryItemRepository
 
 
 class Console:
@@ -50,6 +51,12 @@ def count(manager: BackupManager) -> int:
     return int(row[0])
 
 
+def add_fact(manager: BackupManager) -> None:
+    db = Database(manager.db_path)
+    MemoryItemRepository(db).add(type="user", text="added later", importance=0.5)
+    db.close()
+
+
 def forget_all(manager: BackupManager) -> None:
     db = Database(manager.db_path)
     db.execute("DELETE FROM memory_items")
@@ -72,12 +79,12 @@ def test_restore_after_a_yes_and_latest_skips_its_own_safety_copy(
     manager: BackupManager,
 ) -> None:
     backup_cli.create_now(manager, lambda _line: None)
-    forget_all(manager)
+    add_fact(manager)  # what tells the live database from the backup: deletions are not undone
     console = Console(answer=True)
     for _ in range(2):
         code = backup_cli.restore(manager, "latest", say=console.say, confirm=console.confirm)
         assert code == 0, console.text
-        assert count(manager) == 1  # not the empty copy the first restore saved
+        assert count(manager) == 1  # not the copy of two the first restore saved
 
 
 def test_restore_refuses_names_that_are_no_backup(manager: BackupManager) -> None:

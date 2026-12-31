@@ -38,6 +38,8 @@ IMMEDIATE_PATH_PREFIXES: tuple[str, ...] = (
 IMMEDIATE_REASON_PREFIXES: tuple[str, ...] = ("mode", "kill", "privacy", "task", "panic", "safe")
 #: Privacy modes in which no window title is kept.
 NO_TITLE_MODES: tuple[PrivacyMode, ...] = (PrivacyMode.PRIVATE, PrivacyMode.OFFLINE)
+#: How many checkpoints, newest first, a restore tries before it starts fresh.
+RESTORE_ATTEMPTS = 20
 
 
 class StatePathError(KeyError):
@@ -70,6 +72,16 @@ def _dynamic_dict_container(state: Any, parts: list[str], path: str) -> dict[str
     except StatePathError:
         return None
     return container if isinstance(container, dict) else None
+
+
+def _newest_checkpoints(repo: StateCheckpointRepository) -> list[tuple[int, bytes]]:
+    """(id, JSON) of the newest checkpoints, newest first. As bytes, so that text the database
+    cannot decode is one more unreadable row and not an error."""
+    rows = repo._db.fetch_all(  # the repository itself only offers the newest one
+        "SELECT id, CAST(json AS BLOB) AS json FROM state_checkpoints ORDER BY id DESC LIMIT ?",
+        (RESTORE_ATTEMPTS,),
+    )
+    return [(int(row["id"]), bytes(row["json"] or b"")) for row in rows]
 
 
 class NoxStateManager:
@@ -237,30 +249,35 @@ class NoxStateManager:
         self._pending_reason = ""
 
     async def restore_latest(self) -> bool:
-        """Replace the live state with the newest checkpoint. False -> keep the fresh state."""
+        """Replace the live state with the newest checkpoint that can be read, so one broken row
+        does not cost the whole state. False -> keep the fresh state."""
         if self._repo is None:
             return False
-        row = self._repo.latest()
-        if row is None:
-            return False
-        try:
-            restored = NoxState.model_validate_json(row.state_json)
-        except ValidationError as exc:
-            self._log.warning("state.restore_invalid", checkpoint_id=row.id, error=str(exc)[:200])
-            return False
-        if restored.schema_version != NoxState().schema_version:
-            self._log.warning(
-                "state.restore_schema_mismatch",
-                found=restored.schema_version,
-                expected=NoxState().schema_version,
-            )
-            return False
-        async with self._lock:
-            self._state = restored
-            self._last_checkpoint_version = restored.version
-            self._no_titles = restored.privacy.mode in NO_TITLE_MODES
-        self._log.info("state.restored", version=restored.version, checkpoint_id=row.id)
-        return True
+        for checkpoint_id, state_json in _newest_checkpoints(self._repo):
+            try:
+                restored = NoxState.model_validate_json(state_json)
+            except ValidationError as exc:
+                # Where it failed, never what was in it: a checkpoint holds a window title.
+                fields = sorted({".".join(map(str, e["loc"])) for e in exc.errors()})
+                self._log.warning(
+                    "state.restore_invalid", checkpoint_id=checkpoint_id, fields=fields[:10]
+                )
+                continue
+            if restored.schema_version != NoxState().schema_version:
+                self._log.warning(
+                    "state.restore_schema_mismatch",
+                    checkpoint_id=checkpoint_id,
+                    found=restored.schema_version,
+                    expected=NoxState().schema_version,
+                )
+                continue
+            async with self._lock:
+                self._state = restored
+                self._last_checkpoint_version = restored.version
+                self._no_titles = restored.privacy.mode in NO_TITLE_MODES
+            self._log.info("state.restored", version=restored.version, checkpoint_id=checkpoint_id)
+            return True
+        return False
 
     async def close(self) -> None:
         await self.flush()

@@ -22,6 +22,12 @@ export interface LanStatus {
   caFingerprint: string;
   caUrl: string;
   /** A security PIN is set and required (for a paired device: to pair, remove others, allow). */
+  /** Closed because this is not a confirmed home network. */
+  paused: boolean;
+  /** While paused: confirming would cover more than one network. */
+  several: boolean;
+  /** While `several`: what to send along when the person confirms exactly these. */
+  networks: string;
   pinSet: boolean;
 }
 
@@ -91,6 +97,9 @@ export function parseLanStatus(payload: unknown): LanStatus | null {
     caFingerprint: str(p.ca_fingerprint) ? p.ca_fingerprint : '',
     caUrl,
     pinSet: p.pin_set === true,
+    paused: p.paused === true,
+    several: p.several === true,
+    networks: str(p.networks) ? p.networks : '',
   };
 }
 

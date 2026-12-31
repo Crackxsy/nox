@@ -22,7 +22,7 @@ from nox.data.backup import (
 )
 from nox.data.backup_service import BackupManager, BackupScheduler
 from nox.data.db import Database
-from nox.data.recovery import RecoveryNotice, save_notice
+from nox.data.recovery import RecoveryNotice, acknowledge, save_notice
 
 
 class Clock:
@@ -338,3 +338,189 @@ def test_the_start_message_reaches_the_console(
     err = capsys.readouterr().err
     assert "nicht genug Platz für die Sicherung vor dem Update" in err
     assert str(tmp_path) not in err
+
+
+# ---- how long a copy lives -----------------------------------------------------------------------
+
+
+def test_switched_off_the_newest_copy_expires_too(tmp_path: Path) -> None:
+    clock = Clock()
+    on = manager(tmp_path, clock, max_age_days=14)
+    make_database(on)
+    on.create("auto")
+    off = manager(tmp_path, clock, enabled=False, max_age_days=14)
+    clock.now += timedelta(days=14)
+    off.tick()
+    assert len(off.backups()) == 1  # not older than the limit yet
+    clock.now += timedelta(minutes=1)
+    off.tick()
+    assert off.backups() == []
+    assert list((tmp_path / "backups").iterdir()) == []
+
+
+def test_the_newest_copy_you_made_stays_until_you_delete_it(tmp_path: Path) -> None:
+    clock = Clock()
+    on = manager(tmp_path, clock, max_age_days=14)
+    make_database(on)
+    older = on.create("manual").path
+    clock.now += timedelta(days=1)
+    mine = on.create("manual").path
+    clock.now += timedelta(days=1)
+    on.create("auto")
+    off = manager(tmp_path, clock, enabled=False, max_age_days=14)
+    clock.now += timedelta(days=90)
+    off.tick()
+    assert [info.path for info in off.backups()] == [mine]
+    assert not older.exists()
+
+
+def test_the_number_kept_does_not_push_out_the_copy_you_made(tmp_path: Path) -> None:
+    clock = Clock()
+    backups = manager(tmp_path, clock, keep_count=2)
+    make_database(backups)
+    mine = backups.create("manual").path
+    for _ in range(4):
+        clock.now += timedelta(days=1)
+        backups.create("auto")
+    assert mine in [info.path for info in backups.backups()]
+    assert len(backups.backups()) == 3
+
+
+def test_after_a_long_pause_a_minimum_of_copies_stays(tmp_path: Path) -> None:
+    clock = Clock()
+    backups = manager(tmp_path, clock, max_age_days=14)
+    make_database(backups)
+    for _ in range(5):
+        backups.create("auto")
+        clock.now += timedelta(days=1)
+    clock.now += timedelta(days=90)
+    backups.rotate()
+    assert len(backups.backups()) == 3
+    for expected in (3, 3, 3):  # new copies displace the old ones, one by one
+        backups.create("auto")
+        clock.now += timedelta(days=1)
+        assert len(backups.backups()) == expected
+    assert clock.now - min(i.created_at for i in backups.backups()) <= timedelta(days=4)
+
+
+def test_the_minimum_never_exceeds_the_configured_count(tmp_path: Path) -> None:
+    clock = Clock()
+    backups = manager(tmp_path, clock, keep_count=1, max_age_days=14)
+    make_database(backups)
+    backups.create("auto")
+    clock.now += timedelta(days=90)
+    backups.create("auto")
+    assert len(backups.backups()) == 1
+
+
+# ---- a notice that cannot be read ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("content", [b"", b'{"at": "2030-', b"\x00\xff\x00"])
+def test_an_unreadable_notice_stops_backups_and_rotation(tmp_path: Path, content: bytes) -> None:
+    clock = Clock()
+    backups = manager(tmp_path, clock, keep_count=2, max_age_days=1)
+    make_database(backups)
+    for _ in range(2):
+        backups.create("auto")
+        clock.now += timedelta(hours=1)
+    kept = [info.path for info in backups.backups()]
+    notice = backups.db_path.parent / "recovery.json"
+    notice.write_bytes(content)
+    clock.now += timedelta(days=30)
+    assert backups.due() is False
+    backups.tick()
+    assert backups.rotate() == []
+    with pytest.raises(BackupError):
+        backups.create("manual")
+    assert [info.path for info in backups.backups()] == kept
+    assert backups.status()[0] is HealthStatus.LIMITED
+    assert notice.read_bytes() == content  # nothing wrote over it
+
+
+def test_an_unreadable_notice_still_allows_the_copy_before_an_update(tmp_path: Path) -> None:
+    clock = Clock()
+    backups = manager(tmp_path, clock, keep_count=1, max_age_days=1)
+    make_database(backups)
+    first = backups.create("auto")
+    (backups.db_path.parent / "recovery.json").write_text("{", encoding="utf-8")
+    clock.now += timedelta(days=30)
+    backups.create("pre-migration")
+    assert first.path.exists()  # an extra copy, and nothing rotated away
+
+
+def test_acknowledging_keeps_the_unreadable_notice_aside(tmp_path: Path) -> None:
+    backups = manager(tmp_path)
+    make_database(backups)
+    notice = backups.db_path.parent / "recovery.json"
+    notice.write_text("{broken", encoding="utf-8")
+    assert acknowledge(backups.db_path.parent) is True
+    assert not notice.exists()
+    aside = list(backups.db_path.parent.glob("recovery.json.unreadable-*"))
+    assert [p.read_text(encoding="utf-8") for p in aside] == ["{broken"]
+    assert backups.held() is False
+    backups.create("auto")
+
+
+# ---- deleting every copy -------------------------------------------------------------------------
+
+
+def test_purging_deletes_copies_and_set_aside_databases_but_nothing_foreign(
+    tmp_path: Path,
+) -> None:
+    clock = Clock()
+    backups = manager(tmp_path, clock)
+    make_database(backups)
+    backups.create("auto")
+    foreign = [tmp_path / "backups" / "holiday.jpg", tmp_path / "backups" / "nox-notes.db"]
+    damaged = tmp_path / "database" / "damaged" / "20300101T000000000000Z"
+    damaged.mkdir(parents=True)
+    (damaged / "nox.db").write_bytes(b"x")
+    (damaged / "nox.db-wal").write_bytes(b"x")
+    mine = tmp_path / "database" / "damaged" / "my-notes.txt"
+    for file in (*foreign, mine):
+        file.write_text("keep", encoding="utf-8")
+    assert backups.purge() == 3
+    assert backups.backups() == []
+    assert not damaged.exists()
+    assert all(file.read_text(encoding="utf-8") == "keep" for file in (*foreign, mine))
+    assert backups.db_path.is_file()
+
+
+def test_purging_is_refused_while_the_copies_are_held(tmp_path: Path) -> None:
+    backups = manager(tmp_path)
+    make_database(backups)
+    backups.create("auto")
+    save_notice(
+        backups.db_path.parent,
+        RecoveryNotice(at=Clock().now, cause="corrupt", outcome="started_empty"),
+    )
+    with pytest.raises(BackupError):
+        backups.purge()
+    (backups.db_path.parent / "recovery.json").write_text("{", encoding="utf-8")
+    with pytest.raises(BackupError):
+        backups.purge()
+    assert len(backups.backups()) == 1
+
+
+def test_a_purge_cut_off_by_a_locked_file_deletes_the_rest_and_says_so(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = Clock()
+    backups = manager(tmp_path, clock)
+    make_database(backups)
+    for _ in range(3):
+        backups.create("auto")
+        clock.now += timedelta(hours=1)
+    locked = backups.backups()[0].path
+    unlink = Path.unlink
+
+    def refuse(self: Path, missing_ok: bool = False) -> None:
+        if self == locked:
+            raise PermissionError("in use")
+        unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", refuse)
+    with pytest.raises(BackupError):
+        backups.purge()
+    assert [info.path for info in backups.backups()] == [locked]

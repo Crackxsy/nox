@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
@@ -296,3 +297,110 @@ async def test_approved_hosts_and_remembered_grants_end_with_the_skill(tmp_path:
     assert (await svc.activate("dice", pin="1234", by="dashboard"))["ok"]
     assert (await svc.forget("dice", by="dashboard"))["ok"]
     assert plugins.egress == {} and revoked == ["session:dice/"] * 4
+
+
+# -- removing is not destroying ------------------------------------------------------------------
+
+
+async def _learned(svc: SkillService) -> None:
+    await svc.learn("Wuerfeln", capability="dice", by="companion")
+    await svc.wait()
+    record = svc.get("dice")
+    assert record is not None and record.state is SkillState.READY, record
+
+
+async def test_a_removed_skill_can_be_restored_and_is_then_switched_off(tmp_path: Path) -> None:
+    svc, plugins, enabled, _told, audit = service(tmp_path, FakeSkillBuilder())
+    await _learned(svc)
+    assert (await svc.activate("dice", pin=None, by="dashboard"))["ok"]
+
+    assert (await svc.forget("dice", by="companion"))["ok"]
+
+    assert svc.get("dice") is None and svc.records() == []
+    assert not (tmp_path / "plugins" / "dice").exists()
+
+    restored = await svc.restore("dice", by="dashboard")
+
+    assert restored["ok"], restored
+    record = svc.get("dice")
+    assert record is not None and record.state is SkillState.INACTIVE
+    assert record.approved_hosts == [] and record.version == 1
+    assert not (tmp_path / "plugins" / "dice").exists(), "nothing runs again without a click"
+    assert enabled[-1] == ("dice", False)
+    assert audit.rows[-1]["action"] == "skill.restore"
+    assert (await svc.activate("dice", pin=None, by="dashboard"))["ok"], "the files are intact"
+
+
+async def test_restore_never_writes_over_a_skill_that_is_there(tmp_path: Path) -> None:
+    svc, *_ = service(tmp_path, FakeSkillBuilder())
+    await _learned(svc)
+    assert (await svc.forget("dice", by="dashboard"))["ok"]
+    await _learned(svc)
+    before = svc.get("dice")
+
+    refused = await svc.restore("dice", by="dashboard")
+
+    assert not refused["ok"]
+    assert svc.get("dice") == before
+
+
+@pytest.mark.parametrize("skill_id", ["nothing", "..", "../skills", ".trash", "a/b", "C:\\x", ""])
+async def test_only_a_skill_id_is_restored_or_removed(tmp_path: Path, skill_id: str) -> None:
+    svc, plugins, *_ = service(tmp_path, FakeSkillBuilder())
+    await _learned(svc)
+    # A record that a path could reach from the skills folder must not count as a skill.
+    (tmp_path / "skill.json").write_text(
+        (tmp_path / "skills" / "dice" / "skill.json").read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+
+    assert not (await svc.restore(skill_id, by="dashboard"))["ok"]
+    assert not (await svc.forget(skill_id, by="dashboard"))["ok"]
+    assert (tmp_path / "skills" / "dice" / "skill.json").is_file()
+
+
+async def test_a_skill_that_cannot_be_moved_away_is_not_deleted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    svc, _plugins, enabled, _told, audit = service(tmp_path, FakeSkillBuilder())
+    await _learned(svc)
+
+    def locked(_self: Path, _target: Path) -> Path:
+        raise PermissionError("in use")
+
+    monkeypatch.setattr(Path, "rename", locked)
+
+    answer = await svc.forget("dice", by="dashboard")
+
+    assert not answer["ok"]
+    assert svc.get("dice") is not None
+    assert (tmp_path / "skills" / "dice" / "versions" / "1" / "manifest.yaml").is_file()
+    assert enabled[-1] == ("dice", False), "it stays switched off"
+    assert audit.rows[-1]["result"] == "failed"
+
+
+async def test_two_removals_at_once_keep_one_restorable_copy(tmp_path: Path) -> None:
+    svc, *_ = service(tmp_path, FakeSkillBuilder())
+    await _learned(svc)
+
+    both = await asyncio.gather(
+        svc.forget("dice", by="dashboard"), svc.forget("dice", by="companion")
+    )
+
+    assert any(answer["ok"] for answer in both)
+    assert (await svc.restore("dice", by="dashboard"))["ok"]
+
+
+async def test_the_skill_trash_is_bounded_and_keeps_the_newest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("nox.skills.service.TRASH_KEEP", 2)
+    svc, *_ = service(tmp_path, FakeSkillBuilder())
+    for name in ("one", "two", "three"):
+        await svc.learn("Wuerfeln", capability=name, by="companion")
+        await svc.wait()
+        assert (await svc.forget(name, by="dashboard"))["ok"]
+
+    assert len(list((tmp_path / "skills" / ".trash").iterdir())) == 2
+    assert not (await svc.restore("one", by="dashboard"))["ok"]
+    assert (await svc.restore("three", by="dashboard"))["ok"]

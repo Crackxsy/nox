@@ -43,6 +43,7 @@ __all__ = [
     "ARCHIVE_NAME",
     "BACKUP_NAME",
     "SIDE_FILES",
+    "backup_files",
     "BackupError",
     "BackupInfo",
     "BackupKind",
@@ -68,6 +69,8 @@ __all__ = [
 BackupKind = Literal["auto", "manual", "pre-migration", "pre-restore"]
 DbStatus = Literal["ok", "missing", "empty", "corrupt", "unreadable"]
 
+#: The copies Nox makes by itself; a minimum of them outlives its age (`prune_backups`).
+_SCHEDULED: tuple[BackupKind, ...] = ("auto", "pre-migration")
 _STAMP = "%Y%m%dT%H%M%S%fZ"
 BACKUP_NAME = re.compile(r"^nox-(\d{8}T\d{12}Z)-(auto|manual|pre-migration|pre-restore)\.db$")
 ARCHIVE_NAME = re.compile(r"^(nox-(\d{8}T\d{12}Z)-[a-z-]+)\.files\.zip(\.partial)?$")
@@ -447,12 +450,20 @@ def prune_backups(
     protect: Collection[Path] = (),
     keep_archive: Path | None = None,
     keep_expired: bool = False,
+    min_keep: int = 1,
+    expire_newest: bool = False,
 ) -> list[Path]:
     """Delete backups beyond `keep_count` or older than `max_age`. Returns what was deleted.
 
-    The newest backup always stays. A path in `protect` is exempt from the count, never from the
-    age: how long a copy of deleted data may live does not depend on anything else. Half-written
-    copies older than an hour go too.
+    The newest copy the person made themselves (`manual`) always stays, whatever its age, the
+    number of copies or `expire_newest`: only they delete it.
+
+    The newest backup stays, and so do the newest `min_keep` of the copies Nox made by itself
+    (never more than `keep_count`), however old they are: a long pause must not leave a single
+    state to go back to. They make way as newer copies follow. With `expire_newest` - automatic
+    backups are off, so none will follow - every other backup goes with its age, the newest one
+    too. A path in `protect` is exempt from the count, never from the age. Half-written copies
+    older than an hour go too.
 
     `keep_archive`, the last complete zip of notes and settings, is exempt from the count even
     when its database copy goes. From the age it is exempt only with `keep_expired`, which the
@@ -460,10 +471,16 @@ def prune_backups(
     """
     moment = now or datetime.now(UTC)
     removed: list[Path] = []
-    for index, info in enumerate(list_backups(backups_dir)):
-        if index == 0:
+    backups = list_backups(backups_dir)
+    spared: set[Path] = set()
+    if not expire_newest:
+        scheduled = [info.path for info in backups if info.kind in _SCHEDULED]
+        spared = {info.path for info in backups[:1]} | set(scheduled[: min(min_keep, keep_count)])
+    mine = [info.path for info in backups if info.kind == "manual"][:1]
+    for index, info in enumerate(backups):
+        if info.path in mine:
             continue
-        too_old = moment - info.created_at > max_age
+        too_old = moment - info.created_at > max_age and info.path not in spared
         too_many = index >= keep_count and info.path not in protect
         if too_old or too_many:
             if archive_of(info.path) != keep_archive or (too_old and not keep_expired):
@@ -489,11 +506,27 @@ def prune_backups(
     return removed
 
 
-def purge_backups(backups_dir: Path) -> int:
-    """Delete every backup, half-written ones included. Returns how many files went."""
+def backup_files(backups_dir: Path) -> list[Path]:
+    """Every file in `backups_dir` that Nox named: copies, their zips and half-written ones."""
     files = [info.path for info in list_backups(backups_dir)]
     files.extend(_partials(backups_dir))
     files.extend(archive for archive, _ in _archives(backups_dir))
+    return files
+
+
+def purge_backups(backups_dir: Path) -> int:
+    """Delete every backup, half-written ones included. Returns how many files went.
+
+    A file that cannot be deleted (in use, no permission) does not keep the others: every one is
+    tried, then the first failure is raised.
+    """
+    files = backup_files(backups_dir)
+    failure: OSError | None = None
     for file in files:
-        file.unlink(missing_ok=True)
+        try:
+            file.unlink(missing_ok=True)
+        except OSError as exc:
+            failure = failure or exc
+    if failure is not None:
+        raise failure
     return len(files)

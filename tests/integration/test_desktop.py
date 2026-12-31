@@ -19,6 +19,7 @@ import yaml
 
 from nox.app import DEFAULTS_PATH, NoxCore
 from nox.core.config import load_config
+from nox.desktop.win32 import WindowInfo
 from nox.security.model import Decision, PermissionRequest
 from tests._ports import free_port_base
 
@@ -158,3 +159,30 @@ async def test_the_catalogue_knows_about_the_new_tools(core: NoxCore) -> None:
     assert "desktop.windows" in usable and "desktop.processes" in usable
     # The rows for these two shipped with the tools and had to come out of the table.
     assert "process.stop" not in missing and "window.manage" not in missing
+
+
+async def test_the_listing_hides_the_zones_configured_on_this_machine(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Probe:
+        def windows(self) -> list[WindowInfo]:
+            return [WindowInfo(1, "Mein Tagebuch", "editor.exe", 4242, False)]
+
+        def _nothing(self, _handle: int) -> bool:
+            return False
+
+        focus = minimize = restore = close = _nothing
+
+    user_config = tmp_path / "user.yaml"
+    user_config.write_text(yaml.safe_dump({}), encoding="utf-8")
+    monkeypatch.setenv("NOX_USER_CONFIG", str(user_config))
+    monkeypatch.setattr("nox.desktop.install.RealWindowProbe", Probe)
+    config = _config(tmp_path)
+    config.privacy.zones = [*config.privacy.zones, "Tagebuch"]
+    instance = NoxCore(config, voice=False)
+    await asyncio.wait_for(instance.start(), timeout=60)
+    try:
+        result = await _as_model(instance, "desktop.windows")
+        assert [w["title"] for w in result.data["windows"]] == ["[hidden: privacy]"]
+    finally:
+        await asyncio.wait_for(instance.stop(), timeout=30)

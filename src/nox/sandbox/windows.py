@@ -65,6 +65,7 @@ import sys
 import tempfile
 import threading
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -76,6 +77,7 @@ from nox.sandbox.containers import (
     container_name,
 )
 from nox.sandbox.model import (
+    SCRATCH_PREFIX,
     EgressDecl,
     Guarantees,
     Limits,
@@ -83,7 +85,7 @@ from nox.sandbox.model import (
     SandboxMode,
     SandboxUnavailable,
 )
-from nox.sandbox.process import ProcessIo
+from nox.sandbox.process import DiskWatch, ProcessIo, measure_folder
 from nox.sandbox.wfp import FORWARDER_PORTS, ports_by_sid
 
 if TYPE_CHECKING:
@@ -570,6 +572,17 @@ def _grant_container(work: Path, sid: str) -> None:
             )
 
 
+def _is_scratch(work: Path) -> bool:
+    """Whether `work` is a folder made to be a run's work folder (`model.SCRATCH_PREFIX`); only
+    such a folder has its rights replaced. Both paths are resolved, so a junction with that name
+    that leads elsewhere is not one."""
+    return (
+        work.name.startswith(SCRATCH_PREFIX)
+        and work.is_dir()
+        and work.parent == _long_path(Path(tempfile.gettempdir()))
+    )
+
+
 def _long_path(path: Path) -> Path:
     """`path` with every 8.3 component expanded (`RUNNER~1` -> `runneradmin`)."""
     try:
@@ -1020,15 +1033,21 @@ class WindowsSandbox:
         # is expanded by listing each parent folder, which a container may not do - the child
         # would be refused its own work folder.
         if cwd is not None:
-            return _long_path(Path(cwd)), False
+            work = _long_path(Path(cwd))
+            if _is_scratch(work):
+                self._open_workdir(work, sid)
+            return work, False
         work = _long_path(Path(tempfile.mkdtemp(prefix="nox-sbx-")))
+        self._open_workdir(work, sid)
+        return work, True
+
+    def _open_workdir(self, work: Path, sid: str | None) -> None:
         if sid is not None:
             # Only this run's container SID gets its one writable place: a run of another
             # workload class cannot read or write it.
             _grant_container(work, sid)
         else:
             self._w.label_low(str(work))
-        return work, True
 
     def _child_env(
         self,
@@ -1070,6 +1089,7 @@ class WindowsSandbox:
         forwarder: Spawned | None = None
         identity: tuple[int, float] | None = None
         watch: _PortWatch | None = None
+        disk: DiskWatch | None = None
         try:
             port: int | None = None
             ports = range(0)
@@ -1078,6 +1098,7 @@ class WindowsSandbox:
                     work, proxy_socket, limits, sid
                 )
             env = self._child_env(work, port, extra_env, proxy_auth)
+            before = await asyncio.to_thread(measure_folder, work)
             try:
                 spawned = self._w.spawn(
                     argv,
@@ -1092,7 +1113,10 @@ class WindowsSandbox:
             try:
                 if port is not None and identity is not None:
                     watch = _PortWatch(port, identity, ports, spawned.kill)
+                disk = DiskWatch(work, before, limits.disk_bytes, spawned.kill)
                 result = await asyncio.to_thread(_collect, spawned, limits)
+                if await asyncio.to_thread(disk.finish):
+                    result = replace(result, disk_exceeded=True)
                 if watch is not None and watch.problem is not None:
                     raise SandboxUnavailable(
                         f"the run was ended: {watch.problem} while it ran (failing closed)"
@@ -1101,8 +1125,12 @@ class WindowsSandbox:
             finally:
                 if watch is not None:
                     watch.close()
-                spawned.close()
-                _close_fds(spawned)
+                try:
+                    if disk is not None:  # before the handles it would use are closed
+                        await asyncio.to_thread(disk.close)
+                finally:
+                    spawned.close()
+                    _close_fds(spawned)
         finally:
             if forwarder is not None:
                 _release_forwarder(forwarder, identity)
@@ -1162,6 +1190,7 @@ class WindowsSandbox:
                     work, proxy_socket, limits, sid
                 )
             env = self._child_env(work, port, extra_env, proxy_auth)
+            before = await asyncio.to_thread(measure_folder, work)
             spawned = self._w.spawn(
                 argv,
                 cwd=str(work),
@@ -1186,6 +1215,7 @@ class WindowsSandbox:
             # A long-running server: its forwarder's ports are watched for as long as it lives;
             # a foreign listener there ends it (the caller sees the process exit).
             watch.append(_PortWatch(port, identity, ports, spawned.kill))
+        disk = DiskWatch(work, before, limits.disk_bytes, spawned.kill)
         stdin_fd: list[int | None] = [spawned.stdin_fd]
         lanes = {name: _Lane(f"nox-sbx-{spawned.pid}-{name}") for name in ("out", "err", "in")}
         waiter = _Lane(f"nox-sbx-{spawned.pid}-wait")
@@ -1216,13 +1246,16 @@ class WindowsSandbox:
 
         async def cleanup() -> None:
             close_in()
-            for fd in (spawned.stdout_fd, spawned.stderr_fd):
-                with contextlib.suppress(OSError):
-                    os.close(fd)
-            spawned.close()
-            drop_forwarder()
-            for lane in (*lanes.values(), waiter):
-                lane.close()
+            try:
+                await asyncio.to_thread(disk.close)  # before the handles it would use are closed
+            finally:
+                for fd in (spawned.stdout_fd, spawned.stderr_fd):
+                    with contextlib.suppress(OSError):
+                        os.close(fd)
+                spawned.close()
+                drop_forwarder()
+                for lane in (*lanes.values(), waiter):
+                    lane.close()
             if created:
                 await asyncio.to_thread(_best_effort_rmtree, work)
 

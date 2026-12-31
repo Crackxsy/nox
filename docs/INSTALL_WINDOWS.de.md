@@ -90,9 +90,10 @@ funktioniert nicht.
 
 Unter Windows gibt es kein automatisches Update: den neueren Installer über den alten ausführen.
 
-Nox entfernen: *Einstellungen → Apps → Installierte Apps → Nox → Deinstallieren*. Deine Notizen und
-die Daten von Nox (standardmäßig in `%APPDATA%\Nox`) bleiben. Lösche sie selbst, wenn sie weg
-sollen; sieh vorher hinein, denn der voreingestellte Notizordner liegt darin
+Nox entfernen: *Einstellungen → Apps → Installierte Apps → Nox → Deinstallieren*. Dabei wirst du
+gefragt, ob auch die Daten von Nox (standardmäßig in `%APPDATA%\Nox`) gelöscht werden sollen;
+voreingestellt ist Behalten, und deine Notizen werden nie gelöscht. Löschst du den Ordner selbst,
+sieh vorher hinein, denn der voreingestellte Notizordner liegt darin
 ([`PRIVACY.md`](PRIVACY.md)).
 
 ## Für Menschen, die programmieren

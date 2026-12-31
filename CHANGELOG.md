@@ -8,6 +8,27 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 
 ## [Unreleased]
 
+### Changed (network access, tokens and start)
+
+- Network access now runs only in a confirmed home network. After updating, open the Devices page
+  and pair a device once (or run `nox pair`); the page, health and `nox pair` say when it is paused
+  and how to resume. It cannot be confirmed on PPPoE, dial-up or mobile links.
+- Switching network access off while it is paused can no longer be undone by pairing, and no node
+  codes are given out while it is paused.
+- Overlay credentials unused for 90 days expire; overlays that are open stay valid.
+- The pet and dashboard pages get their own token, which no longer counts as the shell.
+- A second start leaves the access token alone and says that Nox is already running.
+- A damaged PIN lockout record counts as one lockout that runs out normally; unreadable state falls
+  back to the previous one; certificates are written atomically and a damaged CA is never replaced
+  silently; a slow sandbox start is cancelled on stop.
+
+### Changed (confirmations and clips)
+
+- Confirmation texts name the worst case (consent given by others, deleting all captures, a cloud
+  model seeing a picture or transcript).
+- Clip export and trim never overwrite an existing file.
+- Titles of protected windows are not given to the model, and full paths work as own privacy zones.
+
 ### Changed (check these after an update)
 
 The [release notes](docs/releases/v0.6.0.md) list what else to check.
@@ -27,6 +48,65 @@ The [release notes](docs/releases/v0.6.0.md) list what else to check.
 - **Tools of MCP servers and self-built skills are checked more thoroughly by their name**, also in
   German and when words are written together. A name that points at locks, doors, gates, alarms or
   valves, or that Nox keeps for itself, is refused, so a tool you had before may be missing.
+- **Breaking: `hands.accept_weak_sandbox` needs an end date.** It only counts together with
+  `hands.accept_weak_sandbox_until` (`YYYY-MM-DD`, at most 7 days ahead). Without one, or after it,
+  it reads as off; the health page says so.
+- **Home Assistant: a cover without a device class is no longer moved** (stopping it still works).
+  If it is a blind, add it to `home.blind_covers`.
+
+### Security (self-extension, sandbox and logs)
+
+- **Self-extension no longer works in your checkout.** The coding session writes in a throwaway
+  folder, and the proposal branch is built from file contents only. The branch you are on is never
+  switched. A checkout with submodules, `include` entries in its git config or git hooks inside the
+  checkout is refused, as is one with uncommitted changes.
+- **A proposal's tests run only in a strong sandbox**, on a copy of the committed files and without
+  network. Without such a sandbox they do not run, and the proposal does not count as passed
+  ([`docs/EXTEND.md`](docs/EXTEND.md)).
+- **Worker processes get a fixed list of environment variables**, not everything Nox was started
+  with, and starting a worker that is already there does not create a second one.
+- **The sandbox has more limits.** On Linux and Windows a run is ended when its work folder grows
+  by more than 2 GiB. Its allowed network access is capped at 64 connections and 2 GiB per run,
+  and a connection with no traffic for five minutes is closed.
+- **Logs also mask phone numbers, IP addresses, street addresses and your account name in paths.**
+  This works by patterns and does not catch everything.
+
+### Changed (Home Assistant)
+
+- `home.never_bulk` names devices that are only switched when named alone, and `home.relays` marks
+  lights and switches wired to something unknown: no short command, scene or group moves them. If
+  one of the two lists cannot be read, lights, scenes and commands for several devices wait.
+- **`home.areas_allowed` now also limits what Nox lists and reads**, not only what it switches.
+  `home.roomless_allowed` releases entries without a room, such as scenes.
+- Nox warns when the access token goes to another computer unencrypted (`http`).
+- When the Home Assistant host gets a new address while Nox runs, the block that keeps commands
+  and the browser away from it follows.
+
+### Fixed (backups, deleting and settings)
+
+- **Restoring a backup no longer brings back what you deleted.** What Nox removed because it had
+  expired does not count as deleted.
+- **A long pause no longer leaves a single backup.** Up to three automatic copies and the newest
+  one you made yourself outlive the age limit. With automatic backups off, only your own newest
+  one does.
+- A recovery notice that cannot be read pauses backups and rotation until you run
+  `nox backup acknowledge`. The audit check also notices when the end of the log was cut off.
+- **Backups and history can be deleted in the dashboard** (Settings › Privacy and security) with
+  your PIN, on the computer Nox runs on.
+- **Uninstalling on Windows asks whether to remove your data.** Keeping it is the default.
+- **Some data now expires.** Rocket League data past its retention time is deleted, and the log of
+  messages from the phone after 30 days.
+- **A removed self-built skill can be restored.** Nox asks before removing it and moves it to a
+  trash folder that keeps the last 20. There is no restore button yet.
+
+### Fixed (privacy zones, questions and settings)
+
+- **You can protect your own programs and window titles** (Settings › Privacy and security).
+  Adding is free; removing needs your PIN if one is set. Changing the zones removes the saved
+  window titles. More bank and health titles are protected from the start.
+- A question before an action now says in one plain sentence what the tool does.
+- Two settings saved at the same moment no longer overwrite each other, and a broken `user.yaml`
+  is reported with its line number.
 
 ### Security (screenshots, pictures and window titles)
 
@@ -98,8 +178,7 @@ The [release notes](docs/releases/v0.6.0.md) list what else to check.
   input or past its time limit is now cancelled in the plugin's process too, self-built skills
   included. A coding session ends its Claude Code CLI and everything it started, also during a
   repair attempt, and a repair that succeeds is reported as finished instead of failed.
-- **Self-extension** switches the checkout back only after the coding session has ended, and a
-  cancelled proposal ends its test run.
+- **Self-extension:** a cancelled proposal ends its test run.
 ### Security
 - CI and the installer build pin every GitHub action to a commit and install uv from hashed
   requirements; CI and `scripts/setup.ps1` refuse a `uv.lock` that no longer fits the project.

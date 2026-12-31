@@ -11,12 +11,12 @@ write and the zone becoming active. This sensor checks the zone itself
 (`PrivacyService.match_zone`, a pure/sync lookup) *before* deciding what to persist: while zoned,
 `user.window_title` and the `sensor.foreground_changed` payload carry an empty string - only
 `user.application` (the process/app identity, "an app was open") and the zone id ever persist, the
-title text never does, in or out of a zone check. In privacy mode private (private mode
-included) and offline no title is persisted or published at all; switching into one of them takes
-the current title out at once (`NoxStateManager` also removes it from the checkpoint history). A
-stop (kill switch) takes the current title out at the next poll.
-`PrivacyService.observe_foreground` still gets
-the real title (it needs it to match), but never stores or forwards it either.
+title text never does, in or out of a zone check. Changed zones make the next poll take the same
+window in again. In privacy mode private (private mode included) and offline no title is persisted
+or published at all; switching into one of them takes the current title out at once
+(`NoxStateManager` also removes it from the checkpoint history). A stop (kill switch) takes the
+current title out at the next poll. `PrivacyService.observe_foreground` still gets the real title
+(it needs it to match), but never stores or forwards it either.
 """
 
 from __future__ import annotations
@@ -53,6 +53,7 @@ class ForegroundSensor:
         self._safe_mode = safe_mode
         self._last: ForegroundInfo | None = None
         self._last_local_only = False
+        self._last_zones = privacy.zones
         self._task: asyncio.Task[None] | None = None
         self.last_error = ""
 
@@ -90,8 +91,10 @@ class ForegroundSensor:
         if self._history is not None:
             self._history.record("foreground", {"process": info.process_name, "changed": False})
         local_only = self._privacy.mode in (PrivacyMode.PRIVATE, PrivacyMode.OFFLINE)
+        zones = self._privacy.zones  # changed zones: the same window counts differently
         if (
             self._last is not None
+            and zones == self._last_zones
             and local_only == self._last_local_only
             and info.title == self._last.title
             and (info.process_name == self._last.process_name)
@@ -108,9 +111,9 @@ class ForegroundSensor:
         #: decide what may persist *before* writing anything - `NoxState` is checkpointed to
         # SQLite, so a zoned title must never reach it even for one write. `match_zone` is a pure
         # lookup (no side effects), safe to call ahead of the actual `observe_foreground()`.
-        zoned = self._privacy.match_zone(info.title, info.process_name) is not None
         await self._state.update("user.application", info.process_name, reason="sensor.foreground")
-        # Asked again: the mode may have been switched while this sample was taken.
+        # Asked after that write: zones or mode may have changed while this sample was taken.
+        zoned = self._privacy.match_zone(info.title, info.process_name) is not None
         local_only = self._privacy.mode in (PrivacyMode.PRIVATE, PrivacyMode.OFFLINE)
         visible_title = "" if zoned or local_only else info.title
         await self._state.update("user.window_title", visible_title, reason="sensor.foreground")
@@ -136,6 +139,7 @@ class ForegroundSensor:
             )
         self._last = info
         self._last_local_only = local_only
+        self._last_zones = zones
         return info
 
     async def _drop_title(self) -> None:

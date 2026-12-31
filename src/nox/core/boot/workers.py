@@ -25,6 +25,7 @@ from nox.core.logging import get_logger
 from nox.ipc.errors import IpcError
 from nox.ipc.server import IpcHub
 from nox.ipc.tokens import TokenStore
+from nox.plugins.manager import worker_environment
 from nox.util.proc import descendants_of, kill_processes, kill_with_children
 from nox.voice.base import TtsRequest
 
@@ -48,6 +49,56 @@ RESTART_WINDOW_S = 600.0
 WATCH_INTERVAL_S = 1.0
 #: A report that takes longer is dropped, so it cannot hold the watch up.
 REPORT_TIMEOUT_S = 10.0
+
+#: What a worker inherits from the core besides `worker_environment`: where the configuration is,
+#: the sound system, the graphics card and what the system says about itself. Nothing else of the
+#: core's environment reaches it - keys and tokens of other programs included.
+_WORKER_ENV = (
+    "NOX_CONFIG_DEFAULTS",
+    "NOX_REPO_ROOT",
+    "PYTHON_KEYRING_BACKEND",
+    "VIRTUAL_ENV",
+    "USER",
+    "USERNAME",
+    "LOGNAME",
+    "TZ",
+    # sound and the session it runs in
+    "PULSE_SERVER",
+    "PULSE_COOKIE",
+    "PULSE_RUNTIME_PATH",
+    "PIPEWIRE_REMOTE",
+    "PIPEWIRE_RUNTIME_DIR",
+    "ALSA_CONFIG_PATH",
+    "AUDIODEV",
+    "DBUS_SESSION_BUS_ADDRESS",
+    "DISPLAY",
+    "WAYLAND_DISPLAY",
+    "XAUTHORITY",
+    # speech models and the hardware that runs them
+    "CUDA_PATH",
+    "CUDA_VISIBLE_DEVICES",
+    "LD_LIBRARY_PATH",
+    "OMP_NUM_THREADS",
+    "HF_HOME",
+    "HF_HUB_CACHE",
+    "HF_HUB_OFFLINE",
+    # Windows
+    "WINDIR",
+    "OS",
+    "PROCESSOR_ARCHITECTURE",
+    "NUMBER_OF_PROCESSORS",
+    "PROGRAMFILES",
+    "PROGRAMFILES(X86)",
+    "PROGRAMW6432",
+    "COMMONPROGRAMFILES",
+    "PUBLIC",
+)
+
+
+def _inherited_environment() -> dict[str, str]:
+    env = worker_environment()
+    env.update({name: os.environ[name] for name in _WORKER_ENV if name in os.environ})
+    return env
 
 
 @dataclass
@@ -180,11 +231,16 @@ class WorkerSupervisor:
         self._workers.pop(service, None)
 
     def spawn(self, service: str) -> bool:
-        """Start a worker process; False when it could not be started."""
+        """Make sure there is a worker process; False when it could not be started.
+
+        One that runs, or is connected, is left as it is: there is never a second one."""
         if self._tokens is None:
             log.error("worker.spawn_before_ipc", service=service)
             return False
-        env = dict(os.environ)
+        if self._alive(service):
+            log.info("worker.already_running", service=service)
+            return True
+        env = _inherited_environment()
         env.update(self._tokens.worker_env(f"worker:{service}"))
         env["NOX_HUB_URL"] = self._hub_url()
         env["NOX_DATA_DIR"] = str(self._data_dir)  # the model files live below it
@@ -200,6 +256,14 @@ class WorkerSupervisor:
         self._workers[service] = WorkerProcess(service=service, process=process)
         log.info("worker.spawned", service=service, pid=process.pid)
         return True
+
+    def _alive(self, service: str) -> bool:
+        worker = self._workers.get(service)
+        if worker is None:
+            return False
+        if worker.process is None:  # not spawned here: it is there while it is connected
+            return worker.client_id is not None
+        return worker.process.poll() is None
 
     def attach(self, service: str, client_id: str) -> WorkerProcess:
         """Record the hub connection a worker authenticated on."""
@@ -254,7 +318,9 @@ class WorkerSupervisor:
         for worker in workers:
             worker.registered.clear()
             worker.client_id = None
-        self._workers.clear()
+            # Only what was ended here goes: one started while this waited stays known.
+            if self._workers.get(worker.service) is worker:
+                del self._workers[worker.service]
 
 
 class WorkerRestarter:

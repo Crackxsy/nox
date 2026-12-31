@@ -9,6 +9,13 @@ from nox.core.boot.retention import purge_expired_text
 from nox.core.config.security import AuditConfig
 
 
+class _Db:
+    """A database with nothing expired in it."""
+
+    def execute(self, *_: Any) -> SimpleNamespace:
+        return SimpleNamespace(rowcount=0)
+
+
 class _Turns:
     async def purge_expired(self) -> int:
         return 0
@@ -38,7 +45,7 @@ async def test_the_configured_periods_reach_the_audit_log(monkeypatch: Any) -> N
     audit = _Audit()
     config = AuditConfig(retention_days_security=400, retention_days_normal=7)
 
-    counts = await purge_expired_text(_Turns(), SimpleNamespace(), audit, audit_config=config)  # type: ignore[arg-type]
+    counts = await purge_expired_text(_Turns(), _Db(), audit, audit_config=config)  # type: ignore[arg-type]
 
     assert audit.inner.calls == [(400, 7)]
     assert counts["audit_log"] == 3
@@ -56,7 +63,7 @@ async def test_without_periods_the_audit_log_is_left_alone(monkeypatch: Any) -> 
         ),
     )
 
-    await purge_expired_text(_Turns(), SimpleNamespace(), audit)  # type: ignore[arg-type]
+    await purge_expired_text(_Turns(), _Db(), audit)  # type: ignore[arg-type]
 
     assert audit.inner.calls == []
     assert warned == ["retention.audit_not_configured"]

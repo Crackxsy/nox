@@ -8,6 +8,7 @@ rather than raising or faking a cut."""
 from __future__ import annotations
 
 import asyncio
+import itertools
 import shutil
 from pathlib import Path
 from typing import Any
@@ -107,13 +108,31 @@ def make_clip_tag_tool(repo: ClipRepository) -> ToolSpec:
     )
 
 
+def _reserve_free(wanted: Path) -> Path:
+    """Blocking. Create an empty file under the first free name (`name`, `name (2)`, ...), so
+    that what is written there never replaces a file."""
+    wanted.parent.mkdir(parents=True, exist_ok=True)
+    for number in itertools.count(1):
+        name = wanted.name if number == 1 else f"{wanted.stem} ({number}){wanted.suffix}"
+        candidate = wanted.with_name(name)
+        try:
+            candidate.touch(exist_ok=False)
+        except FileExistsError:
+            continue
+        return candidate
+    raise AssertionError("unreachable")  # pragma: no cover - the count never ends
+
+
 def _copy_to_export(src: Path, export_root: Path) -> Path | None:
     """Blocking; runs off the event loop via `asyncio.to_thread`. `None` when `src` is missing."""
     if not src.is_file():
         return None
-    export_root.mkdir(parents=True, exist_ok=True)
-    dest = export_root / src.name
-    shutil.copy2(src, dest)  # copy only - the library file (and the recording) stay untouched
+    dest = _reserve_free(export_root / src.name)
+    try:
+        shutil.copy2(src, dest)  # copy only - the library file (and the recording) stay untouched
+    except OSError:
+        dest.unlink(missing_ok=True)
+        raise
     return dest
 
 
@@ -164,11 +183,17 @@ def make_clip_trim_tool(
             # Never raised: a clear, non-crashing result the dashboard can show as-is ( AC).
             return {"ok": False, "clip_id": None, "reason": UNAVAILABLE_REASON}
         src = Path(row.file_path)
-        dest = config.library_root / f"{src.stem}_trim_{int(in_s)}-{int(out_s)}{src.suffix}"
+        wanted = config.library_root / f"{src.stem}_trim_{int(in_s)}-{int(out_s)}{src.suffix}"
+        dest = await asyncio.to_thread(_reserve_free, wanted)
+        written = False
         try:
             await backend.trim(src, dest, in_s=in_s, out_s=out_s)
+            written = True
         except TrimError as exc:
             return {"ok": False, "clip_id": None, "reason": str(exc)}
+        finally:
+            if not written:  # failed or cancelled: the reserved name goes again
+                dest.unlink(missing_ok=True)
         new_row = repo.insert(
             source="marker_promoted" if row.source == "marker_promoted" else row.source,
             trigger_kind=row.trigger_kind,

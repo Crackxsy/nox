@@ -28,6 +28,7 @@ from enum import StrEnum
 
 __all__ = [
     "RESERVED_ENV_KEYS",
+    "SCRATCH_PREFIX",
     "EgressDecl",
     "Guarantees",
     "Limits",
@@ -36,6 +37,11 @@ __all__ = [
     "checked_env",
 ]
 
+
+#: A folder a caller made directly below the system's temporary folder, with this prefix, to be a
+#: run's work folder (`cwd`): the backend gives the confined process access to it. Any other `cwd`
+#: keeps the rights it has.
+SCRATCH_PREFIX = "nox-scratch-"
 
 #: Environment keys a caller may not set through `env=`: they are what point the child at its
 #: work directory and at the egress proxy, so overriding them would undo the confinement (a
@@ -183,6 +189,9 @@ class Limits:
     #: Longest single stdout line a long-running process (`Sandbox.start`) may write - one
     #: JSON-RPC message of an MCP stdio server. Longer lines raise `MessageTooLarge`.
     max_message_bytes: int = 8 * 1024 * 1024
+    #: Most bytes the work directory may grow by during a run before the tree is killed. It is
+    #: measured from outside every moment, so a fast writer gets somewhat past it.
+    disk_bytes: int = 2 * 1024 * 1024 * 1024
 
 
 @dataclass(frozen=True, slots=True)
@@ -196,10 +205,12 @@ class Result:
     timed_out: bool = False
     #: True when stdout or stderr was longer than the limit and the tail was dropped.
     truncated: bool = False
+    #: True when the work directory grew past `Limits.disk_bytes` (the run was killed for it).
+    disk_exceeded: bool = False
 
     @property
     def ok(self) -> bool:
-        return self.exit_code == 0 and not self.timed_out
+        return self.exit_code == 0 and not self.timed_out and not self.disk_exceeded
 
 
 @dataclass(frozen=True, slots=True)
