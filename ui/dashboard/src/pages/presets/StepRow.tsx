@@ -7,6 +7,8 @@
  * the configuration would then reject.
  */
 
+import { useState } from 'react';
+
 import { type PresetAction, type PresetStep, type StepKind, STEP_KINDS, blankStep } from '../../model';
 import { type T } from '../../i18n';
 
@@ -52,6 +54,35 @@ function entitiesField(t: T, step: PresetStep, onChange: (s: PresetStep) => void
         }
         placeholder="light.schreibtisch"
         spellCheck={false}
+      />
+    </label>
+  );
+}
+
+/** The arguments as JSON. Text that is no JSON object yet stays in the field and changes nothing. */
+function ArgumentsField({ t, step, onChange }: { t: T; step: PresetStep; onChange: (s: PresetStep) => void }) {
+  const [text, setText] = useState(() => JSON.stringify(step.arguments ?? {}));
+  const [invalid, setInvalid] = useState(false);
+  return (
+    <label className="setting">
+      <span className="setting-name">{t('presets_field_arguments')}</span>
+      <input
+        className="input"
+        value={text}
+        aria-invalid={invalid}
+        spellCheck={false}
+        onChange={(e) => {
+          setText(e.target.value);
+          let value: unknown = null;
+          try {
+            value = JSON.parse(e.target.value);
+          } catch {
+            value = null;
+          }
+          const ok = typeof value === 'object' && value !== null && !Array.isArray(value);
+          setInvalid(!ok);
+          if (ok) onChange({ ...step, arguments: value as Record<string, unknown> });
+        }}
       />
     </label>
   );
@@ -204,6 +235,22 @@ export function StepRow({ t, step, index, total, actions, onChange, onMove, onRe
             onChange={(e) => onChange({ ...step, text: e.target.value })}
           />
         </label>
+      )}
+
+      {step.kind === 'tool' && (
+        <>
+          <label className="setting">
+            <span className="setting-name">{t('presets_field_tool')}</span>
+            <input
+              className="input"
+              value={step.tool ?? ''}
+              onChange={(e) => onChange({ ...step, tool: e.target.value })}
+              placeholder="obs.scene.switch"
+              spellCheck={false}
+            />
+          </label>
+          <ArgumentsField t={t} step={step} onChange={onChange} />
+        </>
       )}
 
       {step.kind === 'wait' && (

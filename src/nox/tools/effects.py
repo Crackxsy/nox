@@ -37,6 +37,8 @@ _ONLINE_KEEPS = ToolEffects(network=True, persists_content=True)
 _SCREEN = ToolEffects(captures="screen")
 
 TOOL_EFFECTS: Mapping[str, ToolEffects] = {
+    "app.open": _LOCAL,
+    "web.open": _ONLINE,  # the user's browser asks the site
     # The calendar feeds are fetched through the network policy; a call sends nothing of its own.
     **dict.fromkeys(("calendar.today", "calendar.upcoming"), _LOCAL),
     **dict.fromkeys(("capabilities.check", "capabilities.list"), _LOCAL),
@@ -64,6 +66,7 @@ TOOL_EFFECTS: Mapping[str, ToolEffects] = {
     "extend.propose": _ONLINE_KEEPS,  # an online coding session writes the change
     "extend.status": _LOCAL,
     **dict.fromkeys(("file.delete", "file.list", "file.move", "file.read", "file.roots"), _LOCAL),
+    **dict.fromkeys(("file.open", "file.search"), _LOCAL),
     "file.write": _KEEPS,
     "health.read": _LOCAL,
     **dict.fromkeys(("media.control", "media.now_playing"), _LOCAL),
@@ -110,6 +113,7 @@ TOOL_EFFECTS: Mapping[str, ToolEffects] = {
         _ONLINE,
     ),
     "browser.screenshot": ToolEffects(network=True, captures="screen"),
+    **dict.fromkeys(("browserdata.delete", "browserdata.size"), _LOCAL),
     "camera.snapshot": ToolEffects(captures="camera"),
     "mic.record_long": ToolEffects(captures="microphone"),
     "screen.capture": _SCREEN,

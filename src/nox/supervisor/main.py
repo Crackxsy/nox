@@ -50,6 +50,7 @@ import time
 from collections import deque
 from collections.abc import Callable
 from enum import StrEnum
+from functools import partial
 from pathlib import Path
 from typing import Any, TextIO
 
@@ -72,6 +73,7 @@ from nox.security.constants import SECURITY_PATH_ORIGINS
 from nox.security.killstate import KILL_STATE_FILE, KillStateStore
 from nox.supervisor import messages as m
 from nox.supervisor.client import MODE_RESTART
+from nox.supervisor.notice import NoticeKind, native_notice
 
 SRC = Source(role="supervisor", id="supervisor")
 
@@ -242,9 +244,16 @@ def kill_process_tree(pid: int, *, grace_s: float = 1.0) -> list[int]:
 
 class Supervisor:
     def __init__(
-        self, settings: SupervisorSettings, *, clock: Callable[[], float] = time.monotonic
+        self,
+        settings: SupervisorSettings,
+        *,
+        clock: Callable[[], float] = time.monotonic,
+        notice: Callable[[NoticeKind], bool] | None = None,
     ) -> None:
         self._s = settings
+        #: Shows a native box (`nox.supervisor.notice`); blocks, so it runs in its own thread.
+        self._notice = notice
+        self._notice_open = False
         self._clock = clock
         self._log = get_logger(__name__)
         self._token = generate_token()
@@ -273,7 +282,7 @@ class Supervisor:
         self._stopped = asyncio.Event()
         self._hotkey: Any = None
         self._lock = asyncio.Lock()
-        self._bg: set[asyncio.Task[None]] = set()
+        self._bg: set[asyncio.Task[Any]] = set()
 
     # ---- public API --------------------------------------------------------------------------
 
@@ -555,13 +564,10 @@ class Supervisor:
                 self._shell_restarts.append(now)
                 self._log.warning("supervisor.shell_exited", code=self._shell.proc.returncode)
                 self._spawn_shell(safe_mode=self._state == SupervisorState.SAFE_MODE)
+                if self._shell is None:  # it cannot be started at all: nothing tries again
+                    self._give_up_shell(code=None)
             elif not self._shell_gave_up:
-                self._shell_gave_up = True
-                self._log.error(
-                    "supervisor.shell_gave_up",
-                    code=self._shell.proc.returncode,
-                    how="the tray icon is gone; restart Nox",
-                )
+                self._give_up_shell(code=self._shell.proc.returncode)
         if self._state == SupervisorState.SAFE_MODE:
             # Nothing restarts the core in safe mode, but an exited one still has to be collected:
             # `alive()` polls, which reaps it - on Linux it would otherwise stay as a zombie.
@@ -609,10 +615,63 @@ class Supervisor:
             if self._s.shell_command:
                 self._spawn_shell(safe_mode=True)
             self._say_safe_mode()
+            if self._shell is None:  # no window shows the safe mode
+                self._tell("core")
             return
         self._state = SupervisorState.RESTARTING
         self._spawn_core()
         self._state = SupervisorState.RUNNING
+
+    def _give_up_shell(self, *, code: int | None) -> None:
+        self._shell_gave_up = True
+        self._log.error(
+            "supervisor.shell_gave_up", code=code, how="the tray icon is gone; restart Nox"
+        )
+        self._tell("shell")
+
+    def _tell(self, kind: NoticeKind) -> None:
+        """Put up the notice beside everything else: one at a time, never awaited."""
+        notice = self._notice
+        if notice is None or self._notice_open:
+            return
+        loop = asyncio.get_running_loop()
+
+        def answered(restart: bool) -> None:
+            self._notice_open = False
+            if restart and not self._stopped.is_set():
+                task = loop.create_task(self.restart_shell())
+                self._bg.add(task)
+                task.add_done_callback(self._bg.discard)
+
+        def show() -> None:
+            restart = False
+            try:
+                restart = notice(kind)
+            except Exception as exc:  # noqa: BLE001 - a box that cannot open changes nothing
+                self._log.warning("supervisor.notice_failed", error=type(exc).__name__)
+            with contextlib.suppress(RuntimeError):  # the loop is gone: Nox has ended
+                loop.call_soon_threadsafe(answered, restart)
+
+        self._notice_open = True
+        try:
+            threading.Thread(target=show, name="nox-supervisor-notice", daemon=True).start()
+        except RuntimeError:  # no new thread: the log has it
+            self._notice_open = False
+
+    async def restart_shell(self) -> bool:
+        """Start a shell that was given up again, on the person's word. False when there is
+        nothing to start: none configured, one is running, or Nox is stopping."""
+        async with self._lock:
+            if self._stopped.is_set() or self._state == SupervisorState.STOPPED:
+                return False
+            if not self._s.shell_command or (self._shell is not None and self._shell.alive()):
+                return False
+            self._shell_restarts.clear()
+            self._spawn_shell(safe_mode=self._state == SupervisorState.SAFE_MODE)
+            if self._shell is None:
+                self._give_up_shell(code=None)
+                return False
+            return True
 
     def _enter_safe_mode(self, reason: str) -> None:
         self._state = SupervisorState.SAFE_MODE
@@ -944,7 +1003,8 @@ def main(argv: list[str] | None = None) -> int:
             "config.warning", layer=warning.layer, source=warning.source, message=warning.message
         )
     settings = SupervisorSettings.from_config(cfg)
-    supervisor = Supervisor(settings)
+    german = cfg.identity.ui_language.lower().startswith("de")
+    supervisor = Supervisor(settings, notice=partial(native_notice, german=german))
     try:
         asyncio.run(supervisor.run())
     except KeyboardInterrupt:

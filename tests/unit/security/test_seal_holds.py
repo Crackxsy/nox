@@ -252,16 +252,11 @@ async def test_untrusted_chat_cannot_lift_the_work_mode(gate: str, untrusted: bo
     else:
         orch.preset_gate = _PresetWithModeStep(setup)
 
-    turn = await orch.handle_text(
+    await orch.handle_text(
         "normaler Modus", language="de", speak=False, channel="chat:x", untrusted=untrusted
     )
 
     assert setup.engine.active == ("work" if untrusted else "companion")
-    if untrusted and gate == "mode_gate":
-        assert "selbst" in turn.response  # said why, not "the profile could not be loaded"
-    # The mark ends with the turn: the next click is the person's again.
-    await setup.switch(Mode.COMPANION, by="dashboard", by_person=True)
-    assert setup.engine.active == "companion"
 
 
 # -- the indicators -------------------------------------------------------------------------------

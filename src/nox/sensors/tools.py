@@ -49,9 +49,9 @@ def make_sensors_status_read_tool(
 
     return ToolSpec(
         name="sensors.status.read",
-        description="Latest sample from one PC-awareness sensor (or all of them): rates/levels/"
-        "presence only, never window content. Also says what Nox perceives right now: privacy mode "
-        "and zone, microphone, camera, screen.",
+        description="Latest sample from PC sensors. One or all of them: rates, levels and presence "
+        "only, never window content. Also says what Nox perceives right now: privacy mode and "
+        "zone, microphone, camera, screen.",
         input_model=SensorsStatusReadInput,
         risk=Risk.READ,
         side_effects=False,

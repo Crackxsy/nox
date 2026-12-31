@@ -113,6 +113,7 @@ from nox.core.events.system import (
     VoiceCaptureNotice,
     VoiceKillPhrase,
     VoiceStopPhrase,
+    VoiceSttFailed,
 )
 
 __all__ = ["PAYLOAD_MODELS", "validate_payload"]
@@ -125,6 +126,7 @@ PAYLOAD_MODELS: dict[str, type[BaseModel]] = {
     E.VOICE_KILL_PHRASE: VoiceKillPhrase,
     E.VOICE_CAPTURE_NOTICE: VoiceCaptureNotice,
     E.VOICE_STOP_PHRASE: VoiceStopPhrase,
+    E.VOICE_STT_FAILED: VoiceSttFailed,
     E.TTS_STARTED: TtsStarted,
     E.TTS_LEVEL: TtsLevel,
     E.AI_REQUEST_STARTED: AiRequestStarted,

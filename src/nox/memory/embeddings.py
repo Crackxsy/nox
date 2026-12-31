@@ -20,8 +20,9 @@ from __future__ import annotations
 
 import asyncio
 import math
+import re
 from collections import OrderedDict
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Literal, Protocol
 
@@ -48,6 +49,48 @@ QUERY_CACHE_SIZE = 256
 #: existing installations stay valid; it is what makes the cosine score correct for a model that
 #: does not.
 _NORM_TOLERANCE = 1e-6
+
+_HAS_VECTOR = "EXISTS (SELECT 1 FROM vec_map v WHERE v.kind = '{kind}' AND v.ref_id = {ref})"
+#: Rows that wait for a vector. Entries that may not reach a model are never searched for, so
+#: they are not embedded here either.
+_UNEMBEDDED: dict[Kind, str] = {
+    "memory_item": (
+        "SELECT m.id AS id, m.text AS text, NULL AS path FROM memory_items m "  # noqa: S608
+        "WHERE m.privacy_class = 'normal' AND trim(m.text) != '' "
+        f"AND NOT {_HAS_VECTOR.format(kind='memory_item', ref='m.id')}"
+    ),
+    "vault_chunk": (
+        "SELECT c.id AS id, c.text AS text, c.path AS path FROM vault_chunks c "  # noqa: S608
+        "WHERE trim(c.text) != '' "
+        f"AND NOT {_HAS_VECTOR.format(kind='vault_chunk', ref='c.id')}"
+    ),
+}
+_TEXT_OF: dict[Kind, str] = {
+    "memory_item": "SELECT text FROM memory_items WHERE id = ?",
+    "vault_chunk": "SELECT text FROM vault_chunks WHERE id = ?",
+}
+
+_WORD = re.compile(r"\w+")
+#: Words of a question that say nothing about what is asked for (German and English), greetings
+#: included: a keyword search over them alone would hand unrelated entries to the model.
+_STOPWORDS = frozenset(
+    """
+    aber alle alles als am an auch auf aus bei beim bin bis bist bitte da damit dann danke das dass
+    dein deine deinem deinen deiner dem den denn der des dich die dir doch du ein eine einem einen
+    einer eines eigentlich er es etwas euch für fuer gegen gib gibt habe haben hallo hat hatte hey
+    hi hier ich ihm ihn ihr ihre ihren ihrem im in ins ist ja jetzt kann kannst kein keine können
+    mal man mein meine meinem meinen meiner meines mich mir mit möchte muss nach nein nenn nenne
+    nicht noch nochmal nox nur ob oder ohne sag sage sagen schon sehr sein seine seinen seinem
+    seid sie sind so soll sollte sowie über ueber um und uns unser unsere unter viel viele vom von
+    vor wann war waren warum was weil weiß weisst weißt weiss welche welchen welcher welches wem
+    wen wenn wer werde werden wie wieso wieviel will wir wird wissen wo woher wohin wollte weshalb
+    zeig zeige zu zum zur
+    a about and are as at be been but by can could did do does for from had has have he hello her
+    hers him his how i if in is it its may me might my no not of on or our please s she should show
+    t tell thanks that the their them there these they this those to us was we were what when where
+    which who why will with would yes you your know
+    """.split()
+)
 
 
 class EmbedProvider(Protocol):
@@ -131,6 +174,7 @@ class EmbeddingService:
         items: Sequence[tuple[int, str]],
         *,
         batch_size: int = MAX_EMBED_BATCH,
+        still_current: bool = False,
     ) -> int:
         """Embed `(ref_id, text)` pairs in batches of at most `batch_size` - one request per batch,
         one threaded DB pass per batch - and return how many vectors were stored. Like
@@ -155,27 +199,57 @@ class EmbeddingService:
             if len(vectors) != len(batch):
                 log.warning("memory.embed_bad_batch", kind=kind, want=len(batch), got=len(vectors))
                 return stored
-            rows: list[tuple[int, bytes]] = []
-            for (ref_id, _text), vector in zip(batch, vectors, strict=True):
+            rows: list[tuple[int, str, bytes]] = []
+            for (ref_id, text), vector in zip(batch, vectors, strict=True):
                 if len(vector) != self._dimensions:
                     log.warning("memory.embed_bad_shape", kind=kind, ref_id=ref_id)
                     continue
-                rows.append((ref_id, _pack(vector)))
+                rows.append((ref_id, text, _pack(vector)))
             if rows:
-                await asyncio.to_thread(self._store_vectors, kind, rows)
-                stored += len(rows)
+                stored += await asyncio.to_thread(
+                    self._store_vectors, kind, rows, still_current=still_current
+                )
         return stored
 
-    def _store_vectors(self, kind: Kind, rows: list[tuple[int, bytes]]) -> None:
+    def _store_vectors(
+        self, kind: Kind, rows: list[tuple[int, str, bytes]], *, still_current: bool
+    ) -> int:
         """One transaction for a whole batch. Runs in a worker thread (`nox.data.db`: bulk work
         goes through `asyncio.to_thread`, the connection lock makes it safe)."""
+        stored = 0
         with self._db.transaction():
-            for ref_id, blob in rows:
+            for ref_id, text, blob in rows:
+                if still_current:
+                    row = self._db.fetch_one(_TEXT_OF[kind], (ref_id,))
+                    if row is None or row["text"] != text:
+                        continue
+                stored += 1
                 vec_rowid = self._vec_rowid(kind, ref_id, create=True)
                 self._db.execute("DELETE FROM memory_vec WHERE rowid = ?", (vec_rowid,))
                 self._db.execute(
                     "INSERT INTO memory_vec (rowid, embedding) VALUES (?, ?)", (vec_rowid, blob)
                 )
+        return stored
+
+    # ---- catching up ---------------------------------------------------------------------------
+
+    def has_unembedded(self) -> bool:
+        """Whether an entry or a note part still waits for its vector."""
+        return any(self._db.fetch_one(f"{sql} LIMIT 1") is not None for sql in _UNEMBEDDED.values())
+
+    async def backfill(self, *, skip_path: Callable[[str], bool] | None = None) -> int:
+        """Embed what was written while the model server was away; returns how many vectors were
+        stored. `skip_path` keeps zoned notes out. A row changed or deleted while its text was at
+        the model gets no vector."""
+        stored = 0
+        for kind, sql in _UNEMBEDDED.items():
+            rows = [
+                (int(row["id"]), str(row["text"]))
+                for row in self._db.fetch_all(sql)
+                if not (skip_path is not None and row["path"] and skip_path(str(row["path"])))
+            ]
+            stored += await self.embed_and_store_many(kind, rows, still_current=True)
+        return stored
 
     def remove(self, kind: Kind, ref_id: int) -> None:
         vec_rowid = self._vec_rowid(kind, ref_id, create=False)
@@ -206,9 +280,10 @@ class EmbeddingService:
         if not query:
             return []
         vector_hits = await self._search_vector(query, k=k, kind=kind)
-        if vector_hits is not None:
-            return vector_hits
-        return self._search_fts(query, k=k, kind=kind)
+        if not vector_hits:  # no model server, or nothing embedded yet
+            return self._search_fts(query, k=k, kind=kind)
+        # What has no vector yet can only be found by its words.
+        return vector_hits + self._search_fts(query, k=k, kind=kind, unembedded_only=True)
 
     async def _search_vector(
         self, query: str, *, k: int, kind: Kind | None
@@ -281,15 +356,23 @@ class EmbeddingService:
                 break
         return hits
 
-    def _search_fts(self, query: str, *, k: int, kind: Kind | None) -> list[SearchHit]:
+    def _search_fts(
+        self, query: str, *, k: int, kind: Kind | None, unembedded_only: bool = False
+    ) -> list[SearchHit]:
         hits: list[SearchHit] = []
-        fts_query = _fts_escape(query)
+        match = fts_query(query)
+        if not match:
+            return hits
+        items_only = vault_only = ""
+        if unembedded_only:
+            items_only = f"AND NOT {_HAS_VECTOR.format(kind='memory_item', ref='m.id')} "
+            vault_only = f"AND NOT {_HAS_VECTOR.format(kind='vault_chunk', ref='c.id')} "
         if kind in (None, "memory_item"):
             for row in self._db.fetch_all(
-                "SELECT m.id AS id, bm25(memory_items_fts) AS rank FROM memory_items m "
+                "SELECT m.id AS id, bm25(memory_items_fts) AS rank FROM memory_items m "  # noqa: S608
                 "JOIN memory_items_fts f ON f.rowid = m.id WHERE memory_items_fts MATCH ? "
-                "ORDER BY rank LIMIT ?",
-                (fts_query, k),
+                f"{items_only}ORDER BY rank LIMIT ?",
+                (match, k),
             ):
                 hits.append(
                     SearchHit(
@@ -301,10 +384,10 @@ class EmbeddingService:
                 )
         if kind in (None, "vault_chunk"):
             for row in self._db.fetch_all(
-                "SELECT c.id AS id, bm25(vault_chunks_fts) AS rank FROM vault_chunks c "
+                "SELECT c.id AS id, bm25(vault_chunks_fts) AS rank FROM vault_chunks c "  # noqa: S608
                 "JOIN vault_chunks_fts f ON f.rowid = c.id WHERE vault_chunks_fts MATCH ? "
-                "ORDER BY rank LIMIT ?",
-                (fts_query, k),
+                f"{vault_only}ORDER BY rank LIMIT ?",
+                (match, k),
             ):
                 hits.append(
                     SearchHit(
@@ -338,8 +421,23 @@ def _cosine(distance: float) -> float:
     return max(-1.0, min(1.0, 1.0 - (distance * distance) / 2.0))
 
 
-def _fts_escape(query: str) -> str:
-    """FTS5 MATCH treats punctuation specially; quote each token so a query like "what's next"
-    doesn't raise a syntax error."""
-    tokens = [t for t in query.replace('"', " ").split() if t]
-    return " ".join(f'"{t}"' for t in tokens) or '""'
+def search_terms(text: str) -> list[str]:
+    """The telling words of `text`, longer ones without their ending so a plural or a compound
+    still hits."""
+    terms: dict[str, None] = {}
+    for word in _WORD.findall(text.lower()):
+        if word in _STOPWORDS:
+            continue
+        if len(word) >= 6 and word.endswith(("en", "er", "es")):
+            word = word[:-2]
+        elif len(word) >= 5 and word.endswith(("e", "n", "s")):
+            word = word[:-1]
+        terms[word] = None
+    return list(terms)
+
+
+def fts_query(text: str) -> str:
+    """`text` as an FTS5 MATCH expression: any of its telling words may match (BM25 ranks what
+    matches more of them higher), longer ones as a prefix. Empty when nothing telling is left;
+    every word is quoted, so punctuation is harmless."""
+    return " OR ".join(f'"{t}"*' if len(t) >= 4 else f'"{t}"' for t in search_terms(text))

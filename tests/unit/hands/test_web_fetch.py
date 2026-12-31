@@ -7,8 +7,10 @@ import ipaddress
 import httpx
 import pytest
 
+from nox.capabilities.model import CapabilityState
 from nox.hands import web
 from nox.sandbox.netguard import BlockedAddress, NetGuard
+from nox.tools.registry import ToolRegistry
 
 
 @pytest.fixture(autouse=True)
@@ -179,3 +181,23 @@ def test_web_fetch_still_refuses_the_lan() -> None:
     # The exception is for the configured search backend only, never for web.fetch.
     with pytest.raises(BlockedAddress):
         web.safe_url("http://searx.lan:8080/", NetGuard())
+
+
+def test_search_without_a_search_server_is_reported_as_unavailable() -> None:
+    """A tool that can only fail is not offered; the setting counts as it is now."""
+    configured = [""]
+    registry = ToolRegistry()
+    web.register_web_tools(
+        registry,
+        guard=NetGuard(),
+        client_factory=httpx.AsyncClient,
+        settings=lambda: web.WebSettings(enabled=True, searxng_base_url=configured[0]),
+    )
+
+    found = registry.availability("web.search")
+    assert found is not None and found[0] is CapabilityState.UNAVAILABLE
+    assert "searxng_base_url" in found[1]
+    assert registry.availability("web.fetch") is None
+
+    configured[0] = "http://search.example:8080"
+    assert registry.availability("web.search") is None

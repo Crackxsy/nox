@@ -32,7 +32,12 @@ from nox.core.extension import ExtensionRuntime
 from nox.core.health import Check
 from nox.core.health_reasons import DETAIL_IN_LOG, note_detail
 from nox.core.logging import get_logger
-from nox.hands.browser import BrowserSession, BrowserSettings, register_browser_tools
+from nox.hands.browser import (
+    BrowserSession,
+    BrowserSettings,
+    register_browser_data_tools,
+    register_browser_tools,
+)
 from nox.hands.capture_files import CaptureRetention, trusted_folder
 from nox.hands.consent_tools import register_consent_ipc, register_consent_tools
 from nox.hands.consents import ConsentRepository
@@ -273,6 +278,7 @@ def install(core: CoreLike) -> ExtensionRuntime:
             guard,
         )
         register_browser_tools(registry, runtime.browser)
+        register_browser_data_tools(registry, runtime.browser)
         killswitch = getattr(getattr(core, "security", None), "killswitch", None)
         if killswitch is not None:  # the next page tool starts it again
             killswitch.register_stop_hook("hands.browser", runtime.browser.close)

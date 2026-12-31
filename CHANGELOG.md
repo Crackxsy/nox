@@ -51,6 +51,12 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 
 ### Changed (check these after an update)
 
+- Routines can call any tool; programs a routine opens stay running; a routine phrase inside a
+  negation or a longer sentence no longer starts it.
+- Nox's browser uses fields and buttons by number; web search is not offered while no search
+  server is set.
+- A computer-use session names one program; another program in front ends it. The user guide now
+  describes mouse and key combinations.
 The [release notes](docs/releases/v0.6.0.md) list what else to check.
 
 - **Screenshots are off until you turn them on.** Before, they were allowed from the start.
@@ -93,6 +99,10 @@ The [release notes](docs/releases/v0.6.0.md) list what else to check.
 
 ### Changed (Home Assistant)
 
+- Short home commands are carried out without a model only when names, numbers and every word are
+  understood; anything else goes to the model.
+- Smoke, gas, carbon monoxide and water alarms are announced at once and repeated every 30 minutes
+  while they stay on.
 - `home.never_bulk` names devices that are only switched when named alone, and `home.relays` marks
   lights and switches wired to something unknown: no short command, scene or group moves them. If
   one of the two lists cannot be read, lights, scenes and commands for several devices wait.
@@ -200,6 +210,13 @@ The [release notes](docs/releases/v0.6.0.md) list what else to check.
   repair attempt, and a repair that succeeds is reported as finished instead of failed.
 - **Self-extension:** a cancelled proposal ends its test run.
 ### Security
+- Words that may not be yours (for example while Nox controls a PC) start no routine and switch no
+  mode, setting or music. Saying stop also ends a computer-use session. Over remote access,
+  "Vergiss …" reads nothing out and deletes nothing; it says that this works at the computer.
+- While Nox controls input, only requests named in one list stay usable.
+- Restarting the computer with the date set forward no longer ends a PIN lockout.
+- Nox no longer accepts a package's licence terms for you.
+- Your own privacy zones also hold for typing and clicking on paired PCs (update the node).
 - CI and the installer build pin every GitHub action to a commit and install uv from hashed
   requirements; CI and `scripts/setup.ps1` refuse a `uv.lock` that no longer fits the project.
 - `installer/README.md` says how to check a downloaded Windows installer against the signed
@@ -220,6 +237,19 @@ The [release notes](docs/releases/v0.6.0.md) list what else to check.
 - A chat message is limited to 16,000 characters.
 
 ### Fixed
+- Questions in whole sentences now find what Nox remembered, including notes without an
+  embedding; missing embeddings are made up once Ollama is back.
+- The part of an answer you heard before cutting it off is kept. Words the recogniser hardly
+  trusts run no command until you say them again.
+- Saying only "Nox" gets a tone and a movement, a failed recognition is said aloud, and markup,
+  links, emojis and code blocks are no longer read out.
+- Long typing can be stopped with the stop hotkey, the kill switch or a window switch.
+- A satellite whose speech engines do not start retries at most once a minute and keeps nothing
+  half-loaded.
+- "Rollo auf 40 Prozent" moves a blind to that position instead of opening it, and "um 5 Grad
+  wärmer" is no longer taken as a target temperature.
+- "Rollo ein bisschen runter" or "etwas hoch" no longer moves a blind all the way; how far is left
+  to the model, also for switching a lamp on or off.
 - **Stopping ends the programs Nox started.** After a cancel, "stop", the emergency stop or a
   tool's time limit, preset actions, the test run of a change proposal, git, clip trimming,
   package installs, cloud calls, notifications, media commands, MCP servers, plugins, workers,
@@ -269,6 +299,14 @@ The [release notes](docs/releases/v0.6.0.md) list what else to check.
   group is refused unless every member is in an allowed room.
 
 ### Added
+- Nox opens installed programs, web pages, files and folders by name, after asking; it searches
+  your folders and reads Office documents.
+- "Vergiss, dass …" / "forget that …" removes remembered facts after asking which.
+- "In 10 Minuten nochmal" / "Schlummern" puts off the reminder that just went off.
+- A notice when Nox is given up without a window or the window stays gone, with a retry.
+- See and delete what Nox's own browser keeps (`browserdata.size`, `browserdata.delete`).
+- A voice satellite can be given its room (`nox-node voice setup --room`), and Nox is told that
+  unqualified commands spoken there mean that room.
 - **The release carries the Windows installer.** The release workflow builds
   `Nox-Setup-<version>.exe` from the tag, installs, upgrades and uninstalls it on a throw-away
   runner, and attaches it with its SHA-256; it is listed in the signed manifest like the other

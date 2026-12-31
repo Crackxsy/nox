@@ -248,6 +248,20 @@ target:
   answer to a confirmation is refused (a "deny" always counts) and the dashboard and shell keep
   only reading and stopping requests - no skill activation, no MCP approval, no settings, and no
   unmuting of the microphone (the same rule as in a node session: `AccessPolicy`, `nox.security.access`).
+  A session is for **one program**: `computer.session_start` names it by executable name, the
+  confirmation shows it, and every event goes only into its windows (the front window and, for the
+  pointer, the window under it). Another program in front after the first action ends the session;
+  before the first action it is only refused. A program name is what is compared, so every window
+  of that program counts. For a store app the app's own process inside the Windows frame
+  (`ApplicationFrameHost.exe`) counts, and the frame itself cannot be named. A node whose version
+  cannot bind a session is not sent the call; the answer says to update Nox there.
+  `desktop.type_text` sends its text in blocks of 20 characters and asks before each one again:
+  stop hotkey, kill switch, a stop, a game, a waiting confirmation, the foreground window and the
+  checks on that window below. It stops there and says how much had been typed; only one text is
+  typed at a time, and mouse and keys wait meanwhile. A title that the program makes from the
+  first typed line is not judged as a new window while the text is going out; a change of process,
+  or any other title, still is.
+
   The user ends the session with the stop hotkey, which this module never sends, and then answers. Every
   combination with the Windows key, Ctrl+Esc, Alt+Tab, Alt+Esc, Alt+Space, Ctrl+Alt+Del,
   Ctrl+Shift+Esc, the stop hotkey and Alt+F4 on Nox are refused as a convenience. Key-ups after an
@@ -432,7 +446,8 @@ That a PIN was set is noted in the database next to the attempt counter: with an
 `security.secret_store`, or an emptied keyring, the PIN counts as set and cannot be verified, so
 everything that needs it stays closed until the earlier store is back or `nox pin reset` has run.
 A lockout ends only when both the date and the computer's running time say 15 minutes have passed;
-after a restart of the computer only the date is left.
+after a restart of the computer the running time counts from that start, so a date set forward
+ends nothing and the wait is never longer than 15 minutes.
 
 **Forgotten PIN.** Quit Nox and open "Nox - reset the PIN" in the Windows Start menu (it runs
 `nox pin reset`; elsewhere run that command yourself). It removes the PIN without the old one,
@@ -1067,7 +1082,11 @@ voice satellites included (`nox.home.boundary`).
   Anything a conversation leads to is asked under the rule above. Muting the microphone is always
   free; anything else for `voice.mute` - unmuting, and any value that is not literally `true`
   (the field is a strict boolean) - follows the PIN rule. Which requests count as calm is pinned by a snapshot test
-  (`tests/integration/test_lan.py`), so a state-changing `*.status` cannot slip in. A start needs a browser device linked to that node (`node.link`, else
+  (`nox.security.access.CALM_UI_REQUESTS`, `tests/integration/test_lan.py`): a request is calm only
+  by name, never by how its name ends. Two vocabularies stay apart (a test holds them disjoint): a
+  client's *role* says what kind of program talks to the hub (`shell`, `dashboard`, `pet`,
+  `overlay`, `device`, `worker`, `plugin`, `mcp`, `node`, and `remote` for the Telegram companion),
+  a *peer class* only where its connection comes from (`local`, `lan`, `tailnet`; diagnostic). A start needs a browser device linked to that node (`node.link`, else
   `link_required`) and is refused while the lock holds for it (`session_running`); a start
   without a readable report is followed by `computer.session_end`. Stops, kills and disconnects
   never lift the lock themselves - the node ends its session on `nox/kill` and its next report
@@ -1078,7 +1097,10 @@ voice satellites included (`nox.home.boundary`).
   grant and the header line ("Nox steuert gerade Maus und Tastatur auf ...", sent again to a
   dashboard that reconnects) follow the derived state. **No new input-synthesis code:** the node
   calls `nox.desktop.computer_use` and `nox.desktop.keyboard`, the two files the input-synthesis
-  CI guard allows, so the guard needs no exception. Remote-control tools, privacy zones on node
+  CI guard allows, so the guard needs no exception. **The user's own privacy zones** hold there
+  too: the core sends them (`nox/zones`, additions only) right before each call that types or
+  clicks on a node, and sends nothing to a node that does not take them (an older version, no
+  answer). Remote-control tools, privacy zones on node
   screenshots, headless cameras and full-screen video are covered in
   [Accepted limits (nodes)](#accepted-limits-nodes).
 - **Only the core's methods** (`CORE_TO_NODE`) are answered; a node never acts while disconnected

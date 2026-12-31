@@ -176,7 +176,7 @@ def build_world(*, pin: PinGate | None = None) -> World:
         core.registry.register(name, Anything, handler(name), roles=roles)
     core.registry.register("voice.mute", Mute, handler("voice.mute"), roles=roles)
     core.registry.register("strict.change", Strict, handler("strict.change"), roles=roles)
-    core.registry.register("strict.list", Strict, handler("strict.list"), roles=roles)
+    core.registry.register("views.list", Strict, handler("views.list"), roles=roles)
     return world
 
 

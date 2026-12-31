@@ -24,7 +24,7 @@ from nox.core.state import Mode
 
 log = get_logger(__name__)
 
-__all__ = ["Failed", "Feedback", "Mark", "Receipt"]
+__all__ = ["Failed", "Feedback", "Mark", "Receipt", "Unrecorded"]
 
 
 class Receipt(str):
@@ -33,6 +33,10 @@ class Receipt(str):
 
 class Failed(str):
     """An answer that says something did not work: always said, with the error tone."""
+
+
+class Unrecorded(str):
+    """An answer about what is being removed: nothing of the turn goes into the history."""
 
 
 #: Asks the voice worker to play one tone; True when it was played.
@@ -75,6 +79,7 @@ class Feedback:
         bus.subscribe(E.VOICE_MUTED, self._on_muted)
         bus.subscribe(E.SECURITY_PERMISSION_REQUESTED, self._on_question)
         bus.subscribe(E.AI_TURN_FAILED, self._on_failed)
+        bus.subscribe(E.VOICE_STT_FAILED, self._on_failed)
         bus.subscribe(E.SECURITY_KILL_SWITCH, self._on_kill)
         bus.subscribe(E.SYSTEM_STARTED, self._on_started)
         bus.subscribe(E.SYSTEM_MODE_CHANGED, self._on_mode)
@@ -154,13 +159,19 @@ class Feedback:
     def _spawn(self, cue: str) -> None:
         # Never awaited in a handler: it may run inside the delivery of the voice worker's own
         # event, and asking that worker for a tone from there would wait on itself.
-        task: asyncio.Task[object] = asyncio.create_task(self.cue(cue), name=f"nox-cue-{cue}")
+        self._keep(asyncio.create_task(self.cue(cue), name=f"nox-cue-{cue}"))
+
+    def _keep(self, task: asyncio.Task[object]) -> None:
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
     async def _on_transcript(self, event: Event) -> None:
-        if event.payload.get("addressed_to_nox") and str(event.payload.get("text", "")).strip():
-            self._spawn("heard")
+        if not event.payload.get("addressed_to_nox"):
+            return
+        self._spawn("heard")
+        if not str(event.payload.get("text", "")).strip():
+            # The name alone: no answer follows, so show as well that Nox is listening.
+            self._keep(asyncio.create_task(self.move("curious", 1.5), name="nox-listening"))
 
     async def _on_question(self, _: Event) -> None:
         self._questions += 1

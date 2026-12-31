@@ -8,6 +8,8 @@
  */
 
 const de: Record<string, string> = {
+  app_open: 'Nox startet dieses Programm. Rückgängig: ja, du kannst es wieder schließen.',
+  web_open: 'Nox öffnet diese Adresse in deinem Browser. Die Seite erfährt von dem Aufruf. Rückgängig: nein.',
   clip_tag: 'Nox merkt sich ein Schlagwort zu einem Clip. Rückgängig: ja.',
   clip_export: 'Nox speichert eine Kopie eines Clips als neue Datei, vorhandene Dateien bleiben. Rückgängig: ja. Die Kopie lässt sich löschen.',
   clip_trim: 'Nox schneidet einen Clip zu und speichert das Ergebnis als neue Datei, vorhandene Dateien bleiben. Rückgängig: ja. Die Datei lässt sich löschen.',
@@ -27,6 +29,7 @@ const de: Record<string, string> = {
   file_read: 'Nox liest den Inhalt dieser Datei und gibt ihn an das Modell, das antwortet. Antwortet ein Cloud-Modell (Claude), geht der Inhalt an dessen Anbieter. An der Datei ändert sich nichts.',
   file_write: 'Nox schreibt in eine Datei. Wird dabei eine vorhandene Datei ersetzt, ist der alte Inhalt weg.',
   file_move: 'Nox verschiebt oder benennt eine Datei um. Rückgängig: ja, außer es wird dabei eine vorhandene Datei ersetzt.',
+  file_open: 'Nox öffnet diese Datei oder diesen Ordner auf dem Bildschirm. An der Datei ändert sich nichts.',
   file_delete: 'Nox legt eine Datei in den Papierkorb. Rückgängig: ja, von dort.',
   browser_open: 'Nox öffnet eine Seite im Internet. Die Seite erfährt von dem Aufruf. Rückgängig: nein.',
   browser_read: 'Nox liest die geöffnete Seite. Dabei wird nichts geändert.',
@@ -34,6 +37,7 @@ const de: Record<string, string> = {
   browser_click: 'Nox klickt etwas auf einer Internetseite an. Rückgängig: nein.',
   browser_type: 'Nox füllt ein Feld auf einer Internetseite aus. Die Seite kann die Eingabe sofort erhalten. Rückgängig: nein.',
   browser_submit: 'Nox schickt ein Formular auf einer Internetseite ab. Rückgängig: nein.',
+  browserdata_delete: 'Nox löscht Cookies, Zwischenspeicher und Seitendaten seines eigenen Browsers und ist danach auf keiner Internetseite mehr angemeldet. Dein Browser bleibt unberührt. Rückgängig: nein.',
   consent_grant: 'Nox speichert, dass die genannten Personen der Aufnahme zugestimmt haben, und darf sie dann aufnehmen. Erlaube das nur, wenn sie wirklich zugestimmt haben. Du kannst den Eintrag in den Einstellungen zurücknehmen, Aufgenommenes holt das nicht zurück.',
   mic_record_long: 'Nox nimmt mit dem Mikrofon auf, auch was andere sagen. Der Ton wird nach dem Abschreiben verworfen, die Abschrift geht ins Gespräch und gegebenenfalls an ein Cloud-Modell. Rückgängig: nein.',
   package_install: 'Nox installiert ein Programm. Rückgängig: nur teilweise, durch Deinstallieren.',
@@ -96,6 +100,8 @@ const de: Record<string, string> = {
 };
 
 const en: Record<string, string> = {
+  app_open: 'Nox starts this program. Can be undone: yes, you can close it again.',
+  web_open: 'Nox opens this address in your browser. The site learns of the visit. Can be undone: no.',
   clip_tag: 'Nox notes a tag on a clip. Can be undone: yes.',
   clip_export: 'Nox saves a copy of a clip as a new file, existing files stay. Can be undone: yes, delete the copy.',
   clip_trim: 'Nox cuts a clip and saves the result as a new file, existing files stay. Can be undone: yes, delete the file.',
@@ -115,6 +121,7 @@ const en: Record<string, string> = {
   file_read: 'Nox reads what is in this file and gives it to the model that answers. If a cloud model (Claude) answers, the content is sent to its provider. The file is not changed.',
   file_write: 'Nox writes to a file. If that replaces an existing file, its old content is gone.',
   file_move: 'Nox moves or renames a file. Can be undone: yes, unless an existing file is replaced.',
+  file_open: 'Nox opens this file or folder on the screen. The file is not changed.',
   file_delete: 'Nox puts a file into the recycle bin. Can be undone: yes, from there.',
   browser_open: 'Nox opens a web page. The site learns of the visit. Can be undone: no.',
   browser_read: 'Nox reads the open page. Nothing is changed.',
@@ -122,6 +129,7 @@ const en: Record<string, string> = {
   browser_click: 'Nox clicks something on a web page. Can be undone: no.',
   browser_type: 'Nox fills a field on a web page. The site may receive the input at once. Can be undone: no.',
   browser_submit: 'Nox sends a form on a web page. Can be undone: no.',
+  browserdata_delete: 'Nox deletes the cookies, cache and site data of its own browser and is then signed in on no website. Your browser is not touched. Can be undone: no.',
   consent_grant: 'Nox records that the people you name have agreed to be recorded, and may then record them. Allow this only if they really agreed. You can withdraw the entry in the settings, which does not take back what was recorded.',
   mic_record_long: 'Nox records with the microphone, what others say too. The audio is dropped once it is written down, the transcript goes into the conversation and possibly to a cloud model. Can be undone: no.',
   package_install: 'Nox installs a program. Can be undone: only partly, by uninstalling.',

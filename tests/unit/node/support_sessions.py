@@ -136,13 +136,19 @@ def routed_specs(
     answer: Callable[..., Awaitable[dict[str, Any]]],
     *,
     linked: str | None = BROWSER,
+    share_zones: Callable[..., Awaitable[bool]] | None = None,
+    binds_program: Callable[..., bool] | None = None,
 ) -> tuple[dict[str, Any], FakeRegistry, NodeControl, list[Any]]:
     """The core's routed tools for one laptop whose answers come from `answer`, with the
     registry, the session control and the grants they produce."""
     laptop = registry_entry(
         LAPTOP,
         "Laptop",
-        tools={n: "high" for n in ROUTABLE if n.startswith(("screen", "camera", "computer"))},
+        tools={
+            n: "high"
+            for n in ROUTABLE
+            if n.startswith(("screen", "camera", "computer", "desktop.type"))
+        },
         linked=linked,
     )
     laptop.confirmer = True
@@ -165,6 +171,8 @@ def routed_specs(
         control=control,
         captures_root=lambda: tmp_path / "captures",
         privacy=lambda: privacy,
+        share_zones=share_zones,
+        binds_program=binds_program,
     )
     return {s.name: s for s in specs}, registry, control, [granted, notices, ends]
 

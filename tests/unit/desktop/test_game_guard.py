@@ -203,14 +203,14 @@ def _computer(machine: Machine, hands: Hands) -> ComputerUse:
 def test_a_session_is_refused_and_the_user_learns_why() -> None:
     computer = _computer(Machine(services={"vgk"}), Hands())
     with pytest.raises(GameRunningError, match=r"service or driver"):
-        computer.start_session(minutes=5, max_actions=10)
+        computer.start_session(minutes=5, max_actions=10, program="editor")
 
 
 def test_a_full_screen_game_stops_a_running_session_before_the_next_event() -> None:
     machine = Machine()
     hands = Hands()
     computer = _computer(machine, hands)
-    computer.start_session(minutes=5, max_actions=10)
+    computer.start_session(minutes=5, max_actions=10, program="editor")
     machine.screen = FULLSCREEN
     with pytest.raises(ComputerUseError, match=r"full-screen"):
         computer.keys("ctrl+s")
@@ -277,7 +277,7 @@ def test_a_full_screen_program_is_not_called_a_game() -> None:
     machine = Machine(screen=FULLSCREEN)
     computer = _computer(machine, Hands())
     machine.screen = FREE
-    computer.start_session(minutes=5, max_actions=10)
+    computer.start_session(minutes=5, max_actions=10, program="editor")
     machine.screen = FULLSCREEN
     with pytest.raises(GameRunningError) as refused:
         computer.keys("ctrl+s")
@@ -301,7 +301,7 @@ def test_without_a_named_cause_the_old_wording_stays() -> None:
         sender=Hands,  # type: ignore[arg-type]
         audit=lambda *_args: None,
     )
-    computer.start_session(minutes=5, max_actions=10)
+    computer.start_session(minutes=5, max_actions=10, program="editor")
     machine.front = "examplegame.exe"
     with pytest.raises(GameRunningError, match="a game is in the foreground; nothing was sent"):
         computer.keys("ctrl+s")

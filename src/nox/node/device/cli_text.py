@@ -297,6 +297,10 @@ TEXTS: dict[str, dict[str, str]] = {
         "vs_tts_failed": "Die Stimme {engine} konnte nicht geladen werden (Code {code}).",
         "vs_done": "Fertig. Der Knoten nutzt die Modelle beim nächsten Start des "
         "Sprach-Satelliten.",
+        "vs_room_question": "In welchem Raum steht dieses Gerät (wie im Zuhause benannt; leer "
+        "lassen zum Überspringen)",
+        "vs_room_saved": "Raum gespeichert: {room}",
+        "vs_room_unsaved": "Raum nicht gespeichert: {file} ist nicht lesbar.",
     },
     "en": {
         "pair_bad_link": "Not a Nox node link: {error}",
@@ -433,6 +437,10 @@ TEXTS: dict[str, dict[str, str]] = {
         "vs_piper": "Nox does not download Piper voices: put <voice>.onnx(.json) into {where}.",
         "vs_tts_failed": "The {engine} voice could not be downloaded (code {code}).",
         "vs_done": "Done. The node uses the models from its next start of the voice satellite.",
+        "vs_room_question": "Which room is this device in (as your home calls it; leave empty "
+        "to skip)",
+        "vs_room_saved": "Room saved: {room}",
+        "vs_room_unsaved": "Room not saved: {file} cannot be read.",
         "yes": "yes",
         "no": "no",
         "mic_open": "open",

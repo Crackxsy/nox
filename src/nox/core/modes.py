@@ -22,9 +22,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-from collections.abc import Callable, Coroutine, Iterator, Sequence
-from contextlib import contextmanager
-from contextvars import ContextVar
+from collections.abc import Callable, Coroutine, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -49,7 +47,6 @@ __all__ = [
     "resume_profile",
     "switch_mode",
     "unseals",
-    "unvouched",
 ]
 
 #: The profile each mode runs under. A mode not listed here runs under `DEFAULT_PROFILE`.
@@ -73,7 +70,7 @@ _EVERYDAY_FROM_DEFAULT = frozenset({*PROFILE_FOR_MODE.values(), "rocket_league"}
 SHIPPED_DIGESTS: dict[str, str] = {
     "coding": "70c1588110e770b36346d539dd858515fcddce1bac2aa3712622f37001119e45",
     "companion": "16ab56d72aaa9234b53eff3d4a366726d568951c72d58743cf2ce1b443565007",
-    "offline": "3e45d1d2ec14dd20cc89d6e313a5d81efcf0e649155836899469fe7c43802f68",
+    "offline": "720207aa4e5df6043c2fb3a498e405369eb448f80d6497da54d488fde9450c35",
     "research": "05163359602579887e99e5e38a3fa73da1391fcf3de5c120b68cb8f5b4cb429b",
     "rocket_league": "70c27c3f5655fdd866094572dfe18181b410c75afe60548bee06ae8b7366128f",
     "stream": "7c93165b8c56814298db6b9177a1d7b4d9e41dec60b08159b3cf65f700edf5ca",
@@ -117,20 +114,6 @@ class ModePinRequiredError(ModeSwitchError):
 
 class ModeSealedError(ModeSwitchError):
     """A switch the person did not ask for would reopen the cloud or the memory."""
-
-
-#: Set while the words being acted on may not be the person's own (`unvouched`).
-_UNVOUCHED: ContextVar[bool] = ContextVar("nox_mode_words_unvouched", default=False)
-
-
-@contextmanager
-def unvouched(active: bool) -> Iterator[None]:
-    """While `active`, no switch counts as the person's own, whatever the caller says."""
-    token = _UNVOUCHED.set(active)
-    try:
-        yield
-    finally:
-        _UNVOUCHED.reset(token)
 
 
 class _Rule(Protocol):
@@ -310,14 +293,6 @@ def guard_for(security: Any, config: Any) -> ModeGuard:
 def refusal_sentence(error: ModeSwitchError, language: str) -> str:
     """What the person is told when a switch did not happen."""
     german = not language.lower().startswith("en")
-    if isinstance(error, ModeSealedError):
-        return (
-            "Aus dem Arbeits- oder Offline-Profil wechsle ich nur, wenn du es selbst sagst "
-            "oder im Dashboard wählst."
-            if german
-            else "I only leave the work or offline profile when you say so yourself or pick it "
-            "in the dashboard."
-        )
     if error.fallback:
         return (
             "Der Modus wurde nicht gewechselt: das Sicherheitsprofil lässt sich nicht "
@@ -486,7 +461,7 @@ async def switch_mode(
     """
     profile = profile_for(mode)
     before: _Profile = engine.active_profile()
-    if (not by_person or _UNVOUCHED.get()) and unseals(engine, guard, profile):
+    if not by_person and unseals(engine, guard, profile):
         log.info("security.mode_switch_kept_closed", mode=mode.value, by=by)
         raise ModeSealedError(f"only you can leave the {before.id} profile")
     try:

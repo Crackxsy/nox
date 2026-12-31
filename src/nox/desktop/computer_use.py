@@ -14,7 +14,8 @@ ends with the session. A visible notice is shown while it runs, and every action
 
 **Stop means stop.** The kill switch ends the session, and so does `stop_hotkey`
 (Ctrl+Alt+Shift+K by default), read from the key state before every single event, not only
-between actions.
+between actions. The same key, the kill switch and a stop end a `desktop.type_text` under way
+(`typing_stopped`), and while one types, mouse and keys wait.
 
 **Never while a game runs.** The rule `keyboard.py` set holds here too, checked in this module and
 not left to a caller: refused when a watched game is running anywhere, and when any game is in the
@@ -52,6 +53,11 @@ against the user's privacy zones (banking, password manager, mail, chats, ...) a
 hosts, terminals and shells - typing a command there would sidestep the shell tool's sandbox and
 permissions. A window whose program cannot be read is treated as off limits.
 
+**One program per session.** `computer.session_start` names it, the confirmation shows it, and
+nothing goes into a window of another one. A store app's window belongs to the Windows frame
+host; the app's own process inside it is what counts. Another program coming to the front after the
+first action ends the session; before that the action is only refused.
+
 **Steps that cannot be taken back stay with the user.** Shift+Delete and the send shortcut
 Ctrl+Enter are never pressed, nor is Alt with a character (a button's shortcut). A character
 without Ctrl goes only into a text field, and Enter only where the default button it presses passes
@@ -64,6 +70,7 @@ title) and does not close it.
 **Releasing keys respects the game rule too.** Keys that were pressed are released in a `finally`,
 but not into a game: if a game came to the foreground or started meanwhile, the key-ups are
 skipped and logged, and the session ends (the user's next physical key press clears the state).
+The same holds for a mouse button that is down when an action is cut short.
 """
 
 from __future__ import annotations
@@ -72,14 +79,15 @@ import ctypes
 import re
 import sys
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from ctypes import wintypes
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
 from nox.core.globbing import value_matches
 from nox.core.logging import get_logger
-from nox.security.privacy import BUILTIN_ZONES
+from nox.desktop.win32 import FRAME_HOST, hosted_pid
+from nox.security.privacy import BUILTIN_ZONES, ZoneSpec
 
 log = get_logger(__name__)
 
@@ -94,8 +102,10 @@ __all__ = [
     "is_button_class",
     "is_text_class",
     "parse_combo",
+    "program_name",
     "stop_hotkey_vks",
     "terminal_runs_nox",
+    "zone_among",
 ]
 
 PointerAction = Literal["move", "click", "double_click", "right_click", "scroll"]
@@ -112,6 +122,7 @@ MOUSEEVENTF_WHEEL = 0x0800
 MOUSEEVENTF_VIRTUALDESK = 0x4000
 MOUSEEVENTF_ABSOLUTE = 0x8000
 WHEEL_DELTA = 120
+_BUTTON_UPS = {MOUSEEVENTF_LEFTDOWN: MOUSEEVENTF_LEFTUP, MOUSEEVENTF_RIGHTDOWN: MOUSEEVENTF_RIGHTUP}
 SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN = 76, 77, 78, 79
 
 MODIFIERS: dict[str, int] = {"ctrl": 0x11, "alt": 0x12, "shift": 0x10, "win": 0x5B}
@@ -169,6 +180,9 @@ BLOCKED_COMBOS: frozenset[frozenset[str]] = frozenset(
         frozenset({"alt", "space"}),
     }
 )
+#: The shipped stop hotkey, for a caller that passes no reader of the configured one.
+DEFAULT_STOP_HOTKEY = "ctrl+alt+shift+k"
+_TYPING = "Nox is typing; wait until it is done"
 #: Seconds after Nox's last synthetic event during which a confirmation is still refused.
 CONFIRMATION_QUIET_S = 3.0
 #: Refused when Nox itself is in front: closing it would close the dialogs that guard it.
@@ -407,6 +421,17 @@ class GameRunningError(ComputerUseError):
     """A game is running or in front. Nothing is sent anywhere while that is true."""
 
 
+def program_name(name: str) -> str:
+    """The executable name a session is for; raises for anything but one program's name."""
+    text = name.strip().lower()
+    if not text or any(char in text for char in '\\/:*?"<>|'):
+        raise ComputerUseError("name the one program the session is for, such as notepad.exe")
+    text = text if text.endswith(".exe") else f"{text}.exe"
+    if text == FRAME_HOST:
+        raise ComputerUseError("that program frames every store app; name the app itself")
+    return text
+
+
 def parse_combo(combo: str) -> tuple[list[str], str]:
     """`"Ctrl+Shift+S"` -> (["ctrl", "shift"], "s"). Raises `ComputerUseError` for anything else."""
     parts = [_ALIASES.get(p.strip().lower(), p.strip().lower()) for p in combo.split("+")]
@@ -503,6 +528,31 @@ class _GuiThreadInfo(ctypes.Structure):
     )
 
 
+def _keys_down(user32: Any, vks: Sequence[int]) -> bool:
+    state = user32.GetAsyncKeyState
+    return bool(vks) and all(int(state(vk)) & 0x8000 for vk in vks)
+
+
+def hotkey_down(hotkey: str) -> bool:
+    """Whether the keys of `hotkey` are held down now. Raises where that cannot be read."""
+    if sys.platform != "win32" or not hasattr(ctypes, "windll"):
+        raise ComputerUseError("the stop hotkey cannot be read here")
+    return _keys_down(ctypes.windll.user32, stop_hotkey_vks(hotkey))
+
+
+def _framed(pid: int) -> bool:
+    try:
+        return _process_name(pid).lower() == FRAME_HOST
+    except Exception:  # noqa: BLE001 - unreadable: the zone check refuses it anyway
+        return False
+
+
+def _hosted(handle: int, pid: int) -> int:
+    if sys.platform != "win32" or not hasattr(ctypes, "windll"):
+        return pid
+    return hosted_pid(ctypes.windll.user32, handle, pid)
+
+
 class Win32Sender:
     """`SendInput` for one event at a time, plus the reads the guards need."""
 
@@ -532,7 +582,10 @@ class Win32Sender:
         self._user32.GetWindowThreadProcessId(root, ctypes.byref(pid))
         buffer = ctypes.create_unicode_buffer(512)
         self._user32.GetWindowTextW(root, buffer, 512)
-        return int(pid.value), buffer.value, _window_class(root)
+        owner = int(pid.value)
+        if _framed(owner):
+            owner = hosted_pid(self._user32, root, owner)
+        return owner, buffer.value, _window_class(root)
 
     def window_at(self, x: int, y: int) -> tuple[int, str, str]:
         return self._describe(int(self._user32.WindowFromPoint(wintypes.POINT(x, y))))
@@ -560,8 +613,7 @@ class Win32Sender:
         return int(point.x), int(point.y)
 
     def stop_pressed(self) -> bool:
-        state = self._user32.GetAsyncKeyState
-        return bool(self._stop_vks) and all(int(state(vk)) & 0x8000 for vk in self._stop_vks)
+        return _keys_down(self._user32, self._stop_vks)
 
     def _send(self, event: Any) -> None:
         sent = int(self._user32.SendInput(1, ctypes.byref(event), ctypes.sizeof(_Input)))
@@ -618,6 +670,10 @@ class Session:
     started: float
     until: float
     actions_left: int
+    #: The only program whose windows get events (`program_name`).
+    program: str
+    #: Whether an event has gone out: from then on a window switch ends the session.
+    acted: bool = False
 
 
 Audit = Callable[[str, str, str], None]
@@ -649,6 +705,8 @@ class ComputerUse:
         focus_is_text: Callable[[], bool] | None = None,
         default_button: Callable[[], str | None] | None = None,
         runs_shell: Callable[[int], bool] | None = None,
+        stop_pressed: Callable[[], bool] | None = None,
+        stopped: Callable[[], bool] = lambda: False,
     ) -> None:
         self._enabled = enabled
         self._game_running = game_running
@@ -678,6 +736,11 @@ class ComputerUse:
         self._default_button = default_button or _default_button
         #: Whether an interactive shell runs beneath a window's process.
         self._runs_shell = runs_shell or _runs_shell
+        #: The stop hotkey and the kill switch as typing reads them (it has no sender).
+        self._stop_pressed = stop_pressed or (lambda: hotkey_down(DEFAULT_STOP_HOTKEY))
+        self._stopped = stopped
+        self._typing = False
+        self._halted = False
         self._last_event: float | None = None
 
     # -- sessions ------------------------------------------------------------------------------
@@ -693,7 +756,7 @@ class ComputerUse:
             return 0.0
         return max(0.0, self._session.until - self._clock())
 
-    def start_session(self, *, minutes: int, max_actions: int) -> Session:
+    def start_session(self, *, minutes: int, max_actions: int, program: str) -> Session:
         game_running = self._game_running()
         if game_running:
             raise GameRunningError(
@@ -703,9 +766,12 @@ class ComputerUse:
             raise ComputerUseError(
                 "computer use is switched off; it can be turned on in the settings (with the PIN)"
             )
+        program = program_name(program)
         now = self._clock()
-        self._session = Session(started=now, until=now + minutes * 60.0, actions_left=max_actions)
-        self._audit("session.start", "", "ok")
+        self._session = Session(
+            started=now, until=now + minutes * 60.0, actions_left=max_actions, program=program
+        )
+        self._audit("session.start", program, "ok")
         self._notice(True, f"for {minutes} minutes")
         log.warning("desktop.computer_use_started", minutes=minutes, max_actions=max_actions)
         return self._session
@@ -744,6 +810,8 @@ class ComputerUse:
         if self._sender.stop_pressed():
             self.end_session("stop hotkey")
             raise ComputerUseError("stopped by the user's hotkey")
+        if self._typing:
+            raise ComputerUseError(_TYPING)
         return self._sender
 
     def _because(self) -> str:
@@ -761,7 +829,7 @@ class ComputerUse:
         """True while a session is open and for `CONFIRMATION_QUIET_S` after Nox's last event:
         the core then refuses an "allow" answer and privileged dashboard requests, so no click
         Nox synthesised can count as the user's decision."""
-        if self.active:
+        if self.active or self._typing:
             return True
         last = self._last_event
         return last is not None and self._clock() - last < CONFIRMATION_QUIET_S
@@ -792,6 +860,10 @@ class ComputerUse:
         stray = False
         try:
             if handle is not None:
+                if self._program(pid) == FRAME_HOST:
+                    pid = _hosted(handle, pid)
+                    if in_front and self._program(pid) == FRAME_HOST:
+                        return "cannot tell which app is inside this window; nothing is typed"
                 window = (pid, title, self._window_class(handle))
             if self._is_nox(window):
                 return "that is a Nox window; Nox does not type into itself"
@@ -819,6 +891,33 @@ class ComputerUse:
     def mark_input(self) -> None:
         """Typed input counts as Nox's last event: `blocks_confirmation` holds after it too."""
         self._last_event = self._clock()
+
+    def start_typing(self) -> str | None:
+        """Claim the keyboard for one text: why not, or None."""
+        if self._typing:
+            return "Nox is already typing; wait until it is done"
+        self._typing = True
+        self._halted = False
+        return None
+
+    def typing_stopped(self) -> str | None:
+        """Why a text under way stops now, or None: a stop, the kill switch or the hotkey."""
+        try:
+            if self._halted or self._stopped():
+                return "stopped"
+            if self._stop_pressed():
+                self.end_session("stop hotkey")
+                return "stopped by the user's hotkey"
+        except Exception:  # noqa: BLE001 - whether to stop cannot be read: stop
+            return "the stop hotkey cannot be read"
+        return None
+
+    def finish_typing(self) -> None:
+        self._typing = False
+
+    def halt(self) -> None:
+        """A stop: whatever is being typed ends before its next block."""
+        self._halted = True
 
     def _is_nox(self, window: tuple[Any, ...]) -> bool:
         pid, title = int(window[0]), str(window[1])
@@ -886,23 +985,51 @@ class ComputerUse:
         if refusal is not None:
             raise ComputerUseError(refusal)
 
+    def _in_program(self, window: tuple[Any, ...]) -> bool:
+        """Whether a window is the session's program; one that cannot be told is not."""
+        pid = int(window[0])
+        if pid == DRY_RUN_PID and isinstance(self._sender, DryRunSender):
+            return True
+        return self._session is not None and self._program(pid) == self._session.program
+
+    def _follow(self, front: tuple[Any, ...]) -> None:
+        """Another program in front after the first action ends the session."""
+        session = self._session
+        if session is not None and session.acted and not self._in_program(front):
+            self.end_session("another program came to the front")
+            raise ComputerUseError(
+                f"another program came to the front of {session.program}; the session has ended"
+            )
+
+    def _refuse_unbound(self, window: tuple[Any, ...]) -> None:
+        if not self._in_program(window):
+            program = self._session.program if self._session is not None else ""
+            raise ComputerUseError(
+                f"this session is for {program}; nothing goes into another program's window"
+            )
+
     def _event_guard(self, *, pointer: bool) -> Sender:
         """Everything that must hold right before one single input event."""
         sender = self._guard()
+        front = sender.foreground()
+        self._follow(front)
         if self._confirmation_pending():
             raise ComputerUseError(
                 "a Nox confirmation is waiting for your answer; nothing is sent until it is given"
             )
-        front = sender.foreground()
         if self._is_nox(front):
             raise ComputerUseError("a Nox window is in front; Nox does not click itself")
         self._refuse_off_limits(front)
+        self._refuse_unbound(front)
         if pointer:
             under = sender.window_at(*sender.cursor())
             if self._is_nox(under):
                 raise ComputerUseError("the pointer is on a Nox window; Nox does not click itself")
             self._refuse_off_limits(under)
+            self._refuse_unbound(under)
         self._last_event = self._clock()
+        assert self._session is not None
+        self._session.acted = True
         return sender
 
     def _spend(self) -> None:
@@ -915,6 +1042,7 @@ class ComputerUse:
         self, action: PointerAction, x: int | None = None, y: int | None = None, amount: int = 0
     ) -> str:
         sender = self._guard()
+        self._follow(sender.foreground())
         if x is not None and y is not None:
             left, top, width, height = sender.screen()
             if not (left <= x < left + width and top <= y < top + height):
@@ -923,6 +1051,7 @@ class ComputerUse:
                 # Not even a move: a pointer resting on a Nox dialog is one click from "Allow".
                 raise ComputerUseError("that point is on a Nox window; Nox does not click itself")
             self._refuse_off_limits(sender.window_at(x, y))
+            self._refuse_unbound(sender.window_at(x, y))
             ax = round((x - left) * 65535 / max(1, width - 1))
             ay = round((y - top) * 65535 / max(1, height - 1))
             self._event_guard(pointer=False).mouse(
@@ -935,16 +1064,21 @@ class ComputerUse:
             "right_click": [(MOUSEEVENTF_RIGHTDOWN, 0), (MOUSEEVENTF_RIGHTUP, 0)],
             "scroll": [(MOUSEEVENTF_WHEEL, max(-10, min(10, amount)) * WHEEL_DELTA)],
         }[action]
-        for flags, data in steps:
-            # Before every down, up and wheel event: game, stop key, Nox under the cursor, Nox in
-            # front, a confirmation waiting, a privacy zone or a terminal.
-            guarded = self._event_guard(pointer=True)
-            if flags == MOUSEEVENTF_LEFTDOWN:
-                point = guarded.cursor()
-                button = getattr(guarded, "button_at", None)
-                label = button(*point) if button is not None else ""
-                self._refuse_commit(guarded.window_at(*point), label)
-            guarded.mouse(0, 0, flags, data)
+        held = 0  # the button-up that is still owed
+        try:
+            for flags, data in steps:
+                # Before every down, up and wheel event: game, stop key, Nox under the cursor, Nox
+                # in front, a confirmation waiting, a privacy zone or a terminal.
+                guarded = self._event_guard(pointer=True)
+                if flags == MOUSEEVENTF_LEFTDOWN:
+                    point = guarded.cursor()
+                    button = getattr(guarded, "button_at", None)
+                    label = button(*point) if button is not None else ""
+                    self._refuse_commit(guarded.window_at(*point), label)
+                guarded.mouse(0, 0, flags, data)
+                held = _BUTTON_UPS.get(flags, 0)
+        finally:
+            self._release_button(held)
         self._spend()
         target = "" if x is None else f"{x},{y}"
         self._audit(f"pointer.{action}", target, "ok")
@@ -953,7 +1087,9 @@ class ComputerUse:
     def keys(self, combo: str) -> str:
         mods, key = parse_combo(combo)
         sender = self._guard()
-        nox_in_front = self._is_nox(sender.foreground())
+        front = sender.foreground()
+        self._follow(front)
+        nox_in_front = self._is_nox(front)
         refusal = combo_refusal(mods, key, nox_in_front=nox_in_front)
         if refusal is not None:
             self._audit("keys", "+".join([*mods, key]), "refused")
@@ -990,6 +1126,18 @@ class ComputerUse:
         name = "+".join([*mods, key])
         self._audit("keys", name, "ok")
         return name
+
+    def _release_button(self, up: int) -> None:
+        """Let a button go that is still down, so it does not stay held - never into a game."""
+        if not up or self._sender is None:
+            return
+        game_running = self._game_running() or self._game_in_foreground()
+        if game_running:
+            log.warning("desktop.computer_use_button_up_skipped")
+            self.end_session("a game came to the foreground")
+            return
+        self._last_event = self._clock()
+        self._sender.mouse(0, 0, up)
 
     def _release(self, pressed: list[int]) -> None:
         """Release what was pressed - but never into a game (the rule holds for key-ups too)."""
@@ -1152,14 +1300,19 @@ def terminal_runs_nox(pid: int, *, is_nox: Callable[[int], bool]) -> bool:
     return False
 
 
-def _builtin_zone(title: str, process: str) -> str | None:
-    """The zone of a window by the shipped patterns, for a caller without a privacy service."""
-    for zone in BUILTIN_ZONES.values():
+def zone_among(zones: Iterable[ZoneSpec], title: str, process: str) -> str | None:
+    """The first of `zones` a window belongs to, by its title or program name."""
+    for zone in zones:
         if (title and any(value_matches(title, p) for p in zone.window_titles)) or (
             process and any(value_matches(process, p) for p in zone.processes)
         ):
             return zone.id
     return None
+
+
+def _builtin_zone(title: str, process: str) -> str | None:
+    """The zone of a window by the shipped patterns, for a caller without a privacy service."""
+    return zone_among(BUILTIN_ZONES.values(), title, process)
 
 
 def _process_name(pid: int) -> str:

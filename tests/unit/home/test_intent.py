@@ -68,8 +68,8 @@ def test_a_room_written_without_its_umlaut_still_matches() -> None:
     assert _match("mach das licht in der kueche aus").entity_ids == ("light.kueche",)
 
 
-def test_a_typo_in_the_room_name_still_matches() -> None:
-    assert _match("mach das licht im wohnzimer aus").tool == "home.light"
+def test_a_room_name_that_is_only_nearly_right_is_left_to_the_model() -> None:
+    assert resolve_intent("mach das licht im wohnzimer aus", HOUSE) is None
 
 
 def test_an_entity_named_directly_needs_no_word_for_its_kind() -> None:

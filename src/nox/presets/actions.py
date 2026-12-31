@@ -8,14 +8,17 @@ than asked of the caller:
 * No caller-supplied command. `run_action` takes a `PresetActionConfig` that came from the
   configuration file; nothing in the signature accepts a path or an argument from a model, from
   IPC, or from a spoken sentence.
-* A deadline. A program that hangs is killed, and the caller is told that it was killed rather
-  than being left waiting.
+* A deadline for what is waited for. A script that hangs is killed, and the caller is told that
+  it was killed rather than being left waiting. A program that is only opened (see
+  `waits_for_end`) is watched for a moment, so that a failed start is reported, and then left
+  running: the routine that opens a game must not close it again.
 """
 
 from __future__ import annotations
 
 import asyncio
 import os
+import re
 import subprocess
 import sys
 import time
@@ -24,11 +27,11 @@ from pathlib import Path
 
 from nox.core.config.presets import PresetActionConfig
 from nox.core.logging import get_logger
-from nox.util.proc import end_process
+from nox.util.proc import end_process, kill_with_children
 
 log = get_logger(__name__)
 
-__all__ = ["ActionResult", "run_action"]
+__all__ = ["ActionResult", "run_action", "waits_for_end"]
 
 #: Keep the program's console window from flashing over whatever the user is doing. Only exists
 #: on Windows; elsewhere (the test suite on a Linux runner) there is no flag to pass.
@@ -43,6 +46,19 @@ _ERROR_EXCERPT_CHARS = 400
 #: program, and it has no business reading Nox's own settings.
 _PRIVATE_PREFIX = "NOX_"
 
+#: How long an opened program is watched for a start that fails right away.
+_OPEN_SETTLE_S = 3.0
+_OPEN_POLL_S = 0.05
+
+#: Programs whose work is done when they end: script files and the interpreters that run one.
+_SCRIPT_SUFFIXES = frozenset({".bat", ".cmd", ".ps1", ".py", ".sh", ".vbs", ".js"})
+_INTERPRETERS = re.compile(
+    r"^(cmd|powershell|pwsh|wscript|cscript|bash|sh|node|py|(python|pypy)[\d.]*)(\.exe)?$"
+)
+
+#: Opened programs still running, so that each is collected once it ends.
+_OPENED: list[subprocess.Popen[bytes]] = []
+
 
 @dataclass(frozen=True, slots=True)
 class ActionResult:
@@ -54,6 +70,8 @@ class ActionResult:
     error: str
     duration_ms: float
     timed_out: bool = False
+    #: Opened and left running; there is no exit code yet.
+    still_running: bool = False
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -62,6 +80,7 @@ class ActionResult:
             "error": self.error,
             "duration_ms": round(self.duration_ms, 1),
             "timed_out": self.timed_out,
+            "still_running": self.still_running,
         }
 
 
@@ -76,12 +95,90 @@ def _working_directory(action: PresetActionConfig) -> str | None:
     return str(directory) if directory.is_dir() else None
 
 
-async def run_action(action: PresetActionConfig) -> ActionResult:
-    """Start one registered action and wait for it, up to its own timeout.
+def waits_for_end(action: PresetActionConfig) -> bool:
+    """Whether this action is run to its end (a script) rather than opened (a program)."""
+    if action.wait is not None:
+        return action.wait
+    program = Path(action.command[0])
+    return (
+        program.suffix.lower() in _SCRIPT_SUFFIXES
+        or _INTERPRETERS.match(program.name.lower()) is not None
+    )
 
-    A program still running at the timeout, or when this call is cancelled, is ended together
+
+def _not_started(action: PresetActionConfig, exc: OSError, duration_ms: float) -> ActionResult:
+    if isinstance(exc, FileNotFoundError):
+        log.warning("presets.action_missing", action=action.id, program=action.command[0])
+        error = f"the program for {action.name!r} was not found: {action.command[0]}"
+    else:
+        log.warning("presets.action_start_failed", action=action.id, error=str(exc))
+        error = f"{action.name!r} could not be started: {exc.strerror or exc}"
+    return ActionResult(ok=False, exit_code=None, error=error, duration_ms=duration_ms)
+
+
+async def _open(action: PresetActionConfig) -> ActionResult:
+    """Start a program and leave it running, unless it fails or the call is cancelled while it
+    is still being watched."""
+    started = time.perf_counter()
+
+    def elapsed_ms() -> float:
+        return (time.perf_counter() - started) * 1000.0
+
+    _OPENED[:] = [process for process in _OPENED if process.poll() is None]
+    try:
+        # `Popen`, not asyncio: an asyncio handle kills its program when it is collected. No
+        # pipes: a program that stays must not depend on one Nox holds.
+        process = subprocess.Popen(  # noqa: S603, ASYNC220 - a list, no shell, returns at once
+            action.command,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            cwd=_working_directory(action),
+            env=_child_environment(),
+            creationflags=_NO_WINDOW,
+        )
+    except OSError as exc:
+        return _not_started(action, exc, elapsed_ms())
+    _OPENED.append(process)
+
+    watch_until = time.monotonic() + min(action.timeout_s, _OPEN_SETTLE_S)
+    try:
+        # Polled: a Popen cannot be awaited, and a thread waiting for it would ignore a stop.
+        while process.poll() is None and time.monotonic() < watch_until:  # noqa: ASYNC110
+            await asyncio.sleep(_OPEN_POLL_S)
+    except asyncio.CancelledError:
+        if process.poll() is None:
+            kill_with_children(process)
+        raise
+
+    code = process.poll()
+    if code in (None, 0):
+        log.info("presets.action_opened", action=action.id, running=code is None)
+        return ActionResult(
+            ok=True,
+            exit_code=code,
+            error="",
+            duration_ms=elapsed_ms(),
+            still_running=code is None,
+        )
+    log.warning("presets.action_failed", action=action.id, exit_code=code)
+    return ActionResult(
+        ok=False,
+        exit_code=code,
+        error=f"{action.name!r} ended with code {code}",
+        duration_ms=elapsed_ms(),
+    )
+
+
+async def run_action(action: PresetActionConfig) -> ActionResult:
+    """Start one registered action: open it, or wait for it up to its own timeout.
+
+    A script still running at the timeout, or when this call is cancelled, is ended together
     with everything it started. What it leaves behind after it has ended itself (an application
-    it opened) stays."""
+    it opened) stays. An opened program is only ended when the call is cancelled while it is
+    still being watched."""
+    if not waits_for_end(action):
+        return await _open(action)
     started = time.perf_counter()
 
     def elapsed_ms() -> float:
@@ -96,22 +193,8 @@ async def run_action(action: PresetActionConfig) -> ActionResult:
             env=_child_environment(),
             creationflags=_NO_WINDOW,
         )
-    except FileNotFoundError:
-        log.warning("presets.action_missing", action=action.id, program=action.command[0])
-        return ActionResult(
-            ok=False,
-            exit_code=None,
-            error=f"the program for {action.name!r} was not found: {action.command[0]}",
-            duration_ms=elapsed_ms(),
-        )
     except OSError as exc:
-        log.warning("presets.action_start_failed", action=action.id, error=str(exc))
-        return ActionResult(
-            ok=False,
-            exit_code=None,
-            error=f"{action.name!r} could not be started: {exc.strerror or exc}",
-            duration_ms=elapsed_ms(),
-        )
+        return _not_started(action, exc, elapsed_ms())
 
     try:
         _, stderr = await asyncio.wait_for(process.communicate(), timeout=action.timeout_s)

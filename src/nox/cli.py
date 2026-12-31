@@ -813,6 +813,7 @@ def node_voice_status() -> None:
 @node_voice_app.command("setup")
 def node_voice_setup(
     yes: bool = typer.Option(False, "--yes", "-y", help="do not ask before the download"),
+    room: str = typer.Option("", "--room", help="the room this device stands in"),
 ) -> None:
     """Download this device's speech models into the node's folder (asks first; the node never
     downloads a model by itself)."""
@@ -824,7 +825,30 @@ def node_voice_setup(
     home.ensure()
     settings = SettingsFile(home.path / SATELLITES_FILE).read().voice
     confirm = None if yes else ask_yes
-    raise typer.Exit(voice_setup(home.path, settings, confirm=confirm, echo=typer.echo))
+    code = voice_setup(home.path, settings, confirm=confirm, echo=typer.echo)
+    if code == 0:
+        _keep_room(home.path / SATELLITES_FILE, room, ask=not yes)
+    raise typer.Exit(code)
+
+
+def _keep_room(path: Path, room: str, *, ask: bool) -> None:
+    """Store the room given with `--room`, or ask for it while none is set."""
+    from nox.node.device.cli_text import t  # noqa: PLC0415
+    from nox.node.device.satellite_settings import SettingsFile  # noqa: PLC0415
+
+    file = SettingsFile(path)
+    current = file.read()
+    if not room and ask and not current.voice.room and not file.error:
+        room = typer.prompt(t("vs_room_question"), default="", show_default=False)
+    room = room.strip()[:40]
+    if not room:
+        return
+    if file.error:
+        typer.echo(t("vs_room_unsaved", file=path), err=True)
+        return
+    voice = current.voice.model_copy(update={"room": room})
+    file.write(current.model_copy(update={"voice": voice}))
+    typer.echo(t("vs_room_saved", room=room))
 
 
 @node_voice_app.command("talk")

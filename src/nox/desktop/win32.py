@@ -16,13 +16,18 @@ from __future__ import annotations
 
 import ctypes
 import sys
-from typing import NamedTuple, Protocol
+from ctypes import wintypes
+from typing import Any, NamedTuple, Protocol
 
 from nox.core.logging import get_logger
 
 log = get_logger(__name__)
 
-__all__ = ["RealWindowProbe", "WindowInfo", "WindowProbe"]
+__all__ = ["FRAME_HOST", "RealWindowProbe", "WindowInfo", "WindowProbe", "hosted_pid"]
+
+#: Owns the outer window of every store app, whichever app it is.
+FRAME_HOST = "applicationframehost.exe"
+_APP_WINDOW_CLASS = "Windows.UI.Core.CoreWindow"
 
 SW_MINIMIZE = 6
 SW_RESTORE = 9
@@ -58,6 +63,19 @@ def _process_name(pid: int) -> str:
         return ""
 
 
+def hosted_pid(user32: Any, root: int, pid: int) -> int:
+    """The app's process behind a frame host's window `root`; `pid` when none can be found."""
+    child = 0
+    while True:
+        child = int(user32.FindWindowExW(root, child, _APP_WINDOW_CLASS, None) or 0)
+        if not child:
+            return pid
+        owner = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(child, ctypes.byref(owner))
+        if owner.value and owner.value != pid:
+            return int(owner.value)
+
+
 class RealWindowProbe:
     """The only place in this package that touches `ctypes.windll`.
 
@@ -85,6 +103,8 @@ class RealWindowProbe:
             self._user32.GetWindowTextW(handle, buffer, length + 1)
             pid = ctypes.c_uint(0)
             self._user32.GetWindowThreadProcessId(handle, ctypes.byref(pid))
+            if _process_name(pid.value).lower() == FRAME_HOST:
+                pid.value = hosted_pid(self._user32, int(handle), pid.value)
             found.append(
                 WindowInfo(
                     handle=int(handle),

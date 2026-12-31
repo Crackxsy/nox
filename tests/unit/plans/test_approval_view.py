@@ -11,6 +11,7 @@ from nox.data.db import Database
 from nox.data.repos import TaskRepository, TaskStatus
 from nox.hands.browser import register_browser_tools
 from nox.ipc.dispatch import EmptyPayload, RequestContext, RequestRegistry
+from nox.ipc.errors import ERR_PERMISSION, IpcError
 from nox.ipc.protocol import Envelope, Kind, Source
 from nox.plans.book import KIND, PlanBook
 from nox.plans.ipc import register_plan_ipc
@@ -202,3 +203,56 @@ def test_history_keeps_paused_and_cancelled_plans_among_many_other_tasks() -> No
     book = PlanBook(queue=FakeQueue(), tasks=repo)
 
     assert {entry["id"] for entry in book.history()} == {"p1", "p2"}
+
+
+class _Guard:
+    """A paired device's PIN door, as the access policy holds it."""
+
+    def __init__(self) -> None:
+        self.asked: list[tuple[str, str | None, str]] = []
+
+    async def require(self, client: Any, pin: str | None, action: str) -> None:
+        self.asked.append((client.client_id, pin, action))
+        if pin != "135790":
+            raise IpcError(ERR_PERMISSION, "wrong PIN")
+
+
+@pytest.mark.parametrize(
+    ("role", "pin", "guarded", "approved", "asked"),
+    [
+        ("dashboard", None, True, True, 0),  # this computer: no PIN asked
+        ("device", "135790", True, True, 1),
+        ("device", "000000", True, False, 1),
+        ("device", "135790", False, False, 0),  # no PIN door installed: refused
+    ],
+)
+async def test_approving_a_plan_asks_the_access_policy(
+    role: str, pin: str | None, guarded: bool, approved: bool, asked: int
+) -> None:
+    book = PlanBook(queue=FakeQueue(), tasks=FakeTasks())
+    registry = tools(book)
+    proposed = await propose(registry, step(path="a.txt"))
+    requests = RequestRegistry()
+    guard = _Guard()
+    if guarded:
+        requests.policy.pins.device_guard = guard
+    register_plan_ipc(requests, book, tools=registry)
+
+    reply = await requests.dispatch(
+        RequestContext(
+            client_id=f"{role}:1",
+            role=role,
+            request=Envelope(
+                kind=Kind.REQUEST, name="plans.approve", src=Source(role=role, id="1")
+            ),
+        ),
+        Envelope(
+            kind=Kind.REQUEST,
+            name="plans.approve",
+            src=Source(role=role, id="1"),
+            payload={"plan": proposed["plan"]["id"], **({"pin": pin} if pin else {})},
+        ),
+    )
+
+    assert (reply.kind is Kind.RESPONSE) is approved, reply.payload
+    assert len(guard.asked) == asked
