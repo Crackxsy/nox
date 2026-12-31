@@ -338,8 +338,8 @@ trusted key has a last valid day (`not_after`, UTC); after it, signatures by tha
    does not itself trust or that has expired, signs, and checks the new signature before writing
    anything. All actions in the workflow are pinned to commit SHAs.
 3. **upload** - checks that the manifest lists exactly the files being uploaded, then attaches
-   them. If the manifest is unsigned (no secret), it attaches the checksummed files as before but
-   **not** the manifest, and fails the run with "Release not signed".
+   them. Without the secret the manifest job fails with "Release not signed", this job never
+   runs and **nothing** is attached; the built files stay as artifacts of the run.
 
 ## Setting up the release key (owner)
 
@@ -442,20 +442,24 @@ lists it, or until its `not_after` day - that is the window to close quickly.
 2. **New CI key** offline (steps 1-2 above).
 3. **Rotation release, signed with the recovery key** - not with the leaked one, whose signatures
    are worthless now. Pull request: remove the leaked key, add the new CI key. Tag the release; the
-   workflow attaches the checksummed files and fails with "Release not signed" (the secret is
-   gone). Download the files it attached, check them, and sign on the offline machine, in a
+   workflow fails with "Release not signed" (the secret is gone) and attaches nothing. Download
+   the files it built (artifacts of that run), check them, and sign on the offline machine, in a
    checkout of that tag:
 
    ```bash
-   gh release download vX.Y.Z -p 'nox-ui-vX.Y.Z.tar.gz' -p install-linux.sh \
-     -p 'nox-app-vX.Y.Z.zip' -p 'Nox-Setup-X.Y.Z.exe'
+   for name in ui-bundle windows-installer node-bundle; do
+     gh run download <run id> --repo Crackxsy/nox -n "$name" -D assets
+   done
+   cp scripts/install-linux.sh assets/
+   (cd assets && sha256sum install-linux.sh > install-linux.sh.sha256 &&
+     sha256sum nox-app-vX.Y.Z.zip > nox-app-vX.Y.Z.zip.sha256)
    python3 -m pip install --require-hashes --no-deps --only-binary :all: --target signer-lib \
      -r scripts/signing-requirements.txt
    openssl pkey -in nox-release-recovery.key.enc | \
      python3 -I -S scripts/sign_release.py --key-stdin --lib signer-lib --tag vX.Y.Z \
-       --commit "$(git rev-parse 'vX.Y.Z^{commit}')" --out signed/ nox-ui-vX.Y.Z.tar.gz install-linux.sh \
-       nox-app-vX.Y.Z.zip Nox-Setup-X.Y.Z.exe
-   gh release upload vX.Y.Z signed/release-manifest.json signed/release-manifest.json.sig
+       --commit "$(git rev-parse 'vX.Y.Z^{commit}')" --out signed/ assets/nox-ui-vX.Y.Z.tar.gz \
+       assets/install-linux.sh assets/nox-app-vX.Y.Z.zip assets/Nox-Setup-X.Y.Z.exe
+   gh release upload vX.Y.Z assets/* signed/release-manifest.json signed/release-manifest.json.sig
    ```
 4. **Set the new CI key** as the secret (step 5).
 5. **Tell users:** a GitHub security advisory naming the leaked key id and the time window, the

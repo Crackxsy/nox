@@ -217,12 +217,11 @@ Status words: **done** (checked), **partly** (some of the evidence exists, the r
       Raspberry Pi guide, the node installers and the Nox-OS image all install "the newest
       release" - but the latest release (0.5.0) predates them and has no assets, so the one-line
       install command downloads a script that is not there. A release needs the version bump and
-      the changelog entry; the release workflow then uploads the script and its checksum even
-      without a signature (it fails the run afterwards with "Release not signed"), so installs
-      from it are checked by checksum only until item 21 is done. The Windows installer (item 23)
-      is a separate matter.
-      _Evidence needed: a release whose assets include `install-linux.sh` and its checksum - and,
-      once item 21 is done, the signed manifest - and a fresh Pi install from it._
+      the changelog entry. The release workflow attaches files only with a signed manifest
+      (item 21); without the release key the run fails with "Release not signed" and attaches
+      nothing. The Windows installer (item 23) is a separate matter.
+      _Evidence needed: a release whose assets include `install-linux.sh`, its checksum and the
+      signed manifest - and a fresh Pi install from it._
 - [ ] **26. Decision on encrypting stored data at rest** - **open.** **Owner action.** The memory
       database, logs, clips and the vault are not encrypted by Nox; the OS permissions and the
       user's disk encryption are what protect them, as [`PRIVACY.md`](PRIVACY.md) says. Decide

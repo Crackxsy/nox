@@ -16,9 +16,9 @@
 # required reviewer) and runs no npm code; only the upload job, which runs no repository or
 # third-party code, may write - and it takes the installer from its own clean checkout of the tag.
 #
-# Without the secret NOX_RELEASE_SIGNING_KEY the manifest job writes an UNSIGNED manifest and a
-# warning; the upload job then attaches the checksummed files as before, refuses to publish that
-# manifest, and fails the run, so an unsigned release never looks like a signed one.
+# Without the secret NOX_RELEASE_SIGNING_KEY the manifest job fails and NOTHING is attached to
+# the release, so no asset is ever published without a signed manifest. The built files stay as
+# workflow artifacts, which is what a signature with the offline recovery key starts from.
 #
 # DRY RUN (the "rehearse" job): by hand (workflow_dispatch) and on pull requests that touch the
 # release machinery, everything above is built and checked and nothing leaves the run: no
@@ -232,7 +232,7 @@ jobs:
           retention-days: ${{ github.event_name == 'release' && 90 || 3 }}
 
   manifest:
-    name: Release manifest (signed when the release key is configured)
+    name: Release manifest (signed, or the release gets no files)
     needs: [plan, build, installer]
     if: github.event_name == 'release'
     runs-on: ubuntu-24.04
@@ -324,6 +324,13 @@ jobs:
           python -I source/scripts/build_app_bundle.py --repo source --tag "$TAG"
           --commit "$COMMIT" --out files
 
+      # Kept before the signature: after a key leak the release is signed offline from these.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: node-bundle
+          path: files/nox-app-*.zip
+          if-no-files-found: error
+
       # The process that holds the key may import exactly cryptography and what it needs: pinned
       # by version and SHA-256 (copied from uv.lock), wheels only, into a folder of their own.
       - name: Signer dependencies (hash-pinned, nothing else)
@@ -348,7 +355,7 @@ jobs:
           INSTALLER: ${{ needs.plan.outputs.installer }}
         run: |
           printf '%s\n' "$NOX_RELEASE_SIGNING_KEY" | env -u NOX_RELEASE_SIGNING_KEY \
-            python -I -S source/scripts/sign_release.py --key-stdin --allow-unsigned \
+            python -I -S source/scripts/sign_release.py --key-stdin \
             --lib "$RUNNER_TEMP/signer-lib" --tag "$TAG" --commit "$COMMIT" --out signed \
             --node-protocol "$NODE_PROTOCOL" --node-speaks "$NODE_SPEAKS" \
             --deps-changed "$DEPS_CHANGED" \
@@ -359,12 +366,6 @@ jobs:
         with:
           name: release-manifest
           path: signed/
-          if-no-files-found: error
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: node-bundle
-          path: files/nox-app-*.zip
           if-no-files-found: error
 
   upload:
@@ -462,30 +463,26 @@ jobs:
               sys.exit(f"the manifest does not describe the uploaded files: {listed} != {actual}")
           PY
 
+      - name: Refuse to publish an unsigned release
+        if: needs.manifest.outputs.signed != 'true'
+        run: |
+          echo "::error title=Release not signed::The release has no signed manifest, so nothing is attached to it. See docs/RELEASES.md."
+          exit 1
+
       - name: Upload
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.event.release.tag_name }}
           REPO: ${{ github.repository }}
-          SIGNED: ${{ needs.manifest.outputs.signed }}
           INSTALLER: ${{ needs.plan.outputs.installer }}
         run: |
           (cd setup && sha256sum --quiet -c "$INSTALLER.sha256")
           files=("bundle/nox-ui-$TAG.tar.gz" "bundle/nox-ui-$TAG.tar.gz.sha256"
                  installer/install-linux.sh installer/install-linux.sh.sha256
                  "node/nox-app-$TAG.zip" "node/nox-app-$TAG.zip.sha256"
-                 "setup/$INSTALLER" "setup/$INSTALLER.sha256")
-          # An unsigned manifest is never published: it would only look like a signed one.
-          if [ "$SIGNED" = "true" ]; then
-            files+=(manifest/release-manifest.json manifest/release-manifest.json.sig)
-          fi
+                 "setup/$INSTALLER" "setup/$INSTALLER.sha256"
+                 manifest/release-manifest.json manifest/release-manifest.json.sig)
           gh release upload "$TAG" --repo "$REPO" "${files[@]}"
-
-      - name: Refuse to publish an unsigned release
-        if: needs.manifest.outputs.signed != 'true'
-        run: |
-          echo "::error title=Release not signed::The release key (secret NOX_RELEASE_SIGNING_KEY in the environment release-signing) is not configured, so this release has no signed manifest and installations that trust a release key will refuse it. See docs/RELEASES.md."
-          exit 1
 
   # The dry run (see the top of this file). No `environment:`, no secret, a read-only token.
   rehearse:
