@@ -1175,9 +1175,20 @@ class NoxCore:
 
     async def _on_kill_phrase(self, event: Event) -> None:
         if self.security is not None:
-            await self.security.killswitch.engage(
-                "voice", str(event.payload.get("reason", "kill phrase"))
+            self.report_incomplete_stop(
+                await self.security.killswitch.engage(
+                    "voice", str(event.payload.get("reason", "kill phrase"))
+                )
             )
+
+    def report_incomplete_stop(self, report: KillReport) -> None:
+        """Say so when a stop did not end everything. For every way to stop but the shell, which
+        reads the answer to its own stop and warns itself."""
+        if not report.partial_failure and all(state == "ok" for state in report.hooks.values()):
+            return
+        proactive: Any = self.extensions.get("proactive")
+        if proactive is not None:
+            self.spawn_task(proactive.safety.stop_incomplete())
 
     async def _on_kill_event(self, _: Event) -> None:
         if self.state is not None:
@@ -1188,7 +1199,9 @@ class NoxCore:
     async def panic_report(self, *, by: str) -> KillReport:
         """`security.panic`: engage the kill switch, force privacy offline and hide the pet."""
         assert self.security is not None
-        return await self.security.killswitch.panic(by=by)
+        report = await self.security.killswitch.panic(by=by)
+        self.report_incomplete_stop(report)
+        return report
 
     async def _on_supervisor_kill(self, reason: str, by: str) -> None:
         """`sup.kill` in any mode but `restart`: the kill switch, panic, safe mode.
