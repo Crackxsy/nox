@@ -2,7 +2,8 @@
 
 Unlike `shell.run` these are *not* sandboxed - installing software changes the system by design.
 What keeps them safe is the gate above them: HIGH risk, always CONFIRM, and `rememberable=False`,
-so there is never an "always allow" for installing software. The source is pinned: `winget` only
+so there is never an "always allow" for installing software. No package's licence terms are
+accepted on the user's behalf. The source is pinned: `winget` only
 from the `winget` source (no arbitrary msstore or URL), and on Linux/Pi only `apt-get install` /
 `remove -y <pkg>` through the one narrow sudoers rule the installer adds. The package id is
 validated against a conservative pattern, so nothing with a shell metacharacter reaches the argv.
@@ -27,6 +28,13 @@ __all__ = ["PackageResult", "RunPackage", "register_package_tools", "winget_argv
 
 #: How long an install or removal may take; the executor ends the installer when it passes.
 PACKAGE_TIMEOUT_S = 15 * 60.0
+
+#: Said with every failed install on Windows: a licence is never accepted unseen, so a package
+#: that asks for agreement does not install from here.
+_NO_LICENCE = (
+    "Not installed. Nox accepts no licence terms for you: if this package asks for that, run "
+    "`winget install --source winget --id {package} --exact` yourself and read them."
+)
 
 #: A package id: letters, digits and the few punctuation marks real ids use. No spaces, no shell
 #: metacharacters - so the id can never smuggle a second command into the fixed argv.
@@ -59,8 +67,6 @@ def winget_argv(action: str, package_id: str) -> list[str]:
         "--accept-source-agreements",
         "--disable-interactivity",
     ]
-    if action == "install":
-        argv.append("--accept-package-agreements")
     return argv
 
 
@@ -96,8 +102,11 @@ def register_package_tools(registry: ToolRegistry, run: RunPackage) -> None:
                 code, out, err = await run(argv)
             except OSError as exc:
                 return PackageResult(ok=False, error=f"{type(exc).__name__}: {exc}").model_dump()
+            hint = None
+            if code != 0 and action == "install" and sys.platform == "win32":
+                hint = _NO_LICENCE.format(package=model.package_id)
             return PackageResult(
-                ok=code == 0, exit_code=code, stdout=out[:8192], stderr=err[:8192]
+                ok=code == 0, exit_code=code, stdout=out[:8192], stderr=err[:8192], error=hint
             ).model_dump()
 
         return handler
