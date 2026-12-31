@@ -143,6 +143,9 @@ class PresetActionConfig(StrictSection):
     command: list[str] = Field(min_length=1, max_length=32)
     working_dir: str = ""
     timeout_s: float = Field(default=20.0, gt=0.0, le=300.0)
+    #: Wait for the program to end, and end it at `timeout_s`. Unset: only scripts and
+    #: interpreters are waited for; any other program is opened and left running.
+    wait: bool | None = None
     #: Say something when the program fails. Off for actions that are expected to be noisy.
     report_failure: bool = True
 

@@ -28,6 +28,8 @@ not work rather than claiming the whole preset failed - or, worse, that it worke
 * **A phrase.** "Gaming mode" is matched before any language model is asked, in microseconds.
   Talking *about* a preset does not activate it: a question mark, a question word at the start
   ("was", "kannst", "how", …) or a sentence longer than six words goes to the model instead.
+  Only polite words may stand around the phrase ("Nox, starte bitte …"). Any other word - "kein",
+  "nicht", "beenden", "off" - hands the sentence to the model, so saying no never starts it.
 * **A time of day**, optionally limited to certain weekdays.
 * **A program starting or ending** - `RocketLeague.exe`, say. The program has to be listed in
   `sensors.game.process_names` as well, which is what makes Nox watch for it.
@@ -48,6 +50,11 @@ there and nothing else:
   programs depending on how Nox happened to start.
 * Every start goes through the same permission check and the same audit entry as any other tool
   call, and stops with the kill switch.
+
+**Opened or waited for.** A program is opened and left running; only a start that fails right
+away is reported. A script or interpreter (`.cmd`, `.ps1`, `.py`, PowerShell, …) is waited for and
+ended at its time limit (`timeout_s`). `wait: true` or `wait: false` on the entry overrides this. A
+program Nox opened still ends when Nox itself is quit.
 
 Use **Test** after adding one. A path that moved or a script that needs its own working directory
 is the kind of mistake only a real start finds.
