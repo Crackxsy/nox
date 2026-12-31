@@ -62,6 +62,10 @@ const HealthHistoryTable = lazy(() =>
 const RemoteMaintenance = lazy(() =>
   import('./settings/RemoteMaintenance').then((m) => ({ default: m.RemoteMaintenance })),
 );
+// And the delete buttons of the privacy page, with the PIN copy the page fetches anyway.
+const DataTile = lazy(() =>
+  withPinCopy(() => import('../pages/settings/DataTile')).then((m) => ({ default: m.DataTile })),
+);
 // Likewise for the KI page: the local-model setup sits below its providers and settings.
 const LocalAiTile = lazy(() =>
   import('../pages/settings/LocalAiTile').then((m) => ({ default: m.LocalAiTile })),
@@ -255,6 +259,9 @@ export default function SettingsArea(props: SettingsAreaProps) {
             <PinSection t={t} client={device ? null : client} onChanged={data.reload} />
           </Suspense>
           <ConsentTile t={t} lang={lang} client={client} pinConfigured={data.pinConfigured} />
+          <Suspense fallback={null}>
+            <DataTile t={t} lang={lang} client={device ? null : client} pinConfigured={data.pinConfigured} />
+          </Suspense>
           <details className="more">
             <summary>{t('ux_set_telegram')}</summary>
             {integrations(['telegram'])}
