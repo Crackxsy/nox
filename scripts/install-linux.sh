@@ -1024,7 +1024,7 @@ server_uninstall() {
   [ -f "$script" ] || script="$CURRENT/scripts/install-linux.sh"
   if [ -z "$DELETE_DATA" ] && grep -qs -e '--delete-data)' "$script"; then
     keep="$BACKUP_DIR/uninstall.sh"
-    mkdir -p -m 0700 "$BACKUP_DIR"
+    install -d -m 0700 "$BACKUP_DIR"
     [ "$script" -ef "$keep" ] || install -m 0700 "$script" "$keep"
   fi
   systemctl disable --now nox >/dev/null 2>&1 || true

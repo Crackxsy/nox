@@ -154,6 +154,6 @@ describe('App renderer choice', () => {
     await waitFor(() => expect(gpu.created).toBe(1));
     rerender(app('sprite:chamster'));
     expect(await screen.findByTestId('rigged')).toBeTruthy();
-    expect(gpu.disposed).toBe(1);
+    await waitFor(() => expect(gpu.disposed).toBe(1)); // released by an effect, after the swap
   });
 });
