@@ -43,10 +43,13 @@ class Tree:
 
     async def started(self) -> None:
         for _ in range(500):
-            if self._pids.exists():
-                self._seen = [psutil.Process(int(p)) for p in self._pids.read_text().split()]
-                return
-            await asyncio.sleep(0.02)
+            try:
+                pids = self._pids.read_text().split()
+            except OSError:  # not there yet, or (Windows) its rename into place is not over
+                await asyncio.sleep(0.02)
+                continue
+            self._seen = [psutil.Process(int(p)) for p in pids]
+            return
         raise AssertionError("the program never started")
 
     async def assert_ended(self, *, children: bool = True) -> None:

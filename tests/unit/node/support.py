@@ -32,7 +32,12 @@ from nox.node.device.gate import NodeGate
 from nox.node.device.home import NodeHome, NodeIdentity
 from nox.node.device.keystore import NodeKeyStore
 from nox.node.device.tools import NodeTool, default_tools
-from nox.node.hub.listener import NodeListener, NodeSession
+from nox.node.hub.listener import (
+    HANDSHAKE_TIMEOUT_S,
+    HELLO_TIMEOUT_S,
+    NodeListener,
+    NodeSession,
+)
 from nox.node.hub.pairing import NodePairing
 from nox.node.hub.registry import NodeEntry
 from nox.node.wire.manifest import GROUPS, NodeManifest
@@ -47,6 +52,11 @@ ADDRESSES = ("127.0.0.1", "192.168.1.20")
 
 
 MANIFEST = "0" * 64
+
+
+#: A busy machine can lose a connection attempt to the handshake limits; the node then backs off
+#: (1.2 s at most) and tries again. Waiting covers that lost attempt and the next one.
+CONNECT_WAIT_S = 2 * (HANDSHAKE_TIMEOUT_S + HELLO_TIMEOUT_S) + 1.2
 
 
 def make_key() -> ec.EllipticCurvePrivateKey:
@@ -309,7 +319,8 @@ async def start_node(
 
 async def session_of(listener: NodeListener, node_id: str) -> NodeSession:
     """The listener's session of `node_id`, once the node is connected and ready."""
-    for _ in range(300):
+    deadline = time.monotonic() + CONNECT_WAIT_S
+    while time.monotonic() < deadline:
         session = listener.sessions.get(node_id)
         if session is not None and session.ready.is_set():
             return session

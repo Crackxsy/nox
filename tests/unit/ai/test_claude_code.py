@@ -197,10 +197,12 @@ if args[:2] == ["auth", "status"]:
     print(json.dumps({"loggedIn": auth == "in"})); sys.exit(0 if auth == "in" else 1)
 mode_file = os.environ.get("FAKE_CLI_MODE_FILE")
 mode = open(mode_file).read().strip() if mode_file else os.environ.get("FAKE_CLI_MODE", "ok")
-prompt = sys.stdin.read()
 pidfile = os.environ.get("FAKE_CLI_PIDFILE")
-if pidfile:
-    open(pidfile, "w").write(str(os.getpid()))
+if pidfile:  # before anything is read, so a test can wait for it right after the start
+    with open(pidfile + ".tmp", "w") as fh:
+        fh.write(str(os.getpid()))
+    os.replace(pidfile + ".tmp", pidfile)
+prompt = sys.stdin.read()
 def emit(obj):
     sys.stdout.write(json.dumps(obj) + "\n"); sys.stdout.flush()
 emit({"type": "system", "subtype": "init", "model": "fake-model", "session_id": "s"})
@@ -287,14 +289,32 @@ async def test_subprocess_crash_without_result_is_provider_error(fake_cli: Path)
         await p.complete(make_request())
 
 
-async def test_subprocess_timeout_kills_child(fake_cli: Path, tmp_path: Path) -> None:
+async def test_subprocess_timeout_kills_child(
+    fake_cli: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     pidfile = tmp_path / "pid"
     p = fake_provider(fake_cli, {"FAKE_CLI_MODE": "hang", "FAKE_CLI_PIDFILE": str(pidfile)})
+    spawn = p._spawn
+    children: list[psutil.Process] = []
+
+    async def spawn_and_wait_for_the_child(args: list[str]) -> asyncio.subprocess.Process:
+        # The time limit runs from before the start: on a busy machine it could end the child
+        # before it ever said who it is. So the provider goes on only once it has.
+        process = await spawn(args)
+        for _ in range(1500):
+            try:
+                children.append(psutil.Process(int(pidfile.read_text())))
+                break
+            except OSError:  # not there yet, or (Windows) its rename into place is not over
+                await asyncio.sleep(0.02)
+        return process
+
+    monkeypatch.setattr(p, "_spawn", spawn_and_wait_for_the_child)
     with pytest.raises(ProviderTimeoutError):
         await p.complete(make_request(timeout_s=0.8))
-    pid = int(pidfile.read_text())
-    await asyncio.sleep(0.3)
-    assert not psutil.pid_exists(pid) or psutil.Process(pid).status() == psutil.STATUS_ZOMBIE
+    assert children, "the child never started"
+    _gone, alive = await asyncio.to_thread(psutil.wait_procs, children, 5.0)
+    assert all(child.status() == psutil.STATUS_ZOMBIE for child in alive)
 
 
 async def test_cancel_kills_child(fake_cli: Path, tmp_path: Path) -> None:

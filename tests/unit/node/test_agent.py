@@ -24,7 +24,11 @@ from nox.node.hub.listener import NodeListener, NodeSession
 from nox.node.hub.pairing import NodePairing
 from nox.node.wire.manifest import NodeManifest, save_manifest
 from nox.security.audit import SqliteAuditLog
-from tests.unit.node.support import key_pem, pair_node
+from tests.unit.node.support import (
+    key_pem,
+    pair_node,
+    session_of,
+)
 
 
 class FakeNotifier:
@@ -97,15 +101,6 @@ def _meta(
             deadline=deadline,
         )
     return meta
-
-
-async def _session(listener: NodeListener, node_id: str) -> NodeSession:
-    for _ in range(250):
-        session = listener.sessions.get(node_id)
-        if session is not None and session.ready.is_set():
-            return session
-        await asyncio.sleep(0.02)
-    raise AssertionError("the node never connected")
 
 
 class Rig:
@@ -188,14 +183,14 @@ async def _call(
 
 
 async def test_the_node_lists_only_what_it_offers(rig: Rig, listener: NodeListener) -> None:
-    session = await _session(listener, rig.node_id)
+    session = await session_of(listener, rig.node_id)
     tools = await session.client.list_tools()
     # system.reboot (high) and shell.run (group off) exist on the node but are not offered.
     assert sorted(t.name for t in tools) == ["notify.show", "system.info", "system.reboot"]
 
 
 async def test_allowed_calls_run(rig: Rig, listener: NodeListener) -> None:
-    session = await _session(listener, rig.node_id)
+    session = await session_of(listener, rig.node_id)
     info = await _call(session, "system.info", risk="read")
     assert info["structuredContent"]["cpu_count"] >= 1
     shown = await _call(session, "notify.show", {"title": "Nox", "text": "Wäsche aufhängen"})
@@ -219,7 +214,7 @@ async def test_allowed_calls_run(rig: Rig, listener: NodeListener) -> None:
 async def test_a_permissive_core_is_refused_on_the_node(
     rig: Rig, listener: NodeListener, name: str, reason: str
 ) -> None:
-    session = await _session(listener, rig.node_id)
+    session = await session_of(listener, rig.node_id)
     answer = await _call(session, name, risk="read")  # the core even claims it is harmless
     assert answer["isError"] is True and answer["_nox"]["refused"] == reason
     denied = [e for e in rig.audit.entries(limit=100) if e.decision == "deny"]
@@ -227,7 +222,7 @@ async def test_a_permissive_core_is_refused_on_the_node(
 
 
 async def test_arguments_are_checked_on_the_node(rig: Rig, listener: NodeListener) -> None:
-    session = await _session(listener, rig.node_id)
+    session = await session_of(listener, rig.node_id)
     for arguments in ({"text": ""}, {"text": "x" * 401}, {"text": "hi", "cmd": "calc"}, ["hi"]):
         answer = await _call(session, "notify.show", arguments)
         assert answer["_nox"]["refused"] == "invalid_arguments", arguments
@@ -235,13 +230,13 @@ async def test_arguments_are_checked_on_the_node(rig: Rig, listener: NodeListene
 
 
 async def test_a_call_without_call_metadata_is_refused(rig: Rig, listener: NodeListener) -> None:
-    session = await _session(listener, rig.node_id)
+    session = await session_of(listener, rig.node_id)
     with pytest.raises(McpClientError):
         await _call(session, "system.info", no_meta=True)
 
 
 async def test_the_core_can_narrow_but_never_widen(rig: Rig, listener: NodeListener) -> None:
-    session = await _session(listener, rig.node_id)
+    session = await session_of(listener, rig.node_id)
     answer = await session.client.request("nox/policy", {"narrow": ["notify"], "widen": ["shell"]})
     assert answer["offered"] == ["system.info", "system.reboot"]
     refused = await _call(session, "notify.show", {"text": "hi"})
@@ -257,7 +252,7 @@ async def test_the_core_can_narrow_but_never_widen(rig: Rig, listener: NodeListe
 async def test_methods_outside_the_core_list_are_refused(
     rig: Rig, listener: NodeListener, method: str
 ) -> None:
-    session = await _session(listener, rig.node_id)
+    session = await session_of(listener, rig.node_id)
     with pytest.raises(McpClientError, match="not supported"):
         await session.client.request(method, {})
 
@@ -265,7 +260,7 @@ async def test_methods_outside_the_core_list_are_refused(
 async def test_revocation_deletes_the_key_and_stops_the_node(
     rig: Rig, listener: NodeListener, pairing: NodePairing
 ) -> None:
-    await _session(listener, rig.node_id)
+    await session_of(listener, rig.node_id)
     await pairing.revoke(rig.node_id)
     assert await asyncio.wait_for(rig.task, 5) == "revoked"
     assert not rig.home.key_file.exists() and not rig.home.cert_file.exists()
@@ -273,7 +268,7 @@ async def test_revocation_deletes_the_key_and_stops_the_node(
 
 
 async def test_a_lost_connection_is_retried(rig: Rig, listener: NodeListener) -> None:
-    session = await _session(listener, rig.node_id)
+    session = await session_of(listener, rig.node_id)
     await session.connection.close()
     for _ in range(250):
         again = listener.sessions.get(rig.node_id)
@@ -310,7 +305,7 @@ async def test_another_authority_is_never_accepted(tmp_path: Path, tls: TlsMater
 async def test_an_outdated_core_protocol_offers_only_system_info(
     rig: Rig, listener: NodeListener, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    session = await _session(listener, rig.node_id)
+    session = await session_of(listener, rig.node_id)
     rig.agent.compatible = False
     refused = await _call(session, "notify.show", {"text": "hi"})
     assert refused["_nox"]["refused"] == "update_needed"
@@ -334,7 +329,7 @@ async def test_a_result_too_large_for_a_frame_is_an_honest_error(
         return {"blob": "x" * (600 * 1024)}
 
     rig.gate._tools["system.dump"] = NodeTool("system.dump", "system", "read", "t", _Args, huge)
-    session = await _session(listener, rig.node_id)
+    session = await session_of(listener, rig.node_id)
     answer = await _call(session, "system.dump", risk="read")
     assert answer["isError"] is True and "too large" in answer["content"][0]["text"]
     assert listener.sessions.get(rig.node_id) is session  # the link survived
@@ -385,7 +380,7 @@ async def test_a_core_that_is_not_the_paired_one_is_never_served(
 async def test_arguments_that_are_not_an_object_are_refused_even_without_fields(
     rig: Rig, listener: NodeListener
 ) -> None:
-    session = await _session(listener, rig.node_id)
+    session = await session_of(listener, rig.node_id)
     answer = await _call(session, "system.info", ["x"], risk="read")
     assert answer["_nox"]["refused"] == "invalid_arguments"
 
@@ -395,7 +390,7 @@ async def test_the_node_says_what_it_enabled_even_where_it_lists_nothing(
 ) -> None:
     """The core shows this; it is not derived from the tool list, which leaves out a narrowed
     group and every tool above `max_risk`."""
-    session = await _session(listener, rig.node_id)
+    session = await session_of(listener, rig.node_id)
     listed = await session.client.request("tools/list", {})
     enabled = set(listed["_nox"]["groups"])
     assert "shell" not in enabled and {"system", "notify"} <= enabled
