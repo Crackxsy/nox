@@ -8,6 +8,19 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 
 ## [Unreleased]
 
+### Changed (local first and Claude costs)
+
+- Nox asks the local model first; Claude answers hard turns, when you say 'ask Claude', or when no
+  local model does.
+- Claude is used on the subscription only: no API key, paid login or extra usage unless
+  `ai.providers.claude_code.allow_paid_usage` is on.
+- Every call to Claude is recorded in the audit log with time, reason, model, size and cost kind,
+  never its content.
+- Saying no to Claude keeps that turn local.
+- Extra usage or an API key ends the running call everywhere, and coding sessions end in private
+  or offline mode.
+- The Claude-first order written by onboarding is now read as local first.
+
 ### Changed (network access, tokens and start)
 
 - Network access now runs only in a confirmed home network. After updating, open the Devices page
