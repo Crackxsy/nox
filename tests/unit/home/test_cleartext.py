@@ -80,5 +80,26 @@ def test_the_plugin_connection_follows_the_same_rule(settings: HomeConfig, url: 
     assert websocket_url(settings) == url
 
 
+@pytest.mark.parametrize(
+    "typed",
+    [f"http://{LAN}", f"HTTP://{LAN}:8123/", f"{LAN}:8123", f" http://{LAN}/lovelace "],
+)
+def test_the_address_may_be_typed_as_it_is_used(typed: str) -> None:
+    assert cleartext_warning(HomeConfig(host=LAN, cleartext_host=typed)) != ""
+
+
+@pytest.mark.parametrize("typed", ["[fd00::7]", "fd00::7", "http://[fd00::7]:8123"])
+def test_an_ipv6_address_may_be_typed_either_way(typed: str) -> None:
+    assert cleartext_warning(HomeConfig(host="[fd00::7]", cleartext_host=typed)) != ""
+
+
+@pytest.mark.parametrize(
+    "typed",
+    ["", f"https://{LAN}", f"{LAN}.other.example.invalid", f"http://{LAN}@other.example.invalid"],
+)
+def test_anything_else_allows_nothing(typed: str) -> None:
+    assert cleartext_warning(HomeConfig(host=LAN, cleartext_host=typed)) == ""
+
+
 def test_allowing_clear_text_is_a_security_change() -> None:
     assert security_paths(["home.cleartext_host", "home.port"]) == ["home.cleartext_host"]

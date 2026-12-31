@@ -73,6 +73,19 @@ class ProbeResult:
         }
 
 
+def _named_host(typed: str) -> str:
+    """The computer named in `home.cleartext_host`, also when it was typed as `http://name` or
+    `name:8123`; `""` for anything else."""
+    text = typed.strip().casefold().removeprefix("http://").split("/", 1)[0]
+    if "@" in text:
+        return ""
+    if text.startswith("["):
+        return text[1:].partition("]")[0]
+    if text.count(":") == 1:
+        return text.partition(":")[0]
+    return text  # a name, an IPv4 address or a bare IPv6 address
+
+
 def uses_tls(settings: HomeConfig) -> bool:
     """Whether the connection to Home Assistant is encrypted: always when `home.tls` says so, and
     towards another computer unless its owner named that very address for clear text."""
@@ -80,7 +93,8 @@ def uses_tls(settings: HomeConfig) -> bool:
         return True
     if is_loopback(settings.host):
         return False
-    return settings.cleartext_host.strip().casefold() != settings.host.strip().casefold()
+    named = _named_host(settings.cleartext_host)
+    return not named or named != settings.host.strip().casefold().strip("[]")
 
 
 def cleartext_warning(settings: HomeConfig) -> str:

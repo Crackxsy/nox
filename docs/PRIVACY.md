@@ -503,7 +503,9 @@ This works only while Nox is connected (not in private or offline mode) and only
 **The connection.** Towards another computer Nox uses TLS, also when `home.tls` is off. The access
 token and every command cross your network unencrypted only when you enter that computer's address
 as `home.cleartext_host`; a changed `home.host` needs a new entry. Nox then says so in the
-connection test and on the health page. A Home Assistant on this computer needs neither.
+connection test. While clear text is not allowed and no connection comes up, the connection test
+and the status Nox gives when asked name that setting. A Home Assistant on this computer needs
+neither.
 
 ## Questions this document does not answer on its own
 

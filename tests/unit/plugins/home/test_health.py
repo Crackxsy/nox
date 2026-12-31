@@ -164,11 +164,25 @@ async def test_panic_drops_the_session_without_touching_a_single_device(
 async def test_a_refused_clear_text_address_is_said_with_the_way_out(
     fake_client: FakeClient, home_config: Path
 ) -> None:
-    """Health of a plugin that never started: nothing is dialled here."""
+    """Said where a person asks: the status and every answer that could not be given. The plugin
+    is never started, so nothing is dialled."""
     from nox_plugin_home import create
+    from nox_plugin_home.models import EmptyInput, ListInput
 
     write_home_settings(home_config, host="ha.example.invalid", port=8123)
     plugin = create(make_api(fake_client, port=8123))
-    status, reason = await plugin.health()
-    assert status is HealthStatus.UNAVAILABLE
-    assert "home.cleartext_host" in reason
+    status = await plugin.status_read(EmptyInput())
+    assert status["connected"] is False and "home.cleartext_host" in status["reason"]
+    listing = await plugin.list_entities(ListInput())
+    assert listing["ok"] is False and "home.cleartext_host" in listing["reason"]
+
+
+async def test_this_computer_gets_no_word_about_clear_text(
+    fake_client: FakeClient, home_config: Path
+) -> None:
+    from nox_plugin_home import create
+    from nox_plugin_home.models import EmptyInput
+
+    write_home_settings(home_config, host="127.0.0.1", port=8123)
+    plugin = create(make_api(fake_client, port=8123))
+    assert "cleartext_host" not in (await plugin.status_read(EmptyInput()))["reason"]
