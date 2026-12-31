@@ -244,8 +244,12 @@ stream:
     private_names: ["Erika Mustermann", "Beispielmann"]
 ```
 
-In an OBS request every setting is read, addresses also percent-decoded; only the path of a local
-file is skipped, and a `data:` or `javascript:` address is refused on air.
+In an OBS request everything is read: every setting, setting name and number, addresses also
+percent-decoded. Only an absolute path in one of OBS's own file settings is skipped. On air a call is
+refused rather than guessed at when it holds a `data:` or `javascript:` address, `@import`, a
+backslash in CSS or markup, an address with tabs or line breaks, or a number of seven digits or more
+that is not a colour. Not decoded, and so not seen through: HTML entities, base64, what a script or
+a style builds on the page, and a value split over several settings of one source.
 
 A place that can be pointed at is replaced by "hidden" in speech; otherwise the sentence is not
 said. A chat line or an OBS call is not sent at all. A silent note on your screen says which kind of

@@ -323,3 +323,118 @@ def test_a_refused_line_does_not_push_the_sent_one_out_of_memory() -> None:
     assert guard.tool_refusal("twitch.chat.send", {"text": refused})
 
     assert guard.tool_refusal("twitch.chat.send", {"text": "Sonnenblume42"})
+
+
+def _text(source: str, text: str) -> dict[str, Any]:
+    data = {"inputName": source, "inputSettings": {"text": text, "font": {"face": "Arial"}}}
+    return {"request_type": "SetInputSettings", "request_data": data}
+
+
+def test_a_name_split_over_two_calls_to_one_source_is_held() -> None:
+    guard = Setup().guard
+    assert guard.tool_refusal("obs.request", _text("Info", "Erika")) is None
+    assert guard.tool_refusal("obs.request", _text("Other", "Gleich geht es los")) is None
+
+    assert guard.tool_refusal("obs.request", _text("Info", "Mustermann"))
+
+
+def test_a_name_split_over_two_sources_is_held() -> None:
+    guard = Setup().guard
+    assert guard.tool_refusal("obs.request", _text("Top", "Erika")) is None
+
+    assert guard.tool_refusal("obs.request", _text("Bottom", "Mustermann"))
+
+
+def test_a_refused_call_leaves_no_trace_of_its_other_fields() -> None:
+    guard = Setup().guard
+    refused = {"inputSettings": {"text": "Erika", "css": "@import 'x.css';"}, "inputName": "Info"}
+    assert guard.tool_refusal(
+        "obs.request", {"request_type": "SetInputSettings", "request_data": refused}
+    )
+
+    assert guard.tool_refusal("obs.request", _text("Info", "Mustermann")) is None
+
+
+def _event(data: Any) -> dict[str, Any]:
+    return {"request_type": "BroadcastCustomEvent", "request_data": {"eventData": data}}
+
+
+def _vendor(data: Any) -> dict[str, Any]:
+    request = {"vendorName": "v", "requestType": "show", "requestData": data}
+    return {"request_type": "CallVendorRequest", "request_data": request}
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        # embedded addresses that bring content along, and CSS that hides what it shows
+        _set_settings({"css": "body { background: url( 'data:image/svg+xml,<svg/>') }"}),
+        _set_settings({"css": "@import url(https://example.org/x.css);"}),
+        _set_settings({"css": r"body::after { content: '\45 rika' }"}),
+        _set_settings({"text": '<a href="javascript: go()">x</a>'}),
+        _event({"html": "<img src=data:image/svg+xml,abc>"}),
+        _event({"html": r"<style>p::after{content:'\40'}</style>"}),
+        # a file key outside OBS's own settings, or without an absolute path
+        _event({"file": "/Erika Mustermann"}),
+        _event({"inputSettings": {"file": "/Erika Mustermann"}}),
+        _vendor({"local_file": "/srv/Erika Mustermann"}),
+        _set_settings({"file": "Erika Mustermann"}),
+        _set_settings({"text_file": "erika@example.org"}),
+        # numbers and keys
+        _event({"phone": 4917123456789}),
+        _event({"phone": 1712345678.0}),
+        _vendor({"call": [1712345678]}),
+        _event({"erika@example.org": True}),
+        _event({"0171 2345678": 1}),
+        _event({"Erika": 1, "Mustermann": 2}),
+        _event({"x": float("inf")}),
+    ],
+)
+def test_what_cannot_be_shown_cleanly_is_refused_on_air(arguments: dict[str, Any]) -> None:
+    assert Setup().guard.tool_refusal("obs.request", arguments)
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        _set_settings(
+            {
+                "css": "body { background-color: rgba(0, 0, 0, 0); margin: 0px auto; "
+                "overflow: hidden; }",
+                "width": 1920,
+                "height": 1080,
+            }
+        ),
+        _set_settings({"color": 4294967295, "bk_color": 4278190080, "outline_color": 4278190080}),
+        _set_settings({"local_file": r"\\nas\share\overlay.html"}),
+        _set_settings({"playlist": [{"value": r"C:\Users\alex\intro.mp4", "selected": False}]}),
+        {
+            "request_type": "SaveSourceScreenshot",
+            "request_data": {
+                "sourceName": "Game",
+                "imageFormat": "png",
+                "imageFilePath": "/home/alex/shot.png",
+            },
+        },
+        {
+            "request_type": "SetInputVolume",
+            "request_data": {"inputName": "Mic", "inputVolumeDb": -12.5},
+        },
+        _event({"type": "follow", "count": 12, "shown": True}),
+    ],
+)
+def test_ordinary_calls_with_numbers_and_files_still_pass(arguments: dict[str, Any]) -> None:
+    assert Setup().guard.tool_refusal("obs.request", arguments) is None
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {"url": "https://example.org/?q=eri\tka@exam\nple.org"},
+        {"input": "https://example.org/?q=Erika%20Muster\r\nmann"},
+        {"url": "https://example.org/?q=eri\nka%40example.org"},
+    ],
+)
+def test_an_address_with_tabs_or_line_breaks_is_refused(settings: dict[str, Any]) -> None:
+    # The browser drops them before it loads the address, so the text would not be what is read.
+    assert Setup().guard.tool_refusal("obs.request", _set_settings(settings))

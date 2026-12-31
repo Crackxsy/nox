@@ -19,14 +19,16 @@ of thing held back, never the thing itself.
 
 from __future__ import annotations
 
+import math
 import re
 import time
 from collections.abc import Callable, Iterable, Iterator, Mapping
+from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import unquote, unquote_plus
 
 from nox.core.logging import get_logger
-from nox.stream.guard import StreamGuard, full_names, names_in_facts
+from nox.stream.guard import StreamGuard, full_names, names_in_facts, screen
 from nox.voice.base import TtsRequest
 
 log = get_logger(__name__)
@@ -62,27 +64,38 @@ _KIND_NAMES = {
     ),
     "unreadable": ("etwas, das nicht geprüft werden konnte", "something that could not be read"),
 }
-#: Settings that name a file or folder on this computer: opened, never shown. Every other string of
-#: an `obs.request` is read, and these too when they hold more than a plain path.
-_LOCAL_FILE_KEYS = frozenset(
-    {"file", "local_file", "text_file", "imageFilePath", "recordDirectory"}
-)
-#: Lists whose entries name their file as `value`.
+#: The blocks of a request that hold OBS's own settings.
+_SETTINGS = frozenset({"inputSettings", "filterSettings", "transitionSettings"})
+#: Settings that name a file on this computer (opened, never shown), lists of such files, and the
+#: request fields that do. Only there, and only an absolute path, is a string not read.
+_FILE_SETTINGS = frozenset({"file", "local_file", "text_file"})
 _FILE_LISTS = frozenset({"playlist", "files"})
+_FILE_FIELDS = frozenset({"imageFilePath", "recordDirectory"})
+_ABSOLUTE_PATH = re.compile(r"(?:[A-Za-z]:[\\/]|\\\\|/)[^\r\n\t]{0,1024}")
+#: Request fields that name a thing in OBS. Read on their own, never as part of what is shown.
+_LABEL = re.compile(r"\w*(?:Name|Uuid|Kind|Type|Action)")
+_UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.IGNORECASE)
 #: Settings a browser or player opens as an address.
 _ADDRESS_KEYS = frozenset({"url", "input"})
-#: An address that brings its own page or program along.
 _SCRIPT_URL = re.compile(r"(?:data|javascript|vbscript):", re.IGNORECASE)
-_SCRIPT_URL_IN_TEXT = re.compile(
-    r"(?:data:[\w.+/\-]{0,100}[;,]|(?:javascript|vbscript):\S)", re.IGNORECASE
+#: An address that brings its own page or program along, anywhere in markup, CSS or text; and CSS
+#: that pulls in more CSS.
+_EMBEDDED = re.compile(
+    r"(?<![A-Za-z])(?:data:[\w.+/\-]{0,100}[;,]|(?:javascript|vbscript):(?=\S))"
+    r"|[(='\"][ ]{0,8}(?:data|javascript|vbscript):"
+    r"|@import",
+    re.IGNORECASE,
 )
-#: A scheme has two letters or more: `C:` is a drive.
-_SCHEME = re.compile(r"[a-z][a-z0-9+.\-]+:", re.IGNORECASE)
-_UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.IGNORECASE)
+_MARKUP = re.compile(r"[<{]|url\(", re.IGNORECASE)
 #: What a browser ignores in front of an address, and anywhere inside it.
 _LEADING = "".join(map(chr, range(33)))
 _IGNORED = {9: None, 10: None, 13: None}
+#: A number this long can be a phone or account number.
+_LONG_NUMBER = 1_000_000
+_MAX_COLOUR = 0xFFFFFFFF
 _MAX_STRINGS = 100
+_MAX_NAMES = 200
+_MAX_SLOTS = 64
 _MAX_DEPTH = 8
 _MAX_DECODES = 4
 
@@ -104,54 +117,125 @@ class _UnshowableError(ValueError):
         self.kind = kind
 
 
-def _strings(value: Any, keys: tuple[str, ...] = ()) -> Iterator[tuple[tuple[str, ...], str]]:
-    """Every string in `value` with the names of the settings it sits under."""
+def _values(value: Any, keys: tuple[str, ...]) -> Iterator[tuple[tuple[str, ...], Any]]:
+    """Every value and every key (as a value of its own, under the empty path) with the names of
+    the settings it sits under."""
     if len(keys) > _MAX_DEPTH:
         raise _UnshowableError("unreadable")
-    if isinstance(value, str):
-        yield keys, value
-    elif isinstance(value, Mapping):
+    if isinstance(value, Mapping):
         for key, item in value.items():
-            yield from _strings(item, (*keys, str(key)))
+            yield (), str(key)
+            yield from _values(item, (*keys, str(key)))
     elif isinstance(value, list | tuple):
         for item in value:
-            yield from _strings(item, (*keys, ""))
+            yield from _values(item, (*keys, ""))
+    else:
+        yield keys, value
+
+
+def _names_a_file(keys: tuple[str, ...], text: str) -> bool:
+    if len(keys) == 2:
+        known = keys[0] == "request_data" and keys[1] in _FILE_FIELDS
+    else:
+        in_settings = len(keys) > 2 and keys[0] == "request_data" and keys[1] in _SETTINGS
+        known = in_settings and (
+            (len(keys) == 3 and keys[2] in _FILE_SETTINGS)
+            or (len(keys) == 5 and keys[2] in _FILE_LISTS and keys[3:] == ("", "value"))
+        )
+    return known and _ABSOLUTE_PATH.fullmatch(text) is not None
+
+
+def _check_number(keys: tuple[str, ...], value: float) -> None:
+    if not math.isfinite(value):
+        raise _UnshowableError("unreadable")
+    if abs(value) < _LONG_NUMBER:
+        return
+    colour = (
+        len(keys) == 3
+        and keys[1] in _SETTINGS
+        and "color" in keys[2].lower()
+        and 0 <= value <= _MAX_COLOUR
+    )
+    if not colour:
+        raise _UnshowableError("number")
 
 
 def _readings(keys: tuple[str, ...], text: str) -> Iterator[str]:
-    """What of one string can be seen: nothing of a local file or id; an address also decoded."""
+    """`text` as it can be seen; an address also decoded."""
     name = next((key for key in reversed(keys) if key), "")
     address = text.translate(_IGNORED).lstrip(_LEADING)
-    local = name in _LOCAL_FILE_KEYS or (name == "value" and not _FILE_LISTS.isdisjoint(keys))
-    if local and not _SCHEME.match(address):
-        return
-    if name.endswith("Uuid") and _UUID.fullmatch(text):
-        return
-    opened = local or name in _ADDRESS_KEYS
-    if (_SCRIPT_URL if opened else _SCRIPT_URL_IN_TEXT).match(address):
+    opened = name in _ADDRESS_KEYS
+    if opened and text != text.translate(_IGNORED):
+        # The browser loads the address without them: what is read here would not be it.
+        raise _UnshowableError("unreadable")
+    if opened and _SCRIPT_URL.match(address):
         raise _UnshowableError("script_url")
-    yield text
     decode = unquote_plus if opened or "://" in text else unquote
-    for _ in range(_MAX_DECODES):
+    for _ in range(_MAX_DECODES + 1):
+        cleaned = text.translate(_IGNORED)
+        if _EMBEDDED.search(cleaned):
+            raise _UnshowableError("script_url")
+        # A backslash in CSS or markup can spell any letter.
+        if "\\" in text and (name == "css" or _MARKUP.search(text)):
+            raise _UnshowableError("unreadable")
+        yield text
         plain = decode(text)
         if plain == text:
             return
         text = plain
-        yield text
     raise _UnshowableError("unreadable")
 
 
-def _shown_text(arguments: Mapping[str, Any]) -> str:
-    """Every text of an `obs.request` call that could be seen, one per line."""
-    found: list[str] = []
-    for key, value in arguments.items():
-        if key == "request_type":
+@dataclass
+class _Request:
+    """What of one `obs.request` others could see, sorted by how it is read."""
+
+    #: Setting names, each also read on its own.
+    keys: list[str] = field(default_factory=list)
+    #: Names of things in OBS: not shown, read one by one.
+    labels: list[str] = field(default_factory=list)
+    #: What is shown, by source and setting.
+    content: dict[tuple[str, str], list[str]] = field(default_factory=dict)
+
+    def shown(self) -> str:
+        return "\n".join(text for texts in self.content.values() for text in texts)
+
+
+def _read_request(arguments: Mapping[str, Any]) -> _Request:
+    request = _Request()
+    data = arguments.get("request_data")
+    data = data if isinstance(data, Mapping) else {}
+    source = "|".join(
+        str(data.get(key, ""))
+        for key in ("inputName", "inputUuid", "sourceName", "sceneName", "vendorName", "filterName")
+    )
+    strings = 0
+    for top, value in arguments.items():
+        if top == "request_type":
             continue
-        for keys, text in _strings(value):
-            found.extend(_readings(keys, text))
-            if len(found) > _MAX_STRINGS:
+        for keys, item in _values(value, (str(top),)):
+            if not keys:
+                request.keys.append(item)
+            elif isinstance(item, int | float) and not isinstance(item, bool):
+                _check_number(keys, item)
+            elif isinstance(item, str):
+                if _names_a_file(keys, item):
+                    continue
+                label = len(keys) == 2 and keys[0] == "request_data" and _LABEL.fullmatch(keys[1])
+                if label and keys[1].endswith("Uuid") and _UUID.fullmatch(item):
+                    continue
+                readings = list(_readings(keys, item))
+                strings += len(readings)
+                if label:
+                    request.labels.extend(readings)
+                else:
+                    slot = (source, ".".join(keys))
+                    request.content.setdefault(slot, []).extend(readings)
+            elif item is not None and not isinstance(item, bool):
                 raise _UnshowableError("unreadable")
-    return "\n".join(found)
+            if strings > _MAX_STRINGS or len(request.keys) > _MAX_NAMES:
+                raise _UnshowableError("unreadable")
+    return request
 
 
 class OutgoingGuard:
@@ -171,10 +255,14 @@ class OutgoingGuard:
         self._language = language
         self._clock = clock
         self._noticed = -NOTICE_GAP_S
+        self._names = names
         # Each way out has its own memory of what went out last.
         self._speech = StreamGuard(names, clock=clock)
         self._chat = StreamGuard(names, clock=clock)
         self._screen = StreamGuard(names, clock=clock)
+        #: One memory per source and setting on screen, and one per setting for all sources; the
+        #: least recently used first.
+        self._slots: dict[str, StreamGuard] = {}
 
     def live(self) -> bool:
         try:
@@ -205,18 +293,49 @@ class OutgoingGuard:
     def tool_refusal(self, name: str, arguments: Mapping[str, Any]) -> str | None:
         """Why this call of a model may not run, or None."""
         if name.endswith("twitch.chat.send"):
-            guard, surface = self._chat, "chat"
             text = str(arguments.get("text", ""))
-        elif name.endswith("obs.request") and self.live():
-            guard, surface = self._screen, "screen"
-            try:
-                text = _shown_text(arguments)
-            except _UnshowableError as exc:
-                return self._refuse("screen", (exc.kind,))
-        else:
+            kinds = self._chat.check(text, whole=True).kinds if text else ()
+            return self._refuse("chat", kinds) if kinds else None
+        if not name.endswith("obs.request") or not self.live():
             return None
-        kinds = guard.check(text, whole=True).kinds if text else ()
-        return self._refuse(surface, kinds) if kinds else None
+        try:
+            request = _read_request(arguments)
+        except _UnshowableError as exc:
+            return self._refuse("screen", (exc.kind,))
+        kinds = self._on_screen(request)
+        return self._refuse("screen", kinds) if kinds else None
+
+    def _on_screen(self, request: _Request) -> tuple[str, ...]:
+        """What is private in `request`. Only a request without a find enters the memories."""
+        try:
+            names = tuple(self._names())
+        except Exception as exc:  # noqa: BLE001 - cannot tell: nothing is put on screen
+            log.warning("stream.guard_names_unreadable", error=type(exc).__name__)
+            return ("unreadable",)
+        for text in ("\n".join(request.keys), *request.keys, *request.labels):
+            found = screen(text, names=names).kinds
+            if found:
+                return found
+        # A request has one source, so no two settings of it fall on the same memory.
+        slots: dict[str, str] = {}
+        for (source, setting), texts in request.content.items():
+            slots[f"{source}>{setting}"] = slots[f"*{setting}"] = "\n".join(texts)
+        memories = [(self._screen, request.shown())]
+        for slot, text in slots.items():
+            guard = self._slots.get(slot) or StreamGuard(self._names, clock=self._clock)
+            memories.append((guard, text))
+        for guard, text in memories:
+            found = guard.check(text, whole=True, keep=False).kinds
+            if found:
+                return found
+        for guard, text in memories:
+            guard.check(text, whole=True)
+        for slot, (guard, _text) in zip(slots, memories[1:], strict=True):
+            self._slots.pop(slot, None)
+            self._slots[slot] = guard
+        while len(self._slots) > _MAX_SLOTS:
+            del self._slots[next(iter(self._slots))]
+        return ()
 
     def _refuse(self, surface: str, kinds: tuple[str, ...]) -> str:
         self._held(surface, kinds)
