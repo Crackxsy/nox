@@ -8,6 +8,27 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 
 ## [Unreleased]
 
+### Changed (network access, tokens and start)
+
+- Network access now runs only in a confirmed home network. After updating, open the Devices page
+  and pair a device once (or run `nox pair`); the page, health and `nox pair` say when it is paused
+  and how to resume. It cannot be confirmed on PPPoE, dial-up or mobile links.
+- Switching network access off while it is paused can no longer be undone by pairing, and no node
+  codes are given out while it is paused.
+- Overlay credentials unused for 90 days expire; overlays that are open stay valid.
+- The pet and dashboard pages get their own token, which no longer counts as the shell.
+- A second start leaves the access token alone and says that Nox is already running.
+- A damaged PIN lockout record counts as one lockout that runs out normally; unreadable state falls
+  back to the previous one; certificates are written atomically and a damaged CA is never replaced
+  silently; a slow sandbox start is cancelled on stop.
+
+### Changed (confirmations and clips)
+
+- Confirmation texts name the worst case (consent given by others, deleting all captures, a cloud
+  model seeing a picture or transcript).
+- Clip export and trim never overwrite an existing file.
+- Titles of protected windows are not given to the model, and full paths work as own privacy zones.
+
 ### Changed (check these after an update)
 
 The [release notes](docs/releases/v0.6.0.md) list what else to check.
