@@ -11,7 +11,8 @@ import pytest
 
 from nox.data.db import Database
 from nox.data.repos import MemoryItemRepository
-from nox.memory.embeddings import EmbeddingService
+from nox.memory.capture import FactCapture, UserProfile
+from nox.memory.embeddings import EmbeddingService, SearchHit
 from nox.memory.install import keep_embeddings
 from nox.memory.items import MemoryService
 from nox.memory.retrieval import RetrievalService, format_context
@@ -359,3 +360,30 @@ async def test_a_changed_note_loses_its_old_vector_while_the_server_is_away(
 
     assert vectors(db) == set()
     assert service.has_unembedded() is True
+
+
+# -- a keyword hit is not a duplicate -------------------------------------------------------------
+
+
+class KeywordHits:
+    """A search that only has words to go by; its ranks are on an open scale."""
+
+    async def search(self, query: str, **_: object) -> list[SearchHit]:
+        return [SearchHit(kind="memory_item", ref_id=1, score=7.5, via="fts")]
+
+
+async def test_a_fact_that_only_shares_words_is_not_dropped_as_known(db: Database) -> None:
+    repo = MemoryItemRepository(db)
+    memory = MemoryService(repo, Gate())
+
+    async def complete(_request: object) -> object:
+        raise AssertionError("no model is asked here")
+
+    capture = FactCapture(
+        memory=memory,
+        profile=UserProfile(repo, user_name="Test", max_chars=500),
+        complete=complete,  # type: ignore[arg-type]
+        user_name="Test",
+        embeddings=KeywordHits(),  # type: ignore[arg-type]
+    )
+    assert await capture._is_known("Die Katze heisst Minka.") is False  # noqa: SLF001

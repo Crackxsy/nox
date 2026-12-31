@@ -421,18 +421,23 @@ def _cosine(distance: float) -> float:
     return max(-1.0, min(1.0, 1.0 - (distance * distance) / 2.0))
 
 
-def fts_query(text: str) -> str:
-    """`text` as an FTS5 MATCH expression: its telling words, any of which may match (BM25 ranks
-    what matches more of them higher), longer ones as a prefix so a plural or a compound still
-    hits. Empty when nothing telling is left; every word is quoted, so punctuation is harmless."""
+def search_terms(text: str) -> list[str]:
+    """The telling words of `text`, longer ones without their ending so a plural or a compound
+    still hits."""
     terms: dict[str, None] = {}
     for word in _WORD.findall(text.lower()):
         if word in _STOPWORDS:
             continue
-        if len(word) >= 6:
-            if word.endswith(("en", "er", "es")):
-                word = word[:-2]
-            elif word.endswith(("e", "n", "s")):
-                word = word[:-1]
-        terms[f'"{word}"*' if len(word) >= 4 else f'"{word}"'] = None
-    return " OR ".join(terms)
+        if len(word) >= 6 and word.endswith(("en", "er", "es")):
+            word = word[:-2]
+        elif len(word) >= 5 and word.endswith(("e", "n", "s")):
+            word = word[:-1]
+        terms[word] = None
+    return list(terms)
+
+
+def fts_query(text: str) -> str:
+    """`text` as an FTS5 MATCH expression: any of its telling words may match (BM25 ranks what
+    matches more of them higher), longer ones as a prefix. Empty when nothing telling is left;
+    every word is quoted, so punctuation is harmless."""
+    return " OR ".join(f'"{t}"*' if len(t) >= 4 else f'"{t}"' for t in search_terms(text))

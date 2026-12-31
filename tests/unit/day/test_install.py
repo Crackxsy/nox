@@ -253,3 +253,17 @@ async def test_a_voice_worker_lost_during_the_callout_does_not_count_as_spoken(c
         assert len(runtime.reminders.list_open()) == 1
     finally:
         await runtime.stop()
+
+
+async def test_install_hands_the_snooze_sentence_to_the_orchestrator(core: Any) -> None:
+    core.orchestrator = SimpleNamespace(command_gates=[])
+    runtime = install(core)
+    assert runtime is not None
+    row = runtime.reminders.add(text="Tee abgiessen", due_at=datetime.now(UTC))
+    runtime.reminders.mark_fired(row.id)
+
+    [gate] = core.orchestrator.command_gates
+    answer = await gate.handle("In 10 Minuten nochmal", "de", "c", on_air=False)
+
+    assert answer is not None and "Tee abgiessen" in answer
+    await runtime.stop()

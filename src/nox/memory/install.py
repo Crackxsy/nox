@@ -32,6 +32,7 @@ from nox.core.orchestrator import TurnContext
 from nox.data.repos import MemoryItemRepository
 from nox.memory.capture import FactCapture, UserProfile, note_turn_text
 from nox.memory.embeddings import EmbeddingService
+from nox.memory.forget import ForgetGate
 from nox.memory.ipc import register_memory_ipc
 from nox.memory.items import MemoryService
 from nox.memory.retention import RetentionJob
@@ -343,6 +344,9 @@ def install(core: _Core) -> MemoryRuntime:
     )
     core.orchestrator.on_turn_complete = runtime.capture.observe
     register_memory_ipc(core.registry, runtime.profile, runtime.memory, audit=core.security.audit)
+    gates = getattr(core.orchestrator, "command_gates", None)
+    if gates is not None:
+        gates.append(ForgetGate(runtime.memory, audit=core.security.audit))
     runtime.retention_task = asyncio.get_running_loop().create_task(
         keep_forgetting(runtime.retention), name="nox-memory-retention"
     )
