@@ -178,8 +178,14 @@ def install(core: CoreLike) -> ExtensionRuntime:
 
     # Computer use first: typing shares its self-approval lock (`InputGuard`).
     computer = _install_computer_use(core)
+    privacy = getattr(core.security, "privacy", None)
     register_desktop_tools(
-        core.tool_registry, probe, lambda: _game_pids(core), input_guard=computer
+        core.tool_registry,
+        probe,
+        lambda: _game_pids(core),
+        input_guard=computer,
+        # The zones the user configured; the shipped ones without a privacy service.
+        zone_of=privacy.match_zone if privacy is not None else None,
     )
     log.info("desktop.installed")
     return None

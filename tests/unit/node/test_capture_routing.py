@@ -21,6 +21,7 @@ from nox.node.hub.registry import BLOB_RESULT_KEY
 from nox.node.hub.world_routes import capture_refusal
 from nox.node.wire.manifest import GROUPS, NodeManifest
 from nox.security.model import Risk
+from nox.security.privacy import PrivacyService, configured_zones
 from tests.unit.node import support
 from tests.unit.node.support import Confirmer, call, session_of, start_node
 from tests.unit.node.support_sessions import (
@@ -195,3 +196,22 @@ async def test_window_titles_from_a_node_are_hidden_in_panic(tmp_path: Path) -> 
     privacy.panic = True
     hidden = await route_call(specs, "desktop.windows", {})
     assert hidden["result"]["windows"][0]["title"] == "[hidden: privacy]"
+
+
+async def test_window_titles_of_a_protected_zone_from_a_node_are_hidden(tmp_path: Path) -> None:
+    privacy = privacy_state()
+    privacy.panic = False
+    privacy.snapshot = lambda: SimpleNamespace(safe_mode=False)
+    privacy.match_zone = PrivacyService(zones=configured_zones(["Tagebuch"])).match_zone
+    secret = {"handle": 7, "title": "Mein Tagebuch", "process": "editor.exe"}
+    plain = {"handle": 8, "title": "Kochbuch", "process": "editor.exe"}
+
+    async def answer(entry: Any, tool: str, args: Any, **kw: Any) -> dict[str, Any]:
+        windows = [dict(secret), dict(plain)]
+        return {"device": entry.label, "result": {"ok": True, "windows": windows}}
+
+    specs, registry, *_ = routed_specs(tmp_path, privacy, answer)
+    registry._entries[0].tools.update({"desktop.windows": "read"})  # type: ignore[attr-defined]
+    shown = await route_call(specs, "desktop.windows", {})
+
+    assert [w["title"] for w in shown["result"]["windows"]] == ["[hidden: privacy]", "Kochbuch"]

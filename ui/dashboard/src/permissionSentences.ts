@@ -3,13 +3,14 @@
  * not in the dictionaries so that only the permission prompt's own chunk carries it.
  *
  * Keys are `<tool>_<action>` with the dots of the action as underscores; a tool without one gets
- * `unknown`. `tests/unit/security/test_confirmation_sentences.py` compares the keys with the tools.
+ * `unknown`. Where the arguments decide how much happens, the sentence without a suffix names the
+ * most. `tests/unit/security/test_confirmation_sentences.py` compares the keys with the tools.
  */
 
 const de: Record<string, string> = {
   clip_tag: 'Nox merkt sich ein Schlagwort zu einem Clip. Rückgängig: ja.',
-  clip_export: 'Nox speichert eine Kopie eines Clips als neue Datei. Rückgängig: ja. Die Datei lässt sich löschen.',
-  clip_trim: 'Nox schneidet einen Clip zu und speichert das Ergebnis als Datei. Rückgängig: ja. Die Datei lässt sich löschen.',
+  clip_export: 'Nox speichert eine Kopie eines Clips als neue Datei, vorhandene Dateien bleiben. Rückgängig: ja. Die Kopie lässt sich löschen.',
+  clip_trim: 'Nox schneidet einen Clip zu und speichert das Ergebnis als neue Datei, vorhandene Dateien bleiben. Rückgängig: ja. Die Datei lässt sich löschen.',
   reminder_set: 'Nox legt eine Erinnerung an. Rückgängig: ja.',
   reminder_cancel: 'Nox streicht eine Erinnerung. Rückgängig: nein. Du kannst sie neu anlegen.',
   computer_session_start: 'Nox übernimmt für eine Weile Maus und Tastatur. Was es dabei tut, lässt sich nicht immer rückgängig machen.',
@@ -33,14 +34,17 @@ const de: Record<string, string> = {
   browser_click: 'Nox klickt etwas auf einer Internetseite an. Rückgängig: nein.',
   browser_type: 'Nox füllt ein Feld auf einer Internetseite aus. Die Seite kann die Eingabe sofort erhalten. Rückgängig: nein.',
   browser_submit: 'Nox schickt ein Formular auf einer Internetseite ab. Rückgängig: nein.',
-  consent_grant: 'Nox merkt sich deine Zustimmung und darf dann mehr als bisher. Rückgängig: ja. Du kannst sie in den Einstellungen zurücknehmen.',
-  mic_record_long: 'Nox nimmt länger mit dem Mikrofon auf. Was einmal aufgenommen ist, war zu hören. Die Aufnahme lässt sich löschen.',
+  consent_grant: 'Nox speichert, dass die genannten Personen der Aufnahme zugestimmt haben, und darf sie dann aufnehmen. Erlaube das nur, wenn sie wirklich zugestimmt haben. Du kannst den Eintrag in den Einstellungen zurücknehmen, Aufgenommenes holt das nicht zurück.',
+  mic_record_long: 'Nox nimmt mit dem Mikrofon auf, auch was andere sagen. Der Ton wird nach dem Abschreiben verworfen, die Abschrift geht ins Gespräch und gegebenenfalls an ein Cloud-Modell. Rückgängig: nein.',
   package_install: 'Nox installiert ein Programm. Rückgängig: nur teilweise, durch Deinstallieren.',
   package_uninstall: 'Nox entfernt ein Programm. Seine Einstellungen können verloren gehen. Rückgängig: nein.',
-  captures_delete: 'Nox löscht eine gespeicherte Aufnahme. Rückgängig: nein.',
+  captures_delete: 'Nox löscht ALLE Bilder, die es aufgenommen hat: Bildschirm, Kamera und Internetseiten. Rückgängig: nein.',
+  captures_delete_screen: 'Nox löscht alle gespeicherten Bildschirmfotos. Rückgängig: nein.',
+  captures_delete_camera: 'Nox löscht alle gespeicherten Kamerafotos. Rückgängig: nein.',
+  captures_delete_browser: 'Nox löscht alle gespeicherten Bilder von Internetseiten. Rückgängig: nein.',
   screen_capture: 'Nox macht ein Bild vom Bildschirm und speichert es. Rückgängig: ja. Das Bild lässt sich löschen.',
   camera_snapshot: 'Nox macht ein Foto mit der Kamera und speichert es. Rückgängig: ja. Das Foto lässt sich löschen.',
-  vision_describe: 'Nox lässt ein Modell auf diesem Computer ein Bild beschreiben. Dabei wird nichts geändert.',
+  vision_describe: 'Nox lässt ein Modell ein Bild beschreiben. Gibt es keines auf diesem Computer, kann das Bild an das Cloud-Modell (Claude) und damit an dessen Anbieter gehen, ein Kamerafoto nicht. Die Beschreibung geht ins Gespräch. Rückgängig: nein.',
   shell_run: 'Nox führt einen Befehl auf dem Computer aus. Ob sich das rückgängig machen lässt, hängt vom Befehl ab. Geh von nein aus.',
   web_fetch: 'Nox lädt eine Seite aus dem Internet. Die Adresse geht dabei hinaus. Rückgängig: nein.',
   web_search: 'Nox sucht im Internet. Die Suchwörter gehen dabei hinaus. Rückgängig: nein.',
@@ -93,8 +97,8 @@ const de: Record<string, string> = {
 
 const en: Record<string, string> = {
   clip_tag: 'Nox notes a tag on a clip. Can be undone: yes.',
-  clip_export: 'Nox saves a copy of a clip as a new file. Can be undone: yes, delete the file.',
-  clip_trim: 'Nox cuts a clip and saves the result as a file. Can be undone: yes, delete the file.',
+  clip_export: 'Nox saves a copy of a clip as a new file, existing files stay. Can be undone: yes, delete the copy.',
+  clip_trim: 'Nox cuts a clip and saves the result as a new file, existing files stay. Can be undone: yes, delete the file.',
   reminder_set: 'Nox sets a reminder. Can be undone: yes.',
   reminder_cancel: 'Nox cancels a reminder. Can be undone: no, set it again.',
   computer_session_start: 'Nox takes over mouse and keyboard for a while. What it does then cannot always be undone.',
@@ -118,14 +122,17 @@ const en: Record<string, string> = {
   browser_click: 'Nox clicks something on a web page. Can be undone: no.',
   browser_type: 'Nox fills a field on a web page. The site may receive the input at once. Can be undone: no.',
   browser_submit: 'Nox sends a form on a web page. Can be undone: no.',
-  consent_grant: 'Nox records your consent and may then do more than before. Can be undone: yes, withdraw it in the settings.',
-  mic_record_long: 'Nox records with the microphone for longer. What was said has been recorded. The recording can be deleted.',
+  consent_grant: 'Nox records that the people you name have agreed to be recorded, and may then record them. Allow this only if they really agreed. You can withdraw the entry in the settings, which does not take back what was recorded.',
+  mic_record_long: 'Nox records with the microphone, what others say too. The audio is dropped once it is written down, the transcript goes into the conversation and possibly to a cloud model. Can be undone: no.',
   package_install: 'Nox installs a program. Can be undone: only partly, by uninstalling.',
   package_uninstall: 'Nox removes a program. Its settings may be lost. Can be undone: no.',
-  captures_delete: 'Nox deletes a saved capture. Can be undone: no.',
+  captures_delete: 'Nox deletes ALL pictures it has taken: screen, camera and web pages. Can be undone: no.',
+  captures_delete_screen: 'Nox deletes all saved screen pictures. Can be undone: no.',
+  captures_delete_camera: 'Nox deletes all saved camera photos. Can be undone: no.',
+  captures_delete_browser: 'Nox deletes all saved pictures of web pages. Can be undone: no.',
   screen_capture: 'Nox takes a picture of the screen and saves it. Can be undone: yes, delete the picture.',
   camera_snapshot: 'Nox takes a photo with the camera and saves it. Can be undone: yes, delete the photo.',
-  vision_describe: 'Nox has a model on this computer describe a picture. Nothing is changed.',
+  vision_describe: 'Nox has a model describe a picture. If there is none on this computer, the picture may go to the cloud model (Claude) and so to its provider, a camera photo does not. The description goes into the conversation. Can be undone: no.',
   shell_run: 'Nox runs a command on the computer. Whether that can be undone depends on the command. Assume it cannot.',
   web_fetch: 'Nox loads a page from the internet. The address leaves the computer. Can be undone: no.',
   web_search: 'Nox searches the web. The search words leave the computer. Can be undone: no.',

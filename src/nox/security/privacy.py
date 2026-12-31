@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
+import re
 import secrets
 import stat
 import tempfile
@@ -272,7 +273,16 @@ BUILTIN_ZONES: dict[str, ZoneSpec] = {
             "*patientenakte*",
             "*krankenkasse*",
             "*doctolib*",
-            "*diagnose*",
+            # The word on its own: not "Netzwerkdiagnose", not "diagnose.py".
+            "*arztdiagnose*",
+            "diagnose",
+            "diagnose *",
+            "diagnose.pdf*",
+            "diagnose.doc*",
+            "* diagnose",
+            "* diagnose *",
+            "* diagnose.pdf*",
+            "* diagnose.doc*",
             "*psychotherap*",
         ],
         paths=[
@@ -328,9 +338,15 @@ def _literal(text: str) -> str:
     return "".join(f"[{char}]" if char in "*?[" else char for char in text)
 
 
+def _is_path(text: str) -> bool:
+    """A full or relative path, not a word with a slash in it ("TCP/IP")."""
+    return "\\" in text or bool(re.match(r"(?:[A-Za-z]:|~|\.{1,2})?/.", text))
+
+
 def configured_zones(entries: Sequence[str]) -> tuple[ZoneSpec, ...]:
     """The zones of `privacy.zones`. An entry is the id of a shipped zone; anything else is a
-    program name or a word of a window title, and protects every window and path that holds it."""
+    program name or a word of a window title, and protects every window and path that holds it.
+    Of a full path, windows and programs are matched by its last part, files by all of it."""
     zones: list[ZoneSpec] = []
     for entry in entries:
         text = entry.strip()
@@ -338,13 +354,17 @@ def configured_zones(entries: Sequence[str]) -> tuple[ZoneSpec, ...]:
         if shipped is not None:
             zones.append(shipped)
         elif text:
-            pattern = f"*{_literal(text)}*"
+            path = text.strip('"').replace("\\", "/")
+            name = text
+            if _is_path(text.strip('"')):
+                name = path.rstrip("/").rsplit("/", 1)[-1] or text
+            pattern = f"*{_literal(name)}*"
             zones.append(
                 ZoneSpec(
                     id=OWN_ZONE,
                     window_titles=[pattern],
                     processes=[pattern],
-                    paths=[f"*{_literal(text.replace(chr(92), '/'))}*"],
+                    paths=[f"*{_literal(path)}*"],
                 )
             )
     return tuple(zones)

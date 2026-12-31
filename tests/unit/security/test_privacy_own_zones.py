@@ -56,3 +56,32 @@ async def test_new_zones_apply_to_the_window_that_is_in_front_now() -> None:
     assert privacy.active_zone is None
     # Neither the entry nor the title goes on the bus.
     assert "Tagebuch" not in repr(bus.published)
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        "/opt/beispiel/Tagebuch.exe",
+        "Programme\\Beispiel\\Tagebuch.exe",
+        '"\\\\server\\apps\\Tagebuch.exe"',
+    ],
+)
+def test_a_full_path_zones_the_program_by_its_file_name(entry: str) -> None:
+    privacy = _service(entry)
+
+    assert privacy.match_zone("", "tagebuch.exe") == "own"
+    assert privacy.match_zone("Kochbuch", "editor.exe") is None
+    assert privacy.path_zone(entry.strip('"')) == "own"
+
+
+def test_a_folder_path_still_protects_its_files() -> None:
+    privacy = _service("/daten/Heimlich/")
+
+    assert privacy.path_zone("/daten/heimlich/brief.txt") == "own"
+    assert privacy.path_zone("/daten/offen/brief.txt") is None
+    assert privacy.match_zone("Heimlich", "explorer.exe") == "own"
+
+
+@pytest.mark.parametrize("entry", ["TCP/IP", "/"])
+def test_a_slash_alone_does_not_make_everything_protected(entry: str) -> None:
+    assert _service(entry).match_zone("IP-Adresse - Editor", "editor.exe") is None

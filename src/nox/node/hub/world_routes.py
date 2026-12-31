@@ -819,19 +819,28 @@ def private_now(privacy: Any) -> bool:
 
 
 def _redact_around(privacy: Callable[[], Any]) -> NodeAround:
-    """`desktop.windows` from a node: window titles hidden in panic and safe mode, like
-    everything else that could show what is on a screen."""
+    """Windows named in a node's answer: titles hidden in panic and safe mode, like everything
+    else that could show what is on a screen, and those of this core's privacy zones always."""
+
+    def shown(window: Any) -> Any:
+        if not isinstance(window, dict):
+            return window
+        source = privacy()
+        zone_of = getattr(source, "match_zone", None)
+        title, process = str(window.get("title", "")), str(window.get("process", ""))
+        if private_now(source) or (zone_of is not None and zone_of(title, process) is not None):
+            return {**window, "title": "[hidden: privacy]"}
+        return window
 
     async def around(entry: NodeEntry, _args: dict[str, Any], call: NodeCall) -> dict[str, Any]:
         answer = await call()
         result = answer.get("result")
-        if isinstance(result, dict) and private_now(privacy()):
-            windows = result.get("windows")
-            if isinstance(windows, list):
-                result["windows"] = [
-                    {**w, "title": "[hidden: privacy]"} if isinstance(w, dict) else w
-                    for w in windows
-                ]
+        if isinstance(result, dict):
+            for key in ("windows", "candidates"):
+                if isinstance(result.get(key), list):
+                    result[key] = [shown(window) for window in result[key]]
+            if "window" in result:
+                result["window"] = shown(result["window"])
         return answer
 
     return around
@@ -864,11 +873,15 @@ def _routes(
         _Route("desktop.windows", read, False, m["empty"], "The open windows.",
                around=_redact_around(privacy)),
         _Route("desktop.processes", read, False, m["empty"], "Programs using the most memory."),
-        *(_Route(name, risk, True, m["window"], what + ".") for name, risk, what in window),
+        *(
+            _Route(name, risk, True, m["window"], what + ".", around=_redact_around(privacy))
+            for name, risk, what in window
+        ),
         _Route("desktop.process_stop", high, True, m["process"],
                "End a program by its process id (unsaved work is lost).", remember=False),
         _Route("desktop.type_text", high, True, m["type"],
-               "Type text into one window; never while a game runs.", remember=False),
+               "Type text into one window; never while a game runs.", remember=False,
+               around=_redact_around(privacy)),
         _Route("computer.session_start", high, True, m["start"],
                "Ask for a short session with mouse and keys; never in games.", remember=False,
                around=control.around("computer.session_start")),

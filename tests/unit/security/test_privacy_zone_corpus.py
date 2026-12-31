@@ -26,6 +26,10 @@ SENSITIVE = (
     "KeePass - Tresor.kdbx",
     "Posteingang - Beispiel Mail",
     "Steuererklärung 2030.ods",
+    "Diagnose vom 3. Mai - Editor",
+    "Meine Diagnose.docx - Word",
+    "Arztdiagnose.pdf",
+    "Diagnose.pdf - Betrachter",
 )
 HARMLESS = (
     "Rezept: Apfelkuchen - Kochforum",
@@ -36,6 +40,11 @@ HARMLESS = (
     "Elsterglanz - Vogelkunde",
     "Patience - Kartenspiel",
     "Projektplan.xlsx",
+    "Windows-Netzwerkdiagnose",
+    "Windows-Speicherdiagnose",
+    "Netzwerkdiagnose.pdf - Betrachter",
+    "diagnose.py - Editor",
+    "selbstdiagnose.log - Editor",
 )
 
 

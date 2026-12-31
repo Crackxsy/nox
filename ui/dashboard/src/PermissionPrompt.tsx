@@ -90,11 +90,14 @@ export function questionFor(t: T, action: string): string {
  * What this tool does and whether it can be undone, in one sentence. A tool without one (an MCP
  * server's, a learned skill) says so, and to assume it cannot be undone.
  */
-export function plainFor(t: T, tool: string, action: string): string {
+export function plainFor(t: T, tool: string, action: string, target: string): string {
   // Every OBS request type is its own action.
   const name = action.startsWith('request.') ? 'request' : action.replace(/\./g, '_');
   const table = SENTENCES[t('perm_lang') === 'en' ? 'en' : 'de'];
-  return table[`${tool}_${name}`] ?? table.unknown!;
+  const key = `${tool}_${name}`;
+  // The one kind `captures.delete` was asked for; any other target gets the sentence for all.
+  const narrowed = key === 'captures_delete' ? table[`${key}_${target}`] : undefined;
+  return narrowed ?? table[key] ?? table.unknown!;
 }
 
 /** Seconds left at which the countdown is said out loud, once each. */
@@ -348,7 +351,7 @@ function PromptBody({
         {sentence}
       </p>
       <p id={`${idBase}-plain`} className="hint" data-testid="perm-plain">
-        {plainFor(t, prompt.tool, prompt.action)}
+        {plainFor(t, prompt.tool, prompt.action, prompt.target)}
       </p>
       {prompt.detail && (
         <CallDetail

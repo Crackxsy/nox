@@ -11,18 +11,18 @@ import { SENTENCES } from '../permissionSentences';
 
 const client = { request: vi.fn() } as unknown as IpcClient;
 
-function plain(tool: string, action: string, lang: 'de' | 'en' = 'de'): string {
+function plain(tool: string, action: string, lang: 'de' | 'en' = 'de', target = 'notiz.txt'): string {
   const prompt: PermissionPrompt = {
     id: 'g1',
     agent: 'companion',
     tool,
     action,
-    target: 'notiz.txt',
+    target,
     risk: 'high',
     deadline: null,
     rememberTtlS: 0,
   };
-  render(
+  const { unmount } = render(
     <PermissionPromptDialog
       t={translator(lang)}
       client={client}
@@ -35,7 +35,9 @@ function plain(tool: string, action: string, lang: 'de' | 'en' = 'de'): string {
   );
   const sentence = screen.getByTestId('perm-plain');
   expect(screen.getByRole('alertdialog').getAttribute('aria-describedby')).toContain(sentence.id);
-  return sentence.textContent ?? '';
+  const text = sentence.textContent ?? '';
+  unmount(); // a test may ask in both languages
+  return text;
 }
 
 describe('the plain sentence of a question', () => {
@@ -53,5 +55,50 @@ describe('the plain sentence of a question', () => {
 
   it('admits that it has no description rather than leave the line out', () => {
     expect(plain('mcp', 'anything')).toBe(SENTENCES.de.unknown);
+  });
+});
+
+describe('a sentence names the worst that can follow', () => {
+  it('says that a consent is the one of other people, who may then be recorded', () => {
+    const de = plain('consent', 'grant');
+    expect(de).toMatch(/genannten Personen.*zugestimmt/);
+    expect(de).toMatch(/aufnehmen/);
+    expect(de).not.toMatch(/deine Zustimmung/);
+  });
+
+  it('says it in English too', () => {
+    const en = plain('consent', 'grant', 'en');
+    expect(en).toMatch(/people you name.*agreed/);
+    expect(en).not.toMatch(/your consent/);
+  });
+
+  it.each(['all', '<redacted>', ''])('says that all pictures go without a kind (%j)', (target) => {
+    expect(plain('captures', 'delete', 'de', target)).toMatch(/ALLE .*Bildschirm.*Kamera.*Internetseiten/);
+  });
+
+  it.each([
+    ['screen', /alle .*Bildschirm/, /Kamera/],
+    ['camera', /alle .*Kamera/, /Bildschirm/],
+    ['browser', /alle .*Internetseiten/, /Kamera/],
+  ])('says that every picture of the kind %s goes', (target, named, other) => {
+    const text = plain('captures', 'delete', 'de', target);
+    expect(text).toMatch(named);
+    expect(text).not.toMatch(other);
+  });
+
+  it('does not take the target of another tool for a variant', () => {
+    expect(plain('home', 'cover', 'de', 'stop')).toBe(SENTENCES.de.home_cover);
+  });
+
+  it.each(['de', 'en'] as const)('says where a picture and its description may go (%s)', (lang) => {
+    expect(plain('vision', 'describe', lang)).toMatch(/Claude/);
+  });
+
+  it('says that the audio is dropped and the transcript may reach a cloud model', () => {
+    const de = plain('mic', 'record_long');
+    expect(de).toMatch(/verworfen/);
+    expect(de).toMatch(/Abschrift.*Cloud-Modell/);
+    const en = plain('mic', 'record_long', 'en');
+    expect(en).toMatch(/transcript.*cloud model/);
   });
 });
