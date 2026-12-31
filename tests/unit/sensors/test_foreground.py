@@ -270,3 +270,21 @@ async def test_a_switch_to_private_while_the_title_is_written_keeps_it_off_the_e
     await privacy.set_mode(PrivacyMode.BALANCED)
     await sensor.poll()  # the same window: the title is taken again
     assert state.get("user.window_title") == "Entwurf Muster - Editor"
+
+
+async def test_a_zone_added_while_a_sample_is_taken_keeps_the_title_out(
+    probe: FakeWin32Probe, bus: FakeBus, privacy: PrivacyService
+) -> None:
+    class Added(FakeState):
+        async def update(self, path: str, value: object, *, reason: str = "") -> int:
+            if path == "user.application":
+                await privacy.set_zones(["Quastenflosser"], by="settings")
+            return await super().update(path, value, reason=reason)
+
+    state = Added()
+    sensor = ForegroundSensor(probe, bus, state, privacy)
+    probe.set_foreground("Beispielbrief Quastenflosser", "editor.exe")
+
+    await sensor.poll()
+
+    assert not [u for u in state.updates if "Quastenflosser" in str(u[1])]

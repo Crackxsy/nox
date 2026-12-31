@@ -23,6 +23,7 @@ worker, the pet renderer or a paired phone.
 from __future__ import annotations
 
 import asyncio
+import sqlite3
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -33,6 +34,7 @@ from nox.core.config import PresetsConfig
 from nox.core.config.speech import STT_FOLLOWS_INTERFACE
 from nox.core.feedback_intents import SettingsGate
 from nox.core.logging import get_logger
+from nox.data.repos import StateCheckpointRepository
 from nox.ipc.dispatch import EmptyPayload, RequestContext
 from nox.ipc.errors import ERR_PERMISSION, IpcError
 from nox.ipc.roles import LOCAL_UI_ROLES, UI_ROLES
@@ -71,6 +73,8 @@ class _Core(Protocol):
     security: Any
     registry: Any
     orchestrator: Any
+    state: Any
+    db: Any
 
 
 # ---- IPC payload models -------------------------------------------------------------------------
@@ -222,6 +226,13 @@ def build_appliers(core: _Core) -> dict[str, Applier]:
         zones = [str(entry) for entry in value]
         await core.security.privacy.set_zones(zones, by="settings")
         config.privacy.zones = zones
+        # A title taken before may belong to a new zone: as on the switch to private mode, none
+        # stays, neither in the state nor in the history. The sensor takes the window in again.
+        await core.state.update("user.window_title", "", reason="privacy.zones")
+        try:
+            StateCheckpointRepository(core.db).forget_window_titles()
+        except sqlite3.Error as exc:
+            log.error("settings.titles_not_forgotten", error=type(exc).__name__)
 
     async def set_computer_use(value: Any) -> None:
         # Read before every input event, so switching it off ends a running session at once.

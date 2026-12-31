@@ -49,6 +49,7 @@ from nox.memory.items import (
     MemoryService,
     MemoryWriteRefusedError,
     is_unconfirmed,
+    may_reach_a_model,
     normalise_fact,
 )
 
@@ -274,8 +275,12 @@ class UserProfile:
         Bounded by `max_chars` so a long-lived profile cannot crowd out the question.
         """
         # Unconfirmed facts (learned from a phone message or pasted text) stay out of the prompt
-        # until the user confirms them on the dashboard.
-        rows = [row for row in self.items() if not is_unconfirmed(row.source)]
+        # until the user confirms them on the dashboard. So does every entry that is not `normal`.
+        rows = [
+            row
+            for row in self.items()
+            if not is_unconfirmed(row.source) and may_reach_a_model(row.privacy_class)
+        ]
         if not rows:
             return ""
         head = (

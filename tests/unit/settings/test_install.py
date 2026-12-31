@@ -9,6 +9,7 @@ import pytest
 
 from nox.core.config import NoxConfig, load_config
 from nox.core.state import PrivacyMode
+from nox.data.db import Database
 from nox.ipc.dispatch import RequestRegistry, role_allows
 from nox.ipc.errors import ERR_PERMISSION, IpcError
 from nox.ipc.protocol import Envelope, Kind, Source
@@ -17,7 +18,7 @@ from nox.security.gate import SecurityChangeGate
 from nox.security.secrets import InMemorySecretStore, PinManager
 from nox.settings.install import build_appliers, install
 from nox.settings.secrets_ipc import KNOWN_SECRETS
-from tests.unit.fakes import FakeBus
+from tests.unit.fakes import FakeBus, FakeState
 from tests.unit.settings.conftest import FakeAudit
 
 SETTINGS_REQUESTS = (
@@ -346,6 +347,8 @@ async def test_config_set_live_applies_the_privacy_zones(
         seen.append(zones)
 
     core.security.privacy.set_zones = set_zones  # type: ignore[attr-defined]
+    core.state, core.db = FakeState(), Database(tmp_path / "nox.db")  # type: ignore[attr-defined]
+    core.db.migrate()  # type: ignore[attr-defined]
     runtime = install(core)
     try:
         wanted = [*core.config.privacy.zones, "Tagebuch"]

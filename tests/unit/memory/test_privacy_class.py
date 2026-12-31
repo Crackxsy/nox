@@ -9,6 +9,7 @@ import pytest
 
 from nox.data.db import Database
 from nox.data.repos import MemoryItemRepository
+from nox.memory.capture import UserProfile
 from nox.memory.embeddings import SearchHit
 from nox.memory.items import MemoryService
 from nox.memory.retrieval import RetrievalService
@@ -59,3 +60,17 @@ async def test_the_keyword_fallback_leaves_it_out_too(db: Database) -> None:
     _add(repo, "blauer ordner geheim", "sensitive")
 
     assert await MemoryService(repo=repo, privacy=Open()).search("ordner") == []
+
+
+@pytest.mark.parametrize("privacy_class", ["sensitive", "private", "", "Normal"])
+def test_it_is_not_part_of_the_profile_in_the_prompt(db: Database, privacy_class: str) -> None:
+    repo = MemoryItemRepository(db)
+    _add(repo, "Alex hat ein geheimes Kennwort.", privacy_class)
+    profile = UserProfile(repo, user_name="Alex")
+    assert profile.block() == ""
+
+    _add(repo, "Alex spielt Schach.", "normal")
+
+    assert "Schach" in profile.block()
+    assert "Kennwort" not in profile.block()
+    assert len(profile.items()) == 2  # still listed for the user on the dashboard

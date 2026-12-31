@@ -3,6 +3,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
+import { pageOfPath, unplacedPaths } from '../areas/settings/layout';
 import { translator } from '../i18n';
 import type { IpcClient } from '../ipc';
 import type { EditableConfig } from '../model';
@@ -58,5 +59,12 @@ describe('privacy zones', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Tagebuch nicht mehr schützen' }));
     });
     expect(value).toEqual(['banking', 'email']);
+  });
+});
+
+describe('where the zones are found', () => {
+  it('is on the privacy page, not among the leftovers', () => {
+    expect(pageOfPath('privacy.zones')).toBe('privacy');
+    expect(unplacedPaths(['privacy.zones'])).toEqual([]);
   });
 });
