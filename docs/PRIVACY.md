@@ -14,10 +14,12 @@ the dashboard.
 
 Depending on what you enabled at onboarding (`nox onboard`) or later:
 
-- **Microphone audio** — only while actively listening (push-to-talk held, or after the wake word
-  fires), never persisted as raw audio (see "What is stored" below). A new installation keeps the
-  microphone off until you say yes - in the first start, in Settings or in `nox onboard`; an
-  installation that has run before keeps what it had.
+- **Microphone audio** — with push-to-talk (the default) the microphone is only listened to while
+  you hold the key. With hands-free listening switched on it listens all the time: there is no
+  trained model for the word "Nox" yet, so every stretch of speech is turned into text on this
+  computer and only then checked for "Nox". Raw audio is never stored (see "What is stored"
+  below). A new installation keeps the microphone off until you say yes - in the first start, in
+  Settings or in `nox onboard`; an installation that has run before keeps what it had.
 - **Screen / HUD** — only for features that need it (e.g. Rocket League observation), and never
   while a privacy zone is active (see below).
 - **Camera** — off by default; only if you explicitly enable it.
