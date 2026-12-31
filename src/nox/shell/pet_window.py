@@ -322,9 +322,7 @@ class PetWindow(QWidget):
         if self._ticks % HIT_REFRESH_TICKS == 1:
             self.view.page().runJavaScript(HIT_SCRIPT, 0, self.set_hit_regions)
         regions = self._regions
-        self._pass_clicks(
-            regions is not None and not solid_at(at.x(), at.y(), regions, self._zoom)
-        )
+        self._pass_clicks(regions is not None and not solid_at(at.x(), at.y(), regions, self._zoom))
 
     def _pass_clicks(self, through: bool) -> None:
         if through != self._passing:
