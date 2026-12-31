@@ -28,6 +28,7 @@ from enum import StrEnum
 
 __all__ = [
     "RESERVED_ENV_KEYS",
+    "SCRATCH_PREFIX",
     "EgressDecl",
     "Guarantees",
     "Limits",
@@ -36,6 +37,11 @@ __all__ = [
     "checked_env",
 ]
 
+
+#: A folder a caller made directly below the system's temporary folder, with this prefix, to be a
+#: run's work folder (`cwd`): the backend gives the confined process access to it. Any other `cwd`
+#: keeps the rights it has.
+SCRATCH_PREFIX = "nox-scratch-"
 
 #: Environment keys a caller may not set through `env=`: they are what point the child at its
 #: work directory and at the egress proxy, so overriding them would undo the confinement (a

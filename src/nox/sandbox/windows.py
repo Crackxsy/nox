@@ -76,6 +76,7 @@ from nox.sandbox.containers import (
     container_name,
 )
 from nox.sandbox.model import (
+    SCRATCH_PREFIX,
     EgressDecl,
     Guarantees,
     Limits,
@@ -570,6 +571,17 @@ def _grant_container(work: Path, sid: str) -> None:
             )
 
 
+def _is_scratch(work: Path) -> bool:
+    """Whether `work` is a folder made to be a run's work folder (`model.SCRATCH_PREFIX`); only
+    such a folder has its rights replaced. Both paths are resolved, so a junction with that name
+    that leads elsewhere is not one."""
+    return (
+        work.name.startswith(SCRATCH_PREFIX)
+        and work.is_dir()
+        and work.parent == _long_path(Path(tempfile.gettempdir()))
+    )
+
+
 def _long_path(path: Path) -> Path:
     """`path` with every 8.3 component expanded (`RUNNER~1` -> `runneradmin`)."""
     try:
@@ -1020,15 +1032,21 @@ class WindowsSandbox:
         # is expanded by listing each parent folder, which a container may not do - the child
         # would be refused its own work folder.
         if cwd is not None:
-            return _long_path(Path(cwd)), False
+            work = _long_path(Path(cwd))
+            if _is_scratch(work):
+                self._open_workdir(work, sid)
+            return work, False
         work = _long_path(Path(tempfile.mkdtemp(prefix="nox-sbx-")))
+        self._open_workdir(work, sid)
+        return work, True
+
+    def _open_workdir(self, work: Path, sid: str | None) -> None:
         if sid is not None:
             # Only this run's container SID gets its one writable place: a run of another
             # workload class cannot read or write it.
             _grant_container(work, sid)
         else:
             self._w.label_low(str(work))
-        return work, True
 
     def _child_env(
         self,

@@ -1,6 +1,7 @@
 """The git operations a proposal needs, and the ones it is never given.
 
-Four verbs: read the current branch, start a new one, describe what changed, and go back. That is
+A few verbs: read the current branch and whether anything is uncommitted, start a new branch,
+commit, copy the committed files out, describe what changed, and go back. That is
 the whole surface, and the absences are the point - there is no merge here, no push, no reset
 --hard, no branch deletion and no tag. Nox writes a branch and stops; what happens to that branch is
 a decision a person makes with their own git.
@@ -9,11 +10,15 @@ Every call names the repository explicitly (`-C`) rather than relying on a worki
 nothing here is ever handed a string a model wrote: the branch name is built from an identifier the
 core generated, and the only free text is the commit message, which is passed as an argument rather
 than through a shell. There is no shell at all - `create_subprocess_exec`, never `_shell`.
+
+No hook of the repository is run: a hook can be a file in the checkout, which the coding session
+writes to, and it would run with the user's rights.
 """
 
 from __future__ import annotations
 
 import asyncio
+import os
 import re
 from pathlib import Path
 from typing import NamedTuple
@@ -31,6 +36,9 @@ __all__ = [
     "commit_all",
     "current_branch",
     "diff_stat",
+    "export",
+    "ignored",
+    "is_dirty",
     "is_repository",
     "run_git",
     "start_branch",
@@ -42,6 +50,11 @@ SAFE_ID = re.compile(r"^[a-z0-9]{6,32}$")
 
 GIT_TIMEOUT_S = 60.0
 
+#: Set on every command: nothing the repository's configuration could start runs on its own.
+_NO_HOOKS = ("-c", f"core.hooksPath={os.devnull}", "-c", "core.fsmonitor=false")
+#: Paths handed to one command at once, well below the length limit of a command line.
+_PATHS_PER_CALL = 50
+
 
 class GitError(Exception):
     """A git command that did not succeed. Carries what git said, which is usually the answer."""
@@ -51,6 +64,7 @@ async def run_git(repository: Path, *arguments: str, timeout_s: float = GIT_TIME
     """One git command in `repository`. Returns stdout; raises `GitError` with stderr."""
     process = await asyncio.create_subprocess_exec(
         "git",
+        *_NO_HOOKS,
         "-C",
         str(repository),
         *arguments,
@@ -80,6 +94,27 @@ async def current_branch(repository: Path) -> str:
     return (await run_git(repository, "rev-parse", "--abbrev-ref", "HEAD")).strip()
 
 
+async def is_dirty(repository: Path) -> bool:
+    """Whether anything is changed, staged or new and not ignored."""
+    status = await run_git(repository, "status", "--porcelain", "--untracked-files=normal")
+    return bool(status.strip())
+
+
+async def ignored(repository: Path) -> frozenset[str]:
+    """What git ignores now; a folder as one entry ending in "/"."""
+    listed = await run_git(
+        repository, "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"
+    )
+    return frozenset(path for path in listed.split("\0") if path)
+
+
+async def export(repository: Path, target: Path) -> None:
+    """The committed files as they are in the index, without `.git` and without anything
+    untracked or ignored, written below `target`."""
+    prefix = f"--prefix={target.as_posix()}/"
+    await run_git(repository, "checkout-index", "--all", "--force", prefix)
+
+
 def branch_name(prefix: str, proposal_id: str) -> str:
     if not SAFE_ID.match(proposal_id):
         raise GitError(f"{proposal_id!r} is not a usable proposal id")
@@ -94,14 +129,35 @@ async def start_branch(repository: Path, prefix: str, proposal_id: str) -> str:
     return name
 
 
-async def commit_all(repository: Path, message: str) -> bool:
-    """Commit whatever the session wrote. False when it wrote nothing, which is not an error."""
+async def commit_all(
+    repository: Path, message: str, *, never: frozenset[str] = frozenset()
+) -> bool:
+    """Commit whatever the session wrote. False when it wrote nothing, which is not an error.
+
+    `never` names what was ignored before the session (`ignored`): it is the user's, and stays
+    uncommitted even when the session changed what is ignored.
+    """
     await run_git(repository, "add", "-A")
+    if never:
+        await _unstage_added(repository, never)
     staged = await run_git(repository, "diff", "--cached", "--name-only")
     if not staged.strip():
         return False
     await run_git(repository, "commit", "-m", message)
     return True
+
+
+async def _unstage_added(repository: Path, never: frozenset[str]) -> None:
+    folders = tuple(path for path in never if path.endswith("/"))
+    added = await run_git(repository, "diff", "--cached", "--name-only", "--diff-filter=A", "-z")
+    theirs = [
+        path
+        for path in added.split("\0")
+        if path and (path in never or (folders and path.startswith(folders)))
+    ]
+    for start in range(0, len(theirs), _PATHS_PER_CALL):
+        chunk = theirs[start : start + _PATHS_PER_CALL]
+        await run_git(repository, "--literal-pathspecs", "rm", "--cached", "--quiet", "--", *chunk)
 
 
 class Diff(NamedTuple):
