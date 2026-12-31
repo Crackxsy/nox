@@ -210,6 +210,12 @@ The [release notes](docs/releases/v0.6.0.md) list what else to check.
 - A chat message is limited to 16,000 characters.
 
 ### Fixed
+- Questions in whole sentences now find what Nox remembered, including notes without an
+  embedding; missing embeddings are made up once Ollama is back.
+- The part of an answer you heard before cutting it off is kept. Words the recogniser hardly
+  trusts run no command until you say them again.
+- Saying only "Nox" gets a tone and a movement, a failed recognition is said aloud, and markup,
+  links, emojis and code blocks are no longer read out.
 - Long typing can be stopped with the stop hotkey, the kill switch or a window switch.
 - A satellite whose speech engines do not start retries at most once a minute and keeps nothing
   half-loaded.
@@ -266,6 +272,8 @@ The [release notes](docs/releases/v0.6.0.md) list what else to check.
   group is refused unless every member is in an allowed room.
 
 ### Added
+- "Vergiss, dass …" / "forget that …" removes remembered facts after asking which.
+- "In 10 Minuten nochmal" / "Schlummern" puts off the reminder that just went off.
 - A notice when Nox is given up without a window or the window stays gone, with a retry.
 - See and delete what Nox's own browser keeps (`browserdata.size`, `browserdata.delete`).
 - A voice satellite can be given its room (`nox-node voice setup --room`), and Nox is told that
