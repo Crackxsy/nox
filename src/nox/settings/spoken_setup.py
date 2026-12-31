@@ -9,8 +9,9 @@ computer reach it: nothing from a chat, a paired device, a node's microphone or 
 follow-up without the name or the key.
 
 While a question stands, only a clear answer is taken: every other sentence goes its ordinary way
-and the question waits until its time is up; a stop phrase or the emergency stop ends it. A name comes from "ich heiße ..." only, because a
-single word ("leiser", "Pause") may as well be an order.
+and the question waits until its time is up; a stop phrase or the emergency stop ends it. A name
+comes from "ich heiße ..." only, because a single word ("leiser", "Pause") may as well be an
+order.
 
 What it writes is what the settings page writes, with the same PIN gate. Talking only ever makes
 things stricter: the privacy level is raised and learning is switched off, never the other way -
