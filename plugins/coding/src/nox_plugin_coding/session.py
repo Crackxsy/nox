@@ -31,9 +31,11 @@ import shutil
 import uuid
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import Any
 
+from nox.ai.billing import BILLED, CostKind, billed_by, login_refusal, without_paid_env
 from nox.ai.providers.claude_code import ClaudeStreamParser, StreamItem
 from nox.ai.providers.claude_session import kill_tree
 from nox.core.jobobject import JobObject
@@ -57,6 +59,8 @@ STDOUT_LINE_LIMIT = 4 * 1024 * 1024
 STDERR_CAPTURE_BYTES = 16 * 1024
 
 # Substrings of a failure reason that must never be treated as "fixable" by the repair loop.
+#: How long nothing new starts after a billed run when the CLI did not say when the plan resets.
+BLOCKED_RETRY_S = 900.0
 _UNREPAIRABLE_MARKERS = ("logged in", "login", "authentication", "max turns", "max_turns")
 
 
@@ -125,6 +129,17 @@ class SessionRecord:
     last_result_text: str = ""
     #: Tail of the run's stderr, kept so a failed session can say what the CLI complained about.
     stderr_tail: str = ""
+    #: What went to the cloud and came back, over all attempts. Sizes only.
+    model: str = ""
+    chars_in: int = 0
+    chars_out: int = 0
+    input_units: int = 0
+    output_units: int = 0
+    #: What the runs were billed as; anything but the subscription ended the session.
+    cost: str = CostKind.SUBSCRIPTION.value
+    limit_resets_at: float = 0.0
+    #: Stopped for its cost or because the cloud is not allowed: a repair would change nothing.
+    no_repair: bool = False
     process: asyncio.subprocess.Process | None = None
     #: Holds the CLI and everything it starts (Windows); closing it ends all of them.
     job: JobObject | None = None
@@ -239,7 +254,12 @@ class SessionRunner:
         max_repair_attempts: int = MAX_REPAIR_ATTEMPTS,
         default_max_turns: int = DEFAULT_MAX_TURNS,
         session_timeout_s: float | None = None,
+        gate: Callable[[], str] = lambda: "",
     ) -> None:
+        #: Why the cloud may not be used now (privacy), "" when it may. Asked before every run.
+        self._gate = gate
+        #: No run starts before this moment: the plan is used up.
+        self._blocked_until: datetime | None = None
         self._command = command
         self._command_override = list(command_override) if command_override else None
         self._env = dict(env) if env is not None else None
@@ -277,6 +297,7 @@ class SessionRunner:
     ) -> SessionRecord:
         session_id = uuid.uuid4().hex
         record = SessionRecord(session_id=session_id, workspace=workspace)
+        await self._require_allowed()
         self.sessions[session_id] = record
         if on_started is not None:
             await maybe_await(on_started(record))
@@ -361,6 +382,7 @@ class SessionRunner:
         )
         while (
             record.outcome is SessionOutcome.FAILED
+            and not record.no_repair
             and _is_repairable(record.last_error)
             and record.repair_attempts < self.max_repair_attempts
         ):
@@ -457,6 +479,13 @@ class SessionRunner:
                 system_prompt=system_prompt,
             ),
         ]
+        try:
+            # Every run, also a repair or a resume: login, plan and privacy change while a
+            # session lives.
+            await self._require_allowed()
+        except SessionUnavailableError as exc:
+            self._refuse(record, str(exc))
+            return
         if record.outcome is SessionOutcome.CANCELLED:
             # Cancelled (stop / kill switch) before the CLI was even started: start nothing.
             self._finish(record, None)
@@ -479,11 +508,17 @@ class SessionRunner:
             raise SessionError(
                 record.session_id, "the Claude CLI process has no stdin/stdout/stderr pipe"
             )
+        if reason := self._gate():
+            # Privacy switched while the process was starting: nothing has been handed over.
+            await _kill(proc, record.job)
+            self._refuse(record, reason)
+            return
         stderr_tail = bytearray()
         stderr_task = asyncio.ensure_future(_drain_stderr(proc.stderr, stderr_tail))
         parser = ClaudeStreamParser()
         result: StreamItem | None = None
         try:
+            record.chars_in += len(prompt) + len(system_prompt)
             proc.stdin.write(prompt.encode("utf-8"))
             await proc.stdin.drain()
             proc.stdin.close()
@@ -502,8 +537,16 @@ class SessionRunner:
                     continue
                 if item.session_id:
                     record.cli_session_id = item.session_id
+                record.model = parser.model or record.model
+                if cost := billed_by(item, allow_paid=False):
+                    await _kill(proc, record.job)
+                    self._stop_billed(record, cost, item.limit_resets_at)
+                    break
                 if item.kind == "result":
                     result = item
+                    record.chars_out += len(item.text)
+                    record.input_units += item.tokens_in or 0
+                    record.output_units += item.tokens_out or 0
                     break
             await asyncio.wait_for(proc.wait(), timeout=10.0)
         except TimeoutError:
@@ -537,9 +580,52 @@ class SessionRunner:
             record.last_error = ""
             record.stage = SessionStage.REVIEW
 
+    def block_until(self, until: datetime) -> None:
+        """Start nothing new before `until`: the plan is used up."""
+        if self._blocked_until is None or until > self._blocked_until:
+            self._blocked_until = until
+
+    def _refuse(self, record: SessionRecord, reason: str) -> None:
+        """A run that may not happen: the session is a failure that says why."""
+        record.process = None
+        if record.outcome is not SessionOutcome.CANCELLED:
+            record.outcome = SessionOutcome.FAILED
+            record.last_error = reason
+            record.no_repair = True
+
+    def _stop_billed(self, record: SessionRecord, cost: CostKind, resets_at: float | None) -> None:
+        record.cost = cost.value
+        record.limit_resets_at = resets_at or 0.0
+        self._refuse(record, BILLED[cost])
+        now = datetime.now(UTC)
+        until = datetime.fromtimestamp(resets_at, UTC) if resets_at else now
+        self.block_until(until if until > now else now + timedelta(seconds=BLOCKED_RETRY_S))
+
+    async def _require_allowed(self) -> None:
+        if reason := self._gate():
+            raise SessionUnavailableError(reason)
+        if self._blocked_until is not None and datetime.now(UTC) < self._blocked_until:
+            raise SessionUnavailableError(
+                f"Claude plan limit: no new session before {self._blocked_until:%H:%M} UTC"
+            )
+        await self._require_subscription()
+
+    async def _require_subscription(self) -> None:
+        """A session runs long and unattended: never on a login that is billed per request."""
+        _, refusal = await login_refusal(
+            self.executable(), env=self._environment(), allow_paid=False
+        )
+        if refusal:
+            raise SessionUnavailableError(refusal)
+        if reason := self._gate():  # the check took time
+            raise SessionUnavailableError(reason)
+
+    def _environment(self) -> dict[str, str]:
+        return without_paid_env(self._env if self._env is not None else os.environ)
+
     async def _spawn(self, args: list[str], *, cwd: str) -> asyncio.subprocess.Process:
         # The setting alone does not keep a project's auto-memory out of the prompt.
-        env = dict(self._env if self._env is not None else os.environ)
+        env = self._environment()
         env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1"
         try:
             return await asyncio.create_subprocess_exec(

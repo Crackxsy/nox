@@ -11,6 +11,7 @@ from nox.core.mode_intents import ModeGate, match_mode_intent
 from nox.core.modes import ModeGuard, guard_for, profile_for, resume_profile
 from nox.core.state import Mode
 from nox.paths import PROFILES_DIR
+from nox.security.model import SEALING_PROFILES
 from nox.security.profiles import YamlProfileProvider
 
 
@@ -59,17 +60,25 @@ def test_talk_about_work_goes_to_the_model(text: str) -> None:
 
 
 class _Core:
-    def __init__(self, mode: str) -> None:
+    def __init__(self, mode: str, *, profile: str = "") -> None:
         self.mode = mode
+        #: The profile in force; by default the mode's own.
+        self.profile = profile or ("work" if mode == "work" else "companion")
         self.switched: list[Mode] = []
 
     async def switch(self, mode: Mode) -> str:
         self.switched.append(mode)
         self.mode = mode.value
-        return profile_for(mode)
+        self.profile = profile_for(mode)
+        return self.profile
 
     def gate(self) -> ModeGate:
-        return ModeGate(switch=self.switch, current_mode=lambda: self.mode, stream_plugins=list)
+        return ModeGate(
+            switch=self.switch,
+            current_mode=lambda: self.mode,
+            stream_plugins=list,
+            sealed=lambda: self.profile in SEALING_PROFILES,
+        )
 
 
 async def test_the_work_mode_is_entered_and_left_by_voice() -> None:
@@ -251,3 +260,87 @@ async def test_a_plain_order_still_leaves_work(text: str) -> None:
     core = _Core("work")
     await core.gate().handle(text, "de")
     assert core.switched == [Mode.COMPANION]
+
+
+#: Sentences the loose start patterns read as "stream", though they ask for no such thing.
+_LOOSE_STREAM = [
+    "Mach den Stream Bericht fertig",
+    "Starte den Stream Download vom Bericht",
+    "Lass uns den Stream Bericht ablegen",
+    "Ich will das Protokoll live mitschreiben",
+    "Die Daten im Streaming Modus lesen",
+]
+
+
+@pytest.mark.parametrize("text", _LOOSE_STREAM)
+@pytest.mark.parametrize(
+    ("mode", "profile"), [("work", "work"), ("companion", "offline"), ("work", "companion")]
+)
+async def test_while_sealed_talk_about_a_stream_switches_nothing(
+    mode: str, profile: str, text: str
+) -> None:
+    core = _Core(mode, profile=profile)
+    gate = core.gate()
+    assert not gate.claims(text)
+    assert await gate.handle(text, "de") is None
+    assert core.switched == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Lass uns streamen",
+        "Nox, lass uns jetzt live gehen",
+        "Lass uns den Stream starten",
+        "Ich will streamen",
+        "Wir gehen jetzt live",
+        "Starte den Stream",
+        "Mach den Stream an",
+        "Stream Modus an",
+        "Wechsle in den Stream-Modus",
+        "Let's go live",
+    ],
+)
+async def test_a_whole_order_still_starts_the_stream_from_work(text: str) -> None:
+    core = _Core("work")
+    gate = core.gate()
+    assert gate.claims(text)
+    assert await gate.handle(text, "de") is not None
+    assert core.switched == [Mode.STREAM]
+
+
+async def test_without_a_seal_the_loose_phrases_work_as_before() -> None:
+    core = _Core("companion")
+    await core.gate().handle("Mach den Stream Bericht fertig", "de")
+    assert core.switched == [Mode.STREAM]
+
+
+@pytest.mark.parametrize("text", ["Beende das Video vom Stream", "Der Stream Bericht ist vorbei"])
+async def test_while_sealed_talk_never_ends_a_stream(text: str) -> None:
+    core = _Core("stream", profile="offline")
+    gate = core.gate()
+    assert not gate.claims(text)
+    assert await gate.handle(text, "de") is None
+    assert core.switched == []
+
+
+@pytest.mark.parametrize(
+    "text", ["Stream beenden", "Stream Modus aus", "Beende den Stream", "Normaler Modus"]
+)
+async def test_while_sealed_a_whole_order_still_ends_the_stream(text: str) -> None:
+    core = _Core("stream", profile="offline")
+    assert await core.gate().handle(text, "de") is not None
+    assert core.switched == [Mode.COMPANION]
+
+
+async def test_work_without_its_profile_is_entered_again() -> None:
+    core = _Core("work", profile="companion")
+    reply = await core.gate().handle("Arbeitsmodus", "de")
+    assert core.switched == [Mode.WORK]
+    assert reply is not None and "Arbeitsmodus ist an" in reply
+
+
+async def test_work_under_the_offline_profile_counts_as_on() -> None:
+    core = _Core("work", profile="offline")
+    await core.gate().handle("Arbeitsmodus", "de")
+    assert core.switched == []

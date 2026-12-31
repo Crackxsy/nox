@@ -101,7 +101,9 @@ def build(
     home.ensure()
     if sys.platform == "win32":
         # On every start, not only when the folder was made: an ACL widened since is put back.
-        restrict_dir_to_owner(home.path)
+        if not restrict_dir_to_owner(home.path):
+            # The node still starts: refusing would leave the person without it.
+            log.warning("node.folder_not_restricted")
     audit = open_audit(home)
     key = manifest_key(home.path, secrets)
     manifest = effective_manifest(load_manifest(home.manifest_file), audit, key, say=say)

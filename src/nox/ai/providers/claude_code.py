@@ -34,15 +34,29 @@ from pathlib import Path
 
 from nox.ai._log import get_logger
 from nox.ai.base import AiChunk, AiRequest, AiResponse, AiRole, Message, ProviderInfo
+from nox.ai.billing import (
+    PAID_BLOCKED,
+    UNVERIFIED,
+    CostKind,
+    billed_by,
+    cost_kind,
+    without_paid_env,
+)
+from nox.ai.cloudlog import CloudRecorder, recorded
 from nox.ai.config import ClaudeCodeConfig
 from nox.ai.errors import (
+    CloudWithheldError,
     ProviderError,
     ProviderLimitedError,
     ProviderTimeoutError,
     ProviderUnavailableError,
 )
 from nox.ai.limits import ProviderLimit, describe_limit, limit_for, looks_like_limit
-from nox.ai.providers.claude_persistent import PersistentClaude
+from nox.ai.providers.claude_persistent import (
+    LIMIT_CUTOFF_NOTICE,
+    PersistentClaude,
+    overage_limit,
+)
 from nox.ai.providers.claude_stream import ClaudeStreamParser, StreamItem, merge_refusals
 from nox.core.events import HealthStatus
 from nox.util.proc import kill_with_children
@@ -52,6 +66,8 @@ STDOUT_LINE_LIMIT = 4 * 1024 * 1024
 STDERR_CAPTURE_BYTES = 16 * 1024
 #: How long the local `--version` and `auth status` checks may take.
 LOCAL_CHECK_TIMEOUT_S = 15.0
+#: How long a checked login is trusted before it is looked at again (it may have been changed).
+LOGIN_TRUSTED_S = 600.0
 
 log = get_logger(__name__)
 
@@ -91,6 +107,7 @@ class ClaudeCodeProvider:
         roles: list[AiRole] | None = None,
         workdir: Path | None = None,
         now: Callable[[], datetime] | None = None,
+        recorder: CloudRecorder | None = None,
     ) -> None:
         self._cfg = config
         self._now = now or (lambda: datetime.now(UTC))
@@ -113,6 +130,13 @@ class ClaudeCodeProvider:
         self._limit: ProviderLimit | None = None
         #: Whether the local installation and login checks passed and no request failed since.
         self._checked = False
+        self._checked_at = self._now()
+        #: One login check at a time; a second request waits for the first one's.
+        self._checking = asyncio.Lock()
+        self._cloud_gate: Callable[[AiRequest], str] = lambda _request: ""
+        self._limit_listener: Callable[[ProviderLimit], None] | None = None
+        #: What a request on this login costs, as last checked.
+        self._cost = CostKind.UNKNOWN
         #: What `claude auth status` said: signed in, signed out, or `None` for "could not tell".
         self._signed_in: bool | None = None
         #: Whether a request was answered since the last failure.
@@ -127,7 +151,67 @@ class ClaudeCodeProvider:
             env=self._env,
             on_limit=self._note_limit,
             now=self._now,
+            recorder=recorder,
+            cost=lambda: self._cost,
+            on_paid_key=self._note_paid_key,
         )
+
+    @property
+    def recorder(self) -> CloudRecorder | None:
+        return self.conversation.recorder
+
+    @recorder.setter
+    def recorder(self, recorder: CloudRecorder | None) -> None:
+        """Who is told of every call that leaves this machine (`nox.ai.cloudlog`)."""
+        self.conversation.recorder = recorder
+
+    @property
+    def cost_kind(self) -> CostKind:
+        return self._cost
+
+    def environment(self) -> dict[str, str]:
+        """The CLI's environment: without the variables that cost money, unless allowed."""
+        base = self._env if self._env is not None else os.environ
+        return dict(base) if self._cfg.allow_paid_usage else without_paid_env(base)
+
+    @property
+    def allow_paid_usage(self) -> bool:
+        return self._cfg.allow_paid_usage
+
+    def spend_refusal(self) -> str:
+        """`nox.ai.billing.SpendGuard`: no way to Claude starts while the plan limit holds."""
+        limit = self.active_limit()
+        return "" if limit is None else describe_limit(limit)
+
+    def note_billed(self, cost: CostKind, resets_at: float | None) -> None:
+        """`nox.ai.billing.SpendGuard`: a call outside the chat path was ended for its cost."""
+        if cost is not CostKind.EXTRA_USAGE:
+            self._note_paid_key()
+            return
+        limit = overage_limit(resets_at, self._now())
+        self._note_limit(limit)
+        if self._limit_listener is not None:
+            self._limit_listener(limit)
+
+    def set_limit_listener(self, listener: Callable[[ProviderLimit], None]) -> None:
+        """Told of a limit met outside the chat path, which the router would not see."""
+        self._limit_listener = listener
+
+    def set_cloud_gate(self, gate: Callable[[AiRequest], str]) -> None:
+        """`gate` says why a request may not go to the cloud right now ("" when it may). Asked
+        right before starting and sending: the checks before that take time."""
+        self._cloud_gate = gate
+        self.conversation.gate = gate
+
+    def _refuse_withheld(self, request: AiRequest) -> None:
+        if reason := self._cloud_gate(request):
+            raise CloudWithheldError(PROVIDER_ID, reason)
+
+    async def billing_refusal(self) -> str:
+        """Why no request may be sent because it could cost money, "" when one may. Checks the
+        login first when that is due; `claude auth status` calls no model."""
+        problem = await self._verify_installation(self.executable())
+        return "" if self._cfg.allow_paid_usage else problem
 
     @property
     def info(self) -> ProviderInfo:
@@ -170,6 +254,9 @@ class ClaudeCodeProvider:
             "--permission-prompts",
             "none",
             "--strict-mcp-config",
+            # No settings file of the user: it could set an API key or a paid backend.
+            "--setting-sources",
+            "",
         ]
         if self._cfg.safe_mode:
             args.append("--safe-mode")
@@ -244,10 +331,9 @@ class ClaudeCodeProvider:
             return self._report(HealthStatus.UNAVAILABLE, exc.message)
         if self._cfg.health_roundtrip:
             return await self._probe_with_roundtrip(exe)
-        if not self._checked:
-            problem = await self._check_installation(exe)
-            if problem:
-                return self._report(HealthStatus.UNAVAILABLE, problem)
+        problem = await self._verify_installation(exe)
+        if problem:
+            return self._report(HealthStatus.UNAVAILABLE, problem)
         if self._failure:
             return self._report(
                 HealthStatus.LIMITED, f"{self.version}; last request failed: {self._failure}"
@@ -258,6 +344,14 @@ class ClaudeCodeProvider:
             return self._report(HealthStatus.AVAILABLE, f"{self.version}; signed in")
         return self._report(HealthStatus.LIMITED, f"{self.version}; login not verified")
 
+    async def _verify_installation(self, exe: list[str]) -> str:
+        """`_check_installation`, once until a request fails or `LOGIN_TRUSTED_S` has passed."""
+        async with self._checking:
+            age = (self._now() - self._checked_at).total_seconds()
+            if self._checked and age < LOGIN_TRUSTED_S:
+                return ""
+            return await self._check_installation(exe)
+
     async def _check_installation(self, exe: list[str]) -> str:
         """`--version` and `auth status`: empty when the CLI is there and not signed out, else the
         reason it is unusable. Both are local; neither calls a model."""
@@ -266,23 +360,27 @@ class ClaudeCodeProvider:
         except ProviderError as exc:
             return f"--version failed: {exc.message}"
         self.version = version.strip()
-        self._signed_in = await self._login_state(exe)
+        self._signed_in, self._cost = await self._login_state(exe)
         if self._signed_in is False:
             return f"{self.version}; not signed in (run `claude` once and log in)"
-        self._checked = True
+        if not self._cfg.allow_paid_usage and self._cost is not CostKind.SUBSCRIPTION:
+            why = UNVERIFIED if self._cost is CostKind.UNKNOWN else PAID_BLOCKED
+            return f"{self.version}; {why}"
+        self._checked, self._checked_at = True, self._now()
         return ""
 
-    async def _login_state(self, exe: list[str]) -> bool | None:
-        """`claude auth status`: whether an account is signed in, or `None` when the CLI is too
-        old to have the command or answered with something else."""
+    async def _login_state(self, exe: list[str]) -> tuple[bool | None, CostKind]:
+        """`claude auth status`: whether an account is signed in (`None` when the CLI is too old
+        to have the command or answered with something else) and what a request would cost."""
         try:
             out = await self._run_simple(
                 [*exe, "auth", "status"], timeout_s=LOCAL_CHECK_TIMEOUT_S, check=False
             )
-            signed_in = json.loads(out).get("loggedIn")
+            status = json.loads(out)
+            signed_in = status.get("loggedIn")
         except (ProviderError, ValueError, AttributeError):
-            return None
-        return signed_in if isinstance(signed_in, bool) else None
+            return None, CostKind.UNKNOWN
+        return (signed_in if isinstance(signed_in, bool) else None), cost_kind(status)
 
     async def _probe_with_roundtrip(self, exe: list[str]) -> ProviderInfo:
         """`health_roundtrip`: `--version` plus a 1-token request that verifies the login."""
@@ -297,6 +395,7 @@ class ClaudeCodeProvider:
             messages=[Message(role="user", content="Reply with exactly: OK")],
             max_tokens=5,
             timeout_s=45.0,
+            metadata={"cloud_reason": "health_check"},
         )
         try:
             response = await self.complete(probe, model=self._cfg.model or "haiku")
@@ -322,6 +421,10 @@ class ClaudeCodeProvider:
         )
         self._limit = limit
 
+    def _note_paid_key(self) -> None:
+        """A running request reported an API key: look at the login again before the next."""
+        self._checked, self._cost = False, CostKind.API
+
     def _note_answered(self) -> None:
         self._answered, self._failure = True, ""
 
@@ -337,8 +440,8 @@ class ClaudeCodeProvider:
             async with contextlib.aclosing(chunks) as inner:
                 async for chunk in inner:
                     yield chunk
-        except ProviderLimitedError:
-            raise  # already noted by whoever recognised it
+        except (ProviderLimitedError, CloudWithheldError):
+            raise  # already noted by whoever recognised it, or nothing is wrong with Claude
         except ProviderError as exc:
             self._note_failure(exc)
             raise
@@ -369,6 +472,7 @@ class ClaudeCodeProvider:
         if not self._cfg.enabled:
             raise ProviderUnavailableError(PROVIDER_ID, "disabled in config")
         self._refuse_while_limited()
+        await self._refuse_paid()
         if not self.conversation.disabled:
             yielded = False
             try:
@@ -387,6 +491,11 @@ class ClaudeCodeProvider:
                 return
         async for chunk in self._stream(request):
             yield chunk
+
+    async def _refuse_paid(self) -> None:
+        refusal = await self.billing_refusal()
+        if refusal:
+            raise ProviderUnavailableError(PROVIDER_ID, refusal)
 
     def _record_conversation(self, request_id: str) -> None:
         response = self.conversation.last.pop(request_id, None)
@@ -408,7 +517,10 @@ class ClaudeCodeProvider:
         if not prompt.strip():
             raise ProviderError(PROVIDER_ID, "empty prompt", retryable=False)
         exe = self.executable()
-        args = [*exe, *self.build_args(system_prompt, model=model or request.metadata.get("model"))]
+        await self._refuse_paid()
+        self._refuse_withheld(request)
+        use_model = model or request.metadata.get("model")
+        args = [*exe, *self.build_args(system_prompt, model=use_model)]
         timeout_s = min(request.timeout_s, self._cfg.timeout_s)
         deadline = time.monotonic() + timeout_s
         started = time.perf_counter()
@@ -418,47 +530,88 @@ class ClaudeCodeProvider:
         refusal: StreamItem | None = None
         api_error: StreamItem | None = None
         first_token_ms: int | None = None
+        #: The answer was ended here, because going on would have cost money.
+        cut = False
 
         proc = await self._spawn(args)
         assert proc.stdout is not None and proc.stdin is not None and proc.stderr is not None
-        stderr_task = asyncio.ensure_future(proc.stderr.read(STDERR_CAPTURE_BYTES))
         try:
-            proc.stdin.write(prompt.encode("utf-8"))
-            await proc.stdin.drain()
-            proc.stdin.close()
-            while True:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    raise ProviderTimeoutError(PROVIDER_ID, f"timeout after {timeout_s:.0f}s")
-                try:
-                    raw = await asyncio.wait_for(proc.stdout.readline(), timeout=remaining)
-                except TimeoutError as exc:
-                    raise ProviderTimeoutError(
-                        PROVIDER_ID, f"timeout after {timeout_s:.0f}s"
-                    ) from exc
-                if not raw:
-                    break
-                item = parser.feed(raw.decode("utf-8", errors="replace"))
-                if item is None:
-                    continue
-                if item.refused:
-                    refusal = merge_refusals(refusal, item)
-                elif item.kind == "api_error":
-                    api_error = item
-                elif item.kind == "delta" and item.text:
-                    if first_token_ms is None:
-                        first_token_ms = int((time.perf_counter() - started) * 1000)
-                    parts.append(item.text)
-                    yield AiChunk(request_id=request.request_id, delta=item.text, done=False)
-                elif item.kind == "result":
-                    result = item
-                    break
-            await self._finish(proc, stderr_task, result, refusal, api_error)
-        finally:
+            self._refuse_withheld(request)
+        except CloudWithheldError:
             await _kill(proc)
-            if not stderr_task.done():
-                stderr_task.cancel()
-        assert result is not None
+            raise
+        stderr_task = asyncio.ensure_future(proc.stderr.read(STDERR_CAPTURE_BYTES))
+        with recorded(
+            self.recorder,
+            reason=request.metadata.get("cloud_reason") or request.role.value,
+            model=use_model or self._cfg.model or "default",
+            cost=self._cost,
+            chars_in=len(system_prompt) + len(prompt),
+        ) as call:
+            try:
+                proc.stdin.write(prompt.encode("utf-8"))
+                await proc.stdin.drain()
+                proc.stdin.close()
+                while True:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise ProviderTimeoutError(PROVIDER_ID, f"timeout after {timeout_s:.0f}s")
+                    try:
+                        raw = await asyncio.wait_for(proc.stdout.readline(), timeout=remaining)
+                    except TimeoutError as exc:
+                        raise ProviderTimeoutError(
+                            PROVIDER_ID, f"timeout after {timeout_s:.0f}s"
+                        ) from exc
+                    if not raw:
+                        break
+                    item = parser.feed(raw.decode("utf-8", errors="replace"))
+                    if item is None:
+                        continue
+                    call.model = parser.model or call.model
+                    billed = billed_by(item, allow_paid=self._cfg.allow_paid_usage)
+                    if item.overage:
+                        call.cost = CostKind.EXTRA_USAGE
+                        if billed is CostKind.EXTRA_USAGE:
+                            limit = overage_limit(item.limit_resets_at, self._now())
+                            self._note_limit(limit)
+                            if not parts:
+                                raise ProviderLimitedError(
+                                    PROVIDER_ID, describe_limit(limit), limit
+                                )
+                            language = request.metadata.get("language", "de")[:2]
+                            notice = LIMIT_CUTOFF_NOTICE.get(language, LIMIT_CUTOFF_NOTICE["en"])
+                            parts.append(notice)
+                            yield AiChunk(request_id=request.request_id, delta=notice)
+                            cut = True
+                            break
+                    if billed is CostKind.API:
+                        self._note_paid_key()
+                        call.cost = CostKind.API
+                        raise ProviderUnavailableError(PROVIDER_ID, PAID_BLOCKED)
+                    if item.refused:
+                        refusal = merge_refusals(refusal, item)
+                    elif item.kind == "api_error":
+                        api_error = item
+                    elif item.kind == "delta" and item.text:
+                        if first_token_ms is None:
+                            first_token_ms = int((time.perf_counter() - started) * 1000)
+                        parts.append(item.text)
+                        call.chars_out += len(item.text)
+                        yield AiChunk(request_id=request.request_id, delta=item.text, done=False)
+                    elif item.kind == "result":
+                        result = item
+                        call.input_units = item.tokens_in
+                        call.output_units = item.tokens_out
+                        break
+                if not cut:
+                    await self._finish(proc, stderr_task, result, refusal, api_error)
+                call.outcome = "limited" if cut else "ok"
+            finally:
+                await _kill(proc)
+                if not stderr_task.done():
+                    stderr_task.cancel()
+        assert result is not None or cut
+        result = result or StreamItem(kind="result")
         text = "".join(parts) if parts else result.text
         response = AiResponse(
             request_id=request.request_id,
@@ -538,7 +691,7 @@ class ClaudeCodeProvider:
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
-                env=self._env if self._env is not None else None,
+                env=self.environment(),
                 limit=STDOUT_LINE_LIMIT,
                 creationflags=_creationflags(),
             )

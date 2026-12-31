@@ -8,6 +8,20 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 
 ## [Unreleased]
 
+### Changed (screen control)
+
+- Screen control and screenshots stay on the primary monitor, every step is checked for a visible
+  effect, and after a click, key or text that showed nothing nothing more is set off until the
+  screen was looked at again.
+
+### Fixed (work mode follow-up)
+
+- While cloud or memory are closed, only a whole spoken order starts or ends the stream; talk that
+  merely mentions a stream no longer leaves work or offline mode.
+- After a game, work mode comes back only with a profile that keeps cloud and memory closed, and a
+  mode chosen during the game is the one restored.
+- "Arbeitsmodus" and a preset's work step apply the work profile when the mode was on without it.
+
 ### Added (work mode)
 
 - A work mode, chosen in the dashboard or by voice: only the local model, nothing is stored.
@@ -18,6 +32,51 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 - Work and offline mode also hold for the conversation and are never lifted automatically.
 - MCP sandbox hint and the node check after the audit clean-up.
 - The unused speaking style field is gone.
+
+### Fixed (after wave 2)
+
+- "Vergiss ..." deletes only when said at the computer (local voice, shell, dashboard there); from
+  a paired device or the phone Nox says where it works.
+- An office document with an oversized table of contents is refused before it is read.
+- Nox's browser acts on an element number only as it was when the question was asked, also on a
+  paired PC.
+
+### Security (PINs, zones and hooks)
+
+- Wrong PINs from paired devices are counted apart from the entry on the computer itself and no
+  longer lock it. The counts survive a restart.
+- A new PIN that is easy to guess is refused, also while claiming a Nox-OS device. PINs that are
+  already set keep working.
+- The stop hooks no longer wait for a slow listener.
+- On Linux, folder limits and allow rules treat upper and lower case as different.
+- Privacy zones know more German window titles, and umlauts written out (`ae`, `oe`, `ue`).
+- A window counts as one of Nox's by its title only when the title says "Nox" as a word.
+- Restricting access to Nox's token and node folders has a time limit on Windows, and a failure for
+  the node folder is logged.
+
+### Added (stream guard)
+
+- While a stream is live, secrets, contact data, addresses, user paths and known full names are held back from
+  speech, chat, OBS text and plan steps (`stream.guard.private_names`). Twitch chat always holds back secrets.
+
+### Changed (stream guard)
+
+- Calendar and reminder lists are closed to the model while a stream is live.
+
+### Changed (local first and Claude costs)
+
+- Nox asks the local model first; Claude answers hard turns, when you say 'ask Claude', or when no
+  local model does.
+- Claude is used on the subscription only: no API key, paid login or extra usage unless
+  `ai.providers.claude_code.allow_paid_usage` is on.
+- Every call to Claude is recorded in the audit log with time, reason, model, size and cost kind,
+  never its content.
+- Saying no to Claude keeps that turn local, and its question and answer out of later cloud prompts
+  and automatic memory.
+- Extra usage or an API key ends the running call everywhere, and coding sessions end in private
+  or offline mode.
+- The Claude-first order written by onboarding is now read as local first.
+- Switching to a privacy mode without cloud ends a running cloud answer or skill build.
 
 ### Fixed (first steps)
 

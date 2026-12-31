@@ -61,3 +61,22 @@ async def test_without_the_privacy_service_the_snapshot_is_not_taken_for_permiss
     assert reply["privacy"]["microphone"] is False
     assert reply["privacy"]["camera"] is False
     assert reply["privacy"]["screen"] is False
+
+
+@pytest.mark.parametrize(
+    ("orchestrator", "session", "expected"),
+    [(True, False, True), (False, True, True), (False, False, False), (None, False, True)],
+)
+async def test_a_plugin_may_ask_whether_a_stream_is_live(
+    orchestrator: bool | None, session: bool, expected: bool
+) -> None:
+    handlers = _handlers(None)
+    core = cast("Any", handlers)._core
+    core.orchestrator = (
+        None if orchestrator is None else SimpleNamespace(on_air=lambda: orchestrator)
+    )
+    core.stream_sessions = SimpleNamespace(is_active=lambda: session)
+
+    reply = await handlers.state_get(_ctx("plugin"), StateGet(path="stream.on_air"))
+
+    assert reply["value"] is expected

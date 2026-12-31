@@ -20,10 +20,12 @@ import hashlib
 import json
 import posixpath
 import re
+import sys
 import uuid
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from fnmatch import fnmatchcase
 from typing import Protocol
 
 from pydantic import BaseModel, ConfigDict
@@ -332,9 +334,20 @@ def is_simple_shell_target(request: PermissionRequest) -> bool:
 # ---- matching helpers ----------------------------------------------------------------------------
 
 
+def _case_blind(path: str) -> bool:
+    """Whether two spellings of `path` that differ only in case name the same file. Windows paths
+    (a drive or a share) do wherever they are seen - a node may be a Windows computer."""
+    if sys.platform in ("win32", "darwin"):
+        return True
+    return bool(_DRIVE.match(path)) or path.startswith("//")
+
+
 def normalise_path(value: str) -> str:
-    """Fold a filesystem target onto one comparable form: forward slashes, lowercase, no `..`."""
-    text = value.strip().replace("\\", "/").lower()
+    """One comparable form of a filesystem target: forward slashes, no `..`, and lowercase where
+    the file system does not tell case apart."""
+    text = value.strip().replace("\\", "/")
+    if _case_blind(text):
+        text = text.lower()
     if not text:
         return ""
     normalised = posixpath.normpath(text)
@@ -354,15 +367,21 @@ def under_roots(target: str, roots: Sequence[str]) -> bool:
     return False
 
 
-def target_matches(target: str, pattern: str) -> bool:
+def target_matches(target: str, pattern: str, *, any_case: bool = True) -> bool:
     """Match a rule's `target` glob, normalising both sides when the target is a filesystem path.
 
     Without the normalisation, `C:/Users/me/../../Windows/System32` matched a rule scoped to
     `C:/Users/*` - the very traversal `under_roots` has always normalised away. URLs keep their
     literal form, because collapsing `https://` would break every host rule.
+
+    `any_case=False` is for a rule that allows: on Linux it must not reach a folder that only
+    looks like the one it names. A rule that denies or asks keeps catching every spelling.
     """
     if looks_like_path(target) and not target.lower().startswith(("http://", "https://")):
-        return value_matches(normalise_path(target), normalise_path(pattern))
+        path, glob = normalise_path(target), normalise_path(pattern)
+        if any_case or pattern == "*" or _case_blind(path):
+            return value_matches(path, glob)
+        return fnmatchcase(path, glob)
     return value_matches(target.replace("\\", "/"), pattern.replace("\\", "/"))
 
 
@@ -373,7 +392,9 @@ def rule_matches(rule: ProfileRule, request: PermissionRequest) -> bool:
         and value_matches(request.action, rule.action)
         and value_matches(request.mode, rule.mode)
         and value_matches(request.risk.value, rule.risk)
-        and target_matches(request.target, rule.target)
+        and target_matches(
+            request.target, rule.target, any_case=rule.decision is not Decision.ALLOW
+        )
     )
 
 

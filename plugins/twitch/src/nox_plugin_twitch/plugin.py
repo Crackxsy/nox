@@ -32,6 +32,7 @@ from nox.core.events import HealthStatus
 from nox.ipc.errors import ERR_PERMISSION, ERR_RATE_LIMITED, ERR_VALIDATION, IpcError
 from nox.plugins.api import PluginApi
 from nox.security.model import Risk
+from nox.stream.guard import ON_AIR_PATH, StreamGuard
 
 from .irc_client import TwitchIrcClient, TwitchRejectedError, has_line_break
 from .moderation import ModerationGate
@@ -43,7 +44,7 @@ from .relevance import RelevanceClassifier
 from .rps import ALIASES as RPS_ALIASES
 from .rps import GERMAN_ALIASES as RPS_GERMAN_ALIASES
 from .rps import RockPaperScissors, RpsResult
-from .settings import resolve_settings
+from .settings import private_names, resolve_settings
 
 TWITCH_OAUTH_SECRET = "nox/twitch/oauth_token"  # noqa: S105 - a secret *name*, not a value
 TWITCH_USERNAME_SECRET = "nox/twitch/bot_username"  # noqa: S105 - a secret *name*, not a value
@@ -110,6 +111,10 @@ class TwitchPlugin:
         self.moderation = ModerationGate(
             blocklist=[str(b) for b in api.config.get("moderation_blocklist", [])]
         )
+        #: Chat is public: every line is screened, whoever wrote it. For secrets at all times,
+        #: for other private data while OBS reports a stream.
+        names = private_names(api)
+        self.guard = StreamGuard(lambda: names)
         self.rate_limiter = RateLimiter(
             max_messages=self.settings.rate_limit_max_messages,
             window_s=self.settings.rate_limit_window_s,
@@ -436,6 +441,16 @@ class TwitchPlugin:
 
     # -- send path (shared by the tool and every built-in command reply) ------------------------
 
+    async def _may_be_live(self) -> bool:
+        """Asked for every line, so a restart or a Twitch-only stream is known. Only a sure "no"
+        from the core lets the guard relax; no answer is not a "no"."""
+        try:
+            on_air = await self.api.state.get(ON_AIR_PATH)
+        except Exception as exc:  # noqa: BLE001 - whatever went wrong, the answer is unknown
+            self.api.log.warning("twitch.stream_state_unknown", error=type(exc).__name__)
+            return True
+        return on_air is not False
+
     async def _send(self, text: str, *, checked: bool = False) -> dict[str, Any]:
         # `IpcError`, not a plain exception: a plain exception raised inside a tool handler is
         # re-wrapped into a generic "handler failed" message on its way back across the worker's
@@ -453,6 +468,14 @@ class TwitchPlugin:
         if outbound.changes:
             self.api.log.info("twitch.outbound_cleaned", changes=list(outbound.changes))
         text = outbound.text
+        only = None if await self._may_be_live() else frozenset({"secret", "too_long"})
+        held = self.guard.check_line(text, only=only)
+        if held:
+            # The kinds only, never the line.
+            self.api.log.warning("twitch.outbound_private", kinds=list(held))
+            raise IpcError(
+                ERR_PERMISSION, f"message held back by the stream guard: {', '.join(held)}"
+            )
         ok, reason = self.moderation.check(text)
         if not ok:
             raise IpcError(ERR_PERMISSION, f"message blocked by moderation gate: {reason}")

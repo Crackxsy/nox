@@ -168,6 +168,15 @@ class CodingSessionEnded(BaseModel):
     outcome: str = "ended"
     summary: str = ""
     repair_attempts: int = 0
+    #: What went to the cloud and came back, for the cloud record. Sizes only, never content.
+    model: str = ""
+    chars_in: int = 0
+    chars_out: int = 0
+    input_units: int = 0
+    output_units: int = 0
+    #: What it was billed as, and when the plan resets (0: not said).
+    cost: str = "subscription"
+    limit_resets_at: float = 0.0
 
 
 class CodingSessionFailed(BaseModel):
@@ -178,6 +187,15 @@ class CodingSessionFailed(BaseModel):
     reason: str
     repair_attempts: int = 0
     detail: str = ""
+    #: What went to the cloud and came back, for the cloud record. Sizes only, never content.
+    model: str = ""
+    chars_in: int = 0
+    chars_out: int = 0
+    input_units: int = 0
+    output_units: int = 0
+    #: What it was billed as, and when the plan resets (0: not said).
+    cost: str = "subscription"
+    limit_resets_at: float = 0.0
 
 
 class ProactiveNotification(BaseModel):

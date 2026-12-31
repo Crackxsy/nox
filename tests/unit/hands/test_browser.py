@@ -829,3 +829,51 @@ async def test_an_element_is_named_by_what_is_seen_and_by_its_other_name(
         "Weiter",
     ]
     assert shown["element"] == "Jetzt kaufen (aria-label: Seite schliessen)"
+
+
+# ---- an element number is bound when it is asked about -------------------------------------------
+
+
+class FakeElement:
+    def __init__(self) -> None:
+        self.acted: list[Any] = []
+
+    async def evaluate(self, _script: str, args: Any = None) -> None:
+        self.acted.append(args)
+
+
+class FakePage:
+    url = "http://public.test/search"
+
+    async def title(self) -> str:
+        return "Suche"
+
+
+def fake_session() -> tuple[BrowserSession, FakeElement]:
+    """A session whose page was listed once, without a browser."""
+    session = BrowserSession(BrowserSettings, NetGuard(), resolver=fake_resolver)
+    element = FakeElement()
+    session._page = FakePage()
+    session._marks = [(element, "Nachricht")]
+    session._listing = 1
+    return session, element
+
+
+@pytest.mark.parametrize("selector", ["1", " 1 ", "element:0:1", "element:2:1", "element:1:9"])
+async def test_only_a_bound_number_of_the_current_listing_is_acted_on(selector: str) -> None:
+    session, element = fake_session()
+
+    result = await session.act("type", origin="http://public.test", selector=selector, text="x")
+
+    assert not result["ok"] and not element.acted
+    assert result["error"] in ("browser.page_changed", "browser.no_element")
+
+
+async def test_a_bound_number_is_acted_on() -> None:
+    session, element = fake_session()
+
+    result = await session.act(
+        "type", origin="http://public.test", selector="element:1:1", text="x"
+    )
+
+    assert result["ok"] and element.acted

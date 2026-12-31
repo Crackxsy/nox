@@ -187,8 +187,8 @@ class ForgetGate:
             del self._questions[conversation]
 
     def handle_remote(self, text: str, language: str) -> str | None:
-        """Over remote access nothing is read out or deleted: a "forget" sentence is answered
-        with where it works."""
+        """Away from the computer (a paired device, the phone, a caller that does not say) nothing
+        is read out or deleted: a "forget" sentence is answered with where it works."""
         if not _subject(text):
             return None
         return Unrecorded(_TEXTS.get(language[:2], _TEXTS["en"])["remote"])

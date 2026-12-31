@@ -35,8 +35,10 @@ from typing import Any
 import nox
 from nox import buildinfo
 from nox.ai.base import AiProvider
+from nox.ai.cloudlog import audit_recorder
 from nox.ai.config import AiConfig
 from nox.ai.prompting import DECIDED_PERSONALITY_BLOCK, build_system_prompt, format_facts
+from nox.ai.providers.claude_code import ClaudeCodeProvider
 from nox.ai.router import DefaultRouter
 from nox.core.boot import transcripts
 from nox.core.boot.ai import (
@@ -44,6 +46,7 @@ from nox.core.boot.ai import (
     build_providers,
     build_router,
     free_gpu_for_games,
+    record_coding_sessions,
 )
 from nox.core.boot.extensions import DEFAULT_EXTENSIONS, install_extensions, stop_extensions
 from nox.core.boot.greeting import GREETING, greeting_text
@@ -115,6 +118,7 @@ from nox.private.install import announce_unreadable_choice
 from nox.security.access import AccessPolicy
 from nox.security.killstate import KILL_STATE_FILE
 from nox.security.killswitch import KillReport
+from nox.security.model import SEALING_PROFILES
 from nox.security.privacy import PRIVACY_STATE_FILE, privacy_state_for_workers
 from nox.security.service import SecurityContext
 from nox.settings.devices import voice_worker_request
@@ -122,6 +126,7 @@ from nox.settings.first_start import keep_microphone_closed_until_asked
 from nox.skills.worker_launch import SkillWorkerLauncher, sandbox_factory_for
 from nox.stream.booking import FunkenBooking
 from nox.stream.funken import FunkenService
+from nox.stream.outgoing import build_outgoing_guard, core_on_air
 from nox.stream.responder import StreamResponder
 from nox.stream.sessions import StreamSessionService
 from nox.supervisor.client import SupervisorClient
@@ -503,6 +508,15 @@ class NoxCore:
             status_source=self._health_state,
             # An empty folder of its own: no CLAUDE.md or project settings can reach the session.
             claude_workdir=Path(self.config.paths.runtime_dir) / "claude",
+            recorder=audit_recorder(self.security.audit),
+        )
+        record_coding_sessions(
+            self.bus,
+            audit_recorder(self.security.audit),
+            on_billed=next(
+                (p.note_billed for p in self.ai_providers if isinstance(p, ClaudeCodeProvider)),
+                None,
+            ),
         )
         free_gpu_for_games(self.bus, self.ai_providers)
         self.router = build_router(
@@ -559,9 +573,7 @@ class NoxCore:
             config,
             self.state,
             privacy_mode=self._privacy_mode,
-            stream_live=lambda: (
-                self.stream_sessions.is_active() if self.stream_sessions is not None else True
-            ),
+            stream_live=lambda: core_on_air(self),
             game_locked=lambda: game_guard.lock() is not None,
         )
         self.subtitles.start()
@@ -578,7 +590,10 @@ class NoxCore:
             self.security.privacy.mode.value,
             session_id=self.session_id,
         )
-        self.speaker = WorkerSpeaker(self.hub, lambda: self.workers.client_id("voice"))
+        guard = build_outgoing_guard(self)
+        self.speaker = WorkerSpeaker(
+            self.hub, lambda: self.workers.client_id("voice"), screen=guard.speech
+        )
         self.orchestrator = Orchestrator(
             bus=self.bus,
             state=self.state,
@@ -603,6 +618,8 @@ class NoxCore:
             cloud_allowed=self.security.privacy.allows_cloud,
             on_conversation_end=self._end_permission_session,
         )
+        self.orchestrator.screen_call = guard.tool_refusal
+        self.orchestrator.screen_spoken = guard.spoken
         # Private mode may have been kept on: known before the first turn can arrive.
         self.orchestrator.private_session = lambda: privacy.private_session
         policy = self.speech_policy
@@ -618,6 +635,7 @@ class NoxCore:
             switch=self._switch_mode,
             current_mode=self._current_mode,
             stream_plugins=self._stream_plugin_statuses,
+            sealed=self._profile_sealed,
         )
         await self.orchestrator.start()
         notices = CaptureNoticeSpeaker(
@@ -650,6 +668,12 @@ class NoxCore:
             guard=guard,
             by_person=True,  # only the mode gate calls this: the person's own words
         )
+
+    def _profile_sealed(self) -> bool:
+        """Whether the profile in force keeps cloud or memory closed; unknown counts as yes."""
+        if self.security is None:
+            return True
+        return str(self.security.engine.active_profile().id) in SEALING_PROFILES
 
     def _stream_plugin_statuses(self) -> list[PluginStatus]:
         """The enabled plugins the stream profile runs, each running or with its reason."""
@@ -723,6 +747,7 @@ class NoxCore:
             config.stream.relevance,
             self.security.killswitch,
             facts=self._stream_facts,
+            screen=self.orchestrator.screen_call if self.orchestrator is not None else None,
         )
         self.stream_responder.start()
 

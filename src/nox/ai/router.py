@@ -26,8 +26,9 @@ from __future__ import annotations
 import asyncio
 import time
 from collections import deque
-from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from datetime import UTC, date, datetime
+from functools import partial
 from typing import Protocol, runtime_checkable
 
 from pydantic import BaseModel, Field
@@ -37,13 +38,16 @@ from nox.ai.base import AiChunk, AiProvider, AiRequest, AiResponse, AiRole, Prov
 from nox.ai.config import RouterConfig
 from nox.ai.errors import (
     BudgetExceededError,
+    CloudWithheldError,
     NoProviderAvailableError,
     NoProviderCause,
     ProviderError,
     ProviderLimitedError,
     ProviderTimeoutError,
 )
+from nox.ai.escalation import DECLINED_CLAUDE
 from nox.ai.limits import ProviderLimit, describe_limit
+from nox.ai.notices import CLOUD_CUTOFF_NOTICE
 from nox.core.completion import run_to_completion
 from nox.core.events import E, Event, EventBus, HealthStatus
 from nox.util.aio import aclose
@@ -53,6 +57,8 @@ CLOUD_BLOCKING_MODES = frozenset({"private", "offline"})
 RULES_PROVIDER_ID = "rules"
 #: The most time kept back for the models after the one being asked, at most half of what is left.
 FALLBACK_RESERVE_S = 20.0
+#: How often a running cloud request asks whether it may still go on.
+CLOUD_RECHECK_S = 0.25
 log = get_logger(__name__)
 
 
@@ -64,6 +70,20 @@ class _HasLastResponse(Protocol):
 @runtime_checkable
 class _HasActiveLimit(Protocol):
     def active_limit(self) -> ProviderLimit | None: ...
+
+
+@runtime_checkable
+class _HasCloudGate(Protocol):
+    """A provider whose own checks take time before it sends: it is given the live decision."""
+
+    def set_cloud_gate(self, gate: Callable[[AiRequest], str]) -> None: ...
+
+
+@runtime_checkable
+class _TellsLimits(Protocol):
+    """A provider that can meet its limit outside a routed request (a picture, a skill build)."""
+
+    def set_limit_listener(self, listener: Callable[[ProviderLimit], None]) -> None: ...
 
 
 class Decision(BaseModel):
@@ -123,6 +143,12 @@ class DefaultRouter:
         self._bus = bus
         self._cfg = config or RouterConfig()
         self._cloud_allowed = cloud_allowed or (lambda: True)
+        for provider in providers:
+            if not provider.info.local and isinstance(provider, _HasCloudGate):
+                provider.set_cloud_gate(self._cloud_block_reason)
+            if isinstance(provider, _TellsLimits):
+                provider.set_limit_listener(partial(self._limit_met, provider))
+        self._announcing: set[asyncio.Task[None]] = set()
         self._clock = clock
         self._today = today
         self._wall_clock = wall_clock
@@ -180,9 +206,17 @@ class DefaultRouter:
                 continue
             await self._emit_started(request, pid)
             try:
-                response = await asyncio.wait_for(provider.complete(request), timeout=timeout_s)
+                asked = self._with_cloud_reason(request, provider)
+                response = await self._while_allowed(
+                    provider, request, partial(provider.complete, asked), timeout_s
+                )
             except (asyncio.CancelledError, KeyboardInterrupt):
                 raise
+            except CloudWithheldError as exc:  # not its failure: it stays in the chain
+                withheld = exc.reason
+                decision.notes.append(f"{pid}: skipped ({withheld})")
+                await self._emit_failed(request, pid, withheld, candidates[index + 1 :], decision)
+                continue
             except Exception as exc:  # noqa: BLE001 - every provider failure must fall through
                 last_error = self._as_error(exc, pid, timeout_s)
                 await self._note_failure(provider, last_error, candidates[index + 1 :])
@@ -222,7 +256,7 @@ class DefaultRouter:
             answering = False
             first_limit = self._first_chunk_limit(request, provider, candidates[index + 1 :], left)
             first_by = self._clock() + first_limit
-            iterator = provider.stream(request).__aiter__()
+            iterator = provider.stream(self._with_cloud_reason(request, provider)).__aiter__()
             try:
                 while True:
                     limit = request.timeout_s if answering else first_limit
@@ -230,8 +264,8 @@ class DefaultRouter:
                     if remaining <= 0 and not fixed:
                         raise ProviderTimeoutError(pid, f"timeout after {limit:.0f}s")
                     try:
-                        chunk = await asyncio.wait_for(
-                            iterator.__anext__(), timeout=None if fixed else remaining
+                        chunk = await self._while_allowed(
+                            provider, request, iterator.__anext__, None if fixed else remaining
                         )
                     except StopAsyncIteration:
                         break
@@ -252,6 +286,23 @@ class DefaultRouter:
             except (asyncio.CancelledError, KeyboardInterrupt):
                 await run_to_completion(self._give_up(iterator, request, pid))
                 raise
+            except CloudWithheldError as exc:  # see complete()
+                await _aclose(iterator)
+                withheld = exc.reason
+                if not yielded:
+                    decision.notes.append(f"{pid}: skipped ({withheld})")
+                    await self._emit_failed(
+                        request, pid, withheld, candidates[index + 1 :], decision
+                    )
+                    continue
+                # Under a running answer: it ends here, and no other model starts a second one.
+                decision.notes.append(f"{pid}: stopped ({withheld})")
+                language = request.metadata.get("language", "de")[:2]
+                notice = CLOUD_CUTOFF_NOTICE.get(language, CLOUD_CUTOFF_NOTICE["en"])
+                parts.append(notice)
+                chunk = AiChunk(request_id=request.request_id, delta=notice, done=True)
+                await self._emit_chunk(request, pid, chunk)
+                yield chunk
             except Exception as exc:  # noqa: BLE001 - see complete()
                 await _aclose(iterator)
                 last_error = self._as_error(exc, pid, request.timeout_s)
@@ -377,13 +428,70 @@ class DefaultRouter:
             return NoProviderAvailableError(message, cause=NoProviderCause.TIMEOUT)
         return NoProviderAvailableError(message, cause=NoProviderCause.FAILED)
 
+    async def _while_allowed[T](
+        self,
+        provider: AiProvider,
+        request: AiRequest,
+        step: Callable[[], Awaitable[T]],
+        timeout_s: float | None,
+    ) -> T:
+        """Await `step()` within `timeout_s`. A cloud provider's step is given up as soon as the
+        provider may no longer be asked (`CloudWithheldError`): a privacy switch ends what is
+        already running, too."""
+        if provider.info.local:
+            return await asyncio.wait_for(step(), timeout_s)
+        pid = provider.info.id
+        if reason := self._cloud_block_reason(request):  # switched while nothing was awaited
+            raise CloudWithheldError(pid, reason)
+        lost = ""
+        try:
+            # In this task, not a new one per chunk: the provider's generator stays where it is.
+            async with asyncio.timeout(None) as scope:
+
+                async def watch() -> None:
+                    nonlocal lost
+                    # The gate is a function, not an event: there is nothing to await.
+                    while not (lost := self._cloud_block_reason(request)):  # noqa: ASYNC110
+                        await asyncio.sleep(CLOUD_RECHECK_S)
+                    scope.reschedule(asyncio.get_running_loop().time())
+
+                watcher = asyncio.create_task(watch())
+                try:
+                    return await asyncio.wait_for(step(), timeout_s)
+                finally:
+                    watcher.cancel()
+        except TimeoutError:
+            if not lost:
+                raise  # the step's own time limit
+            raise CloudWithheldError(pid, lost) from None
+
     def _cloud_withheld(self, provider: AiProvider, request: AiRequest) -> str:
         """Why `provider` may not be asked right now, "" when it may. Asked before every attempt,
         not only when the candidates are chosen: a privacy switch that comes on while a request
         is running must not let the fallback reach a cloud provider."""
         return "" if provider.info.local else self._cloud_block_reason(request)
 
+    def _with_cloud_reason(self, request: AiRequest, provider: AiProvider) -> AiRequest:
+        """`request` with why it goes to a cloud provider, for the cloud log: the escalation that
+        asked for it, a local model that could not answer, or the configured order."""
+        if provider.info.local:
+            return request
+        chain = self._cfg.chain_for(request.role)
+        before = chain[: chain.index(provider.info.id)] if provider.info.id in chain else []
+        local_before = any(
+            (other := self._providers.get(pid)) is not None
+            and other.info.local
+            and pid != RULES_PROVIDER_ID
+            for pid in before
+        )
+        why = request.metadata.get("escalation", "").split(" ")[0]
+        why = why or ("local_unavailable" if local_before else "configured_first")
+        metadata = {**request.metadata, "cloud_reason": f"{request.role.value}:{why}"}
+        return request.model_copy(update={"metadata": metadata})
+
     def _cloud_block_reason(self, request: AiRequest) -> str:
+        if request.metadata.get("escalation") == DECLINED_CLAUDE:
+            return "cloud declined: you asked to leave Claude out"
         if request.privacy_mode in CLOUD_BLOCKING_MODES:
             return f"cloud blocked by privacy mode {request.privacy_mode}"
         if not self._cloud_allowed():
@@ -465,6 +573,16 @@ class DefaultRouter:
             self._announced.discard(pid)  # it answered: a later limit is a new one
         elif pid not in self._limits:
             await self._mark_limited(provider, limit, remaining)
+
+    def _limit_met(self, provider: AiProvider, limit: ProviderLimit) -> None:
+        others = [
+            other
+            for pid in self._cfg.chain_for(AiRole.CHAT)
+            if pid != provider.info.id and (other := self._providers.get(pid)) is not None
+        ]
+        task = asyncio.ensure_future(self._mark_limited(provider, limit, others))
+        self._announcing.add(task)
+        task.add_done_callback(self._announcing.discard)
 
     async def _mark_limited(
         self, provider: AiProvider, limit: ProviderLimit, remaining: Sequence[AiProvider]

@@ -38,7 +38,7 @@ import os
 import sys
 import time
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, Protocol
@@ -46,6 +46,9 @@ from typing import Any, Literal, Protocol
 import httpx
 from pydantic import BaseModel, Field
 
+from nox.ai.billing import BilledError, CostKind, SpendGuard
+from nox.ai.cliwatch import read_result
+from nox.ai.cloudlog import CloudRecorder, recorded
 from nox.core.logging import get_logger
 from nox.core.state import PrivacyMode
 from nox.hands.capture_files import (
@@ -73,7 +76,10 @@ __all__ = [
     "OllamaVision",
     "Senses",
     "cloud_refusal",
+    "grab_primary",
+    "primary_monitor",
     "register_sense_tools",
+    "screen_refusal",
 ]
 
 
@@ -116,6 +122,9 @@ Grabber = Callable[[], Awaitable[bytes]]
 Indicator = Callable[[str, bool], Awaitable[None]]
 #: (png, prompt) -> description. A local or a cloud vision model.
 Describer = Callable[[bytes, str], Awaitable[str]]
+#: (png, prompt, still_allowed): `still_allowed()` is why the picture may not leave the machine
+#: right now (None when it may), asked again after everything that takes time.
+CloudDescriber = Callable[[bytes, str, Callable[[], str | None]], Awaitable[str]]
 
 
 def cloud_refusal(kind: str, privacy: PrivacyView) -> str | None:
@@ -225,31 +234,76 @@ def blank_areas(
             rgb[(y * width + x0) * 3 : (y * width + x1) * 3] = bytes((x1 - x0) * 3)
 
 
-async def grab_screen(protected: ZoneMatch | None = None) -> bytes:
+def primary_monitor(monitors: Sequence[Mapping[str, Any]]) -> Mapping[str, Any]:
+    """The primary monitor among what `mss` lists (entry 0 is all of them together): the one
+    marked so, else the one at (0, 0), where Windows puts it. The order says nothing."""
+    single = list(monitors[1:]) or list(monitors[:1])
+    for monitor in single:
+        if monitor.get("is_primary"):
+            return monitor
+    for monitor in single:
+        if monitor["left"] == 0 and monitor["top"] == 0:
+            return monitor
+    return single[0]
+
+
+def grab_primary(protected: ZoneMatch | None = None) -> tuple[bytes, tuple[int, int], float]:
+    """(RGB, size, share of it blanked) of the primary monitor, in memory only, with the windows
+    `protected` names painted black."""
     reason = screen_support()
     if reason is not None:
         raise CaptureUnavailable(reason)
+    import mss
 
+    with mss.mss() as sct:
+        monitor = dict(primary_monitor(sct.monitors))
+        # Looked at before and after the grab, so a window that moves meanwhile is covered.
+        before = protected_areas(visible_windows(), protected) if protected else []
+        shot = sct.grab(monitor)
+        rgb = bytearray(shot.rgb)
+        size = (shot.size[0], shot.size[1])
+        hidden = 0.0
+        if protected:
+            after = protected_areas(visible_windows(), protected)
+            origin = (monitor["left"], monitor["top"])
+            blank_areas(rgb, size, origin, before + after)
+            hidden = hidden_share(size, origin, after)
+    return bytes(rgb), size, hidden
+
+
+def hidden_share(size: tuple[int, int], origin: tuple[int, int], areas: list[Rect]) -> float:
+    """How much of the picture `areas` cover, at most 1 (overlaps count twice: cautious)."""
+    width, height = size
+    covered = 0
+    for left, top, right, bottom in areas:
+        x = min(right - origin[0], width) - max(left - origin[0], 0)
+        y = min(bottom - origin[1], height) - max(top - origin[1], 0)
+        covered += max(x, 0) * max(y, 0)
+    return min(covered / max(width * height, 1), 1.0)
+
+
+async def grab_screen(protected: ZoneMatch | None = None) -> bytes:
     def _grab() -> bytes:
-        import mss
+        rgb, size, _hidden = grab_primary(protected)
         import mss.tools
 
-        with mss.mss() as sct:
-            monitor = sct.monitors[1] if len(sct.monitors) > 1 else sct.monitors[0]
-            # Looked at before and after the grab, so a window that moves meanwhile is covered.
-            before = protected_areas(visible_windows(), protected) if protected else []
-            shot = sct.grab(monitor)
-            rgb = bytearray(shot.rgb)
-            if protected:
-                after = protected_areas(visible_windows(), protected)
-                origin = (monitor["left"], monitor["top"])
-                blank_areas(rgb, (shot.size[0], shot.size[1]), origin, before + after)
-            png = mss.tools.to_png(bytes(rgb), shot.size)
+        png = mss.tools.to_png(rgb, size)
         if not png:
             raise CaptureUnavailable("the screen grab returned nothing")
         return bytes(png)
 
     return await asyncio.to_thread(_grab)
+
+
+def screen_refusal(privacy: PrivacyView) -> str | None:
+    """Why no picture of the screen may be taken right now, or None when one may."""
+    if privacy.mode not in (PrivacyMode.FULL, PrivacyMode.BALANCED):
+        return f"privacy mode {privacy.mode.value} does not capture the screen"
+    if privacy.active_zone is not None:
+        return "a privacy zone is in the foreground"
+    if not privacy.allows_capture("screen"):
+        return "screen capture is off (capture setting, panic or safe mode)"
+    return None
 
 
 async def grab_camera() -> bytes:
@@ -359,6 +413,10 @@ class OllamaVision:
         return str((response.json().get("message") or {}).get("content", "")).strip()
 
 
+class CloudRefusedError(RuntimeError):
+    """Claude may not be asked, because it could cost money; the message says why."""
+
+
 class ClaudeVision:
     """Claude, through the same CLI the conversation uses, for one image and one question.
 
@@ -372,13 +430,36 @@ class ClaudeVision:
         *,
         env: dict[str, str] | None = None,
         timeout_s: float = 120.0,
+        refusal: Callable[[], Awaitable[str]] | None = None,
+        recorder: CloudRecorder | None = None,
+        cost: Callable[[], CostKind] = lambda: CostKind.UNKNOWN,
+        guard: SpendGuard | None = None,
+        allow_paid: bool = False,
     ) -> None:
         self._command = command
         self._env = env
         self._timeout = timeout_s
+        self._refusal = refusal
+        self._recorder = recorder
+        self._cost = cost
+        self._guard = guard
+        self._allow_paid = allow_paid
 
-    async def describe(self, png: bytes, prompt: str) -> str:
+    def _may_not(self, still_allowed: Callable[[], str | None]) -> str | None:
+        """Why the picture may not be sent now: the privacy decision, or the plan limit."""
+        return still_allowed() or (self._guard.spend_refusal() if self._guard else "") or None
+
+    async def describe(
+        self, png: bytes, prompt: str, still_allowed: Callable[[], str | None] = lambda: None
+    ) -> str:
+        if self._guard is not None and (spent := self._guard.spend_refusal()):
+            raise CloudRefusedError(spent)
+        if self._refusal is not None and (refused := await self._refusal()):
+            raise CloudRefusedError(refused)
+        if why := self._may_not(still_allowed):
+            raise CloudRefusedError(why)
         args = [*self._command(), "--input-format", "stream-json"]
+        data = base64.b64encode(png).decode("ascii")
         message = {
             "type": "user",
             "message": {
@@ -386,11 +467,7 @@ class ClaudeVision:
                 "content": [
                     {
                         "type": "image",
-                        "source": {
-                            "type": "base64",
-                            "media_type": "image/png",
-                            "data": base64.b64encode(png).decode("ascii"),
-                        },
+                        "source": {"type": "base64", "media_type": "image/png", "data": data},
                     },
                     {"type": "text", "text": prompt},
                 ],
@@ -406,20 +483,43 @@ class ClaudeVision:
             limit=8 * 1024 * 1024,
             creationflags=flags,
         )
-        try:
-            out, _err = await asyncio.wait_for(
-                proc.communicate((json.dumps(message) + "\n").encode("utf-8")), self._timeout
-            )
-        finally:
+        if why := self._may_not(still_allowed):
             await end_process(proc)
-        for raw in reversed(out.decode("utf-8", "replace").splitlines()):
-            with contextlib.suppress(ValueError):
-                item = json.loads(raw)
-                if isinstance(item, dict) and item.get("type") == "result":
-                    if item.get("is_error"):
-                        raise RuntimeError("the cloud model reported an error")
-                    return str(item.get("result", "")).strip()
-        raise RuntimeError("the cloud model gave no answer")
+            raise CloudRefusedError(why)
+        with recorded(
+            self._recorder,
+            reason="image_without_local_model",
+            model="claude",
+            cost=self._cost(),
+            chars_in=len(prompt) + len(data),
+        ) as call:
+            try:
+                run = await asyncio.wait_for(
+                    read_result(
+                        proc,
+                        (json.dumps(message) + "\n").encode("utf-8"),
+                        allow_paid=self._allow_paid,
+                    ),
+                    self._timeout,
+                )
+            except TimeoutError:
+                call.outcome = "timeout"
+                raise
+            except BilledError as exc:
+                call.cost, call.outcome = exc.cost, "limited"
+                if self._guard is not None:
+                    self._guard.note_billed(exc.cost, exc.resets_at)
+                raise CloudRefusedError(str(exc)) from exc
+            finally:
+                await end_process(proc)
+            if (item := run.result) is not None:
+                if item.is_error:
+                    raise RuntimeError("the cloud model reported an error")
+                answer = item.text.strip()
+                call.input_units, call.output_units = item.tokens_in, item.tokens_out
+                call.chars_out, call.outcome = len(answer), "ok"
+                return answer
+            raise RuntimeError("the cloud model gave no answer")
 
 
 # ---- the senses ----------------------------------------------------------------------------------
@@ -436,13 +536,17 @@ class Senses:
     camera: Grabber = grab_camera
     local_vision: Describer | None = None
     local_model: Callable[[], Awaitable[str | None]] | None = None
-    cloud_vision: Describer | None = None
+    cloud_vision: CloudDescriber | None = None
     indicator: Indicator | None = None
     #: The folder of Nox's own data the captures live in; nothing below it may be a link.
     within: Path | None = None
     keep: int = 50
     max_age_s: float = MAX_AGE_S
     _retention: CaptureRetention | None = field(default=None, init=False)
+    #: The screen pictures taken: by file name their number, and the newest number described.
+    _screens: dict[str, int] = field(default_factory=dict, init=False)
+    _screens_taken: int = field(default=0, init=False)
+    _screen_described: int = field(default=0, init=False)
 
     def folder(self, kind: CaptureKind) -> Path:
         return self.captures_root / kind
@@ -519,12 +623,9 @@ class Senses:
 
     async def capture_screen(self) -> dict[str, Any]:
         privacy = self.privacy
-        if privacy.mode not in (PrivacyMode.FULL, PrivacyMode.BALANCED):
-            return _refused(f"privacy mode {privacy.mode.value} does not capture the screen")
-        if privacy.active_zone is not None:
-            return _refused("a privacy zone is in the foreground")
-        if not privacy.allows_capture("screen"):
-            return _refused("screen capture is off (capture setting, panic or safe mode)")
+        refusal = screen_refusal(privacy)
+        if refusal is not None:
+            return _refused(refusal)
         grab = self.screen
         if grab is None:
 
@@ -536,12 +637,25 @@ class Senses:
             path = await self._store("screen", png)
         except CaptureUnavailable as exc:
             return {"ok": False, "error": "capture.unavailable", "detail": str(exc)}
+        self._screens_taken += 1
+        self._screens[path.name] = self._screens_taken
+        while len(self._screens) > self.keep:
+            del self._screens[next(iter(self._screens))]
         return {
             "ok": True,
             "path": str(path),
             "stays_local": True,
             "cloud_allowed": cloud_refusal("screen", privacy) is None,
         }
+
+    def look_mark(self) -> Callable[[], bool]:
+        """A mark for now. The answer turns True once a screen picture taken after it was
+        described: then the model has looked again."""
+        taken = self._screens_taken
+        return lambda: self._screen_described > taken
+
+    def _described(self, path: Path) -> None:
+        self._screen_described = max(self._screen_described, self._screens.get(path.name, 0))
 
     async def snapshot_camera(self) -> dict[str, Any]:
         if not self.privacy.allows_capture("camera"):
@@ -597,6 +711,7 @@ class Senses:
             except (httpx.HTTPError, CaptureUnavailable, ValueError) as exc:
                 log.info("vision.local_failed", error=type(exc).__name__)
             else:
+                self._described(path)
                 return {
                     "ok": True,
                     "description": text,
@@ -618,9 +733,12 @@ class Senses:
             }
         log.info("vision.cloud_describe", kind=kind)
         try:
-            text = await self.cloud_vision(png, prompt)
+            text = await self.cloud_vision(png, prompt, lambda: cloud_refusal(kind, self.privacy))
+        except CloudRefusedError as exc:
+            return {"ok": False, "error": "vision.unavailable", "detail": str(exc)}
         except (OSError, RuntimeError, TimeoutError) as exc:
             return {"ok": False, "error": "vision.failed", "detail": type(exc).__name__}
+        self._described(path)
         return {
             "ok": True,
             "description": text,

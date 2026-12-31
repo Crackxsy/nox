@@ -47,6 +47,7 @@ export const deHealth = {
   health_reason_usage_limit: 'Das Nutzungslimit ist erreicht. Nox versucht es später wieder',
   health_reason_login_required: 'Die Anmeldung ist abgelaufen oder fehlt',
   health_reason_login_unverified: 'Die Anmeldung konnte nicht geprüft werden',
+  health_reason_paid_login_blocked: 'Bezahlter Zugang oder API-Schlüssel, wird nicht genutzt',
   health_reason_not_installed: 'Das Programm ist nicht installiert',
   health_reason_model_not_pulled: 'Das Modell ist nicht heruntergeladen',
   health_reason_unreachable: 'Nicht erreichbar',

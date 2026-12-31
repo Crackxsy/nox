@@ -5,8 +5,10 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Iterator
+from functools import partial
 from pathlib import Path
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 
@@ -15,6 +17,7 @@ from nox.core.feedback import Unrecorded
 from nox.core.orchestrator import VOICE_CHANNEL, Orchestrator
 from nox.data.db import Database
 from nox.data.repos import MemoryItemRepository
+from nox.ipc.handlers.core import ChatSend, CoreHandlers
 from nox.memory.forget import ForgetGate
 from nox.memory.items import MemoryService
 from tests.unit.fakes import MonotonicClock, make_orchestrator
@@ -203,12 +206,26 @@ async def test_a_yes_twice_at_once_deletes_once(db: Database) -> None:
 # -- in a conversation ----------------------------------------------------------------------------
 
 
+async def forgetting(db: Database) -> Orchestrator:
+    orch, *_ = make_orchestrator()
+    gate, *_ = await setup(db)
+    orch.command_gates.append(gate)
+    await orch.start()
+    return orch
+
+
+def at_the_computer(orch: Orchestrator) -> Orchestrator:
+    """Every typed sentence of `orch` is the owner's own, on this computer."""
+    orch.handle_text = partial(orch.handle_text, local_owner=True)  # type: ignore[method-assign]
+    return orch
+
+
 async def conversation(db: Database) -> tuple[Orchestrator, Any, Any]:
     orch, _, router, _, turns = make_orchestrator()
     gate, _, _, _ = await setup(db)
     orch.command_gates.append(gate)
     await orch.start()
-    return orch, router, turns
+    return at_the_computer(orch), router, turns
 
 
 async def test_the_sentence_reaches_no_model_and_no_history(db: Database) -> None:
@@ -260,6 +277,7 @@ async def listing(db: Database) -> tuple[Orchestrator, ForgetGate, MonotonicCloc
     gate, _, clock, _ = await setup(db, TWO)
     orch.command_gates.append(gate)
     await orch.start()
+    at_the_computer(orch)
     asked = await orch.handle_text("Vergiss alles über Lena")
     assert "1)" in asked.response and "2)" in asked.response
     return orch, gate, clock
@@ -422,4 +440,64 @@ async def test_over_remote_access_nothing_is_read_out_or_forgotten(
     assert said in turn.response and "Lena" not in turn.response
     assert texts(db) == set(TWO)
     assert len(router.requests) == 1  # only "alle": the forget sentence never reached the model
+    await orch.stop()
+
+
+# -- who is asking --------------------------------------------------------------------------------
+
+
+async def chat(orch: Orchestrator, role: str, client_id: str, *sentences: str) -> list[str]:
+    """`chat.send` as the hub runs it for a client of `role`."""
+    policy = SimpleNamespace(chat_untrusted=lambda _client: False)
+    core = SimpleNamespace(orchestrator=orch, registry=SimpleNamespace(policy=policy))
+    handlers = CoreHandlers(cast(Any, core))
+
+    async def stream(_payload: dict[str, Any], _done: bool = False) -> None:
+        return None
+
+    ctx = cast(Any, SimpleNamespace(client_id=client_id, role=role, client=None, stream=stream))
+    return [(await handlers.chat_send(ctx, ChatSend(text=s)))["text"] for s in sentences]
+
+
+@pytest.mark.parametrize("client_id", ["device:phone", "dashboard:1", "voice"])
+async def test_a_client_with_the_device_role_deletes_nothing(db: Database, client_id: str) -> None:
+    orch = await forgetting(db)
+
+    said = await chat(orch, "device", client_id, "Vergiss, dass die Katze Minka heißt", "ja")
+
+    assert "am Computer" in said[0] and "Minka" not in said[0]
+    assert texts(db) == set(FACTS)
+    await orch.stop()
+
+
+@pytest.mark.parametrize("role", ["shell", "dashboard"])
+async def test_the_shell_and_the_local_dashboard_delete(db: Database, role: str) -> None:
+    orch = await forgetting(db)
+
+    said = await chat(orch, role, f"{role}:1", "Vergiss, dass die Katze Minka heißt", "ja")
+
+    assert said[1] == "Vergessen." and "Die Katze heisst Minka." not in texts(db)
+    await orch.stop()
+
+
+@pytest.mark.parametrize("channel", ["chat", "chat:dashboard:1", "phone:x", "remote:phone"])
+async def test_a_caller_that_does_not_say_it_is_local_deletes_nothing(
+    db: Database, channel: str
+) -> None:
+    orch = await forgetting(db)
+
+    await orch.handle_text("Vergiss, dass die Katze Minka heißt", channel=channel)
+    await orch.handle_text("ja", channel=channel)
+
+    assert texts(db) == set(FACTS)
+    await orch.stop()
+
+
+async def test_the_local_voice_deletes(db: Database) -> None:
+    orch = await forgetting(db)
+
+    await orch.handle_text("Vergiss, dass die Katze Minka heißt", channel=VOICE_CHANNEL)
+    await orch.handle_text("Nox, ja", channel=VOICE_CHANNEL)
+
+    assert "Die Katze heisst Minka." not in texts(db)
     await orch.stop()

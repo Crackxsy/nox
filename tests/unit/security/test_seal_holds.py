@@ -10,6 +10,7 @@ import pytest
 
 from nox.ai.tooluse import OfferedTool
 from nox.core.bus import AsyncEventBus
+from nox.core.config.presets import PresetsConfig
 from nox.core.events import E, Event
 from nox.core.mode_intents import ModeGate
 from nox.core.modes import (
@@ -214,6 +215,96 @@ async def test_a_game_leaves_the_offline_profile_in_force() -> None:
     assert not setup.privacy.allows_cloud()
 
 
+# -- the game's end and work ----------------------------------------------------------------------
+
+
+class _Refusing(_Engine):
+    refused: tuple[str, ...] = ()
+
+    def set_profile(self, profile_id: str, *, by: str) -> None:
+        if profile_id in self.refused:
+            raise KeyError(profile_id)
+        super().set_profile(profile_id, by=by)
+
+
+async def _game(setup: _Setup, *during: Mode) -> None:
+    RlModeBridge(setup.bus, setup.state, setup.engine, setup.guard).start()
+    await setup.bus.publish(Event(name=E.GAME_DETECTED, payload=GAME))
+    for mode in during:
+        await setup.switch(mode, by="dashboard", by_person=True)
+    await setup.bus.publish(Event(name=E.GAME_ENDED, payload=GAME))
+
+
+def _now(setup: _Setup) -> tuple[str, str]:
+    return str(setup.state.get("assistant.mode")), setup.engine.active
+
+
+async def test_the_games_end_brings_work_back_with_its_profile() -> None:
+    setup = _Setup("companion", Mode.WORK)  # the mode says work, the profile does not
+    await _game(setup)
+    assert _now(setup) == ("work", "work")
+
+
+@pytest.mark.parametrize(
+    ("refused", "expected"),
+    [
+        (("work",), ("work", "offline")),
+        (("work", "offline"), ("companion", "companion")),
+    ],
+)
+async def test_work_never_returns_without_a_sealing_profile(
+    refused: tuple[str, ...], expected: tuple[str, str]
+) -> None:
+    setup = _Setup("companion", Mode.WORK)
+    engine = _Refusing(setup.engine.profiles, "companion")
+    engine.refused = refused
+    setup.engine = engine
+    await _game(setup)
+    assert _now(setup) == expected
+
+
+async def test_a_switch_made_during_the_game_is_what_comes_back() -> None:
+    setup = _Setup("work", Mode.WORK)
+    await _game(setup, Mode.COMPANION, Mode.ROCKET_LEAGUE)
+    assert _now(setup) == ("companion", "companion")
+
+
+async def test_work_chosen_during_the_game_comes_back() -> None:
+    setup = _Setup("companion", Mode.COMPANION)
+    await _game(setup, Mode.WORK, Mode.ROCKET_LEAGUE)
+    assert _now(setup) == ("work", "work")
+
+
+@pytest.mark.parametrize(("profile", "switches"), [("companion", True), ("work", False)])
+async def test_a_presets_work_step_counts_as_done_only_under_a_sealing_profile(
+    profile: str, switches: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import nox.presets.install as presets_install
+    from tests.unit.node.test_satellite_wiring import _preset_core
+
+    switched: list[str] = []
+
+    async def switch_mode(_state: Any, _engine: Any, _bus: Any, mode: Any, **_kwargs: Any) -> None:
+        switched.append(str(mode.value))
+
+    monkeypatch.setattr(presets_install, "switch_mode", switch_mode)
+    core = _preset_core(None)
+    core.config.presets = PresetsConfig.model_validate(
+        {"items": [{"id": "desk", "name": "Desk", "steps": [{"kind": "mode", "mode": "work"}]}]}
+    )
+    core.state = SimpleNamespace(get=lambda _key: "work")
+    core.security = SimpleNamespace(
+        engine=SimpleNamespace(active_profile=lambda: SimpleNamespace(id=profile))
+    )
+    runtime = presets_install.install(core)
+    try:
+        await runtime.runner.activate("desk", trigger="manual")
+    finally:
+        await runtime.stop()
+
+    assert switched == (["work"] if switches else [])
+
+
 # -- words that may not be the person's ---------------------------------------------------------
 
 
@@ -248,6 +339,7 @@ async def test_untrusted_chat_cannot_lift_the_work_mode(gate: str, untrusted: bo
             switch=switch,
             current_mode=lambda: str(setup.state.get("assistant.mode")),
             stream_plugins=list,
+            sealed=lambda: setup.engine.active == "work",
         )
     else:
         orch.preset_gate = _PresetWithModeStep(setup)

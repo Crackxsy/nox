@@ -50,7 +50,8 @@ async def test_a_hung_listener_does_not_hold_back_hooks_or_later_listeners(
     assert report.hooks["plugins.stop"] == "ok"
     # The listener still running is named, so a supervisor does not take the stop as done.
     assert [v for n, v in report.hooks.items() if n.startswith("listener.")] == ["timeout"]
-    assert heard == ["later listener", "hook"]
+    # Neither waited for the other: the hooks start beside the delivery.
+    assert sorted(heard) == ["hook", "later listener"]
     release.set()  # it was not cancelled: its own stop work still completes
     await asyncio.sleep(0.01)
     assert heard[-1] == "hung listener finished"

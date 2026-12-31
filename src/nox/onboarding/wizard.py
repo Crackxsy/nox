@@ -356,7 +356,7 @@ def build_user_layer_patch(answers: OnboardingAnswers) -> dict[str, Any]:
         patch["ai"] = {
             "router": {
                 "default_reasoner": "claude_code",
-                "fallback_chain": ["claude_code", "ollama", "rules"],
+                "fallback_chain": ["ollama", "claude_code", "rules"],
             },
             "providers": {"claude_code": {"enabled": True}},
         }

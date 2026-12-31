@@ -32,6 +32,7 @@ from nox.core.events import HealthStatus
 from nox.core.logging import get_logger
 from nox.core.state import PrivacyMode
 from nox.data.backup import startup_hint
+from nox.desktop.dpi import set_dpi_aware
 from nox.noxos.protect import protect_on_nox_os
 from nox.paths import PROFILES_DIR, REPO_ROOT, resolve_config_paths
 from nox.security.egress import EgressGuard
@@ -119,6 +120,7 @@ async def run_core(
     # whatever started it - `nox core` does this even earlier, `python -m nox.app` and any other
     # caller of `run_core` get it here. Idempotent.
     protect_on_nox_os()
+    set_dpi_aware()  # before anything asks for a position or takes a picture
     try:
         config = build_config(profile, user_config)
     except ConfigError as exc:
@@ -139,6 +141,7 @@ def _spawn_dev_shell(config: NoxConfig) -> subprocess.Popen[bytes]:
 async def run_dev(*, voice: bool = True, shell: bool = True, profile: str | None = None) -> int:
     """Core and shell in one console, without the supervisor."""
     protect_on_nox_os()  # as `run_core`
+    set_dpi_aware()
     config = build_config(profile, None)
     core = NoxCore(config, voice=voice)
     shell_process = _spawn_dev_shell(config) if shell else None
@@ -227,7 +230,10 @@ async def _report_providers(config: NoxConfig, report: Reporter) -> None:
     providers: list[AiProvider] = [
         RulesProvider(),
         OllamaProvider(ai_config.providers.ollama, client_factory=guard.client),
-        ClaudeCodeProvider(ai_config.providers.claude_code),
+        # No model round-trip here: a command without a core has nowhere to record it.
+        ClaudeCodeProvider(
+            ai_config.providers.claude_code.model_copy(update={"health_roundtrip": False})
+        ),
     ]
     for provider in providers:
         info = await provider.health()

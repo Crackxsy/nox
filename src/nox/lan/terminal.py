@@ -106,6 +106,8 @@ MESSAGES: dict[str, dict[str, str]] = {
         "pin_again": "Neue PIN wiederholen",
         "pin_differ": "Die beiden Eingaben sind verschieden. Nichts geändert.",
         "pin_short": "Die PIN braucht mindestens 6 Zeichen. Nichts geändert.",
+        "pin_simple": "Die PIN ist zu leicht zu erraten: nicht nur ein Zeichen oder eine Gruppe "
+        "wiederholt, keine Reihe wie 123456, nichts Geläufiges. Nichts geändert.",
         "pin_locked": "Zu viele falsche Versuche. In ein paar Minuten noch einmal.",
         "pin_saved": "Die PIN ist gesetzt.",
         "pin_removed": "Die PIN ist entfernt. Netzwerkzugriff und Computersteuerung sind aus.",
@@ -178,6 +180,8 @@ MESSAGES: dict[str, dict[str, str]] = {
         "pin_again": "Repeat the new PIN",
         "pin_differ": "The two entries differ. Nothing changed.",
         "pin_short": "The PIN needs at least 6 characters. Nothing changed.",
+        "pin_simple": "That PIN is too easy to guess: not one repeated character or group, no run "
+        "like 123456, nothing common. Nothing changed.",
         "pin_locked": "Too many wrong attempts. Try again in a few minutes.",
         "pin_saved": "The PIN is set.",
         "pin_removed": "The PIN is removed. Network access and computer control are now off.",
@@ -453,6 +457,7 @@ def pin_in_terminal(
             "wrong_pin": "bad_pin",
             "locked": "pin_locked",
             "too_short": "pin_short",
+            "too_simple": "pin_simple",
             "not_in_store": "pin_not_in_store",
         }.get(str(exc.details.get("reason", "")))
         message = text[key] if key else text["pin_failed"].format(error=exc.message)

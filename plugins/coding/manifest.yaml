@@ -25,8 +25,9 @@ permissions:
 events:
   emits: [coding.session_started, coding.session_progress, coding.session_ended,
           coding.session_failed]
-  listens: [security.kill_switch]       # terminate every active session (never leave one running
-                                         # unattended past a kill switch)
+  # Each ends or blocks sessions: none runs past a kill switch, into private/offline, or on a
+  # used-up plan.
+  listens: [security.kill_switch, security.panic, privacy.mode_changed, ai.provider_limited]
 secrets: []
 network:
   egress: []                            # no egress of its own - the Claude Code CLI authenticates

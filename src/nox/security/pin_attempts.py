@@ -13,7 +13,10 @@ and the running time at which a lockout began (a clock set forward must not end 
 An entry that cannot be read counts as one full lockout, written back at once, so it ends like any
 other: neither a free guess nor a lockout for good.
 
-Each table holds exactly one row. Neither is part of the append-only audit log: this is mutable
+Paired devices are counted apart from the local entry: what they guess must never close the door
+on the machine itself. They share one lockout, and each has a count of its own.
+
+Each lockout table holds exactly one row. None is part of the append-only audit log: this is mutable
 state by nature, and the attempts themselves are audited separately.
 """
 
@@ -59,6 +62,22 @@ CREATE TABLE IF NOT EXISTS pin_guard (
 );
 """
 
+_POOL_SCHEMA = """
+CREATE TABLE IF NOT EXISTS pin_device_pool (
+    id           INTEGER PRIMARY KEY CHECK (id = 1),
+    failed       INTEGER NOT NULL DEFAULT 0,
+    locked_until TEXT,
+    locked_mono  REAL
+);
+"""
+
+_DEVICE_SCHEMA = """
+CREATE TABLE IF NOT EXISTS pin_device_failures (
+    device_id TEXT PRIMARY KEY,
+    failed    INTEGER NOT NULL
+);
+"""
+
 
 @dataclass(frozen=True, slots=True)
 class PinAttemptState:
@@ -74,7 +93,18 @@ class PinAttemptStore(Protocol):
     def load(self) -> PinAttemptState: ...
     def save(self, state: PinAttemptState) -> None: ...
     def clear(self) -> None:
-        """Forget the failures and the lockout; not that a PIN exists."""
+        """Forget the local failures and the lockout; not that a PIN exists."""
+        ...
+
+    def load_devices(self) -> PinAttemptState:
+        """The failures and the lockout paired devices share."""
+        ...
+
+    def save_devices(self, state: PinAttemptState) -> None: ...
+    def device_failures(self, device_id: str) -> int: ...
+    def set_device_failures(self, device_id: str, failed: int) -> None: ...
+    def forget_devices(self) -> None:
+        """Forget what every device did: the PIN they guessed at is no longer the PIN."""
         ...
 
     def pin_recorded(self) -> bool: ...
@@ -86,6 +116,8 @@ class InMemoryPinAttemptStore:
 
     def __init__(self) -> None:
         self._state = PinAttemptState()
+        self._devices = PinAttemptState()
+        self._per_device: dict[str, int] = {}
         self._pin_recorded = False
 
     def load(self) -> PinAttemptState:
@@ -96,6 +128,22 @@ class InMemoryPinAttemptStore:
 
     def clear(self) -> None:
         self._state = PinAttemptState()
+
+    def load_devices(self) -> PinAttemptState:
+        return self._devices
+
+    def save_devices(self, state: PinAttemptState) -> None:
+        self._devices = state
+
+    def device_failures(self, device_id: str) -> int:
+        return self._per_device.get(device_id, 0)
+
+    def set_device_failures(self, device_id: str, failed: int) -> None:
+        self._per_device[device_id] = failed
+
+    def forget_devices(self) -> None:
+        self._devices = PinAttemptState()
+        self._per_device.clear()
 
     def pin_recorded(self) -> bool:
         return self._pin_recorded
@@ -125,11 +173,14 @@ class SqlitePinAttemptStore:
         self._lock = lock or threading.RLock()
         self._clock = clock or (lambda: datetime.now(UTC))
         self._monotonic = monotonic
-        #: The lockout of a damaged entry that could not be written back.
+        #: The lockouts of damaged entries that could not be written back, local and devices.
         self._damaged: PinAttemptState | None = None
+        self._damaged_devices: PinAttemptState | None = None
         with self._lock:
             self._conn.execute(_SCHEMA)
             self._conn.execute(_GUARD_SCHEMA)
+            self._conn.execute(_POOL_SCHEMA)
+            self._conn.execute(_DEVICE_SCHEMA)
             self._commit()
 
     def _commit(self) -> None:
@@ -149,19 +200,81 @@ class SqlitePinAttemptStore:
         except (ValueError, TypeError, OverflowError):
             return self._lock_damaged()
 
+    def _damage_lockout(self) -> PinAttemptState:
+        return PinAttemptState(
+            failed=_DAMAGED_FAILED,
+            locked_until=self._clock() + _DAMAGED_LOCKOUT,
+            locked_mono=self._monotonic(),
+        )
+
     def _lock_damaged(self) -> PinAttemptState:
         with self._lock:
-            state = self._damaged or PinAttemptState(
-                failed=_DAMAGED_FAILED,
-                locked_until=self._clock() + _DAMAGED_LOCKOUT,
-                locked_mono=self._monotonic(),
-            )
+            state = self._damaged or self._damage_lockout()
             log.error("security.pin_attempts_unreadable", locked_until=str(state.locked_until))
             try:
                 self.save(state)
             except sqlite3.Error:
                 self._damaged = state
             return state
+
+    def load_devices(self) -> PinAttemptState:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT failed, locked_until, locked_mono FROM pin_device_pool WHERE id = 1"
+            ).fetchone()
+        if row is None:
+            return PinAttemptState()
+        try:
+            return _state_of(row[0], row[1], row[2])
+        except (ValueError, TypeError, OverflowError):
+            with self._lock:
+                state = self._damaged_devices or self._damage_lockout()
+                log.error("security.pin_device_attempts_unreadable")
+                try:
+                    self.save_devices(state)
+                except sqlite3.Error:
+                    self._damaged_devices = state
+                return state
+
+    def save_devices(self, state: PinAttemptState) -> None:
+        locked = state.locked_until.isoformat() if state.locked_until is not None else None
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO pin_device_pool (id, failed, locked_until, locked_mono)"
+                " VALUES (1, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET failed = excluded.failed,"
+                " locked_until = excluded.locked_until, locked_mono = excluded.locked_mono",
+                (state.failed, locked, state.locked_mono),
+            )
+            self._commit()
+            self._damaged_devices = None
+
+    def device_failures(self, device_id: str) -> int:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT failed FROM pin_device_failures WHERE device_id = ?", (device_id,)
+            ).fetchone()
+        if row is None:
+            return 0
+        try:
+            count = int(row[0])
+        except (ValueError, TypeError, OverflowError):
+            return _DAMAGED_FAILED  # unreadable is not a free guess
+        return count if count >= 0 else _DAMAGED_FAILED
+
+    def set_device_failures(self, device_id: str, failed: int) -> None:
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO pin_device_failures (device_id, failed) VALUES (?, ?)"
+                " ON CONFLICT(device_id) DO UPDATE SET failed = excluded.failed",
+                (device_id, failed),
+            )
+            self._commit()
+
+    def forget_devices(self) -> None:
+        with self._lock:
+            self.save_devices(PinAttemptState())
+            self._conn.execute("DELETE FROM pin_device_failures")
+            self._commit()
 
     def save(self, state: PinAttemptState) -> None:
         locked = state.locked_until.isoformat() if state.locked_until is not None else None

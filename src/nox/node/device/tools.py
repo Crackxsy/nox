@@ -74,6 +74,9 @@ class NodeTool:
     #: A check on the arguments' text alone, before the budget and before anyone is asked (a
     #: JSON file that does not parse is refused, not confirmed first). A reason, or None.
     precheck: Callable[[BaseModel], str | None] | None = field(default=None, compare=False)
+    #: Ties what the arguments point at to what it is now, before anyone is asked. The handler
+    #: gets the result; the confirmation still shows the arguments as they were sent.
+    bind: Callable[[BaseModel], BaseModel] | None = field(default=None, compare=False)
 
     def call_risk(self, args: BaseModel) -> str:
         risk = self.risk_for(args) if self.risk_for is not None else self.risk

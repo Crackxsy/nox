@@ -16,6 +16,7 @@ wrong one of the two costs the user work.
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Callable
 from typing import Any, Protocol
 
@@ -24,8 +25,17 @@ from pydantic import BaseModel, Field, model_validator
 from nox.core.logging import get_logger
 from nox.desktop import processes
 from nox.desktop.boundary import BoundaryError, check_process
+from nox.desktop.effect import (
+    IN_A_ROW,
+    LOOK_FIRST,
+    Baseline,
+    Step,
+    StepCheck,
+    Steps,
+    Verdict,
+)
 from nox.desktop.keyboard import TypingError, TypingInterruptedError, type_text
-from nox.desktop.win32 import WindowInfo, WindowProbe
+from nox.desktop.win32 import WindowInfo, WindowProbe, names_nox
 from nox.security.model import Risk
 from nox.security.privacy import BUILTIN_ZONES, PrivacyService
 from nox.tools.registry import ToolRegistry, ToolSpec
@@ -108,7 +118,7 @@ class _TitleGuard:
         press_enter: bool = False,
     ) -> str | None:
         del pid, handle, in_front, press_enter
-        if "nox" in title.lower():
+        if names_nox(title):
             return "that is a Nox window; Nox does not type into itself"
         return None
 
@@ -310,8 +320,52 @@ def _titled_by_typing(before: str, now: str, text: str) -> bool:
     return not added or first.startswith(added) or first.startswith(leading)
 
 
+#: A text that showed nothing is remembered this long: typing needs no session that would end.
+_FORGET_S = 600.0
+
+
+def _typed_answer(
+    answer: dict[str, Any], verdict: Verdict | None, steps: Steps, step: Step, enters: bool
+) -> dict[str, Any]:
+    """The answer with what was seen (`verdict` None: this device does not look). A text that
+    showed nothing counts like a useless click; one with Enter is limited like a click while it
+    cannot be checked."""
+    if verdict is not None and verdict.stopped:
+        error = f"{verdict.stopped}; the text had been sent, its effect was not checked"
+        return {**answer, "ok": False, "effect": "unknown", "sent": True, "error": error}
+    effect = "unknown" if verdict is None else verdict.effect
+    steps.record(step, effect, acts=True, limited=enters, lasts_s=_FORGET_S)
+    if verdict is None:
+        return answer
+    if effect == "changed":
+        return {**answer, "effect": "changed", "sent": True}
+    if effect == "unknown":
+        note = "whether it arrived was not checked"
+        return {**answer, "effect": "unknown", "sent": True, "why": verdict.why, "note": note}
+    answer = {
+        **answer,
+        "ok": False,
+        "effect": "unchanged",
+        "sent": True,
+        "error": "the text was sent but nothing visibly changed, though it may have arrived; do "
+        "not repeat it - look at the screen again first (screen.capture, then vision.describe)",
+    }
+    if steps.in_a_row >= IN_A_ROW:
+        answer.update(
+            give_up=True,
+            session_ended=steps.on_worn_out(),
+            error=f"{IN_A_ROW} steps in a row had no visible effect; tell the user what you tried",
+        )
+    return answer
+
+
 def _build_type(
-    probe: WindowProbe, game_pids: GamePids, guard: InputGuard, zone_of: ZoneOf
+    probe: WindowProbe,
+    game_pids: GamePids,
+    guard: InputGuard,
+    zone_of: ZoneOf,
+    check: StepCheck | None,
+    steps: Steps,
 ) -> ToolSpec:
     """The only tool that synthesises input, and the order of its checks is the safety.
 
@@ -344,6 +398,14 @@ def _build_type(
         if refusal is not None:
             log.info("desktop.type_refused", pid=window.pid, reason=refusal)
             return {"ok": False, "error": refusal}
+        # Which text into which window, as a digest and not the text itself.
+        digest = hashlib.sha256(ref.text.encode("utf-8", "surrogatepass")).hexdigest()
+        step: Step = ("type", str(window.handle), digest)
+        refusal = steps.refusal(step, acts=True)
+        if refusal:
+            answer = {"ok": False, "sent": False, "error": refusal}
+            answer["look_first" if refusal == LOOK_FIRST else "give_up"] = True
+            return answer
         if not probe.focus(window.handle):
             return {
                 "ok": False,
@@ -383,7 +445,14 @@ def _build_type(
             return reason
 
         guard.mark_input()
+        verdict: Verdict | None = None
         try:
+            # After the window came to the front, so that does not count as the text's effect.
+            baseline: Baseline | None = None
+            if check is not None:
+                baseline = await check.before(guard.typing_stopped)
+                if baseline.stopped:
+                    return {"ok": False, "error": f"{baseline.stopped}; nothing was typed"}
             typed = await type_text(
                 ref.text,
                 press_enter=ref.press_enter,
@@ -391,6 +460,8 @@ def _build_type(
                 expected_window=window.handle,
                 interrupt=interrupt,
             )
+            if check is not None and baseline is not None:
+                verdict = await check.after(baseline, guard.typing_stopped)
         except TypingInterruptedError as exc:
             log.info("desktop.type_stopped", pid=window.pid, reason=str(exc), typed=exc.typed)
             return {"ok": False, "error": str(exc), "characters": exc.typed}
@@ -400,7 +471,8 @@ def _build_type(
         finally:
             guard.mark_input()
             guard.finish_typing()
-        return {"ok": True, "window": _as_dict(window, zone_of), "characters": typed}
+        answer = {"ok": True, "window": _as_dict(window, zone_of), "characters": typed}
+        return _typed_answer(answer, verdict, steps, step, enters)
 
     return ToolSpec(
         name="desktop.type_text",
@@ -425,9 +497,12 @@ def register_desktop_tools(
     *,
     input_guard: InputGuard | None = None,
     zone_of: ZoneOf | None = None,
+    check: StepCheck | None = None,
+    steps: Steps | None = None,
 ) -> None:
     """Register the `desktop.*` tools. `input_guard` is computer use's self-approval lock;
-    `zone_of` the configured privacy zones, the shipped ones without it."""
+    `zone_of` the configured privacy zones, the shipped ones without it; `check` looks whether
+    typed text had a visible effect, and `steps` counts what had none."""
     zone_of = zone_of or PrivacyService(zones=sorted(BUILTIN_ZONES)).match_zone
     actions = (
         (
@@ -462,7 +537,8 @@ def register_desktop_tools(
         for name, description, risk, act, verb in actions
     ]
     specs.append(_build_stop(game_pids))
-    specs.append(_build_type(probe, game_pids, input_guard or _TitleGuard(), zone_of))
+    guard = input_guard or _TitleGuard()
+    specs.append(_build_type(probe, game_pids, guard, zone_of, check, steps or Steps()))
     for spec in specs:
         registry.register(spec)
     log.info("desktop.tools_registered", count=len(specs))

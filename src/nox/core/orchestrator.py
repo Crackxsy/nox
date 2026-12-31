@@ -15,11 +15,11 @@ import re
 import time
 import uuid
 from collections import deque
-from collections.abc import AsyncGenerator, Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import NamedTuple, Protocol
+from typing import Any, NamedTuple, Protocol
 from weakref import WeakSet
 
 from nox.ai.base import AiRequest, AiRole, Message, Router, ToolCallRequest, ToolDefinition
@@ -30,10 +30,10 @@ from nox.ai.errors import (
     ProviderError,
     RouterError,
 )
-from nox.ai.escalation import EscalationPolicy
+from nox.ai.escalation import ASKED_CLAUDE, EscalationPolicy, declines_claude
 from nox.ai.fastpath import FastPath
 from nox.ai.limits import ProviderLimit
-from nox.ai.notices import GAVE_UP_ON_TOOLS, failure_notice
+from nox.ai.notices import CLAUDE_NOT_REACHED, GAVE_UP_ON_TOOLS, failure_notice
 from nox.ai.tooluse import render_result
 from nox.core.completion import run_to_completion
 from nox.core.events import E, Event, EventBus
@@ -254,8 +254,6 @@ _STARTS_STREAM = frozenset({"StartStream", "ToggleStream", "StartOutput", "Toggl
 
 #: Stands for a stop whose words did not reach the core.
 STOP_WORD = "stopp"
-#: The channel of the phone over remote access (`nox.remote.install`).
-REMOTE_CHANNEL_PREFIX = "remote:"
 #: What a typed stop is answered with. Nothing is said aloud: silence is what was asked for.
 STOPPED_REPLY = {"de": "Gestoppt.", "en": "Stopped."}
 
@@ -458,6 +456,10 @@ class Orchestrator:
     #: Current facts (time, mode, privacy) for the turn context; `None` = none. An extension adds
     #: its own lines with `add_fact_source`, which sit after these and never replace them.
     facts: Callable[[], str] | None = None
+    #: Set by `NoxCore` (the stream guard): why a model's call may not run because of what it
+    #: would show others, and what a sentence may still say (None: nothing of it).
+    screen_call: Callable[[str, Mapping[str, Any]], str | None] | None = None
+    screen_spoken: Callable[[str, str], str | None] | None = None
     #: Whether cloud models are allowed right now. Turns recorded while they are not are marked
     #: private, and cloud providers never send them, not even later as history. `None` = always.
     cloud_allowed: Callable[[], bool] | None = None
@@ -582,6 +584,7 @@ class Orchestrator:
         follow_up: bool = False,
         untrusted: bool = False,
         unsure: bool = False,
+        local_owner: bool = False,
     ) -> Turn:
         """Process a user utterance. Cancels an in-flight turn (barge-in semantics).
 
@@ -599,6 +602,9 @@ class Orchestrator:
         as holding content Nox cannot read, and they take no shortcut (a routine, a mode, a
         setting, music, a memory or home command).
         `unsure`: the recogniser hardly trusts the words, so they switch and write nothing.
+        `local_owner`: typed by the owner in the shell or the dashboard on this computer. Every
+        other caller but the local voice counts as away: a command gate with `handle_remote`
+        only says where its command works.
 
         A bare stop phrase ("Nox, stopp") is not a turn: it ends the one that runs, whether it is
         still thinking, using a tool or speaking, and reaches no model.
@@ -648,6 +654,7 @@ class Orchestrator:
                     follow_up=follow_up,
                     untrusted=untrusted,
                     unsure=unsure,
+                    local_owner=local_owner,
                 )
             )
             self._active = task
@@ -1008,6 +1015,7 @@ class Orchestrator:
         follow_up: bool = False,
         untrusted: bool = False,
         unsure: bool = False,
+        local_owner: bool = False,
     ) -> Turn:
         started = time.perf_counter()
         request_id = request_id or uuid.uuid4().hex
@@ -1127,10 +1135,10 @@ class Orchestrator:
                 )
 
         if not (satellite or follow_up or untrusted):
+            at_the_computer = local_owner or channel == VOICE_CHANNEL
             for gate in self.command_gates:
-                # Over remote access a gate may only say where its command is carried out.
-                remote = channel.startswith(REMOTE_CHANNEL_PREFIX)
-                away = getattr(gate, "handle_remote", None) if remote else None
+                # Away from the computer a gate may only say where its command is carried out.
+                away = None if at_the_computer else getattr(gate, "handle_remote", None)
                 if away is not None:
                     spoken = away(text, language)
                 else:
@@ -1205,6 +1213,7 @@ class Orchestrator:
                 user_text=text,
                 follow_up=follow_up,
                 on_air=lambda: turn.on_stream or self.on_air(),
+                refuse=self.screen_call,
                 unsure=unsure,
             )
             if self.tool_loop is not None
@@ -1271,6 +1280,9 @@ class Orchestrator:
                 }
             turn.provider = str(ready.get("provider", ""))
             turn.degraded = bool(ready.get("degraded", False))
+            if decision.reason == ASKED_CLAUDE and turn.provider != "claude_code" and not failed:
+                remark = CLAUDE_NOT_REACHED.get(language[:2], CLAUDE_NOT_REACHED["en"])
+                await self._add_remark(turn, remark, language, speech.speak, on_chunk)
             self._note_first_sentence(turn, started)
             turn.timings.total_ms = (time.perf_counter() - started) * 1000
             # A failure notice is Nox's, not an answer: the question is kept in the history, the
@@ -1382,6 +1394,7 @@ class Orchestrator:
                 ),
                 conversation=turn.conversation,
                 follow_up=turn.follow_up,
+                escalation=turn.escalated,
             )
             produced, calls, cut = await self._stream(
                 request, turn, language, speech, on_chunk, started
@@ -1524,6 +1537,7 @@ class Orchestrator:
         timeout_s: float | None = None,
         conversation: str = "",
         follow_up: bool = False,
+        escalation: str = "",
     ) -> AiRequest:
         """One model request. Built per step, because the messages grow with every tool result.
 
@@ -1537,13 +1551,30 @@ class Orchestrator:
             mode=str(self.state.get("assistant.mode")),
             privacy_mode=str(self.state.get("privacy.mode")),
             max_tokens=self.config.max_tokens,
-            metadata={"language": language, "session_id": conversation},
+            metadata={"language": language, "session_id": conversation, "escalation": escalation},
             context=context,
             tools=list(tools or []),
             tool_turn=tool_turn,
             follow_up=follow_up,
             **({"timeout_s": timeout_s} if timeout_s is not None else {}),
         )
+
+    async def _add_remark(
+        self,
+        turn: Turn,
+        text: str,
+        language: str,
+        speak: bool,
+        on_chunk: Callable[[str], Awaitable[None] | None] | None,
+    ) -> None:
+        """One sentence of Nox's own after the model's answer."""
+        before = turn.response
+        await self._deliver_plain(turn, text.strip(), language, speak=speak, on_chunk=None)
+        turn.response = before + text
+        if on_chunk is not None:
+            result = on_chunk(text)
+            if result is not None:
+                await result
 
     async def _deliver_plain(
         self,
@@ -1826,9 +1857,12 @@ class Orchestrator:
             log.warning("orchestrator.speech_failed", error=f"{type(exc).__name__}: {exc}")
 
     def _note_privacy(self, turn: Turn) -> None:
-        """Sticky privacy of the turn: private if cloud models were not allowed at any point, and
-        not to be stored at all if memory writes were not (privacy mode private, a zone)."""
-        if self.cloud_allowed is not None and not self.cloud_allowed():
+        """Sticky privacy of the turn: private if cloud models were not allowed at any point or the
+        user said no to Claude, and not to be stored at all if memory writes were not (privacy mode
+        private, a zone)."""
+        if declines_claude(turn.text) or (
+            self.cloud_allowed is not None and not self.cloud_allowed()
+        ):
             turn.private = True
         if self.private_session():
             turn.off_record = turn.unrecordable = True

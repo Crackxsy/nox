@@ -16,6 +16,8 @@ from nox.ai.errors import NoProviderCause
 from nox.ai.language import Language, render_clock, render_weekday
 
 __all__ = [
+    "CLAUDE_NOT_REACHED",
+    "CLOUD_CUTOFF_NOTICE",
     "GAVE_UP_ON_TOOLS",
     "failure_notice",
     "limit_notice",
@@ -33,6 +35,18 @@ GAVE_UP_ON_TOOLS = {
         "That did not work: I tried several tools and did not get anywhere. Tell me more "
         "precisely what to do, or try again in a moment."
     ),
+}
+
+#: Said after an answer to "frag Claude" that another model gave.
+#: Ends an answer whose cloud model may not go on: the privacy settings changed under it.
+CLOUD_CUTOFF_NOTICE = {
+    "de": " Hier höre ich auf: Claude ist jetzt nicht mehr erlaubt.",
+    "en": " I stop here: Claude is not allowed any more.",
+}
+
+CLAUDE_NOT_REACHED = {
+    "de": " Claude habe ich nicht erreicht, die Antwort kommt nicht von ihm.",
+    "en": " I could not reach Claude; this answer is not from it.",
 }
 
 #: What answers while Claude is out, by `AiProviderLimited.fallback`.

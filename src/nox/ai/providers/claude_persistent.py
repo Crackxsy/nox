@@ -45,14 +45,17 @@ from typing import Protocol
 
 from nox.ai._log import get_logger
 from nox.ai.base import AiChunk, AiRequest, AiResponse, AiRole, Message
+from nox.ai.billing import PAID_BLOCKED, CostKind, billed_by, without_paid_env
+from nox.ai.cloudlog import CloudRecorder, recorded
 from nox.ai.config import ClaudeCodeConfig
 from nox.ai.errors import (
+    CloudWithheldError,
     ProviderError,
     ProviderLimitedError,
     ProviderTimeoutError,
     ProviderUnavailableError,
 )
-from nox.ai.limits import ProviderLimit, limit_for, looks_like_limit
+from nox.ai.limits import ProviderLimit, describe_limit, limit_for, looks_like_limit
 from nox.ai.providers.claude_cost import TurnCost
 from nox.ai.providers.claude_session import ClaudeSession, SessionSpec
 from nox.ai.providers.claude_stream import ClaudeStreamParser, StreamItem, merge_refusals
@@ -86,6 +89,17 @@ LIMIT_CUTOFF_NOTICE = {
     "de": " Hier muss ich aufhören: Mein Claude-Kontingent ist aufgebraucht.",
     "en": " I have to stop here: my Claude usage limit is used up.",
 }
+
+#: How long Claude is left alone after extra usage, when the CLI did not say when the plan resets.
+OVERAGE_RETRY_S = 900.0
+
+
+def overage_limit(resets_at: float | None, now: datetime) -> ProviderLimit:
+    """The plan is used up and going on would be billed: a limit like any other."""
+    return limit_for(
+        PROVIDER_ID, kind="overage", resets_at=resets_at, now=now, retry_s=OVERAGE_RETRY_S
+    )
+
 
 #: Environment variables the CLI process may inherit. Everything else - an outer Claude Code
 #: session's variables, Nox's own tokens, any secret that happens to be set - stays behind.
@@ -190,8 +204,18 @@ class PersistentClaude:
         also_inherit: frozenset[str] = frozenset(),
         on_limit: Callable[[ProviderLimit], None] | None = None,
         now: Callable[[], datetime] | None = None,
+        recorder: CloudRecorder | None = None,
+        cost: Callable[[], CostKind] = lambda: CostKind.UNKNOWN,
+        on_paid_key: Callable[[], None] | None = None,
     ) -> None:
         self._cfg = config
+        #: Why this request may not go to the cloud right now, "" when it may (set through the
+        #: provider by the router). Asked right before anything is started or sent.
+        self.gate: Callable[[AiRequest], str] = lambda _request: ""
+        #: Told of every turn sent (`nox.ai.cloudlog`), with what `cost` says it is billed as.
+        self.recorder = recorder
+        self.cost = cost
+        self._on_paid_key = on_paid_key
         #: Told when a turn ran into the plan limit (the provider keeps the state, not this class).
         self._on_limit = on_limit
         self._now = now or (lambda: datetime.now(UTC))
@@ -201,7 +225,8 @@ class PersistentClaude:
         #: Created on first use under the system temp folder when not given: outside the Nox
         #: data folder and outside any repository, so no CLAUDE.md is above it.
         self._root = workdir
-        self._base_env = dict(env if env is not None else os.environ)
+        base = env if env is not None else os.environ
+        self._base_env = dict(base) if config.allow_paid_usage else without_paid_env(base)
         self._bridge: ToolBridge | None = None
         self._session: ClaudeSession | None = None
         self._launch: Launch | None = None
@@ -502,6 +527,7 @@ class PersistentClaude:
             raise ProviderError(PROVIDER_ID, "empty prompt", retryable=False)
         conversation = request.metadata.get("session_id", "")
         offer = [tool.name for tool in request.tools]
+        self._refuse_withheld(request)
         session = await self._ensure(
             system,
             request.privacy_mode,
@@ -550,86 +576,136 @@ class PersistentClaude:
         cost = TurnCost(model=session.model)
         over_budget = False
         try:
-            await session.set_model(self._model_for(request))
-            await session.send(self._compose(session, request, turns))
-            while True:
-                line = await session.next_line(deadline)
-                if line is None:
-                    raise ProviderError(PROVIDER_ID, "the Claude Code session ended mid-turn")
-                item = parser.feed(line)
-                if item is None:
-                    continue
-                if item.refused:
-                    refusal = merge_refusals(refusal, item)
-                    continue
-                if item.kind == "api_error":
-                    api_error = item
-                    continue
-                if item.kind == "status" and item.text == "message_start":
-                    cost.step_started(
-                        input_tokens=item.tokens_in or 0,
-                        cache_write_tokens=item.cache_write_tokens or 0,
-                        cache_read_tokens=item.cache_read_tokens or 0,
-                    )
-                elif item.kind == "status" and item.text == "message_delta" and item.tokens_out:
-                    cost.output_so_far(item.tokens_out)
-                if not over_budget and item.kind != "result" and self._over_budget(cost):
-                    over_budget = True
-                    log.warning("claude_persistent.turn_cost_limit", estimate_usd=cost.usd)
-                    session.request_interrupt()
-                    notice = COST_LIMIT_NOTICE.get(
-                        request.metadata.get("language", "de")[:2], COST_LIMIT_NOTICE["en"]
-                    )
-                    parts.append(notice)
-                    yield AiChunk(request_id=request.request_id, delta=notice)
-                    continue
-                if over_budget and item.kind != "result":
-                    continue  # nothing more from a turn that was stopped for its cost
-                if item.kind == "delta" and item.text:
-                    if first_token_ms is None:
-                        first_token_ms = int((time.perf_counter() - started) * 1000)
-                    text = item.text
-                    if after_tool and parts and not parts[-1][-1:].isspace():
-                        text = " " + text.lstrip()
-                    after_tool = False
-                    parts.append(text)
-                    yield AiChunk(request_id=request.request_id, delta=text)
-                elif item.kind == "tool" and item.text:
-                    after_tool = True
-                    if item.text == WEB_SEARCH_TOOL:
-                        searches += 1
-                        if searches > MAX_WEB_SEARCHES_PER_TURN:
-                            log.warning("claude_persistent.web_search_budget", searches=searches)
-                            session.request_interrupt()
-                    yield AiChunk(
-                        request_id=request.request_id,
-                        delta="",
-                        tool_activity=[display_tool(item.text)],
-                    )
-                elif item.kind == "result":
-                    finished = True
-                    # The answer reached its end here (also after a halt): nothing is left to drain.
-                    self._dirty = False
-                    limit = self._limit_of(item, refusal)
-                    if api_error is not None and limit is None and not parts:
-                        # The CLI's own sentence about a failed request: the error, not an answer.
-                        raise self._error_for(api_error.error or api_error.text)
-                    if limit is not None and parts:
-                        # The answer was under way: end it with a sentence instead of silence.
-                        notice = LIMIT_CUTOFF_NOTICE.get(
-                            request.metadata.get("language", "de")[:2], LIMIT_CUTOFF_NOTICE["en"]
+            model = self._model_for(request)
+            await session.set_model(model)
+            # Before `_compose`, which notes what the session has seen.
+            self._refuse_withheld(request)
+            message = self._compose(session, request, turns)
+            await session.send(message)
+            with recorded(
+                self.recorder,
+                reason=request.metadata.get("cloud_reason") or request.role.value,
+                model=model,
+                cost=self.cost(),
+                chars_in=len(message),
+            ) as call:
+                while True:
+                    line = await session.next_line(deadline)
+                    if line is None:
+                        raise ProviderError(PROVIDER_ID, "the Claude Code session ended mid-turn")
+                    item = parser.feed(line)
+                    if item is None:
+                        continue
+                    billed = billed_by(item, allow_paid=self._cfg.allow_paid_usage)
+                    if billed is CostKind.API:
+                        await session.kill_and_wait()
+                        if self._on_paid_key is not None:
+                            self._on_paid_key()
+                        call.cost = CostKind.API
+                        raise ProviderUnavailableError(PROVIDER_ID, PAID_BLOCKED)
+                    if item.overage:
+                        call.cost = CostKind.EXTRA_USAGE
+                        if billed is CostKind.EXTRA_USAGE:
+                            # An interrupt is only a request: what runs on is billed.
+                            await session.kill_and_wait()
+                            paused = overage_limit(item.limit_resets_at, self._now())
+                            if self._on_limit is not None:
+                                self._on_limit(paused)
+                            if not parts:
+                                raise ProviderLimitedError(
+                                    PROVIDER_ID, describe_limit(paused), paused
+                                )
+                            language = request.metadata.get("language", "de")[:2]
+                            notice = LIMIT_CUTOFF_NOTICE.get(language, LIMIT_CUTOFF_NOTICE["en"])
+                            parts.append(notice)
+                            call.outcome = "limited"
+                            yield AiChunk(request_id=request.request_id, delta=notice)
+                            break
+                    if item.refused:
+                        refusal = merge_refusals(refusal, item)
+                        continue
+                    if item.kind == "api_error":
+                        api_error = item
+                        continue
+                    if item.kind == "status" and item.text == "message_start":
+                        cost.step_started(
+                            input_tokens=item.tokens_in or 0,
+                            cache_write_tokens=item.cache_write_tokens or 0,
+                            cache_read_tokens=item.cache_read_tokens or 0,
+                        )
+                    elif item.kind == "status" and item.text == "message_delta" and item.tokens_out:
+                        cost.output_so_far(item.tokens_out)
+                    if not over_budget and item.kind != "result" and self._over_budget(cost):
+                        over_budget = True
+                        log.warning("claude_persistent.turn_cost_limit", estimate_usd=cost.usd)
+                        session.request_interrupt()
+                        notice = COST_LIMIT_NOTICE.get(
+                            request.metadata.get("language", "de")[:2], COST_LIMIT_NOTICE["en"]
                         )
                         parts.append(notice)
                         yield AiChunk(request_id=request.request_id, delta=notice)
-                    elif limit is not None:
-                        told = refusal.error if refusal and refusal.synthetic else ""
-                        raise ProviderLimitedError(
-                            PROVIDER_ID, told or item.error or "usage limit reached", limit
+                        continue
+                    if over_budget and item.kind != "result":
+                        continue  # nothing more from a turn that was stopped for its cost
+                    if item.kind == "delta" and item.text:
+                        if first_token_ms is None:
+                            first_token_ms = int((time.perf_counter() - started) * 1000)
+                        text = item.text
+                        if after_tool and parts and not parts[-1][-1:].isspace():
+                            text = " " + text.lstrip()
+                        after_tool = False
+                        parts.append(text)
+                        call.chars_out += len(text)
+                        yield AiChunk(request_id=request.request_id, delta=text)
+                    elif item.kind == "tool" and item.text:
+                        after_tool = True
+                        if item.text == WEB_SEARCH_TOOL:
+                            searches += 1
+                            if searches > MAX_WEB_SEARCHES_PER_TURN:
+                                log.warning(
+                                    "claude_persistent.web_search_budget", searches=searches
+                                )
+                                session.request_interrupt()
+                        yield AiChunk(
+                            request_id=request.request_id,
+                            delta="",
+                            tool_activity=[display_tool(item.text)],
                         )
-                    self._finish(session, request, item, parts, started, first_token_ms)
-                    break
+                    elif item.kind == "result":
+                        finished = True
+                        # The answer is complete (also after a halt): nothing is left to drain.
+                        self._dirty = False
+                        limit = self._limit_of(item, refusal)
+                        call.model = parser.model or call.model
+                        call.input_units = item.tokens_in
+                        call.output_units = item.tokens_out
+                        # A halt (privacy switch) ends the turn with a result line too, ahead of
+                        # the router's own check: no answer, and no failure of the session.
+                        self._refuse_withheld(request)
+                        if api_error is not None and limit is None and not parts:
+                            # The CLI's sentence about a failed request: an error, not an answer.
+                            raise self._error_for(api_error.error or api_error.text)
+                        if limit is not None and parts:
+                            # The answer was under way: end it with a sentence instead of silence.
+                            notice = LIMIT_CUTOFF_NOTICE.get(
+                                request.metadata.get("language", "de")[:2],
+                                LIMIT_CUTOFF_NOTICE["en"],
+                            )
+                            parts.append(notice)
+                            yield AiChunk(request_id=request.request_id, delta=notice)
+                        elif limit is not None:
+                            told = refusal.error if refusal and refusal.synthetic else ""
+                            raise ProviderLimitedError(
+                                PROVIDER_ID, told or item.error or "usage limit reached", limit
+                            )
+                        self._finish(session, request, item, parts, started, first_token_ms)
+                        call.outcome = "limited" if limit is not None else "ok"
+                        break
         except ProviderTimeoutError:
             self._abandon(session)
+            raise
+        except CloudWithheldError:
+            finished = True  # nothing was sent, or the result is in: there is no answer to stop
             raise
         except ProviderLimitedError:
             raise  # the session is fine: the plan is used up, not the process broken
@@ -645,6 +721,10 @@ class PersistentClaude:
                 # left (or replaces the process if it does not wind down).
                 self._abandon(session)
         yield AiChunk(request_id=request.request_id, delta="", done=True)
+
+    def _refuse_withheld(self, request: AiRequest) -> None:
+        if reason := self.gate(request):
+            raise CloudWithheldError(PROVIDER_ID, reason)
 
     def _limit_of(self, result: StreamItem, refusal: StreamItem | None) -> ProviderLimit | None:
         """The plan limit that ended this turn, told to the provider; `None` for any other end."""

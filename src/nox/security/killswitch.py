@@ -2,7 +2,8 @@
 
 `engage()` flips the safe-mode flag first, because the permission engine and the privacy service
 read it on every decision. It then audits the engagement, emits `security.kill_switch`, and runs
-every registered stop hook in parallel with a per-hook timeout. The audit entry is written before
+every registered stop hook in parallel with a per-hook timeout, without waiting for a slow listener
+of the event. The audit entry is written before
 the hooks run, so a hook that fails cannot cost us the record that the kill happened; the hook
 results are appended in a second entry. `engage()` never raises.
 
@@ -46,6 +47,9 @@ log = get_logger(__name__)
 #: so its hooks see their own stop's answer, whatever other stops run beside it.
 _FOR_PANIC: ContextVar[bool] = ContextVar("nox_stop_for_panic", default=False)
 
+#: How long the stop event is ahead of the stop hooks: enough for every listener that answers, too
+#: short for one that hangs to matter.
+EVENT_HEAD_START_S = 0.05
 #: How long past its budget a cancelled stop hook may take to clean up before the switch moves on.
 HOOK_CLEANUP_S = 1.0
 #: How long a resume waits for a stop that is still running; longer than any stop takes.
@@ -110,6 +114,8 @@ class KillSwitchService:
         self._running: set[asyncio.Task[Any]] = set()
         self._hook_runs: set[asyncio.Task[str]] = set()
         self._panic_steps: set[asyncio.Future[Any]] = set()
+        #: Stop events whose delivery outlived their stop; held so that they can end.
+        self._deliveries: set[asyncio.Task[None]] = set()
         record = state.load() if state is not None else None
         if record is not None and record.engaged:
             self._engaged = self._restored = True
@@ -216,10 +222,17 @@ class KillSwitchService:
         origin, reason = report.origin, report.reason
         already = report.already_engaged
         # The event goes out first: the permission engine, the UI and the workers all react to it,
-        # and every millisecond here is a millisecond in which something may still act.
+        # and every millisecond here is a millisecond in which something may still act. The hooks
+        # do not wait for its delivery to end, only a moment for it to get ahead.
+        delivery: asyncio.Task[None] | None = None
         try:
             payload = _kill_event(origin, reason, panic=panic)
-            await publish(self._bus, E.SECURITY_KILL_SWITCH, payload)
+            delivery = asyncio.get_running_loop().create_task(
+                publish(self._bus, E.SECURITY_KILL_SWITCH, payload)
+            )
+            done, _pending = await asyncio.wait({delivery}, timeout=EVENT_HEAD_START_S)
+            if done:
+                delivery.result()
         except Exception as exc:  # noqa: BLE001 - the kill switch must never raise
             failure = f"{failure}; {type(exc).__name__}: {exc}".lstrip("; ")
             log.exception("security.kill_switch_publish_error")
@@ -239,6 +252,17 @@ class KillSwitchService:
         hooks: dict[str, str] = {}
         try:
             hooks = await self._run_hooks()
+            # The bus waits only so long for a listener; then it names those still running.
+            if delivery is not None and not delivery.done():
+                done, _pending = await asyncio.wait(
+                    {delivery}, timeout=self._hook_timeout + HOOK_CLEANUP_S
+                )
+                if done:
+                    delivery.result()
+                else:
+                    self._deliveries.add(delivery)
+                    delivery.add_done_callback(self._deliveries.discard)
+                    hooks["listener.delivery"] = "timeout"
             unfinished = getattr(self._bus, "unfinished_stop_handlers", None)
             for name in unfinished() if unfinished else ():
                 hooks[f"listener.{name}"] = "timeout"

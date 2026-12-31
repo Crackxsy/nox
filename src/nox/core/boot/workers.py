@@ -130,9 +130,17 @@ class WorkerProcess:
 class WorkerSpeaker:
     """The orchestrator's speaker, forwarding text-to-speech to the voice worker over the hub."""
 
-    def __init__(self, hub: IpcHub, client_id: Callable[[], str | None]) -> None:
+    def __init__(
+        self,
+        hub: IpcHub,
+        client_id: Callable[[], str | None],
+        *,
+        screen: Callable[[TtsRequest], TtsRequest | None] | None = None,
+    ) -> None:
         self._hub = hub
         self._client_id = client_id
+        #: The stream guard (`nox.stream.outgoing`): every sentence passes it on its way out.
+        self._screen = screen
 
     @property
     def ready(self) -> bool:
@@ -144,6 +152,15 @@ class WorkerSpeaker:
         if client_id is None:
             log.info("speaker.no_voice_worker", utterance_id=request.utterance_id)
             return
+        if self._screen is not None:
+            try:
+                screened = self._screen(request)
+            except Exception as exc:  # noqa: BLE001 - unchecked words are not said
+                log.warning("speaker.screen_failed", error=type(exc).__name__)
+                return
+            if screened is None:
+                return
+            request = screened
         await self._hub.request(
             client_id, "tts.speak", request.model_dump(mode="json"), timeout=120.0
         )

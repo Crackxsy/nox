@@ -6,6 +6,7 @@ write a note through the `vault.append_inbox` tool, confirm it is indexed and fo
 from __future__ import annotations
 
 import asyncio
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -191,9 +192,11 @@ async def test_forgetting_by_chat_works_on_the_real_core(core: NoxCore) -> None:
     memory = core.extensions["memory"].memory
     row = await memory.create("Die Katze heisst Minka.", type="user", source="test")
 
-    asked = await core.orchestrator.handle_text("Vergiss, dass die Katze Minka heißt", speak=False)
+    say = partial(core.orchestrator.handle_text, speak=False, local_owner=True)
+
+    asked = await say("Vergiss, dass die Katze Minka heißt")
     assert "Minka" in asked.response
-    done = await core.orchestrator.handle_text("ja", speak=False)
+    done = await say("ja")
 
     assert done.response == "Vergessen."
     assert memory.repo.get(row.id) is None

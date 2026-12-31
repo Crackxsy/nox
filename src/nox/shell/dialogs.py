@@ -24,6 +24,7 @@ from nox.shell.logic import (
     permission_device,
     permission_reply,
     rememberable,
+    screen_check_line,
     voice_satellite_line,
 )
 
@@ -335,7 +336,14 @@ class PermissionDialog:
         self.box.setWindowTitle(question(request, language))
         self.box.setTextFormat(Qt.TextFormat.RichText)
         self.box.setText(sentence(request, language, rich=True))
-        self._satellite = voice_satellite_line(request, language)
+        self._extra = "\n".join(
+            x
+            for x in (
+                voice_satellite_line(request, language),
+                screen_check_line(request, language),
+            )
+            if x
+        )
         self.update_left()
         device, target = permission_device(request)
         details = [
@@ -414,7 +422,7 @@ class PermissionDialog:
         """Refresh the risk and countdown line; returns the seconds left (None: not known)."""
         left = seconds_left(self.request, now)
         line = risk_line(self.request, self.language, left)
-        self.box.setInformativeText("\n".join(x for x in (self._satellite, line) if x))
+        self.box.setInformativeText("\n".join(x for x in (self._extra, line) if x))
         return left
 
     def _tick(self) -> None:

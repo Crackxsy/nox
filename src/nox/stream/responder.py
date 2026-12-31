@@ -60,6 +60,7 @@ class StreamResponder:
         *,
         facts: FactsFn | None = None,
         clock: Clock | None = None,
+        screen: Callable[[str, Mapping[str, Any]], str | None] | None = None,
     ) -> None:
         self._bus = bus
         self._router = router
@@ -71,6 +72,8 @@ class StreamResponder:
         self._last_reply_by_channel: dict[str, datetime] = {}
         self._last_reply_by_viewer: dict[str, datetime] = {}
         self._reply_timestamps: list[datetime] = []
+        #: The stream guard (`nox.stream.outgoing`): an answer it holds is not sent.
+        self._screen = screen
         self._unsub: Unsubscribe | None = None
 
     def start(self) -> None:
@@ -146,6 +149,8 @@ class StreamResponder:
         self._record_attempt(channel, viewer_id, now)
         answer = await self._answer(viewer_id, text)
         if not answer:
+            return
+        if self._screen is not None and self._screen("twitch.chat.send", {"text": answer}):
             return
         result = await self._executor.call(
             agent="nox.stream",

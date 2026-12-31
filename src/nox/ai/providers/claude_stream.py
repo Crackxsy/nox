@@ -37,6 +37,10 @@ class StreamItem(BaseModel):
     #: it resets (Unix seconds). Set only for a refusal, never for an allowed or warning status.
     limit_kind: str = ""
     limit_resets_at: float | None = None
+    #: On `rate_limit`: the request is billed as extra usage, on top of the plan.
+    overage: bool = False
+    #: On `init`: where the API key comes from, "none" on the subscription.
+    api_key_source: str = ""
 
     #: The CLI wrote this line itself (`"model": "<synthetic>"`, an `error` field): the sentence it
     #: shows the user when a request failed, not something a model said.
@@ -88,7 +92,12 @@ class ClaudeStreamParser:
         if kind == "system":
             if data.get("subtype") == "init":
                 self.model = str(data.get("model", "") or "")
-                return StreamItem(kind="init", model=self.model, session_id=sid)
+                return StreamItem(
+                    kind="init",
+                    model=self.model,
+                    session_id=sid,
+                    api_key_source=str(data.get("apiKeySource", "") or ""),
+                )
             return StreamItem(kind="status", text=str(data.get("status", data.get("subtype", ""))))
         if kind == "stream_event":
             return self._stream_event(data.get("event") or {}, sid)
@@ -124,6 +133,10 @@ class ClaudeStreamParser:
         did, because the request may not go through before all of them have reset)."""
         status = str(info.get("status", ""))
         item = StreamItem(kind="rate_limit", text=status)
+        if info.get("isUsingOverage"):
+            item = item.model_copy(
+                update={"overage": True, "limit_resets_at": _as_float(info.get("resetsAt"))}
+            )
         refusals: list[tuple[str, float | None]] = []
         if status == "rejected":
             refusals.append((str(info.get("rateLimitType", "")), _as_float(info.get("resetsAt"))))

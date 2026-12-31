@@ -102,7 +102,7 @@ def test_a_missing_file_is_created_with_the_header(user_config: Path) -> None:
 
     text = read(user_config)
     assert text.startswith("# Nox user configuration")
-    assert yaml.safe_load(text) == {"identity": {"name": "Nox"}}
+    assert yaml.safe_load(text) == {"schema_version": 2, "identity": {"name": "Nox"}}
 
 
 def test_an_empty_file_is_filled_without_losing_its_own_comments(user_config: Path) -> None:
@@ -112,7 +112,7 @@ def test_an_empty_file_is_filled_without_losing_its_own_comments(user_config: Pa
 
     text = read(user_config)
     assert "# I emptied this file on purpose" in text
-    assert yaml.safe_load(text) == {"identity": {"name": "Nox"}}
+    assert yaml.safe_load(text) == {"schema_version": 2, "identity": {"name": "Nox"}}
 
 
 def test_the_header_is_written_once_no_matter_how_often_the_file_is_written(

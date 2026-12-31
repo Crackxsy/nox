@@ -248,18 +248,24 @@ def _name_pattern(names: tuple[str, ...]) -> re.Pattern[str]:
     return re.compile(rf"(?i)(?<![^\W_])(?:{either})(?![^\W_])")
 
 
-def mask_personal(text: str, *, contact: bool = True) -> str:
+def account_names(text: str) -> tuple[str, ...]:
+    """The account names a path in `text` may carry, longest first; generic ones left out."""
+    return _account_names(text)
+
+
+def mask_personal(text: str, *, contact: bool = True, account: bool = True) -> str:
     """Everything `mask_secrets` hides, plus what identifies a person.
 
     Without `contact`, phone numbers, IP and street addresses and the account name outside a home
-    folder stay: for words the user is meant to read."""
+    folder stay: for words the user is meant to read. Without `account`, the account name is only
+    hidden in a home folder: the caller decides what else is a path."""
     for pattern in (_LOG_HEADER, _LOG_URL_PASSWORD):
         text = pattern.sub(lambda m: m.group(1) + HIDDEN, text)
     text = mask_secrets(text)
     if "@" in text:
         text = _EMAIL.sub(lambda m: "[email]" if m.group(1) else m.group(0), text)
     text = _IBAN.sub(lambda m: "[iban]" if _is_iban(m.group(0)) else m.group(0), text)
-    names = _account_names(text) if contact else ()
+    names = _account_names(text) if contact and account else ()
     text = _HOME.sub(lambda m: m.group(1) + "[user]", text)
     if names:
         # In a path, or as the whole value. A sentence that greets the person stays as it is.

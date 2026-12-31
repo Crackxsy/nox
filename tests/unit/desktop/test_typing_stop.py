@@ -130,6 +130,7 @@ def rig(monkeypatch: pytest.MonkeyPatch) -> Rig:
         focused_button=lambda: None,
         default_button=lambda: world.default,
         runs_shell=lambda _pid: False,
+        on_primary=lambda _handle: True,
         stop_pressed=lambda: world.stop,
         stopped=lambda: world.killed,
     )

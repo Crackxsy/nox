@@ -198,6 +198,7 @@ def voice_hub(
     disconnected: list[list[str]] | None = None,
     opted_in: bool = True,
     may_hold: set[str] | None = None,
+    screen: Any = None,
 ) -> tuple[SatelliteHub, dict[str, Any]]:
     """The core's `SatelliteHub` with scripted offers, turns and privacy, and what it did."""
     seen: dict[str, Any] = {"published": [], "turns": [], "audit": [], "controlled": False}
@@ -233,6 +234,7 @@ def voice_hub(
             turn=turn or default_turn,
             capture_refusal=lambda: capture,
             publish=lambda name, payload: seen["published"].append((name, payload)),
+            **({"screen": screen} if screen is not None else {}),
         ),
         OverlayAccess(
             store=overlay,

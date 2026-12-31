@@ -7,8 +7,10 @@ the chain instead of behind it.
 
 The trigger is deliberately mechanical, so it can be tested and argued with:
 
-1. an explicit marker in the utterance ("denk nach", "think hard") - the user asked for it; or
-2. a long question *and* no relevant memory to ground it with. Length alone is not enough (a long
+0. never when the utterance says no to Claude ("ohne Claude", "don't ask Claude"); else
+1. Claude asked for by name ("frag Claude", "ask Claude"); or
+2. an explicit marker in the utterance ("denk nach", "think hard") - the user asked for it; or
+3. a long question *and* no relevant memory to ground it with. Length alone is not enough (a long
    dictated note is not a hard question) and missing memory alone is not enough (most chit-chat
    has no memory behind it either) - it takes both.
 
@@ -49,6 +51,39 @@ _EXPLICIT_MARKERS = re.compile(
     re.IGNORECASE,
 )
 
+#: Claude asked for by name. No negation fits between the verb and the name.
+_ASKED_CLAUDE = re.compile(
+    r"\b(?:frag|frage|nimm|lass|ask)\s+(?:(?:mal|bitte|doch|lieber|kurz|das)\s+){0,3}claude\b",
+    re.IGNORECASE,
+)
+
+_NO = r"(?:nicht|nie|niemals|kein(?:e|en|em|er)?|ohne|without|not|no|never)"
+
+#: A no to Claude, inside one clause. Commas end a clause, so "I do not know, ask Claude" still
+#: asks for it.
+_DECLINED_CLAUDE = re.compile(
+    # "ohne Claude", "nicht bei Claude", "not Claude"
+    rf"\b{_NO}\s+(?:(?:bei|mit|nach|an|von|extra|mal|the|to|with)\s+){{0,2}}claude\b"
+    # "Don't ask Claude", "never use Claude"
+    r"|\b(?:don['\u2019]?t|do\s+not|never)\s+(?:\w+\s+){0,2}?(?:ask|use|involve|call)\s+claude\b"
+    # "Frag Claude nicht", "Lass Claude aus dem Spiel", "leave Claude out"
+    r"|\bclaude\s+(?:(?:bitte|jetzt|hier|dabei|doch|da|mal|heute|dazu|lieber)\s+){0,3}"
+    r"(?:nicht|nie|niemals|raus|weg|drau(?:ß|ss)en|au(?:ß|ss)en\s+vor|aus\s+dem\s+spiel"
+    r"|in\s+ruhe|out\b)",
+    re.IGNORECASE,
+)
+
+#: `EscalationDecision.reason` when Claude was asked for by name.
+ASKED_CLAUDE = "asked_claude"
+#: `EscalationDecision.reason` when the utterance says no to Claude: the turn stays on the chat
+#: chain, and the router keeps the cloud out of it altogether.
+DECLINED_CLAUDE = "declined_claude"
+
+
+def declines_claude(text: str) -> bool:
+    """Whether the utterance says no to Claude."""
+    return _DECLINED_CLAUDE.search(text) is not None
+
 
 @dataclass(frozen=True, slots=True)
 class EscalationDecision:
@@ -69,8 +104,14 @@ class EscalationPolicy:
     def decide(self, text: str, *, relevance: float) -> EscalationDecision:
         """Route this turn. `relevance` is the best semantic score of the memory retrieved for it,
         or 0.0 when nothing was retrieved."""
+        # First, and also with escalation off: a no holds for the whole utterance, whatever a
+        # later sentence says.
+        if declines_claude(text):
+            return EscalationDecision(role=AiRole.CHAT, reason=DECLINED_CLAUDE)
         if not self.enabled:
             return EscalationDecision(role=AiRole.CHAT)
+        if _ASKED_CLAUDE.search(text):
+            return EscalationDecision(role=AiRole.REASON, reason=ASKED_CLAUDE)
         if _EXPLICIT_MARKERS.search(text):
             return EscalationDecision(role=AiRole.REASON, reason="explicit_marker")
         words = len(text.split())
@@ -85,8 +126,11 @@ class EscalationPolicy:
 
 
 __all__ = [
+    "ASKED_CLAUDE",
+    "DECLINED_CLAUDE",
     "LONG_QUESTION_WORDS",
     "MIN_GROUNDING_RELEVANCE",
     "EscalationDecision",
     "EscalationPolicy",
+    "declines_claude",
 ]

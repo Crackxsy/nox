@@ -30,7 +30,7 @@ from pathlib import Path
 import nox
 from nox.core.config.types import expand_path
 from nox.core.globbing import value_matches
-from nox.security.privacy import BUILTIN_ZONES
+from nox.security.privacy import BUILTIN_ZONES, zone_matches
 
 __all__ = [
     "OutsideRootsError",
@@ -76,7 +76,7 @@ class OutsideRootsError(Exception):
 def _builtin_zone(path: str) -> str | None:
     """The zone of a path by the shipped patterns, for a caller without a privacy service."""
     for zone in BUILTIN_ZONES.values():
-        if any(value_matches(path, pattern) for pattern in zone.paths):
+        if zone_matches(path, zone.paths):
             return zone.id
     return None
 

@@ -262,6 +262,36 @@ target:
   first typed line is not judged as a new window while the text is going out; a change of process,
   or any other title, still is.
 
+  **The first monitor only.** Points are taken on the primary monitor, a pointer resting elsewhere
+  is not clicked, and nothing is sent to a front window - or typed into a window - that lies on
+  another one. After a move the pointer must have arrived; it is moved once more if not, and then
+  nothing is clicked. A session starts, and goes on, only while the shell is connected to show the
+  notice on screen.
+
+  **Every step is checked** (`nox.desktop.effect`): the primary monitor is compared before and
+  after each click, scroll, key combination and typed text. The pictures stay in memory, are never
+  written, never given to a model and never sent anywhere - only "changed", "unchanged" or
+  "unknown" comes out. They follow the rules of `screen.capture`, asked again for each picture:
+  screen capture switched on, privacy mode FULL or BALANCED, no privacy zone in front, the profile
+  not denying it, no game running; zone windows and Nox's own windows are blanked and the capture indicator shows.
+  They do not ask a second time: the session's confirmation says that the screen is compared.
+  Where no picture may be taken (also on a node, which does not look) the answer says `unknown`
+  and never claims success. `changed` means only that the screen changed. The pointer is in place
+  before the first picture, so hovering does not count. A stop, the kill switch or the hotkey ends
+  the looking at once.
+
+  **No blind repeats.** A click, a key or a text that showed nothing may still have arrived, so Nox
+  never repeats it and never advises to. After one, nothing that sets something off is sent -
+  click, Enter, Space, delete, paste, typing, any function key and any Ctrl or Alt combination
+  (except Ctrl+C, Ctrl+Insert, Ctrl+F and Alt+Tab), anywhere - until the model has looked at a newer
+  picture of the screen (`screen.capture`, then `vision.describe`); Tab, arrows, scrolling and
+  moving the pointer stay free. A visible effect or such a look starts all counts again. Where
+  nothing can be checked, the same click, Enter, Space, delete, paste or text with Enter is sent
+  at most twice in a row. Four steps in a row that showed nothing, typing included, end the
+  session. Without a session, what typing left behind is forgotten after ten minutes. Nox sets
+  per-monitor DPI awareness when the core or a node starts, so a move and the click after it mean
+  the same point.
+
   The user ends the session with the stop hotkey, which this module never sends, and then answers. Every
   combination with the Windows key, Ctrl+Esc, Alt+Tab, Alt+Esc, Alt+Space, Ctrl+Alt+Del,
   Ctrl+Shift+Esc, the stop hotkey and Alt+F4 on Nox are refused as a convenience. Key-ups after an

@@ -151,6 +151,7 @@ def make_calendar_today_tool(calendar: CalendarService) -> ToolSpec:
 
     return ToolSpec(
         name="calendar.today",
+        private_content=True,  # not for a stream's viewers
         description=(
             "Today's appointments from the user's connected calendars (Google, school). "
             "Says so when no calendar is connected yet."
@@ -171,6 +172,7 @@ def make_calendar_upcoming_tool(calendar: CalendarService) -> ToolSpec:
 
     return ToolSpec(
         name="calendar.upcoming",
+        private_content=True,  # not for a stream's viewers
         description=(
             "The user's appointments for the next days (default 7, today included) "
             "from their connected calendars."
@@ -219,6 +221,7 @@ def make_reminder_list_tool(repo: ReminderRepository, clock: Clock) -> ToolSpec:
 
     return ToolSpec(
         name="reminder.list",
+        private_content=True,  # not for a stream's viewers
         description="The user's open reminders, soonest first, with their ids.",
         input_model=_EmptyInput,
         risk=Risk.READ,

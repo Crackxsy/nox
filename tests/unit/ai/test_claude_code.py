@@ -194,7 +194,8 @@ if args[:2] == ["auth", "status"]:
     auth = os.environ.get("FAKE_CLI_AUTH", "in")
     if auth == "unsupported":
         sys.stderr.write("unknown command: auth\n"); sys.exit(1)
-    print(json.dumps({"loggedIn": auth == "in"})); sys.exit(0 if auth == "in" else 1)
+    print(json.dumps({"loggedIn": auth == "in", "authMethod": "claude.ai"}))
+    sys.exit(0 if auth == "in" else 1)
 mode_file = os.environ.get("FAKE_CLI_MODE_FILE")
 mode = open(mode_file).read().strip() if mode_file else os.environ.get("FAKE_CLI_MODE", "ok")
 prompt = sys.stdin.read()
@@ -365,7 +366,8 @@ async def test_a_signed_out_account_is_unavailable_without_a_model_call(
 
 
 async def test_a_cli_without_auth_status_is_limited_not_guessed_available(fake_cli: Path) -> None:
-    p = fake_provider(fake_cli, {"FAKE_CLI_AUTH": "unsupported"})
+    # With paid use switched on, the unknown kind of login is no reason to stay away from it.
+    p = fake_provider(fake_cli, {"FAKE_CLI_AUTH": "unsupported"}, allow_paid_usage=True)
 
     info = await p.health()
 
@@ -376,7 +378,8 @@ async def test_an_answered_request_makes_health_available_without_another_check(
     fake_cli: Path, tmp_path: Path
 ) -> None:
     calls = tmp_path / "calls"
-    p = fake_provider(fake_cli, {"FAKE_CLI_CALLS": str(calls), "FAKE_CLI_AUTH": "unsupported"})
+    env = {"FAKE_CLI_CALLS": str(calls), "FAKE_CLI_AUTH": "unsupported"}
+    p = fake_provider(fake_cli, env, allow_paid_usage=True)
     assert (await p.health()).status is HealthStatus.LIMITED
 
     await p.complete(make_request("Hallo"))

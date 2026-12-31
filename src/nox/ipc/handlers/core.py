@@ -63,8 +63,11 @@ from nox.security.privacy import (
     PrivacyNotSavedError,
     privacy_state_for_workers,
 )
+from nox.security.secrets import TrivialPinError
 from nox.settings.layers import UserConfigError
 from nox.settings.pin_removal import SWITCHED_OFF_PATHS, save_switched_off
+from nox.stream.guard import ON_AIR_PATH
+from nox.stream.outgoing import core_on_air
 from nox.voice.engine_status import HearingState, SpeechState
 
 if TYPE_CHECKING:
@@ -354,6 +357,9 @@ class CoreHandlers:
     async def state_get(self, ctx: RequestContext, p: StateGet) -> dict[str, Any]:
         core = self._core
         assert core.state is not None
+        if p.path == ON_AIR_PATH and ctx.role == "plugin":
+            # Not part of the state tree: the plugin that talks to others asks before it relaxes.
+            return {"path": p.path, "value": core_on_air(core)}
         snapshot = core.state.snapshot()
         _capture_in_force(core, snapshot)
         if ctx.role not in ("pet", "overlay", "plugin"):
@@ -544,7 +550,8 @@ class CoreHandlers:
         try:
             await asyncio.to_thread(pin.set_pin, p.new_pin, by=ctx.role)
         except ValueError as exc:
-            raise IpcError(ERR_VALIDATION, str(exc), details={"reason": "too_short"}) from exc
+            reason = "too_simple" if isinstance(exc, TrivialPinError) else "too_short"
+            raise IpcError(ERR_VALIDATION, str(exc), details={"reason": reason}) from exc
         return {"ok": True}
 
     async def _prove_pin(self, ctx: RequestContext, value: str) -> None:
@@ -770,6 +777,7 @@ class CoreHandlers:
                     on_chunk=on_chunk,
                     channel=f"chat:{ctx.client_id}",
                     untrusted=untrusted,
+                    local_owner=is_owner_role(ctx.role),
                 )
         except asyncio.CancelledError:
             # The turn was ended (stop, or newer input), not this request: the page that waits

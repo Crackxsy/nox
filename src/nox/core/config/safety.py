@@ -210,6 +210,7 @@ SAFETY_RULES: Mapping[str, Rule] = {
     "ai.router.default_reasoner": _fixed("rules"),
     "ai.router.fallback_chain": _provider_chain,
     "ai.providers.claude_code.enabled": _OFF,
+    "ai.providers.claude_code.allow_paid_usage": _OFF,
     "ai.providers.claude_code.safe_mode": _ON,
     "ai.providers.claude_code.web_search": _OFF,
     "ai.providers.ollama.gpu_allowed_modes": _gpu_modes,

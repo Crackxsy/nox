@@ -17,6 +17,8 @@ export const enPin: Record<PinKey, string> = {
   pinmanage_removed: 'The PIN is removed. Network access and computer control are now off.',
   pinmanage_differ: 'The two entries differ. Nothing was changed.',
   pinmanage_short: 'The PIN needs at least 6 characters. Nothing was changed.',
+  pinmanage_simple:
+    'That PIN is too easy to guess: not one repeated character or group, no run like 123456, nothing common. Nothing was changed.',
   pinmanage_not_saved: 'The settings could not be saved. The PIN stays.',
   pinmanage_forgot: 'Forgot the PIN?',
   pinmanage_forgot_body: 'On the computer Nox runs on: quit Nox (icon next to the clock, "Quit"). Open "Nox – PIN zurücksetzen" or "Nox - reset the PIN" in the Start menu and follow the instructions. Then start Nox and set a new PIN. Network access and computer control are off then. Without that entry (Raspberry Pi, Linux) see the manual.',

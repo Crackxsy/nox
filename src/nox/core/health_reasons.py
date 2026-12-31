@@ -109,6 +109,7 @@ REASON_CODES: Final[Mapping[str, str]] = {
     "usage_limit": "the usage limit is reached; tried again later",
     "login_required": "the sign-in has expired or is missing",
     "login_unverified": "the sign-in could not be verified",
+    "paid_login_blocked": "a paid account or API key is not used",
     "not_installed": "the program is not installed",
     "model_not_pulled": "the model is not downloaded",
     "unreachable": "cannot be reached",
@@ -418,6 +419,7 @@ _PROVIDER_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (_words("disabled in config"), "disabled"),
     (_words("usage limit"), "usage_limit"),
     (_words("login not verified"), "login_unverified"),
+    (_words("paid login blocked"), "paid_login_blocked"),
     (
         _words(
             "not signed in",

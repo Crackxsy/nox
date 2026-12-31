@@ -10,8 +10,9 @@ its requests reach further, and a lost or stolen phone must not be able to make 
 
 `DevicePinGuard.require` is the one door for all of them. It needs the security PIN, also where the
 local dashboard does not, and refuses outright when no PIN is set: without a PIN there is nothing a
-device could prove. Wrong PINs are counted per device, and after `limit` of them the device is
-revoked - before the PIN's own lockout, which would lock its owner out too, can be reached.
+device could prove. Wrong PINs are counted per device, in the database, and after `limit` of them
+the device is revoked. They never count against the local entry: no number of devices can lock the
+owner out of their own machine. All devices together share one lockout (`PinManager.verify_pin`).
 """
 
 from __future__ import annotations
@@ -27,7 +28,7 @@ log = get_logger(__name__)
 
 __all__ = ["DEFAULT_PIN_FAILURES", "DevicePinGuard"]
 
-#: Wrong PINs a device may give before it is removed. Below the PIN's own lockout (5).
+#: Wrong PINs a device may give before it is removed. Below the lockout devices share (5).
 DEFAULT_PIN_FAILURES = 3
 
 
@@ -44,10 +45,9 @@ class DevicePinGuard:
         self._gate = gate
         self._revoke = revoke
         self._limit = limit
-        self._failures: dict[str, int] = {}
 
     def failures(self, device_id: str) -> int:
-        return self._failures.get(device_id, 0)
+        return self._gate().device_failures(device_id)
 
     async def require(self, client: ClientContext, pin: str | None, action: str) -> None:
         """Pass for a local client (its own gate rules apply elsewhere) and for a device that gave
@@ -62,22 +62,32 @@ class DevicePinGuard:
                 f"{action} from a paired device needs the security PIN; set one on the server",
                 details={"reason": "pin_not_set"},
             )
+        before = gate.device_failures(device_id)
+        if before >= self._limit:  # its removal did not go through: again, before anything else
+            await self._remove(device_id, before)
         try:
-            await gate.require(pin, action=action, by=client.client_id)
+            await gate.require(
+                pin,
+                action=action,
+                by=client.client_id,
+                device=device_id,
+                device_limit=self._limit,
+            )
         except PinRequiredError as exc:
             if pin:
-                await self._wrong(device_id, action)
+                # Counted only when the PIN was looked at: a lockout or a secret store that
+                # cannot be read must not cost the owner their phone.
+                count = gate.device_failures(device_id)
+                if count > before:
+                    log.warning(
+                        "security.device_pin_wrong", device=device_id, action=action, count=count
+                    )
+                if count >= self._limit:
+                    await self._remove(device_id, count)
             reason = "pin_wrong" if pin else "pin_required"
             raise IpcError(ERR_PERMISSION, exc.reason, details={"reason": reason}) from exc
-        self._failures.pop(device_id, None)
 
-    async def _wrong(self, device_id: str, action: str) -> None:
-        count = self._failures.get(device_id, 0) + 1
-        self._failures[device_id] = count
-        log.warning("security.device_pin_wrong", device=device_id, action=action, count=count)
-        if count < self._limit:
-            return
-        self._failures.pop(device_id, None)
+    async def _remove(self, device_id: str, count: int) -> None:
         log.warning("security.device_removed_after_wrong_pins", device=device_id, count=count)
         await self._revoke(device_id, "wrong_pin")
         raise IpcError(
