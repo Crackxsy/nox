@@ -22,6 +22,11 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   mode chosen during the game is the one restored.
 - "Arbeitsmodus" and a preset's work step apply the work profile when the mode was on without it.
 
+### Fixed (mode switch during a game)
+
+- Switching the mode while a game runs no longer counts as the end of the game: background
+  tasks stay paused, and tones, captions and the voice process priority stay as they were.
+
 ### Added (work mode)
 
 - A work mode, chosen in the dashboard or by voice: only the local model, nothing is stored.
