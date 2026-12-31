@@ -282,7 +282,8 @@ target:
 
   **No blind repeats.** A click, a key or a text that showed nothing may still have arrived, so Nox
   never repeats it and never advises to. After one, nothing that sets something off is sent -
-  click, Enter, Space, delete, paste or typing, anywhere - until the model has looked at a newer
+  click, Enter, Space, delete, paste, typing, any function key and any Ctrl or Alt combination
+  (except Ctrl+C, Ctrl+Insert, Ctrl+F and Alt+Tab), anywhere - until the model has looked at a newer
   picture of the screen (`screen.capture`, then `vision.describe`); Tab, arrows, scrolling and
   moving the pointer stay free. A visible effect or such a look starts all counts again. Where
   nothing can be checked, the same click, Enter, Space, delete, paste or text with Enter is sent

@@ -301,12 +301,26 @@ ACTING: list[Step] = [
     ("computer.keys", {"combo": "ctrl+v"}),
     ("computer.keys", {"combo": "shift+insert"}),
     ("computer.keys", {"combo": "a"}),
+    # Any other Ctrl or Alt combination and any function key may delete, redo or send.
+    ("computer.keys", {"combo": "ctrl+d"}),
+    ("computer.keys", {"combo": "ctrl+y"}),
+    ("computer.keys", {"combo": "ctrl+z"}),
+    ("computer.keys", {"combo": "ctrl+s"}),
+    ("computer.keys", {"combo": "ctrl+delete"}),
+    ("computer.keys", {"combo": "ctrl+alt+a"}),
+    ("computer.keys", {"combo": "alt+f4"}),
+    ("computer.keys", {"combo": "f9"}),
+    ("computer.keys", {"combo": "shift+f10"}),
 ]
 FREE: list[Step] = [
     ("computer.keys", {"combo": "tab"}),
     ("computer.keys", {"combo": "down"}),
     ("computer.pointer", {"action": "scroll", "amount": -3}),
     ("computer.pointer", {"action": "move", "x": 600, "y": 400}),
+    # Only reading.
+    ("computer.keys", {"combo": "ctrl+c"}),
+    ("computer.keys", {"combo": "ctrl+insert"}),
+    ("computer.keys", {"combo": "ctrl+f"}),
 ]
 
 
@@ -335,7 +349,7 @@ async def test_after_no_effect_nothing_is_set_off_without_a_look(step: Step) -> 
     assert (await rig.call(name, **arguments))["sent"] is True
 
 
-@pytest.mark.parametrize("first", ["enter", "delete", "ctrl+v", "a"])
+@pytest.mark.parametrize("first", ["enter", "delete", "ctrl+v", "a", "ctrl+z", "f9"])
 async def test_a_key_that_showed_nothing_blocks_the_click_too(first: str) -> None:
     rig = await session(Desk())
     await rig.call("computer.keys", combo=first)

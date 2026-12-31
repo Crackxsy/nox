@@ -63,6 +63,9 @@ _CURSOR_KEYS = frozenset({"left", "right", "up", "down", "home", "end"})
 #: also limited while nothing can be checked. Backspace is ordinary editing.
 _SET_OFF_KEYS = frozenset({"enter", "space", "delete"})
 _PASTE = frozenset({"ctrl+v", "ctrl+shift+v", "shift+insert"})
+#: Every other Ctrl, Alt or Win combination and every function key may delete, redo or send,
+#: depending on the program; only these ones just read or look around.
+_READS_ONLY = frozenset({"ctrl+c", "ctrl+insert", "ctrl+f", "alt+tab"})
 _MOVED = "the pointer was moved while looking; nothing was clicked"
 
 
@@ -358,11 +361,13 @@ def register_computer_tools(
         limited = key in _SET_OFF_KEYS or name in _PASTE
         # A character without Ctrl, or with AltGr (Ctrl+Alt), is typing.
         types = len(key) == 1 and (set(mods) <= {"shift"} or {"ctrl", "alt"} <= set(mods))
+        chord = bool({"ctrl", "alt", "win"} & set(mods)) or (key[:1] == "f" and key[1:].isdigit())
+        sets_off = limited or types or key == "backspace" or (chord and name not in _READS_ONLY)
         return await act(
             lambda: ("keys", name),
             seen,
             lambda: {"ok": True, "pressed": computer.keys(payload.combo)},
-            acts=limited or types or key == "backspace",
+            acts=sets_off,
             limited=limited,
         )
 
