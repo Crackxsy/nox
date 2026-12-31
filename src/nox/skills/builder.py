@@ -248,6 +248,8 @@ class ClaudeCodeSkillBuilder:
             stderr=asyncio.subprocess.PIPE,
             cwd=str(request.work_dir),
             env=env,
+            # One stream-json line holds a whole answer or tool result.
+            limit=8 * 1024 * 1024,
             **kwargs,
         )
         if (reason := self.unavailable() or self._spent()) is not None:  # before handing over

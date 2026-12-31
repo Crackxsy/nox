@@ -44,9 +44,10 @@ emit({"type": "system", "subtype": "init", "model": "fake-model", "session_id": 
 if mode == "overage":
     emit({"type": "rate_limit_event",
           "rate_limit_info": {"status": "allowed", "isUsingOverage": True}})
-if mode != "ok":
+if mode not in ("ok", "long"):
     time.sleep(30)
-emit({"type": "result", "subtype": "success", "is_error": False, "result": "Ein Hund",
+emit({"type": "result", "subtype": "success", "is_error": False,
+      "result": "x" * 200_000 if mode == "long" else "Ein Hund",
       "usage": {"input_tokens": 7, "output_tokens": 2}})
 """
 
@@ -184,3 +185,14 @@ def test_the_shared_rule_is_one_place() -> None:
     assert item is not None
     assert billed_by(item, allow_paid=False) is CostKind.EXTRA_USAGE
     assert billed_by(item, allow_paid=True) is None
+
+
+async def test_a_skill_build_takes_a_line_longer_than_the_pipe_default(rig: Rig) -> None:
+    # One stream-json line holds a whole answer or tool result: far more than asyncio's 64 KiB.
+    rig.monkeypatch.setenv("FAKE_MODE", "long")
+
+    async with asyncio.timeout(20):
+        outcome = await rig.skill()
+
+    assert outcome.ok, outcome.message  # type: ignore[attr-defined]
+    assert rig.calls[0].outcome == "ok"
