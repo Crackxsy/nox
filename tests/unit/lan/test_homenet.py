@@ -4,6 +4,7 @@ the real one."""
 from __future__ import annotations
 
 import socket
+import struct
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -216,3 +217,92 @@ def test_a_virtual_or_tunnel_adapter_names_no_network(
 
 def test_without_a_default_route_there_is_no_range(monkeypatch: pytest.MonkeyPatch) -> None:
     assert _adapters(monkeypatch, None, {"eth0": "192.0.2.10"}) == set()
+
+
+# ---- which default routes speak for the network -----------------------------------------------
+
+_ROUTE_HEADER = "Iface Destination Gateway Flags RefCnt Use Metric Mask MTU Window IRTT\n"
+_ARP_HEADER = "IP address       HW type  Flags  HW address         Mask  Device\n"
+
+
+def _route(iface: str, gateway: str, metric: int) -> str:
+    hop = socket.inet_aton(gateway)[::-1].hex().upper()
+    return f"{iface} 00000000 {hop} 0003 0 0 {metric} 00000000 0 0 0\n"
+
+
+def _neighbour(address: str, mac: str, iface: str) -> str:
+    return f"{address}  0x1  0x2  {mac}  *  {iface}\n"
+
+
+_HOME_ARP = _neighbour("192.0.2.1", "02:00:00:00:00:01", "eth0")
+
+
+@pytest.mark.parametrize("virtual", ["tap0", "wg0", "docker0", "vmnet8"])
+def test_a_virtual_default_route_beside_a_physical_one_is_not_a_router(virtual: str) -> None:
+    routes = _ROUTE_HEADER + _route(virtual, "198.51.100.1", 50) + _route("eth0", "192.0.2.1", 100)
+    arp = _ARP_HEADER + _neighbour("198.51.100.1", "02:00:00:00:00:99", virtual) + _HOME_ARP
+
+    assert homenet._linux_gateway_macs(routes, arp) == ({"02:00:00:00:00:01"}, False)
+
+
+def test_only_the_router_of_the_lowest_metric_speaks_for_the_network() -> None:
+    routes = _ROUTE_HEADER + _route("eth0", "192.0.2.1", 600) + _route("wlan0", "203.0.113.1", 100)
+    other = _neighbour("203.0.113.1", "02:00:00:00:00:55", "wlan0")
+
+    assert homenet._linux_gateway_macs(routes, _ARP_HEADER + _HOME_ARP + other) == (
+        {"02:00:00:00:00:55"},
+        False,
+    )
+    # That one silent: the other's answer does not stand in for it.
+    assert homenet._linux_gateway_macs(routes, _ARP_HEADER + _HOME_ARP) == (set(), True)
+
+
+def test_an_unknown_router_among_equals_is_not_home(tmp_path: Path) -> None:
+    now = [HOME]
+    store = _store(tmp_path, now)
+    store.remember()
+
+    now[0] = Network(gateways=HOME.gateways | CAFE.gateways)
+    assert not store.at_home()
+
+
+def _windows_row(interface: int, metric: int, hop: str, destination: str = "0.0.0.0") -> bytes:
+    def dword(address: str) -> int:
+        return int.from_bytes(socket.inet_aton(address), "little")
+
+    fields = [dword(destination), 0, 0, dword(hop), interface, 4, 3, 0, 0, metric, 0, 0, 0, 0]
+    return struct.pack("<14L", *fields)
+
+
+def test_windows_takes_the_router_of_a_physical_adapter_only() -> None:
+    rows = [
+        _windows_row(7, 5, "198.51.100.1"),  # a tunnel with the lowest metric of all
+        _windows_row(3, 25, "192.0.2.1"),
+        _windows_row(4, 70, "203.0.113.1"),
+        _windows_row(3, 1, "192.0.2.254", destination="203.0.113.0"),  # not a default route
+    ]
+    table = struct.pack("<L", len(rows)) + b"".join(rows)
+    names = {
+        3: ["Ethernet", "Example PCIe Controller"],
+        4: ["WLAN", "Example Wireless Adapter"],
+        7: ["Ethernet 3", "TAP-Windows Adapter V9"],  # only the description gives it away
+    }
+    asked: list[int] = []
+
+    def mac_of(interface: int, _hop: int) -> str:
+        asked.append(interface)
+        return f"02:00:00:00:00:{interface:02x}"
+
+    found = homenet._windows_primary(
+        homenet._windows_default_routes(table), lambda i: names.get(i, []), mac_of
+    )
+
+    assert found == ({"02:00:00:00:00:03"}, False) and asked == [3]
+
+
+def test_windows_counts_an_adapter_it_cannot_name_as_virtual() -> None:
+    table = struct.pack("<L", 1) + _windows_row(9, 1, "192.0.2.1")
+    found = homenet._windows_primary(
+        homenet._windows_default_routes(table), lambda _i: [], lambda _i, _h: "02:00:00:00:00:09"
+    )
+    assert found == (set(), False)

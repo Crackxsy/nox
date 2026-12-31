@@ -1,7 +1,9 @@
 """Which networks are home: the network listener serves only in those.
 
 A network is known by the hardware address of its default gateway - an address range alone says
-little, most routers hand out the same ones. Only where no gateway address can be read the private
+little, most routers hand out the same ones. Only the routers of physical adapters count, and of
+those only the ones on the default route with the lowest metric: all of them must be known. Only
+where no gateway address can be read the private
 address range of the adapter holding the default route stands in - never of a virtual or tunnel
 adapter; a range kept while a router stayed silent is a kind of its own and counts only then. Only
 SHA-256 of either is kept, owner-only, in `lan_home.json` next to Nox's data.
@@ -21,7 +23,7 @@ import socket
 import struct
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -44,7 +46,8 @@ UNREAD_FORGET_S = 600.0
 #: Adapters that are no physical network: tunnels, VPNs, virtual switches, containers.
 _VIRTUAL = re.compile(
     r"^(tun|tap|wg|ppp|utun|ipsec|veth|docker|br-|virbr|vmnet|vbox|zt)"
-    r"|vethernet|virtual|vmware|hyper-v|vpn|wireguard|tailscale|zerotier|loopback|pseudo",
+    r"|vethernet|virtual|vmware|hyper-v|vpn|wireguard|wintun|tunnel|tap-windows|tailscale|zerotier"
+    r"|loopback|pseudo",
     re.IGNORECASE,
 )
 #: A documentation address: it is nobody's, so the way to it is the default route.
@@ -61,7 +64,7 @@ class HomeNetworkError(RuntimeError):
 class Network:
     """What this machine is connected to right now, as hashes."""
 
-    #: One per default gateway whose hardware address could be read.
+    #: One per router on the physical default route with the lowest metric.
     gateways: frozenset[str] = frozenset()
     #: The private IPv4 range of the adapter holding the default route, when it is a physical one.
     ranges: frozenset[str] = frozenset()
@@ -116,8 +119,30 @@ def _private_ranges() -> set[str]:
     return set()
 
 
+def _primary_routers[Router](
+    routes: Sequence[tuple[int, Router | None]], mac_of: Callable[[Router], str | None]
+) -> tuple[set[str], bool]:
+    """The hardware addresses of the routers on the default route with the lowest metric, out of
+    (metric, router or None) for every physical default route. The second value: one of them did
+    not tell, and then none counts. A lowest route without any router has none to count either."""
+    if not routes:
+        return set(), False
+    lowest = min(metric for metric, _ in routes)
+    routers = [router for metric, router in routes if metric == lowest]
+    found: set[str] = set()
+    for router in routers:
+        if router is None:
+            return set(), False
+        mac = mac_of(router)
+        if mac is None:
+            return set(), True
+        found.add(mac)
+    return found, False
+
+
 def _gateway_macs() -> tuple[set[str], bool]:
-    """The default routers' hardware addresses, and whether there is one that did not tell."""
+    """The hardware addresses of the routers that stand for this network, and whether there is one
+    that did not tell."""
     if sys.platform == "win32":
         return _windows_gateway_macs()
     if sys.platform.startswith("linux"):
@@ -129,20 +154,49 @@ def _gateway_macs() -> tuple[set[str], bool]:
 
 
 def _linux_gateway_macs(routes: str, arp: str) -> tuple[set[str], bool]:
-    gateways: set[str] = set()
-    for line in routes.splitlines()[1:]:
-        fields = line.split()
-        if len(fields) > 7 and fields[1] == "00000000" and fields[7] == "00000000":
-            address = socket.inet_ntoa(struct.pack("<L", int(fields[2], 16)))
-            if address != "0.0.0.0":  # noqa: S104 - a comparison, nothing is bound
-                gateways.add(address)
-    found: set[str] = set()
+    neighbours: dict[tuple[str, str], str] = {}
     for line in arp.splitlines()[1:]:
         fields = line.split()
         # Flag 0x2: the entry is complete.
-        if len(fields) > 3 and fields[0] in gateways and int(fields[2], 16) & 0x2:
-            found.add(fields[3].lower())
-    return found, bool(gateways) and not found
+        if len(fields) > 5 and int(fields[2], 16) & 0x2:
+            neighbours[fields[0], fields[5]] = fields[3].lower()
+    defaults: list[tuple[int, tuple[str, str] | None]] = []
+    for line in routes.splitlines()[1:]:
+        fields = line.split()
+        if len(fields) <= 7 or fields[1] != "00000000" or fields[7] != "00000000":
+            continue
+        if _VIRTUAL.search(fields[0]):
+            continue
+        address = socket.inet_ntoa(struct.pack("<L", int(fields[2], 16)))
+        router = None if int(fields[2], 16) == 0 else (address, fields[0])
+        defaults.append((int(fields[6]), router))
+    return _primary_routers(defaults, neighbours.get)
+
+
+def _windows_default_routes(table: bytes) -> list[tuple[int, int, int]]:
+    """(interface, metric, next hop) of each default route in a `MIB_IPFORWARDTABLE`: a count,
+    then rows of 14 DWORDs (destination, mask, policy, next hop, interface, .., metric, ..)."""
+    found: list[tuple[int, int, int]] = []
+    for index in range(struct.unpack_from("<L", table, 0)[0]):
+        row = struct.unpack_from("<14L", table, 4 + index * 56)
+        if not row[0] and not row[1]:
+            found.append((row[4], row[9], row[3]))
+    return found
+
+
+def _windows_primary(
+    rows: Iterable[tuple[int, int, int]],
+    names_of: Callable[[int], Sequence[str]],
+    mac_of: Callable[[int, int], str | None],
+) -> tuple[set[str], bool]:
+    """`_primary_routers` of the physical adapters; one that cannot be named is not one."""
+    defaults: list[tuple[int, tuple[int, int] | None]] = []
+    for interface, metric, hop in rows:
+        names = names_of(interface)
+        if not names or any(_VIRTUAL.search(name) for name in names):
+            continue
+        defaults.append((metric, (interface, hop) if hop else None))
+    return _primary_routers(defaults, lambda router: mac_of(*router))
 
 
 def _windows_gateway_macs() -> tuple[set[str], bool]:  # pragma: no cover - Windows only
@@ -152,28 +206,57 @@ def _windows_gateway_macs() -> tuple[set[str], bool]:  # pragma: no cover - Wind
     from ctypes import wintypes  # noqa: PLC0415
 
     iphlpapi = ctypes.WinDLL("iphlpapi")
-    size = wintypes.ULONG(0)
-    iphlpapi.GetIpForwardTable(None, ctypes.byref(size), False)
-    table = ctypes.create_string_buffer(size.value)
-    if iphlpapi.GetIpForwardTable(table, ctypes.byref(size), False) != 0:
-        raise OSError("the routing table could not be read")
-    # MIB_IPFORWARDTABLE: a count, then rows of 14 DWORDs (destination, mask, policy, next hop...).
-    count = struct.unpack_from("<L", table.raw, 0)[0]
-    found: set[str] = set()
-    routers = 0
-    for index in range(count):
-        destination, mask, _policy, hop = struct.unpack_from("<4L", table.raw, 4 + index * 56)
-        if destination or mask or not hop:
-            continue
-        routers += 1
+
+    def table(read: Callable[..., int]) -> bytes:
+        size = wintypes.ULONG(0)
+        read(None, ctypes.byref(size), False)
+        buffer = ctypes.create_string_buffer(size.value)
+        if read(buffer, ctypes.byref(size), False) != 0:
+            raise OSError("a network table could not be read")
+        return buffer.raw
+
+    # MIB_IPADDRTABLE: a count, then rows of 24 bytes starting with address and interface.
+    rows = table(iphlpapi.GetIpAddrTable)
+    addresses: dict[int, list[int]] = {}
+    for position in range(struct.unpack_from("<L", rows, 0)[0]):
+        address, interface = struct.unpack_from("<2L", rows, 4 + position * 24)
+        if address:
+            addresses.setdefault(interface, []).append(address)
+    friendly = {
+        entry.address: name
+        for name, entries in psutil.net_if_addrs().items()
+        for entry in entries
+        if entry.family == socket.AF_INET
+    }
+
+    def names_of(interface: int) -> list[str]:
+        """The adapter's name and its driver's description: a tunnel is often just
+        "Ethernet 3" by name."""
+        own = (socket.inet_ntoa(struct.pack("<L", a)) for a in addresses.get(interface, []))
+        names = [friendly[a] for a in own if a in friendly]
+        row = ctypes.create_string_buffer(860)  # MIB_IFROW
+        struct.pack_into("<L", row, 512, interface)
+        if not names or iphlpapi.GetIfEntry(row) != 0:
+            return []
+        length = min(struct.unpack_from("<L", row.raw, 600)[0], 256)
+        return [*names, row.raw[604 : 604 + length].rstrip(b"\0").decode("mbcs", "replace")]
+
+    def mac_of(interface: int, hop: int) -> str | None:
+        own = addresses.get(interface, [])
         mac = ctypes.create_string_buffer(8)
         length = wintypes.ULONG(len(mac))
-        if (
-            iphlpapi.SendARP(wintypes.DWORD(hop), 0, mac, ctypes.byref(length)) == 0
-            and length.value
+        source = wintypes.DWORD(own[0] if own else 0)  # asked on that very adapter
+        if iphlpapi.SendARP(wintypes.DWORD(hop), source, mac, ctypes.byref(length)) or not (
+            length.value
         ):
-            found.add(mac.raw[: length.value].hex(":"))
-    return found, bool(routers) and not found
+            return None
+        return mac.raw[: length.value].hex(":")
+
+    routes = [
+        (interface, metric, 0 if hop in addresses.get(interface, []) else hop)  # on-link: none
+        for interface, metric, hop in _windows_default_routes(table(iphlpapi.GetIpForwardTable))
+    ]
+    return _windows_primary(routes, names_of, mac_of)
 
 
 def _entries(now: Network) -> list[tuple[str, str]]:
@@ -228,7 +311,9 @@ class HomeNetworks:
         except _UNREADABLE as exc:
             log.warning("lan.network_unreadable", error=type(exc).__name__)
             return False
-        return any(entry in remembered for entry in _entries(now))
+        entries = _entries(now)
+        # Every one of them: a router nobody confirmed must not come in beside a known one.
+        return bool(entries) and all(entry in remembered for entry in entries)
 
     def remember(self) -> None:
         """The network this machine is in is home: by its router, or by the address range where
