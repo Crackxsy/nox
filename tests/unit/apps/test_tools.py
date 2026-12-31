@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from nox.apps.tools import AppCatalogue, StartApp, register_open_tools
+from nox.apps.tools import AppCatalogue, StartApp, register_open_tools, web_address
 from nox.security.model import Risk
 from nox.tools.registry import ToolRegistry, ToolSpec
 
@@ -209,3 +209,26 @@ async def test_only_a_plain_web_address_is_opened(url: str) -> None:
 
     assert not answer["ok"]
     assert world.pages == []
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        'https://example.com/a"--flag',
+        "https://example.com/a'b",
+        "https://example.com/?q=<x>",
+        "https://example.com/`x`",
+        "https://example.com/a b",
+        "https://example.com/a\tb",
+        "https://example.com/a\r\nb",
+        "https://example.com/a\x00b",
+        "https://example.com/a\u200bb",
+    ],
+)
+def test_an_address_that_could_end_a_quoted_argument_is_refused(url: str) -> None:
+    assert web_address(url) is None
+
+
+def test_an_encoded_quote_stays_an_address() -> None:
+    url = "https://example.com/a%22b?c=1&d=%20"
+    assert web_address(url) == url

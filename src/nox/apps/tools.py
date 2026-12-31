@@ -45,6 +45,9 @@ _LIST_TIMEOUT_S = 20.0
 _CLOSE_ENOUGH = 0.8
 _MAX_CANDIDATES = 5
 _MAX_URL = 2048
+#: Not part of an address as written (RFC 3986 wants them percent-encoded), and a `"` would end
+#: the quoted argument a browser is started with.
+_NOT_IN_URL = frozenset("\\\"'<>`")
 
 _NOT_WORD = re.compile(r"[^\w+#]+")
 #: Start menu entries that remove or repair a program.
@@ -168,7 +171,9 @@ def windows_start(app_id: str) -> None:
 
 def web_address(url: str) -> str | None:
     """`url` when it is a plain http(s) address a browser may be given, else None."""
-    if len(url) > _MAX_URL or "\\" in url or any(c.isspace() or not c.isprintable() for c in url):
+    if len(url) > _MAX_URL or any(
+        c in _NOT_IN_URL or c.isspace() or not c.isprintable() for c in url
+    ):
         return None
     try:
         parts = urlsplit(url)
