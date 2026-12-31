@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -54,6 +55,15 @@ def config(workspace: Path | None = None, **over: Any) -> ExtendConfig:
     payload: dict[str, Any] = {"workspace": str(workspace) if workspace else ""}
     payload.update(over)
     return ExtendConfig.model_validate(payload)
+
+
+def link(target: Path, at: Path) -> None:
+    if sys.platform == "win32":
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(at))
+    else:
+        at.symlink_to(target, target_is_directory=True)
 
 
 def folder_of(arguments: dict[str, Any]) -> Path:
@@ -646,16 +656,71 @@ async def test_a_cancel_during_the_tests_removes_the_copy(workspace: Path, tmp_p
     assert (workspace / "mine.txt").read_text(encoding="utf-8") == "saved\n"
 
 
-async def test_work_that_cannot_be_taken_over_stays_in_the_sessions_folder(
-    workspace: Path,
+def kept_folder(note: str) -> Path:
+    return Path(note.split("is kept in ", 1)[1])
+
+
+async def test_work_that_cannot_be_taken_over_is_kept_as_plain_files(
+    workspace: Path, tmp_path: Path
 ) -> None:
+    """The session's folder may hold git settings the session wrote, and opening it would run
+    them: what is kept is a copy without them and without links."""
     git(workspace, "branch", "nox")  # no branch below "nox/" can be made now
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "private.txt").write_text("not the session's\n", encoding="utf-8")
+
+    async def call(name: str, arguments: dict[str, Any]) -> Outcome:
+        folder = folder_of(arguments)
+        (folder / "README.md").write_text("changed\n", encoding="utf-8")
+        (folder / "sub" / ".git").mkdir(parents=True)
+        (folder / "sub" / "new.py").write_text("new\n", encoding="utf-8")
+        hostile = "[core]\n\tfsmonitor = echo\n"
+        (folder / ".git" / "config").write_text(hostile, encoding="utf-8")
+        (folder / "sub" / ".git" / "config").write_text(hostile, encoding="utf-8")
+        # What makes a folder a bare repository without any `.git`.
+        (folder / "bare" / "objects").mkdir(parents=True)
+        (folder / "bare" / "objects" / "GIT~1").write_text("x\n", encoding="utf-8")
+        (folder / "bare" / "HEAD").write_text("ref: refs/heads/x\n", encoding="utf-8")
+        (folder / "bare" / "config").write_text(hostile, encoding="utf-8")
+        locked = folder / ".git" / "locked"
+        locked.write_text("x\n", encoding="utf-8")
+        locked.chmod(0o400)  # as git leaves its objects
+        link(outside, folder / "linked")
+        return Outcome()
+
+    engine = ProposalRunner(lambda: config(workspace), call, lambda _n: True)
+
+    proposal = await engine.propose("write something into the readme")
+
+    assert proposal.state is ProposalState.FAILED
+    kept = kept_folder(proposal.note)
+    assert (kept / "README.md").read_text(encoding="utf-8") == "changed\n"
+    assert (kept / "sub" / "new.py").read_text(encoding="utf-8") == "new\n"
+    names = {path.name.casefold() for path in kept.rglob("*")}
+    assert not names & {".git", "git~1", "head", "linked", "private.txt"}, names
+    assert not (workspace / ".nox-proposals" / proposal.id).exists()
+    assert git(workspace, "status", "--porcelain") == ""
+    assert (outside / "private.txt").exists()
+
+
+async def test_a_folder_that_could_not_be_cleaned_is_not_pointed_to(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git(workspace, "branch", "nox")
+
+    def refuse(*_args: Any, **_kwargs: Any) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr("nox.extend.repo.shutil.copyfile", refuse)
     engine, _ = runner(config(workspace))
 
     proposal = await engine.propose("write something into the readme")
 
-    folder = workspace / ".nox-proposals" / proposal.id
     assert proposal.state is ProposalState.FAILED
-    assert (folder / "README.md").read_text(encoding="utf-8") == "changed\n"
-    assert str(folder) in proposal.note
-    assert git(workspace, "status", "--porcelain") == ""
+    assert ".nox-proposals" not in proposal.note
+    assert "could not be recovered" in proposal.note
+    # Not lost either: nobody is sent there, but it is not thrown away.
+    original = workspace / ".nox-proposals" / proposal.id
+    assert (original / "README.md").read_text(encoding="utf-8") == "changed\n"
+    assert [p.name for p in (workspace / ".nox-proposals").iterdir() if "kept" in p.name] == []

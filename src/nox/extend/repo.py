@@ -24,8 +24,9 @@ import hashlib
 import os
 import re
 import shutil
+import stat
 import tempfile
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 
@@ -44,6 +45,7 @@ __all__ = [
     "head",
     "is_dirty",
     "is_repository",
+    "keep_session_files",
     "open_session_folder",
     "remove_session_folder",
     "run_git",
@@ -297,12 +299,48 @@ async def open_session_folder(repository: Path, commit: str, name: str) -> Path:
 
 def remove_session_folder(folder: Path) -> None:
     """Delete one session's folder, and the folder around them once no other is left."""
-    shutil.rmtree(folder, ignore_errors=True)
+    shutil.rmtree(folder, onexc=_writable_again)
     home = folder.parent
     with contextlib.suppress(OSError):
         if [entry.name for entry in home.iterdir()] == [".gitignore"]:
             (home / ".gitignore").unlink()
             home.rmdir()
+
+
+def _writable_again(function: Callable[[str], object], path: str, _error: BaseException) -> None:
+    """Git leaves its objects read-only, which Windows does not delete."""
+    with contextlib.suppress(OSError):
+        if not _is_link(Path(path)):
+            os.chmod(path, os.stat(path).st_mode | stat.S_IWUSR)
+        function(path)
+
+
+def keep_session_files(folder: Path) -> Path:
+    """Copy the plain files of a session's folder into a fresh one beside it, and delete the
+    folder. For work that could not be taken over: the session may have written git settings that
+    run programs for whoever opens its folder, so the copy holds no link and nothing under a git
+    name, and a file named `HEAD`, which can make a folder a repository by itself, is renamed.
+    """
+    home = folder.parent
+    if _is_link(home):
+        raise GitError(f"{home} is a link; remove it")
+    files, _links = _session_files(folder)
+    kept = Path(tempfile.mkdtemp(prefix=f"{folder.name}-kept-", dir=home))
+    try:
+        # Written anew: what keeps the copy out of the checkout must not be the session's word.
+        (home / ".gitignore").unlink(missing_ok=True)
+        (home / ".gitignore").write_text("*\n", encoding="utf-8")
+        for path, file in files.items():
+            target = kept / path
+            if target.name.casefold().rstrip(". ") == "head":
+                target = target.with_name(f"{target.name}.kept")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(file, target)
+    except BaseException:
+        shutil.rmtree(kept, ignore_errors=True)
+        raise
+    remove_session_folder(folder)
+    return kept
 
 
 # ---- taking the session's work over ------------------------------------------------------------

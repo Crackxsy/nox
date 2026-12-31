@@ -133,8 +133,10 @@ class ProposalRunner:
         #: Whether the running proposal's work has been taken over, and the branch it is on.
         self._taken = False
         self._kept = ""
-        #: The session folder that stays because its work could not be taken over.
-        self._left: Path | None = None
+        #: Where the running proposal's work went when it could not be taken over, and whether
+        #: even copying it failed.
+        self._aside: Path | None = None
+        self._lost = False
         self._restoring: asyncio.Task[None] | None = None
         self._proposals: list[Proposal] = []
 
@@ -226,7 +228,7 @@ class ProposalRunner:
         base = await repo.current_branch(workspace)
         start = await repo.head(workspace)
         branch = repo.branch_name(config.branch_prefix, proposal_id)
-        self._taken, self._kept, self._left = False, "", None
+        self._taken, self._kept, self._aside, self._lost = False, "", None, False
         folder: Path | None = None
         try:
             folder = await repo.open_session_folder(workspace, start, proposal_id)
@@ -247,8 +249,12 @@ class ProposalRunner:
             if folder is not None:
                 message = None if self._taken else _commit_message(intent, unfinished=True)
                 await self._clear_away(workspace, folder, start, branch, message)
-        if self._left is not None:
-            note = f"{proposal.note}; what the session wrote is still in {self._left}"
+        if self._aside is not None:
+            note = f"{proposal.note}; what the session wrote is kept in {self._aside}"
+            proposal = proposal.model_copy(update={"note": note})
+        elif self._lost:
+            # Not the error either: it may name the session's folder, which nobody should open.
+            note = "what the session wrote could not be taken over and could not be recovered"
             proposal = proposal.model_copy(update={"note": note})
         return self._record(proposal.model_copy(update={"base": base}))
 
@@ -277,11 +283,18 @@ class ProposalRunner:
                 if taken.commit:
                     log.warning("extend.leftovers_kept_on_branch", branch=branch)
         except (repo.GitError, OSError) as exc:
-            # The folder is then the only copy of the work: it stays.
-            log.error("extend.leftovers_not_kept", error=str(exc), folder=str(folder))
-            self._left = folder
+            # The folder is then the only copy of the work.
+            log.error("extend.leftovers_not_kept", error=str(exc))
+            await self._set_aside(folder)
             return
         await asyncio.to_thread(repo.remove_session_folder, folder)
+
+    async def _set_aside(self, folder: Path) -> None:
+        try:
+            self._aside = await asyncio.to_thread(repo.keep_session_files, folder)
+        except (repo.GitError, OSError) as exc:
+            self._lost = True  # the folder stays, and nobody is sent to it
+            log.error("extend.files_not_recovered", error=str(exc))
 
     async def _work(
         self,
