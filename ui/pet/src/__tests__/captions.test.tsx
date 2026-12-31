@@ -198,3 +198,32 @@ describe('Subtitle', () => {
     expect(container.innerHTML).toBe('');
   });
 });
+
+describe('a long caption', () => {
+  // the longest the core sends
+  const text = 'Heute Abend bleibt es in der Stadt trocken und ruhig. '.repeat(8).trim().slice(0, 400);
+
+  it('is timed as the core expects (`nox.pet.subtitles.reading_s`)', () => {
+    const total = paginate(text).reduce((ms, page) => ms + pageDurationMs(page), 0);
+    expect(Math.abs(total - 28071)).toBeLessThan(10);
+  });
+
+  it('shows every piece for at least 1.4 s and outlasts a slow voice', () => {
+    render(<Subtitle subtitle={{ id: 'u1', text }} suppressed={false} />);
+    const pages = paginate(text);
+    let shown = 0;
+    for (let i = 0; i < pages.length - 1; i += 1) {
+      expect(screen.getByTestId('pet-subtitle').textContent).toBe(pages[i]);
+      const ms = pageDurationMs(pages[i]);
+      expect(ms).toBeGreaterThanOrEqual(1400);
+      act(() => void vi.advanceTimersByTime(ms));
+      shown += ms;
+    }
+    expect(screen.getByTestId('pet-subtitle').textContent).toBe(pages[pages.length - 1]);
+    // the voice is still speaking: the safety net for a lost event must not take it down yet
+    act(() => void vi.advanceTimersByTime(SUBTITLE_EXPIRY_MS + 1000 - shown));
+    expect(screen.queryByTestId('pet-subtitle')).not.toBeNull();
+    act(() => void vi.advanceTimersByTime(SUBTITLE_EXPIRY_MS));
+    expect(screen.queryByTestId('pet-subtitle')).toBeNull();
+  });
+});

@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { pickLang } from '../../shared/lang';
 import { queryFlag, queryInt, queryString, takeCredential } from '../../shared/token';
 import { App } from './App';
+import { installHitRegions } from './hitRegions';
 import { deviceFromQuery } from './ipc';
 // Shared design tokens + pet chrome (#25). Imported here so the whole page, including the
 // transparent window's chips and notes, follows the same palette as the dashboard.
@@ -38,6 +39,7 @@ const device = deviceFromQuery(queryString(window.location.search, 'device'));
 // German in both. `<html lang>` follows, so a screen reader pronounces the words correctly.
 const lang = pickLang(window.location.search, navigator.languages ?? []);
 document.documentElement.lang = lang;
+installHitRegions(); // the desktop shell asks which parts of its window are painted
 
 createRoot(document.getElementById('root')!).render(
   <React.StrictMode>

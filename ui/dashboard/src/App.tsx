@@ -53,6 +53,7 @@ import { useHome } from './pages/Home';
 import { useStreamRefresh } from './pages/streamRefresh';
 import { type NoteKind, PermissionNote } from './PermissionNote';
 import { firstRunDone, firstRunOpen } from './areas/firstRunFlag';
+import { type Heard, heardFrom } from './areas/firstRunHeard';
 import { Today } from './areas/Today';
 import { CommandBar } from './shell/CommandBar';
 import { Header } from './shell/Header';
@@ -160,6 +161,7 @@ export function App({ auth, lang, theme: initialTheme, onDeviceGone, notice }: A
   const [stopBusy, setStopBusy] = useState(false);
   const [stopError, setStopError] = useState('');
   const [firstRunClosed, setFirstRunClosed] = useState(firstRunDone);
+  const [heard, setHeard] = useState<Heard | null>(null);
   /** Areas opened at least once: they stay mounted. */
   const [visited, setVisited] = useState<ReadonlySet<string>>(() => new Set([route.area]));
   if (!visited.has(route.area)) setVisited(new Set([...visited, route.area]));
@@ -173,6 +175,7 @@ export function App({ auth, lang, theme: initialTheme, onDeviceGone, notice }: A
   /** Events the shared reducer does not own: permission prompts and device pairing. */
   const onSideEvent = useCallback((env: Envelope) => {
     skewRef.current = clockSkew(env.ts, Date.now());
+    setHeard((last) => heardFrom(last, env.name, env.payload));
     if (env.name === 'security.permission_requested') {
       const prompt = parsePermissionRequested(env.payload, skewRef.current);
       if (prompt) {
@@ -806,6 +809,7 @@ export function App({ auth, lang, theme: initialTheme, onDeviceGone, notice }: A
               client={liveClient}
               currentPrivacy={state.privacyMode}
               onDone={() => setFirstRunClosed(true)}
+              heard={heard}
             />
             <Mounted onMount={onFirstRunMounted} />
           </Suspense>

@@ -42,8 +42,10 @@ class ShellState(BaseModel):
 
     x: int | None = None
     y: int | None = None
+    #: The window at the usual size; `size` scales it and the page in it.
     width: int = 260
     height: int = 300
+    size: str = "medium"  # a step of `nox.shell.pet_layout.SIZES`
     visible: bool = True
     click_through: bool = False
     #: True until the dashboard has opened by itself once. Only a machine without a `shell.json`,
