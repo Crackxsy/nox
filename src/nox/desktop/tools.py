@@ -24,6 +24,7 @@ from pydantic import BaseModel, Field, model_validator
 from nox.core.logging import get_logger
 from nox.desktop import processes
 from nox.desktop.boundary import BoundaryError, check_process
+from nox.desktop.effect import Baseline, StepCheck, Verdict
 from nox.desktop.keyboard import TypingError, TypingInterruptedError, type_text
 from nox.desktop.win32 import WindowInfo, WindowProbe
 from nox.security.model import Risk
@@ -310,8 +311,31 @@ def _titled_by_typing(before: str, now: str, text: str) -> bool:
     return not added or first.startswith(added) or first.startswith(leading)
 
 
+def _typed_answer(answer: dict[str, Any], verdict: Verdict) -> dict[str, Any]:
+    """What typing did, as far as the screen shows it."""
+    answer.update(sent=True, effect=verdict.effect)
+    if verdict.stopped:
+        answer.update(
+            ok=False,
+            error=f"{verdict.stopped}; the text had been sent, its effect was not checked",
+        )
+    elif verdict.effect == "unchanged":
+        answer.update(
+            ok=False,
+            error="the text was sent but nothing visibly changed, so it may not have arrived; "
+            "look at the window before typing it again",
+        )
+    elif verdict.effect == "unknown":
+        answer.update(why=verdict.why, note="whether it arrived was not checked")
+    return answer
+
+
 def _build_type(
-    probe: WindowProbe, game_pids: GamePids, guard: InputGuard, zone_of: ZoneOf
+    probe: WindowProbe,
+    game_pids: GamePids,
+    guard: InputGuard,
+    zone_of: ZoneOf,
+    check: StepCheck | None,
 ) -> ToolSpec:
     """The only tool that synthesises input, and the order of its checks is the safety.
 
@@ -383,7 +407,14 @@ def _build_type(
             return reason
 
         guard.mark_input()
+        verdict: Verdict | None = None
         try:
+            # After the window came to the front, so that does not count as the text's effect.
+            baseline: Baseline | None = None
+            if check is not None:
+                baseline = await check.before(guard.typing_stopped)
+                if baseline.stopped:
+                    return {"ok": False, "error": f"{baseline.stopped}; nothing was typed"}
             typed = await type_text(
                 ref.text,
                 press_enter=ref.press_enter,
@@ -391,6 +422,8 @@ def _build_type(
                 expected_window=window.handle,
                 interrupt=interrupt,
             )
+            if check is not None and baseline is not None:
+                verdict = await check.after(baseline, guard.typing_stopped)
         except TypingInterruptedError as exc:
             log.info("desktop.type_stopped", pid=window.pid, reason=str(exc), typed=exc.typed)
             return {"ok": False, "error": str(exc), "characters": exc.typed}
@@ -400,7 +433,8 @@ def _build_type(
         finally:
             guard.mark_input()
             guard.finish_typing()
-        return {"ok": True, "window": _as_dict(window, zone_of), "characters": typed}
+        answer = {"ok": True, "window": _as_dict(window, zone_of), "characters": typed}
+        return answer if verdict is None else _typed_answer(answer, verdict)
 
     return ToolSpec(
         name="desktop.type_text",
@@ -425,9 +459,11 @@ def register_desktop_tools(
     *,
     input_guard: InputGuard | None = None,
     zone_of: ZoneOf | None = None,
+    check: StepCheck | None = None,
 ) -> None:
     """Register the `desktop.*` tools. `input_guard` is computer use's self-approval lock;
-    `zone_of` the configured privacy zones, the shipped ones without it."""
+    `zone_of` the configured privacy zones, the shipped ones without it; `check` looks whether
+    typed text had a visible effect."""
     zone_of = zone_of or PrivacyService(zones=sorted(BUILTIN_ZONES)).match_zone
     actions = (
         (
@@ -462,7 +498,7 @@ def register_desktop_tools(
         for name, description, risk, act, verb in actions
     ]
     specs.append(_build_stop(game_pids))
-    specs.append(_build_type(probe, game_pids, input_guard or _TitleGuard(), zone_of))
+    specs.append(_build_type(probe, game_pids, input_guard or _TitleGuard(), zone_of, check))
     for spec in specs:
         registry.register(spec)
     log.info("desktop.tools_registered", count=len(specs))

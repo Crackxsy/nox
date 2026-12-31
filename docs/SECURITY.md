@@ -262,6 +262,24 @@ target:
   first typed line is not judged as a new window while the text is going out; a change of process,
   or any other title, still is.
 
+  **The first monitor only.** Points are taken on the primary monitor, a pointer resting elsewhere
+  is not clicked, and nothing is sent to a front window - or typed into a window - that lies on
+  another one. After a move the pointer must have arrived; it is moved once more if not, and then
+  nothing is clicked. A session starts, and goes on, only while the shell is connected to show the
+  notice on screen.
+
+  **Every step is checked** (`nox.desktop.effect`): the primary monitor is compared before and
+  after each click, scroll, key combination and typed text. The pictures stay in memory, are never
+  written, never given to a model and never sent anywhere - only "changed", "unchanged" or
+  "unknown" comes out. They follow the rules of `screen.capture`, asked again for each picture:
+  screen capture switched on, privacy mode FULL or BALANCED, no privacy zone in front, the profile
+  not denying it, no game running; zone windows and Nox's own windows are blanked and the capture indicator shows.
+  They do not ask a second time: the session's confirmation says that the screen is compared.
+  Where no picture may be taken (also on a node, which does not look) the answer says `unknown`
+  and never claims success. `changed` means only that the screen changed. Nox repeats no click or
+  key by itself; the same step is sent at most twice without an effect, and four useless steps in a
+  row end the session. A stop, the kill switch or the hotkey ends the looking at once.
+
   The user ends the session with the stop hotkey, which this module never sends, and then answers. Every
   combination with the Windows key, Ctrl+Esc, Alt+Tab, Alt+Esc, Alt+Space, Ctrl+Alt+Del,
   Ctrl+Shift+Esc, the stop hotkey and Alt+F4 on Nox are refused as a convenience. Key-ups after an

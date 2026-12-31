@@ -274,7 +274,12 @@ what is and is not covered.
   session and names the one program it will work in. A session ends after 15 minutes or 200
   actions, when another program comes to the front, or with `Ctrl+Alt+Shift+K` or the kill switch.
   Never in a game, in your privacy zones, in a terminal or in Nox's own windows, and it does not
-  press buttons that send, pay or delete. Buttons on web pages cannot be read, so watch what it
+  press buttons that send, pay or delete. It works on your first (primary) monitor only, and only
+  while the Nox window on your desktop runs to show the notice.
+  **Did it work?** With screen capture switched on (`privacy.capture.screen`, off until you turn it
+  on) Nox compares the screen before and after each step, in memory only, and tells you when
+  nothing happened; it tries the same step at most twice and ends the session after four steps in a
+  row without an effect. Without screen capture it says that it has not checked. Buttons on web pages cannot be read, so watch what it
   does there. Details: [`SECURITY.md`](SECURITY.md).
 - **Opening things** (Windows): "open Spotify" starts an entry of your Start menu, Store apps
   included, and a web address opens in your own browser. Nox asks first and names what will open;

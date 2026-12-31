@@ -8,7 +8,13 @@ The call names the one program the session is for; the confirmation shows it
 and it is revoked the moment the session ends - by time, by its action budget, by the stop hotkey,
 by the kill switch or by `computer.session_end`. Every action is refused outright when no session
 is open, whatever the permission engine said: the session is checked in `nox.desktop.computer_use`
-itself.
+itself. A session starts, and goes on, only while something can show the notice on screen.
+
+**Every step is checked** (`nox.desktop.effect`) and the answer says which it was: `changed`,
+`unchanged` (reported as a failure), `arrived` (a pointer move) or `unknown` (no picture may be
+taken, or nothing is there to see - never reported as success). Nox repeats no click or key by
+itself. The same step is sent at most twice without an effect, and after a few useless steps in a
+row the session ends.
 """
 
 from __future__ import annotations
@@ -24,12 +30,26 @@ from nox.desktop.computer_use import (
     ComputerUse,
     ComputerUseError,
     PointerAction,
+    parse_combo,
     program_name,
 )
+from nox.desktop.effect import IN_A_ROW, SAME_STEP, Baseline, Step, StepCheck, Steps
 from nox.security.model import Risk
 from nox.tools.registry import ToolRegistry, ToolSpec
 
 __all__ = ["register_computer_tools"]
+
+_NO_NOTICE = (
+    "nothing on screen can show the notice that Nox controls mouse and keyboard; start the Nox "
+    "window first"
+)
+_GIVEN_UP = (
+    "this step had no visible effect twice, so it is not sent again; tell the user what you tried"
+)
+_UNCHECKED = "sent, but whether it worked was not checked; do not claim that it did"
+#: Keys that change nothing on screen, and keys that may only move the text cursor.
+_UNSEEN_KEYS = frozenset({"ctrl+c", "ctrl+insert", "ctrl+s"})
+_CURSOR_KEYS = frozenset({"left", "right", "up", "down", "home", "end"})
 
 
 class SessionStartInput(BaseModel):
@@ -94,13 +114,21 @@ def register_computer_tools(
     grant: Grant,
     revoke: Revoke,
     unremember: Unremember = lambda: None,
+    check: StepCheck | None = None,
+    notice_visible: Callable[[], bool] = lambda: True,
 ) -> Callable[[str], None]:
-    """Register the four tools; returns `end(reason)` for the kill switch and the settings."""
+    """Register the four tools; returns `end(reason)` for the kill switch and the settings.
+    `check` looks whether a step had an effect (None: this device does not look);
+    `notice_visible` says whether anything can show that a session is running."""
     state: dict[str, str] = {}
     timers: list[asyncio.TimerHandle] = []
+    steps = Steps()
+    #: One step at a time, or one step's effect would count for another.
+    turn = asyncio.Lock()
 
     def end(reason: str) -> None:
         computer.halt()
+        steps.clear()
         while timers:
             timers.pop().cancel()
         computer.end_session(reason)
@@ -130,9 +158,103 @@ def register_computer_tools(
                 end(str(exc))
             return {"ok": False, "error": str(exc)}
 
+    async def act(step: Step, seen: str, send: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+        """Send one step and judge it. `seen`: how - "screen", "cursor-key" (too small to call a
+        failure), "arrived" (the pointer itself was checked), or why nothing can be seen."""
+        async with turn:
+            if computer.active and not notice_visible():
+                end("the notice cannot be shown")
+                return {"ok": False, "sent": False, "error": _NO_NOTICE}
+            if steps.used_up(step):
+                return {
+                    "ok": False,
+                    "sent": False,
+                    "effect": "unchanged",
+                    "give_up": True,
+                    "error": _GIVEN_UP,
+                }
+            session = computer.session
+
+            def stopped() -> str | None:
+                return "stopped" if session is None else computer.interrupted(session)
+
+            def close(reason: str) -> None:
+                if computer.session in (session, None):  # not a session opened since
+                    end(reason)
+
+            looks = seen in ("screen", "cursor-key")
+            baseline = Baseline(why="this device does not check the screen")
+            if looks and check is not None and computer.active:
+                baseline = await check.before(stopped)
+                if baseline.stopped:
+                    close(baseline.stopped)
+                    error = f"{baseline.stopped}; nothing was sent"
+                    return {"ok": False, "sent": False, "error": error}
+            result = checked(send)
+            if not result["ok"]:
+                return result
+            result["sent"] = True
+            if looks:
+                await judge(result, step, seen, baseline, stopped, close)
+            elif seen == "arrived":
+                result["effect"] = "arrived"
+            else:
+                result.update(effect="unknown", why=seen, note=_UNCHECKED)
+            return spent(result)
+
+    async def judge(
+        result: dict[str, Any],
+        step: Step,
+        seen: str,
+        baseline: Baseline,
+        stopped: Callable[[], str | None],
+        close: Callable[[str], None],
+    ) -> None:
+        effect, why = "unknown", baseline.why
+        if check is not None:
+            verdict = await check.after(baseline, stopped)
+            if verdict.stopped:
+                close(verdict.stopped)
+                error = f"{verdict.stopped}; the step had been sent, its effect was not checked"
+                result.update(ok=False, effect="unknown", error=error)
+                return
+            effect, why = verdict.effect, verdict.why
+        if effect == "unchanged" and seen == "cursor-key":
+            effect, why = "unknown", "a moving text cursor is too small to see"
+        if effect == "changed":
+            steps.record(step, "changed")
+            result.update(
+                effect="changed", note="the screen changed; that alone does not prove success"
+            )
+        elif effect == "unknown":
+            result.update(effect="unknown", why=why, note=_UNCHECKED)
+        else:
+            steps.record(step, "unchanged")
+            tries = steps.failures(step)
+            result.update(
+                ok=False,
+                effect="unchanged",
+                attempts=tries,
+                give_up=tries >= SAME_STEP,
+                error=_GIVEN_UP
+                if tries >= SAME_STEP
+                else "sent, but nothing visibly changed; try once more at most, or do it "
+                "differently",
+            )
+            if steps.in_a_row >= IN_A_ROW:
+                result.update(
+                    give_up=True,
+                    session_ended=True,
+                    error=f"{IN_A_ROW} steps in a row had no visible effect, so the session has "
+                    "ended; tell the user what you tried",
+                )
+                close("nothing had a visible effect")
+
     async def start(arguments: dict[str, Any]) -> dict[str, Any]:
         payload = SessionStartInput.model_validate(arguments)
         unremember()
+        if not notice_visible():
+            return {"ok": False, "error": _NO_NOTICE}
         cfg = config()
         minutes = min(payload.minutes or cfg.session_minutes, cfg.session_minutes)
 
@@ -159,18 +281,34 @@ def register_computer_tools(
 
     async def pointer(arguments: dict[str, Any]) -> dict[str, Any]:
         payload = PointerInput.model_validate(arguments)
-        result = checked(
+        wheel = "up" if payload.amount > 0 else "down" if payload.amount < 0 else ""
+        seen = "screen"
+        if payload.action == "move":
+            seen = "arrived" if payload.x is not None else "nothing was moved"
+        return await act(
+            (payload.action, payload.x, payload.y, wheel),
+            seen,
             lambda: {
                 "ok": True,
                 "done": computer.pointer(payload.action, payload.x, payload.y, payload.amount),
-            }
+            },
         )
-        return spent(result) if result["ok"] else result
 
     async def keys(arguments: dict[str, Any]) -> dict[str, Any]:
         payload = KeysInput.model_validate(arguments)
-        result = checked(lambda: {"ok": True, "pressed": computer.keys(payload.combo)})
-        return spent(result) if result["ok"] else result
+        try:
+            mods, key = parse_combo(payload.combo)
+        except ComputerUseError as exc:
+            return {"ok": False, "error": str(exc)}
+        name = "+".join([*sorted(mods), key])
+        seen = "cursor-key" if key in _CURSOR_KEYS else "screen"
+        if name in _UNSEEN_KEYS:
+            seen = "this key changes nothing that can be seen"
+        return await act(
+            ("keys", name),
+            seen,
+            lambda: {"ok": True, "pressed": computer.keys(payload.combo)},
+        )
 
     async def stop(_arguments: dict[str, Any]) -> dict[str, Any]:
         was_open = computer.active

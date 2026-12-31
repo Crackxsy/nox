@@ -348,6 +348,23 @@ def voice_satellite_line(request: dict[str, Any], language: str = "de") -> str:
     return text.format(name=name.strip()[:64])
 
 
+_CONTROL_LINE = {
+    "de": "Ist die Bildschirmaufnahme eingeschaltet, vergleicht Nox vor und nach jedem Schritt "
+    "den ersten Bildschirm, ohne die Bilder zu speichern oder zu senden.",
+    "en": "With screen capture switched on, Nox compares the first screen before and after each "
+    "step, without storing or sending the pictures.",
+}
+
+
+def screen_check_line(request: dict[str, Any], language: str = "de") -> str:
+    """The dialog's line for a computer-use session here: what Nox looks at while it runs."""
+    if (request.get("tool"), request.get("action")) != ("computer", "session_start"):
+        return ""
+    if permission_device(request)[0]:
+        return ""  # another computer's screen is not compared
+    return _CONTROL_LINE["de" if language.startswith("de") else "en"]
+
+
 def permission_reply(
     request: dict[str, Any], *, allow: bool, remember: bool, pin: str = ""
 ) -> dict[str, Any]:

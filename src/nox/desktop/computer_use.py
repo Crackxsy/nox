@@ -833,6 +833,31 @@ class ComputerUse:
         log.warning("desktop.computer_use_ended", reason=reason)
         return True
 
+    @property
+    def session(self) -> Session | None:
+        return self._session
+
+    def interrupted(self, session: Session) -> str | None:
+        """Why the looking after a step of `session` stops now, or None: a stop, the end of the
+        session, the kill switch or the hotkey. A used-up action budget does not count - the last
+        step is checked like any other."""
+        if self._session is not session:
+            return "stopped: the session has ended"
+        try:
+            if self._clock() >= session.until:
+                self.end_session("session over")
+                return "the session's time is up"
+            if self._stopped():
+                return "stopped"
+            if self._sender is None:
+                self._sender = self._make_sender()
+            if self._sender.stop_pressed():
+                self.end_session("stop hotkey")
+                return "stopped by the user's hotkey"
+        except Exception:  # noqa: BLE001 - whether to stop cannot be read: stop
+            return "whether to stop cannot be read"
+        return None
+
     # -- guards --------------------------------------------------------------------------------
 
     def _guard(self) -> Sender:
