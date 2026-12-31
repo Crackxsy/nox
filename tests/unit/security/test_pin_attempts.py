@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import threading
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 
 from nox.data.db import Database
 from nox.security.pin_attempts import PinAttemptState, SqlitePinAttemptStore
+from nox.security.secrets import InMemorySecretStore, PinManager
 
 
 def test_the_counter_survives_a_new_store_on_the_same_database(tmp_path: Path) -> None:
@@ -55,4 +56,42 @@ def test_a_save_from_another_thread_waits_for_a_transaction_on_the_shared_connec
     assert not saver.is_alive()
     assert db.fetch_one("SELECT count(*) FROM notes")[0] == 2  # type: ignore[index]
     assert store.load().failed == 2
+    db.close()
+
+
+@pytest.mark.parametrize(
+    ("table", "column", "garbage"),
+    [
+        ("pin_attempts", "locked_until", "not a date"),
+        ("pin_attempts", "locked_until", "2026-10-19T12:00:00"),  # no time zone
+        ("pin_attempts", "failed", "many"),
+        ("pin_attempts", "failed", -1000),
+        ("pin_guard", "locked_mono", "soon"),
+        ("pin_guard", "locked_mono", float("inf")),
+    ],
+)
+def test_a_damaged_lockout_entry_counts_as_one_lockout_that_ends(
+    tmp_path: Path, table: str, column: str, garbage: object
+) -> None:
+    db = Database(tmp_path / "nox.db")
+    now = [datetime(2026, 10, 19, 12, 0, tzinfo=UTC)]
+    run = [1000.0]
+    pin = PinManager(
+        InMemorySecretStore(),
+        attempts=SqlitePinAttemptStore(
+            db.connection, lock=db.lock, clock=lambda: now[0], monotonic=lambda: run[0]
+        ),
+        clock=lambda: now[0],
+        monotonic_clock=lambda: run[0],
+    )
+    pin.set_pin("246810")
+    db.execute(f"UPDATE {table} SET {column} = ?", (garbage,))  # noqa: S608 - fixed names
+
+    refused = pin.verify_pin("246810")
+
+    assert not refused.ok and refused.locked
+    # One lockout, not a new one with every look: the owner is never shut out for good.
+    now[0] += timedelta(minutes=16)
+    run[0] += 16 * 60
+    assert pin.verify_pin("246810").ok
     db.close()
