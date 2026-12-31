@@ -40,6 +40,7 @@ from nox.core.events import E, Event, EventBus
 from nox.core.feedback import Failed, Feedback, Receipt
 from nox.core.hooks import NamedHooks
 from nox.core.logging import get_logger
+from nox.core.modes import unvouched
 from nox.core.state import Mode, StateManager
 from nox.core.toolloop import ActiveTurn, ToolEvent, ToolLoop
 from nox.security.taint import FOLLOW_UP_CONVERSATION, UNTRUSTED_CONVERSATIONS
@@ -902,6 +903,8 @@ class Orchestrator:
         # `from_satellites`, as an untrusted turn's), and "neues Gespräch" does not discard the
         # conversation or end its grants: the text goes on like any other untrusted turn.
         satellite = channel.startswith(UNTRUSTED_CONVERSATIONS)
+        # Words that may not be the user's never count as theirs for a mode switch.
+        doubtful = untrusted or satellite or follow_up
         # Exactly the local voice channel: typed chat, phone bridge, stream and node satellites
         # never reach the switch, whatever they say.
         if channel == VOICE_CHANNEL and self.private_command is not None:
@@ -947,7 +950,8 @@ class Orchestrator:
                     else None
                 )
             else:
-                spoken = await self.preset_gate.handle(text, language, turn.conversation)
+                with unvouched(doubtful):
+                    spoken = await self.preset_gate.handle(text, language, turn.conversation)
             if spoken is not None:
                 turn.fast_path = "preset"
                 say = speak_enabled
@@ -974,7 +978,8 @@ class Orchestrator:
             )
 
         if self.mode_gate is not None and not satellite and not follow_up:
-            spoken = await self.mode_gate.handle(text, language)
+            with unvouched(doubtful):
+                spoken = await self.mode_gate.handle(text, language)
             if spoken is not None:
                 turn.fast_path = "mode"
                 return await self._deliver_fast_path(

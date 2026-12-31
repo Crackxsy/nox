@@ -261,6 +261,8 @@ answer its built-in commands in work mode.
 A cloud answer under way when `work` or `offline` takes over is interrupted, as in private mode.
 Only you lift the two: by voice, in the dashboard or with your own preset's phrase or button. A
 starting game or stream, a scheduled preset or a model running a preset changes nothing about them.
+The same goes for words that may not be yours, such as chat while Nox controls a paired PC. While a
+game runs, the local model stays off the graphics card, in work mode too.
 
 ## Chat mood
 

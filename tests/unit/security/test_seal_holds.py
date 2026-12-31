@@ -11,6 +11,7 @@ import pytest
 from nox.ai.tooluse import OfferedTool
 from nox.core.bus import AsyncEventBus
 from nox.core.events import E, Event
+from nox.core.mode_intents import ModeGate
 from nox.core.modes import (
     ModeGuard,
     ModeSealedError,
@@ -28,6 +29,7 @@ from nox.paths import PROFILES_DIR
 from nox.rl.services import RlModeBridge
 from nox.security.privacy import PrivacyService
 from nox.security.profiles import YamlProfileProvider
+from tests.unit.fakes import make_orchestrator
 
 GAME = {"game": "rocket_league"}
 
@@ -210,6 +212,56 @@ async def test_a_game_leaves_the_offline_profile_in_force() -> None:
 
     assert setup.engine.active == "offline"
     assert not setup.privacy.allows_cloud()
+
+
+# -- words that may not be the person's ---------------------------------------------------------
+
+
+class _PresetWithModeStep:
+    """A preset phrase whose step leaves for companion, as `nox.presets.install` runs it."""
+
+    def __init__(self, setup: _Setup) -> None:
+        self.setup = setup
+
+    def claims(self, _text: str) -> bool:
+        return True
+
+    async def handle(self, _text: str, _language: str, _conversation: str = "") -> str:
+        try:
+            await self.setup.switch(Mode.COMPANION, by="preset", by_person=True)
+        except ModeSealedError:
+            return "nicht geklappt"
+        return "erledigt"
+
+
+@pytest.mark.parametrize("gate", ["mode_gate", "preset_gate"])
+@pytest.mark.parametrize("untrusted", [True, False])
+async def test_untrusted_chat_cannot_lift_the_work_mode(gate: str, untrusted: bool) -> None:
+    setup = _Setup("work", Mode.WORK)
+    orch = make_orchestrator()[0]
+    if gate == "mode_gate":
+
+        async def switch(mode: Mode) -> str:
+            return await setup.switch(mode, by="voice", by_person=True)
+
+        orch.mode_gate = ModeGate(
+            switch=switch,
+            current_mode=lambda: str(setup.state.get("assistant.mode")),
+            stream_plugins=list,
+        )
+    else:
+        orch.preset_gate = _PresetWithModeStep(setup)
+
+    turn = await orch.handle_text(
+        "normaler Modus", language="de", speak=False, channel="chat:x", untrusted=untrusted
+    )
+
+    assert setup.engine.active == ("work" if untrusted else "companion")
+    if untrusted and gate == "mode_gate":
+        assert "selbst" in turn.response  # said why, not "the profile could not be loaded"
+    # The mark ends with the turn: the next click is the person's again.
+    await setup.switch(Mode.COMPANION, by="dashboard", by_person=True)
+    assert setup.engine.active == "companion"
 
 
 # -- the indicators -------------------------------------------------------------------------------

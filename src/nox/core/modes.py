@@ -22,7 +22,9 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-from collections.abc import Callable, Coroutine, Sequence
+from collections.abc import Callable, Coroutine, Iterator, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -47,6 +49,7 @@ __all__ = [
     "resume_profile",
     "switch_mode",
     "unseals",
+    "unvouched",
 ]
 
 #: The profile each mode runs under. A mode not listed here runs under `DEFAULT_PROFILE`.
@@ -114,6 +117,20 @@ class ModePinRequiredError(ModeSwitchError):
 
 class ModeSealedError(ModeSwitchError):
     """A switch the person did not ask for would reopen the cloud or the memory."""
+
+
+#: Set while the words being acted on may not be the person's own (`unvouched`).
+_UNVOUCHED: ContextVar[bool] = ContextVar("nox_mode_words_unvouched", default=False)
+
+
+@contextmanager
+def unvouched(active: bool) -> Iterator[None]:
+    """While `active`, no switch counts as the person's own, whatever the caller says."""
+    token = _UNVOUCHED.set(active)
+    try:
+        yield
+    finally:
+        _UNVOUCHED.reset(token)
 
 
 class _Rule(Protocol):
@@ -293,6 +310,14 @@ def guard_for(security: Any, config: Any) -> ModeGuard:
 def refusal_sentence(error: ModeSwitchError, language: str) -> str:
     """What the person is told when a switch did not happen."""
     german = not language.lower().startswith("en")
+    if isinstance(error, ModeSealedError):
+        return (
+            "Aus dem Arbeits- oder Offline-Profil wechsle ich nur, wenn du es selbst sagst "
+            "oder im Dashboard wählst."
+            if german
+            else "I only leave the work or offline profile when you say so yourself or pick it "
+            "in the dashboard."
+        )
     if error.fallback:
         return (
             "Der Modus wurde nicht gewechselt: das Sicherheitsprofil lässt sich nicht "
@@ -461,7 +486,7 @@ async def switch_mode(
     """
     profile = profile_for(mode)
     before: _Profile = engine.active_profile()
-    if not by_person and unseals(engine, guard, profile):
+    if (not by_person or _UNVOUCHED.get()) and unseals(engine, guard, profile):
         log.info("security.mode_switch_kept_closed", mode=mode.value, by=by)
         raise ModeSealedError(f"only you can leave the {before.id} profile")
     try:
