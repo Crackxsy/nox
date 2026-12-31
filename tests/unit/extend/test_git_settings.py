@@ -496,7 +496,10 @@ async def test_a_branch_that_is_already_there_is_never_moved(workspace: Path) ->
     assert git(workspace, "rev-parse", git(workspace, "branch", "--list", "nox/*").strip()) == (
         start + "\n"
     )
-    assert_untouched(workspace)
+    assert branch_of(workspace) == "develop"
+    assert git(workspace, "status", "--porcelain") == ""
+    (kept,) = (workspace / ".nox-proposals").glob("*-kept-*")  # the work is not thrown away
+    assert (kept / "README.md").read_text(encoding="utf-8") == "changed\n"
 
 
 async def test_a_cancelled_session_leaves_no_folder_and_runs_nothing(
