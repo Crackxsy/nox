@@ -115,6 +115,15 @@ def test_the_pointer_is_watched_only_while_the_figure_is_shown(
     assert not hover.window.hover_timer.isActive()
 
 
+def test_a_hidden_window_comes_back_solid(qapp: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    hover = Hover(monkeypatch)
+    hover.window.show()
+    hover.window.set_hit_regions(REGIONS)
+    hover.move_to(70, 150)
+    hover.window.hide()
+    assert hover.styles == [True, False]
+
+
 def test_the_boxes_arrive_from_a_real_page(qapp: Any) -> None:
     window = PetWindow(ShellState(), monitors=lambda: [SCREEN])
     loaded: list[bool] = []

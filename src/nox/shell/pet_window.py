@@ -334,6 +334,7 @@ class PetWindow(QWidget):
 
     def hideEvent(self, event: object) -> None:  # noqa: N802 - Qt API
         self.hover_timer.stop()
+        self._pass_clicks(False)  # nobody watches the pointer now
         super().hideEvent(event)  # type: ignore[arg-type]
 
     # -- drag ------------------------------------------------------------------------------------
