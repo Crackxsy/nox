@@ -310,3 +310,49 @@ async def test_a_live_applier_switches_on_only_for_true_itself(
     assert _read(core.config, path) is True
     await apply(False)
     assert _read(core.config, path) is False
+
+
+@pytest.mark.parametrize(
+    ("content", "line"),
+    [(b"identity:\n  name: [offen\n", "line 3"), (b"identity:\n  name: \xff\xfe\n", "")],
+)
+async def test_a_broken_user_yaml_is_said_in_words_not_as_internal(
+    core: FakeCore, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, content: bytes, line: str
+) -> None:
+    user = tmp_path / "user.yaml"
+    user.write_bytes(content)
+    monkeypatch.setenv("NOX_USER_CONFIG", str(user))
+    runtime = install(core)
+    try:
+        with pytest.raises(IpcError) as refused:
+            await _call(core, "config.set", {"values": {"voice.stt.wake_word": "Luna"}})
+
+        assert refused.value.code == "config.unreadable"
+        assert "user.yaml" in refused.value.message and line in refused.value.message
+        # Nothing of the file's content is repeated, and it stays as it was.
+        assert "offen" not in refused.value.message
+        assert user.read_bytes() == content
+    finally:
+        await runtime.stop()
+
+
+async def test_config_set_live_applies_the_privacy_zones(
+    core: FakeCore, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("NOX_USER_CONFIG", str(tmp_path / "user.yaml"))
+    seen: list[list[str]] = []
+
+    async def set_zones(zones: list[str], *, by: str) -> None:
+        seen.append(zones)
+
+    core.security.privacy.set_zones = set_zones  # type: ignore[attr-defined]
+    runtime = install(core)
+    try:
+        wanted = [*core.config.privacy.zones, "Tagebuch"]
+        result = await _call(core, "config.set", {"values": {"privacy.zones": wanted}})
+
+        assert result["applied"] == ["privacy.zones"]
+        assert seen == [wanted]
+        assert core.config.privacy.zones == wanted
+    finally:
+        await runtime.stop()

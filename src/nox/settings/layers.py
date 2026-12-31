@@ -17,6 +17,8 @@ import io
 import os
 import re
 import shutil
+import tempfile
+import threading
 from collections.abc import Mapping, MutableMapping
 from datetime import UTC, datetime
 from pathlib import Path
@@ -33,6 +35,9 @@ from nox.paths import user_config_path
 #: Where copies of `user.yaml` are kept before Nox changes it, and how many.
 BACKUP_FOLDER = "config-backups"
 KEPT_COPIES = 10
+
+#: One read-merge-replace of `user.yaml` at a time in this process.
+_WRITING = threading.Lock()
 
 #: `<repo>/config/defaults.yaml` - from `nox.paths`, not from the working directory or this file's
 #: depth, so a plugin worker, a test and an installed copy all find the file the core uses.
@@ -53,6 +58,12 @@ class UserConfigError(ValueError):
     Raised instead of writing: a syntax error in a hand-edited file must not cost the user the
     rest of the file, and it must not be silently "fixed" by overwriting it with a fresh document.
     """
+
+    def __init__(self, message: str, *, cause: Exception | None = None) -> None:
+        super().__init__(message)
+        mark = getattr(cause, "problem_mark", None)
+        #: The line the parser stopped at, counted from 1; None when it does not say.
+        self.line: int | None = None if mark is None else mark.line + 1
 
 
 def default_user_config_path(appdata: Path | str | None = None) -> Path:
@@ -102,8 +113,8 @@ def load_existing_user_layer(path: Path) -> dict[str, Any]:
         return {}
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except yaml.YAMLError as exc:
-        raise UserConfigError(f"{path} is not valid YAML: {exc}") from exc
+    except (yaml.YAMLError, UnicodeDecodeError) as exc:
+        raise UserConfigError(f"{path} is not valid YAML: {exc}", cause=exc) from exc
     return data if isinstance(data, dict) else {}
 
 
@@ -133,7 +144,7 @@ def _load_round_trip(path: Path, editor: YAML) -> tuple[Any, str]:
     try:
         document = editor.load(text)
     except YAMLError as exc:
-        raise UserConfigError(f"{path} is not valid YAML: {exc}") from exc
+        raise UserConfigError(f"{path} is not valid YAML: {exc}", cause=exc) from exc
     if isinstance(document, MutableMapping):
         return document, ""
     comments_only = all(
@@ -178,7 +189,9 @@ def keep_copy(path: Path, *, now: datetime | None = None) -> Path:
 def _replace_file(path: Path, text: str) -> None:
     """Write `text` to `path` in one step, so an interrupted write cannot leave half a file."""
     target = path.resolve() if path.is_symlink() else path
-    temporary = target.with_name(f"{target.name}.tmp-{os.getpid()}")
+    handle, name = tempfile.mkstemp(dir=target.parent, prefix=f"{target.name}.tmp-")
+    os.close(handle)
+    temporary = Path(name)
     try:
         temporary.write_text(text, encoding="utf-8")
         if target.exists():
@@ -199,6 +212,11 @@ def write_user_config(path: Path, patch: Mapping[str, Any]) -> dict[str, Any]:
 
     Raises `UserConfigError` - leaving the file untouched - when it does not parse as YAML.
     """
+    with _WRITING:
+        return _write_merged(path, patch)
+
+
+def _write_merged(path: Path, patch: Mapping[str, Any]) -> dict[str, Any]:
     editor = _round_trip_yaml()
     document, header = _load_round_trip(path, editor)
     if document is None:

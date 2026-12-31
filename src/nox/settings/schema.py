@@ -28,6 +28,7 @@ from pydantic.fields import FieldInfo
 from nox.core.config import NoxConfig
 from nox.paths import PLUGINS_DIR, nox_home
 from nox.plugins.manifest import discover_manifest_paths
+from nox.security.privacy import BUILTIN_ZONES
 from nox.settings.devices import device_choices
 from nox.voice.models import engine_models_dir
 
@@ -67,6 +68,9 @@ EDITABLE_PATHS: dict[str, str] = {
     "privacy.capture.microphone": "privacy",
     "privacy.capture.camera": "privacy",
     "privacy.capture.screen": "privacy",
+    # Apps, window words and the shipped areas Nox never looks at. Adding is free; taking one
+    # away is a security change (`nox.settings.editor`).
+    "privacy.zones": "privacy",
     "security.profile": "privacy",
     # Days a conversation's text is kept: 0 keeps none, `null` ("forever") keeps it all. Read at
     # start. A privacy setting, so the PIN gate applies.
@@ -133,6 +137,7 @@ LIVE_APPLY_PATHS: frozenset[str] = frozenset(
         "privacy.capture.microphone",
         "privacy.capture.camera",
         "privacy.capture.screen",
+        "privacy.zones",
         "pet.variant",
         # Read before every sentence; switching it off takes the caption down at once.
         "pet.subtitles",
@@ -334,6 +339,9 @@ def describe(path: str, config: NoxConfig | None = None) -> ConfigFieldSpec:
         kind = "multi" if kind == "list[str]" else "enum"
     if path in HOTKEY_PATHS:
         kind = "hotkey"
+    if path == "privacy.zones":
+        # The shipped areas, to tick; the user's own entries are typed beside them.
+        options = list(BUILTIN_ZONES)
     low, high = _bounds(field)
     return ConfigFieldSpec(
         path=path,

@@ -38,7 +38,11 @@ from nox.ipc.errors import ERR_PERMISSION, IpcError
 from nox.ipc.roles import LOCAL_UI_ROLES, UI_ROLES
 from nox.settings.devices import OUTPUT_DEVICES, voice_worker_request
 from nox.settings.editor import Applier, ConfigEditor
-from nox.settings.layers import resolve_defaults_path, resolve_user_config_path
+from nox.settings.layers import (
+    UserConfigError,
+    resolve_defaults_path,
+    resolve_user_config_path,
+)
 from nox.settings.personality import PERSONALITY_FILENAME, PersonalityFile
 from nox.settings.schema import LIVE_APPLY_PATHS
 from nox.settings.secrets_ipc import SecretsService
@@ -49,6 +53,9 @@ log = get_logger(__name__)
 
 #: How often the background task checks whether the Twitch token is close to expiring.
 TOKEN_REFRESH_INTERVAL_S = 300.0
+
+#: `config.set` while `user.yaml` does not parse.
+ERR_CONFIG_UNREADABLE = "config.unreadable"
 
 #: Consecutive refresh failures after which the chat connection is reported as limited. A token
 #: that cannot be refreshed will expire, and a silent retry loop would let that happen
@@ -211,6 +218,11 @@ def build_appliers(core: _Core) -> dict[str, Applier]:
 
         return apply
 
+    async def set_privacy_zones(value: Any) -> None:
+        zones = [str(entry) for entry in value]
+        await core.security.privacy.set_zones(zones, by="settings")
+        config.privacy.zones = zones
+
     async def set_computer_use(value: Any) -> None:
         # Read before every input event, so switching it off ends a running session at once.
         config.desktop.computer_use.enabled = _on(value)
@@ -274,6 +286,7 @@ def build_appliers(core: _Core) -> dict[str, Applier]:
         "privacy.capture.microphone": capture_applier("microphone"),
         "privacy.capture.camera": capture_applier("camera"),
         "privacy.capture.screen": capture_applier("screen"),
+        "privacy.zones": set_privacy_zones,
         "presets.enabled": set_presets_enabled,
         "presets.actions": set_presets_actions,
         "presets.items": set_presets_items,
@@ -451,6 +464,15 @@ def _register(
             return await editor.apply(p.values, by=ctx.role, pin=p.pin)
         except PermissionError as exc:
             raise IpcError(ERR_PERMISSION, str(exc)) from exc
+        except UserConfigError as exc:
+            # Only the line number: the parser's text would repeat the file's content and path.
+            where = f" (line {exc.line})" if exc.line else ""
+            raise IpcError(
+                ERR_CONFIG_UNREADABLE,
+                f"user.yaml cannot be read{where}. Nothing was changed. Correct the file, or "
+                "restore the newest copy from the config-backups folder beside it.",
+                details={"line": exc.line},
+            ) from exc
 
     async def h_pin_status(_ctx: RequestContext, _p: EmptyPayload) -> dict[str, Any]:
         """Whether a PIN is configured - never the PIN, its hash, its length or its algorithm.

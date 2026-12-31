@@ -200,6 +200,11 @@ BUILTIN_ZONES: dict[str, ZoneSpec] = {
             "*sfirm*",
             "*kreditkarte*",
             "*american express*",
+            "*postfinance*",
+            "*1822direkt*",
+            "*fyrst*",
+            "*bunq*",
+            "*raiffeisen*",
         ],
         processes=[
             "starmoney*",
@@ -259,6 +264,16 @@ BUILTIN_ZONES: dict[str, ZoneSpec] = {
             "*gehaltsabrechnung*",
             "*arztbrief*",
             "*befund*",
+            "*finanzamt*",
+            "*mein elster*",
+            "*elster online*",
+            "*patientenportal*",
+            "*praxisportal*",
+            "*patientenakte*",
+            "*krankenkasse*",
+            "*doctolib*",
+            "*diagnose*",
+            "*psychotherap*",
         ],
         paths=[
             "*/dokumente/privat/*",
@@ -303,6 +318,38 @@ def _build_zone(item: str | Mapping[str, Any] | ZoneSpec) -> ZoneSpec:
     return ZoneSpec.model_validate(data)
 
 
+#: The zone id of every entry the user wrote themselves. One id for all of them: an entry can
+#: name something private, and zone ids are audited and put on the bus.
+OWN_ZONE = "own"
+
+
+def _literal(text: str) -> str:
+    """`text` as a glob that means exactly itself."""
+    return "".join(f"[{char}]" if char in "*?[" else char for char in text)
+
+
+def configured_zones(entries: Sequence[str]) -> tuple[ZoneSpec, ...]:
+    """The zones of `privacy.zones`. An entry is the id of a shipped zone; anything else is a
+    program name or a word of a window title, and protects every window and path that holds it."""
+    zones: list[ZoneSpec] = []
+    for entry in entries:
+        text = entry.strip()
+        shipped = BUILTIN_ZONES.get(text.lower())
+        if shipped is not None:
+            zones.append(shipped)
+        elif text:
+            pattern = f"*{_literal(text)}*"
+            zones.append(
+                ZoneSpec(
+                    id=OWN_ZONE,
+                    window_titles=[pattern],
+                    processes=[pattern],
+                    paths=[f"*{_literal(text.replace(chr(92), '/'))}*"],
+                )
+            )
+    return tuple(zones)
+
+
 class PrivacyService:
     """Owns the live PrivacyState; implements `PrivacyStateProvider` for the permission engine."""
 
@@ -328,6 +375,9 @@ class PrivacyService:
         self._capture: dict[str, bool] = flags
         self._zones: tuple[ZoneSpec, ...] = tuple(_build_zone(z) for z in zones)
         self._active_zone: str | None = None
+        #: The window in front as last observed, so that changed zones apply to it at once.
+        #: Held in memory only, never logged or published.
+        self._foreground: tuple[str, str] = ("", "")
         self._panic = False
         self._private_session = False
         self._store_path = store_path
@@ -354,7 +404,7 @@ class PrivacyService:
         return cls(
             mode=PrivacyMode(privacy_config.mode),
             capture=privacy_config.capture.model_dump(),
-            zones=list(privacy_config.zones),
+            zones=configured_zones(privacy_config.zones),
             **kwargs,
         )
 
@@ -566,6 +616,7 @@ class PrivacyService:
 
     async def observe_foreground(self, window_title: str, process_name: str = "") -> str | None:
         """Update the active zone from the foreground window; emits capture_changed on change."""
+        self._foreground = (window_title, process_name)
         zone = self.match_zone(window_title, process_name)
         if zone == self._active_zone:
             return zone
@@ -588,6 +639,20 @@ class PrivacyService:
         return zone
 
     # ---- write side ------------------------------------------------------------------------------
+
+    async def set_zones(self, entries: Sequence[str], *, by: str) -> None:
+        """Replace the zones with those of `privacy.zones`. Whether the caller may take one away
+        is decided before (`nox.settings.editor`)."""
+        self._zones = configured_zones(entries)
+        self._audit.append(
+            actor=by,
+            action="zones.set",
+            target="",
+            decision="allow",
+            result="ok",
+            details={"count": str(len(self._zones))},
+        )
+        await self.observe_foreground(*self._foreground)
 
     async def set_mode(
         self, mode: PrivacyMode, *, by: str = "user", confirmed: bool = False
