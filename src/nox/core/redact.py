@@ -248,15 +248,18 @@ def _name_pattern(names: tuple[str, ...]) -> re.Pattern[str]:
     return re.compile(rf"(?i)(?<![^\W_])(?:{either})(?![^\W_])")
 
 
-def mask_personal(text: str) -> str:
-    """Everything `mask_secrets` hides, plus what identifies a person."""
+def mask_personal(text: str, *, contact: bool = True) -> str:
+    """Everything `mask_secrets` hides, plus what identifies a person.
+
+    Without `contact`, phone numbers, IP and street addresses and the account name outside a home
+    folder stay: for words the user is meant to read."""
     for pattern in (_LOG_HEADER, _LOG_URL_PASSWORD):
         text = pattern.sub(lambda m: m.group(1) + HIDDEN, text)
     text = mask_secrets(text)
     if "@" in text:
         text = _EMAIL.sub(lambda m: "[email]" if m.group(1) else m.group(0), text)
     text = _IBAN.sub(lambda m: "[iban]" if _is_iban(m.group(0)) else m.group(0), text)
-    names = _account_names(text)
+    names = _account_names(text) if contact else ()
     text = _HOME.sub(lambda m: m.group(1) + "[user]", text)
     if names:
         # In a path, or as the whole value. A sentence that greets the person stays as it is.
@@ -265,12 +268,13 @@ def mask_personal(text: str) -> str:
             text = pattern.sub("[user]", text)
         elif pattern.fullmatch(text):
             text = "[user]"
-    if ":" in text:
-        text = _IPV6.sub(_ipv6, text)
-    text = _IPV4.sub(_ipv4, text)
-    for phone in (_PHONE_COUNTRY, _PHONE_NATIONAL, _PHONE_GROUPED):
-        text = phone.sub(_phone, text)
-    text = _STREET.sub(_street, text)
-    text = _STREET_EN.sub("[address]", text)
+    if contact:
+        if ":" in text:
+            text = _IPV6.sub(_ipv6, text)
+        text = _IPV4.sub(_ipv4, text)
+        for phone in (_PHONE_COUNTRY, _PHONE_NATIONAL, _PHONE_GROUPED):
+            text = phone.sub(_phone, text)
+        text = _STREET.sub(_street, text)
+        text = _STREET_EN.sub("[address]", text)
     text = _HEX.sub("[hex]", text)
     return _B64.sub("[b64]", text)
