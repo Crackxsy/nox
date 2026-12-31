@@ -31,6 +31,10 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 
 ### Changed (check these after an update)
 
+- Routines can call any tool; programs a routine opens stay running; a routine phrase inside a
+  negation or a longer sentence no longer starts it.
+- Nox's browser uses fields and buttons by number; web search is not offered while no search
+  server is set.
 - A computer-use session names one program; another program in front ends it. The user guide now
   describes mouse and key combinations.
 The [release notes](docs/releases/v0.6.0.md) list what else to check.
@@ -272,6 +276,8 @@ The [release notes](docs/releases/v0.6.0.md) list what else to check.
   group is refused unless every member is in an allowed room.
 
 ### Added
+- Nox opens installed programs, web pages, files and folders by name, after asking; it searches
+  your folders and reads Office documents.
 - "Vergiss, dass …" / "forget that …" removes remembered facts after asking which.
 - "In 10 Minuten nochmal" / "Schlummern" puts off the reminder that just went off.
 - A notice when Nox is given up without a window or the window stays gone, with a retry.
