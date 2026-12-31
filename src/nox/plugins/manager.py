@@ -400,6 +400,9 @@ class PluginState(StrEnum):
 #: States in which a plugin worker process is expected to exist.
 #: How long a stop waits for a sandbox start under way; the stop hook it runs in has 2 s.
 START_WAIT_S = 1.0
+#: A panic pressed again this soon after a worker answered one counts as the same press: that
+#: worker is gone or going by then and cannot be asked twice.
+PANIC_REPEAT_S = 2.0
 _LIVE_STATES = frozenset(
     {PluginState.SPAWNED, PluginState.REGISTERED, PluginState.RUNNING, PluginState.STOPPING}
 )
@@ -457,6 +460,8 @@ class PluginRecord:
     restarts: int = 0
     restart_times: list[float] = field(default_factory=list)
     stopping: bool = False
+    #: The last answer to a panic and when it came (event loop time); see `PANIC_REPEAT_S`.
+    panic_answer: tuple[float, str] | None = None
     monitor: asyncio.Task[None] | None = None
     registered: asyncio.Event = field(default_factory=asyncio.Event)
 
@@ -812,7 +817,23 @@ class PluginManager:
         """Kill-switch hook: `plugin.stop` to every worker, then terminate what has not stopped.
         Every plugin is tried; `PluginStopError` when one failed or its process still runs.
         `panic_answers` is filled, also when this call fails or is cancelled, with what each
-        plugin answered about a panic to this call."""
+        plugin answered about a panic: to this call, or to one just before it."""
+        called = asyncio.get_running_loop().time()
+        try:
+            await self._stop_every(reason, ack_timeout_s, panic_answers)
+        finally:
+            if panic_answers is not None:
+                for rec in self._records.values():
+                    at, answer = rec.panic_answer or (0.0, "")
+                    if answer and at >= called - PANIC_REPEAT_S:
+                        panic_answers.setdefault(rec.plugin_id, answer)
+
+    async def _stop_every(
+        self,
+        reason: str,
+        ack_timeout_s: float | None,
+        panic_answers: dict[str, str] | None,
+    ) -> None:
         self._halts += 1
         starting = dict(self._starting)
         live = [rec for rec in self._records.values() if rec.state in _LIVE_STATES or _alive(rec)]
@@ -1009,6 +1030,7 @@ class PluginManager:
         env["NOX_PLUGINS_DIR"] = str(rec.path.parent)
         command = [*self._worker_command, "--plugin", rec.plugin_id]
         rec.stopping = False
+        rec.panic_answer = None
         rec.registered = asyncio.Event()
         if rec.origin == ORIGIN_SELF_BUILT:
             # Code a model wrote: only ever inside the sandbox, never as a user-rights process.
@@ -1174,8 +1196,10 @@ class PluginManager:
                     ),
                     timeout=timeout,
                 )
-                if panic_answers is not None:
-                    panic_answers[rec.plugin_id] = str(answer.get("panic") or "")
+                if outcome := str(answer.get("panic") or ""):
+                    rec.panic_answer = (asyncio.get_running_loop().time(), outcome)
+                    if panic_answers is not None:
+                        panic_answers[rec.plugin_id] = outcome
             except (TimeoutError, IpcError, asyncio.CancelledError, OSError) as exc:
                 log.warning("plugin.stop_not_acked", plugin=rec.plugin_id, error=type(exc).__name__)
         await self._terminate(rec)

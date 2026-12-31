@@ -20,7 +20,7 @@ import yaml
 from nox.app import DEFAULTS_PATH, PROFILES_DIR, REPO_ROOT, NoxCore
 from nox.core.config import load_config
 from nox.core.events import E
-from nox.plugins.manager import PluginState
+from nox.plugins.manager import PANIC_REPEAT_S, PluginState
 from tests._ports import free_port_base
 from tests.unit.plugins.obs.fake_obs_server import FakeObsServer, default_scene_list
 
@@ -270,7 +270,7 @@ async def test_a_second_panic_without_a_resume_says_that_obs_was_not_switched(
 ) -> None:
     reported = await _ready_for_panic(core)
     await core.panic_report(by="shell")
-    await asyncio.sleep(0.3)
+    await asyncio.sleep(PANIC_REPEAT_S + 0.2)  # a new panic, not the same press again
     assert _failures(reported) == []
 
     await core.panic_report(by="hotkey")  # nobody is left to ask: the first answer is not this one
@@ -284,6 +284,21 @@ async def test_two_overlapping_panics_both_hear_that_obs_was_switched(
     reported = await _ready_for_panic(core)
 
     await asyncio.gather(core.panic_report(by="shell"), core.panic_report(by="hotkey"))
+    await asyncio.sleep(0.3)
+
+    assert _failures(reported) == []
+
+
+@pytest.mark.parametrize("gap_s", [0.01, 0.04, 0.08, 0.5])
+async def test_a_panic_pressed_twice_does_not_claim_that_obs_was_not_switched(
+    core: NoxCore, obs_server: FakeObsServer, gap_s: float
+) -> None:
+    reported = await _ready_for_panic(core)
+
+    first = asyncio.create_task(core.panic_report(by="hotkey"))
+    await asyncio.sleep(gap_s)
+    await core.panic_report(by="hotkey")
+    await first
     await asyncio.sleep(0.3)
 
     assert _failures(reported) == []
