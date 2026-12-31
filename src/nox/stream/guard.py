@@ -3,17 +3,22 @@
 Deterministic and local: patterns and a list of names, no model, no network. `screen` answers with
 the text as it may go out - with the private places replaced where they can be pointed at - or with
 None: hold the whole text back. It never repairs what it cannot point at (spelled out, said in
-number words, look-alike letters), and in doubt it holds.
+number words, look-alike letters).
 
-What is looked for: secret values (`nox.core.redact`, plus "the password is ..."), e-mail
-addresses (also spelled "at ... dot"), IBANs, phone numbers (also in words or single digits), IP
-and street addresses, user names in paths, and full names from the person's own data.
+What is looked for: secret values (`nox.core.redact`, plus "the password is ..." when a value
+follows), e-mail addresses (also spelled "at ... dot"), IBANs, phone numbers (also in words or
+single digits, when they begin like one or are announced), IP and street addresses, user names in
+paths, the account name inside paths, and full names from the person's own data. In a link only
+what is really private counts: a secret parameter or a known key format, a mail address, a phone
+number, an address, an IP address, a name. The rest of a link is what links look like.
 
 What it cannot do, and must not be relied on for: a name nobody told Nox about, a first name or
 nickname alone, private things in ordinary words ("I am at the doctor on Friday"), spelling
-alphabets ("Echo, Romeo, ..."), numbers glued into one word, other languages' number words, a
-secret without a shape or a word announcing it, and anything already said before the rest of a
-split value arrived. Pictures and sounds are not looked at.
+alphabets, something spelled out with no word announcing it, a number with neither a leading zero
+nor a word announcing it, one dictated two digits at a time, numbers glued into one word, other
+languages' number words, a secret without a shape or a word announcing it, a password that reads
+like a remark about one, a key inside a link path of a service it does not know, and anything
+already said before the rest of a split value arrived. Pictures and sounds are not looked at.
 """
 
 from __future__ import annotations
@@ -24,9 +29,10 @@ import unicodedata
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from functools import lru_cache
+from urllib.parse import unquote
 
 from nox.core.logging import get_logger
-from nox.core.redact import mask_personal
+from nox.core.redact import account_names, mask_personal, mask_secrets
 
 log = get_logger(__name__)
 
@@ -44,6 +50,10 @@ MAX_CHARS = 8000
 #: How much of what went out last is read together with the next piece, and for how long.
 TAIL_CHARS = 200
 TAIL_S = 30.0
+#: Both halves of a number cut in two have at least this many digits; scores and countdowns,
+#: which replace each other, have fewer.
+_HALF_A_NUMBER = 3
+_MAX_LINKS = 1000
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,7 +84,7 @@ def _normalise(text: str) -> str:
     for char in unicodedata.normalize("NFKC", text):
         code = ord(char)
         category = unicodedata.category(char)
-        if category == "Cf" or 0xFE00 <= code <= 0xFE0F or 0xE0100 <= code <= 0xE01EF:
+        if category in ("Cf", "Co") or 0xFE00 <= code <= 0xFE0F or 0xE0100 <= code <= 0xE01EF:
             continue
         if code in _BLANK_LETTERS:
             continue
@@ -112,7 +122,8 @@ _SPOKEN_SECRET = re.compile(
     r"[^.!?\n]{0,40}?"
     r"(?:(?<![^\W_])(?:ist|is|lautet|heißt|heisst)(?![^\W_])[ \t]{0,3}[=:]?|[=:])"
     r"[ \t]{0,3}[\"'\u201e\u00bb]?"
-    r"(?:(?:jetzt|gerade|übrigens|einfach|nun|now|actually|just)[ \t]{1,3}){0,2}"
+    r"(?:(?:jetzt|gerade|übrigens|einfach|nun|leider|wirklich|eigentlich|heute|natürlich"
+    r"|now|actually|just|unfortunately|really)[ \t]{1,3}){0,2}"
     r"(?P<value>[^\s,;!?\"'\u201c\u00ab]{2,64})",
     re.IGNORECASE,
 )
@@ -123,7 +134,14 @@ _NO_SECRET = frozenset(
     "sehr schon noch auch immer nur so wie was bei im in an auf von mit für und oder ungültig "
     "gültig vergessen zurückgesetzt wrong right incorrect correct secure safe not expired too "
     "short long the a your my saved changed set required missing empty still very also only same "
-    "invalid valid reset forgotten".split()
+    "invalid valid reset forgotten geheim leider wirklich privat unbekannt bekannt egal schwer "
+    "leicht stark schwach secret private unknown important strong weak hidden needed".split()
+)
+#: Endings of words that say something about a password rather than being one, in lower case.
+_DESCRIBES = re.compile(r"(?:ig|lich|isch|bar|los|sam|haft|iert)$|^ge[a-zäöü]{2,}(?:t|en)$")
+_COUNTS = re.compile(
+    r"[ \t]{0,3}(?:zeichen|stellen|stellig|buchstaben|ziffern|characters|digits|letters)",
+    re.IGNORECASE,
 )
 
 _AT = (
@@ -161,31 +179,138 @@ _LIVES_IN = re.compile(
     r"|Chaussee|Weg|Damm))(?![^\W_]))",
     re.IGNORECASE,
 )
-#: A user folder, also without a drive (network shares, relative paths).
+#: A user folder: behind a separator, or with another one behind the name (so "home/away" is none).
 _USER_FOLDER = re.compile(
-    r"(?<![^\W_])(?:users|benutzer|home)[\\/]{1,4}"
+    r"(?:(?<=[\\/])(?:users|benutzer|home)[\\/]{1,4}"
+    r"|(?<![^\W_])(?:users|benutzer)[\\/]{1,4}(?=[^\\/\s]{1,64}[\\/]))"
     r"(?P<value>(?!(?:public|default|shared)(?![^\W_]))[^\\/\s\"':*?<>|\[\u2022]{1,64})",
     re.IGNORECASE,
 )
+#: Twitch's own stream key.
+_STREAM_KEY = re.compile(r"(?<![A-Za-z0-9])(?P<value>live_\d{4,20}_[A-Za-z0-9]{20,64})")
+#: Where an address names a place in a game and not where someone lives.
+_IN_GAME = re.compile(r"(?<![^\W_])(?:spiel|game|ingame|minecraft)(?![^\W_])", re.IGNORECASE)
 _RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("secret", _STREAM_KEY),
     ("email", _SPOKEN_EMAIL),
     ("address", _POST_CODE),
     ("address", _PLZ),
     ("address", _LIVES_IN),
     ("path", _USER_FOLDER),
 )
+#: Anything that reads like a path on a disk or share.
+_PATH = re.compile(
+    r"(?:(?<![^\W_])[A-Za-z]:[\\/]|\\\\[\w.\-]{1,63}\\|(?<![\w/.:\\])~?/(?=[\w.\-]{1,64}/))"
+    r"(?:[^\\/:*?\"<>|\r\n]{0,64}[\\/]){0,24}[^\\/:*?\"<>|\s]{0,128}"
+)
+
+# -- links -----------------------------------------------------------------------------------------
+
+_URL = re.compile(
+    r"(?<![\w@.\-])(?:(?:https?|wss?|rtmps?|file)://"
+    r"|(?:[a-z0-9\-]{1,63}\.){1,4}(?:com|tv|de|org|net|io|gg|be|ly|me|app|dev|co)(?=/))"
+    r"[^\s<>\"'`\u2022]{0,2000}+",
+    re.IGNORECASE,
+)
+_SECRET_IN_URL = re.compile(
+    r"[?&#;][\w\-.]{0,40}?"
+    r"(?:token|secret|passw(?:or)?d|pwd|auth|signature|sig|api[_\-]?key|(?<![a-z])key)="
+    r"[^&#\s]{8,}"
+    r"|discord(?:app)?\.com/api/webhooks/\d{1,24}/[\w\-]{20,}"
+    r"|streamlabs\.com/(?:alert-box|widgets?)/(?:[\w\-]{1,40}/){0,4}[0-9a-f]{16,}"
+    r"|streamelements\.com/overlay/[0-9a-f]{24}/[\w\-]{20,}",
+    re.IGNORECASE,
+)
+_EMAIL_IN_URL = re.compile(r"(?<![\w.+\-])[\w.+\-]{1,64}@(?:[\w\-]{1,63}\.){1,4}[A-Za-z]{2,}")
+_OCTET = r"(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)"
+_IP_IN_URL = re.compile(rf"(?<![\w.])(?!127\.|0\.0\.0\.0)(?:{_OCTET}\.){{3}}{_OCTET}(?![\w.])")
+_PHONE_LINK = re.compile(r"(?:wa\.me/\+?|(?<![a-z])tel:\+?)\d{7,}", re.IGNORECASE)
+_QUERY_KINDS = (("[phone]", "phone"), ("[address]", "address"), ("[iban]", "iban"))
+
+
+def _link_kinds(url: str, names: tuple[str, ...]) -> list[str]:
+    """What is private in one link."""
+    plain = url
+    for _ in range(4):
+        decoded = unquote(plain)
+        if decoded == plain:
+            break
+        plain = decoded
+    kinds = []
+    if mask_secrets(plain) != plain or _SECRET_IN_URL.search(plain) or _STREAM_KEY.search(plain):
+        kinds.append("secret")
+    for kind, pattern in (
+        ("email", _EMAIL_IN_URL),
+        ("ip", _IP_IN_URL),
+        ("phone", _PHONE_LINK),
+        ("path", _USER_FOLDER),
+    ):
+        if pattern.search(plain):
+            kinds.append(kind)
+    for view in (plain, plain.replace("+", " ")):
+        parts = re.split(r"[?#]", view, maxsplit=1)
+        query = parts[1].replace("&", " & ").replace("=", " = ") if len(parts) > 1 else ""
+        masked = mask_personal(query, account=False)
+        kinds += [kind for mark, kind in _QUERY_KINDS if masked.count(mark) > query.count(mark)]
+        if _has_name(view, names):
+            kinds.append("name")
+    if plain.lower().startswith("file:"):
+        accounts = account_names(plain)
+        if accounts and _account_pattern(accounts).search(plain):
+            kinds.append("path")
+    return list(dict.fromkeys(kinds))
+
+
+def _park_links(text: str, names: tuple[str, ...], mark: str) -> tuple[str, list[str], list[str]]:
+    """`text` with each link set aside (a private-use sign stands for it) or, if it carries
+    something private, replaced by `mark`; the links set aside, and what was found."""
+    links: list[str] = []
+    kinds: list[str] = []
+
+    def _park(match: re.Match[str]) -> str:
+        whole = match.group(0)
+        url = whole.rstrip(".,;:!?)]}")
+        rest = whole[len(url) :]
+        found = _link_kinds(url, names)
+        if found:
+            kinds.extend(found)
+            return mark + rest
+        if len(links) >= _MAX_LINKS:
+            return whole
+        links.append(url)
+        return chr(0xE000 + len(links) - 1) + rest
+
+    return _URL.sub(_park, text), links, kinds
+
+
+@lru_cache(maxsize=32)
+def _account_pattern(names: tuple[str, ...]) -> re.Pattern[str]:
+    either = "|".join(re.escape(name) for name in names)
+    return re.compile(rf"(?<![^\W_])(?:{either})(?![^\W_])", re.IGNORECASE)
 
 
 def _is_value(value: str) -> bool:
-    return any(char.isalnum() for char in value)
+    # A link set aside stands as one private-use sign.
+    return any(char.isalnum() or "\ue000" <= char <= "\uf8ff" for char in value)
+
+
+def _says_a_value(value: str, after: str) -> bool:
+    """Whether the word behind "the password is" is the password and not a remark about it."""
+    word = value.rstrip(".:")
+    folded = word.casefold()
+    if folded in _DIGIT_WORDS or folded in _TWO_DIGITS:
+        return True
+    if folded in _NO_SECRET or (word.islower() and _DESCRIBES.search(folded)):
+        return False
+    return not (word.isdigit() and _COUNTS.match(after))
 
 
 def _announced_secret(text: str, mark: str) -> int | None:
     """Where an announced secret begins, or None."""
     for match in _SPOKEN_SECRET.finditer(text):
         value = match.group("value")
-        word = value.rstrip(".:").casefold()
-        if value != mark and _is_value(value) and word not in _NO_SECRET:
+        after = text[match.end("value") : match.end("value") + 20]
+        if value != mark and _is_value(value) and _says_a_value(value, after):
             return match.start("value")
     return None
 
@@ -193,13 +318,23 @@ def _announced_secret(text: str, mark: str) -> int | None:
 def _replace(text: str, names: tuple[str, ...], mark: str) -> tuple[str, list[str]]:
     """`text` with every private place that can be pointed at replaced by `mark`."""
     kinds: list[str] = []
-    masked = mask_personal(text)
+    masked = mask_personal(text, account=False)
     if masked != text:
         for placeholder, kind in _PLACEHOLDERS.items():
             if masked.count(placeholder) > text.count(placeholder):
                 kinds.append(kind)
                 masked = masked.replace(placeholder, mark)
     text = masked
+    accounts = account_names(text)
+    if accounts:
+
+        def _in_path(match: re.Match[str]) -> str:
+            path, count = _account_pattern(accounts).subn(mark, match.group(0))
+            if count:
+                kinds.append("path")
+            return path
+
+        text = _PATH.sub(_in_path, text)
     start = _announced_secret(text, mark)
     if start is not None:
         # A passphrase has spaces and a PIN is said digit by digit: nothing behind it stays.
@@ -211,8 +346,10 @@ def _replace(text: str, names: tuple[str, ...], mark: str) -> tuple[str, list[st
             value = match.group("value")
             if value == mark or not _is_value(value):
                 return match.group(0)
-            kinds.append(kind)
             start = match.start("value") - match.start()
+            if match.re is _LIVES_IN and _IN_GAME.search(match.group(0)[:start]):
+                return match.group(0)
+            kinds.append(kind)
             end = start + len(value.rstrip(".:"))
             return match.group(0)[:start] + mark + match.group(0)[end:]
 
@@ -249,6 +386,18 @@ def _squeeze(text: str) -> tuple[str, str]:
 def _may_contain(squeezed: tuple[str, str], name: str) -> bool:
     words = [_squeeze(word) for word in _WORD.findall(name)]
     return any(all(word[form] in squeezed[form] for word in words) for form in (0, 1))
+
+
+def _has_name(text: str, names: tuple[str, ...]) -> bool:
+    if not names:
+        return False
+    squeezed = _squeeze(text)
+    for name in names:
+        if _may_contain(squeezed, name):
+            own = _name_pattern(name)
+            if own is not None and own.search(text):
+                return True
+    return False
 
 
 def _letter(char: str) -> str:
@@ -333,45 +482,95 @@ _CHUNK = re.compile(r"[^\W_]+")
 _SPELL_GAP = re.compile(r"[\s.,;:\-_/|*]{1,4}")
 
 
-def _is_number(run: list[str], span: str) -> bool:
-    """Whether a run of number tokens reads like a phone number, a code or a card."""
-    digits = sum(len(t) if t.isdigit() else 2 if t in _TWO_DIGITS else 1 for t in run)
+#: Words after which a row of digits is a phone number even without a leading zero.
+_PHONE_CUE = re.compile(
+    r"nummer|telefon|handy|phone|number|whatsapp|erreichbar|(?<![^\W_])(?:ruf|call)(?![^\W_])",
+    re.IGNORECASE,
+)
+#: Words after which single characters in a row spell something private.
+_SPELL_CUE = re.compile(
+    r"buchstabier|spell|(?<![^\W_])(?:code|pin|iban|konto)(?![^\W_])|passwor|kennwort|heißt|heisst"
+    r"|name|adresse|address|nummer|number|mail|schlüssel|(?:api|stream)[ \-]?key|token",
+    re.IGNORECASE,
+)
+#: "2 - 1", "04:59": a score or a time, not part of a number.
+_SCORE = re.compile(
+    r"(?<!\d)(?<![-\u2013:][ \t])\d{1,2}"
+    r"(?:[ \t]{0,2}:[ \t]{0,2}|[ \t]{1,2}[-\u2013][ \t]{1,2})"
+    r"\d{1,2}(?!\d|[ \t]{0,2}[-\u2013:][ \t]{0,2}\d)"
+)
+
+
+def _digits(token: str) -> int:
+    if token.isdigit():
+        return len(token)
+    return 2 if token in _TWO_DIGITS else 1 if token in _DIGIT_WORDS else 0
+
+
+def _digit_count(text: str) -> int:
+    return sum(_digits(match.group(0).casefold()) for match in _TOKEN.finditer(text))
+
+
+def _counting(run: list[str]) -> bool:
+    """One, two, three, ... up or down."""
+    written = [_DIGIT_WORDS.get(token, token) for token in run]
+    if len(written) < 4 or not all(token.isdigit() for token in written):
+        return False
+    steps = {int(b) - int(a) for a, b in zip(written, written[1:], strict=False)}
+    return steps in ({1}, {-1})
+
+
+def _is_number(run: list[str], span: str, *, announced: bool) -> bool:
+    """Whether a run of number tokens reads like a phone number: it begins like one (a zero, then
+    another digit) or a word announced it."""
+    digits = sum(_digits(t) for t in run)
     spelled = sum(not t.isdigit() or len(t) == 1 for t in run)
+    written = "".join(t if t.isdigit() else _DIGIT_WORDS.get(t, "x") for t in run[:4])
+    leading = re.match(r"0{1,2}[1-9x]", written) is not None
+    if not (leading or announced) or _counting(run):
+        return False
     if digits >= 7 and spelled >= 4:
         return True
     # "0171.234.56.78": groups behind a leading zero. A date or a time of day is neither.
-    return (
-        digits >= 9
-        and len(run) >= 3
-        and run[0].startswith("0")
-        and ":" not in span
-        and not _DATE.search(span)
-    )
+    return leading and digits >= 9 and len(run) >= 3 and ":" not in span and not _DATE.search(span)
 
 
 def _spoken_number(text: str) -> bool:
+    text = _SCORE.sub(" \u2022 ", text)
+    cue = _PHONE_CUE.search(text)
     run: list[str] = []
     start = end = 0
+    plus = False
+    previous = ""
+
+    def _found() -> bool:
+        announced = plus or (cue is not None and cue.start() < start)
+        return bool(run) and _is_number(run, text[start:end], announced=announced)
+
     for match in _TOKEN.finditer(text):
         token = match.group(0).casefold()
         if run and not _NUMBER_GAP.fullmatch(text, end, match.start()):
-            if _is_number(run, text[start:end]):
+            if _found():
                 return True
             run = []
         if token.isdigit() or token in _DIGIT_WORDS or token in _TWO_DIGITS:
             if not run:
                 start = match.start()
+                plus = previous == "plus"
             run.append(token)
         elif not (run and token in _FILLERS):
-            if run and _is_number(run, text[start:end]):
+            if _found():
                 return True
             run = []
+        previous = token
         end = match.end()
-    return bool(run) and _is_number(run, text[start:end])
+    return _found()
 
 
 def _spelled_out(text: str) -> bool:
-    """Eight or more single characters in a row: something is being spelled."""
+    """Eight or more single characters in a row behind a word that announces something."""
+    if not _SPELL_CUE.search(text):
+        return False
     count = end = 0
     for match in _CHUNK.finditer(text):
         single = len(match.group(0)) == 1
@@ -402,8 +601,9 @@ def screen(text: str, *, names: Iterable[str] = (), mark: str = "[hidden]") -> S
     if len(text) > MAX_CHARS:
         return Screened(None, ("too_long",))
     known = tuple(names)
-    plain = _normalise(text)
+    plain, links, linked = _park_links(_normalise(text), known, mark)
     replaced, kinds = _replace(plain, known, mark)
+    kinds = linked + kinds
     if kinds:
         # Read again with the places gone: anything left means they were not all pointed at.
         rest = replaced.replace(mark, " \u2022 ")
@@ -413,7 +613,8 @@ def screen(text: str, *, names: Iterable[str] = (), mark: str = "[hidden]") -> S
             left += _replace(folded, known, mark)[1] + _hidden_ways(folded)
         if left:
             return Screened(None, tuple(dict.fromkeys(kinds + left)))
-        return Screened(replaced, tuple(dict.fromkeys(kinds)))
+        restored = replaced.translate({0xE000 + i: link for i, link in enumerate(links)})
+        return Screened(restored, tuple(dict.fromkeys(kinds)))
     found = _hidden_ways(plain)
     folded = _fold(plain)
     if folded != plain:
@@ -437,18 +638,28 @@ class StreamGuard:
         self._clock = clock
         self._known: tuple[str, ...] = ()
         self._tail = ""
+        self._last = ""
         self._at = 0.0
 
     def check(
-        self, text: str, *, mark: str = "[hidden]", whole: bool = False, keep: bool = True
+        self,
+        text: str,
+        *,
+        mark: str = "[hidden]",
+        whole: bool = False,
+        keep: bool = True,
+        only: frozenset[str] | None = None,
     ) -> Screened:
         """`screen`, with what went out before. `whole`: the text goes out as it is or not at all,
-        so one with a find leaves the memory as it was. `keep=False` only asks."""
+        so one with a find leaves the memory as it was. `keep=False` only asks. `only`: the kinds
+        that count; a text with none of them goes out as it is."""
         try:
             self._known = tuple(self._names())
         except Exception as exc:  # noqa: BLE001 - the names last read still count
             log.warning("stream.guard_names_unreadable", error=type(exc).__name__)
         result = screen(text, names=self._known, mark=mark)
+        if only is not None and only.isdisjoint(result.kinds):
+            result = Screened(text)
         if result.text is None:
             return result
         now = self._clock()
@@ -461,6 +672,11 @@ class StreamGuard:
             # A sentence end after a number may be only the splitter's.
             for view in (joined, re.sub(r"(?<=\d)[.!?](?=\s)", "", joined)):
                 found = screen(view, names=self._known, mark=mark).kinds
+                if min(_digit_count(self._last), _digit_count(out)) < _HALF_A_NUMBER:
+                    # Scores and countdowns replace each other; together they are no number.
+                    found = tuple(kind for kind in found if kind not in ("number", "phone"))
+                if only is not None:
+                    found = tuple(kind for kind in found if kind in only)
                 if found:
                     return Screened(None, found)
         if not keep or (whole and result.kinds):
@@ -469,5 +685,5 @@ class StreamGuard:
         if len(tail) > TAIL_CHARS:
             cut = tail[-TAIL_CHARS:]
             tail = cut[cut.find(" ") + 1 :]
-        self._tail, self._at = tail, now
+        self._tail, self._last, self._at = tail, out, now
         return result

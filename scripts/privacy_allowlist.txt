@@ -203,3 +203,4 @@ drive-path :: tests/unit/core/test_redact.py :: E:\\\\Sync :: made-up account or
 drive-path :: tests/unit/core/test_redact.py :: C:\Games :: made-up folder in a test fixture
 private-ip :: tests/unit/home/test_marked.py :: 192.168.0.20 :: made-up address in a network test
 drive-path :: tests/unit/skills/test_service.py :: C:\\x :: made-up path that must be refused as a skill id
+drive-path :: tests/unit/stream/test_guard_everyday.py :: D:\Videos :: made-up path to test that an account name in a path is hidden

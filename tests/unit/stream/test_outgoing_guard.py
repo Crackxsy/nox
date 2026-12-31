@@ -66,7 +66,7 @@ def test_on_air_a_private_place_is_replaced_and_the_person_is_told() -> None:
 def test_on_air_a_spelled_name_is_not_said_at_all() -> None:
     setup = Setup()
 
-    assert setup.guard.speech(_say("E r i k a M u s t e r m a n n, 1 2 3 4 5 6 7 8")) is None
+    assert setup.guard.speech(_say("Buchstabiert: k a r t o f f e l 7")) is None
     assert setup.notices
 
 
@@ -197,13 +197,11 @@ async def test_a_cancelled_sentence_still_counts_for_the_next_one() -> None:
 # -- a model's calls -------------------------------------------------------------------------------
 
 
-def test_a_chat_line_is_held_back_on_and_off_air() -> None:
-    for on_air in (True, False):
-        setup = Setup(on_air=on_air)
-        arguments = {"text": f"Das ist {NAME}"}
+def test_a_private_chat_line_is_held_back_on_air() -> None:
+    setup = Setup()
 
-        assert setup.guard.tool_refusal("twitch.chat.send", arguments)
-        assert setup.notices
+    assert setup.guard.tool_refusal("twitch.chat.send", {"text": f"Das ist {NAME}"})
+    assert setup.notices
     assert Setup().guard.tool_refusal("twitch.chat.send", {"text": "Hallo Chat"}) is None
 
 
@@ -370,10 +368,10 @@ def _vendor(data: Any) -> dict[str, Any]:
         # embedded addresses that bring content along, and CSS that hides what it shows
         _set_settings({"css": "body { background: url( 'data:image/svg+xml,<svg/>') }"}),
         _set_settings({"css": "@import url(https://example.org/x.css);"}),
-        _set_settings({"css": r"body::after { content: '\45 rika' }"}),
+        _set_settings({"css": r"body::after { content: '\45 rika \4d ustermann' }"}),
         _set_settings({"text": '<a href="javascript: go()">x</a>'}),
         _event({"html": "<img src=data:image/svg+xml,abc>"}),
-        _event({"html": r"<style>p::after{content:'\40'}</style>"}),
+        _event({"html": r"<style>p::after{content:'erika\40 example.org'}</style>"}),
         # a file key outside OBS's own settings, or without an absolute path
         _event({"file": "/Erika Mustermann"}),
         _event({"inputSettings": {"file": "/Erika Mustermann"}}),

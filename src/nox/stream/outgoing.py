@@ -5,8 +5,9 @@
 - **speech** - the core's speaker (`nox.core.boot.workers.WorkerSpeaker`) and a voice satellite's
   answer, while a stream is live. A private place is replaced; what cannot be pointed at is not
   said. Headphone speech counts too: OBS may capture that device, and Nox cannot tell.
-- **chat** - a model's `twitch.chat.send`, on air or not: chat is public either way. The Twitch
-  plugin screens every line a second time (`nox_plugin_twitch.plugin`).
+- **chat** - a model's `twitch.chat.send`: while a stream is live like everything else, otherwise
+  only real secrets are held. The Twitch plugin screens every line a second time
+  (`nox_plugin_twitch.plugin`).
 - **screen** - text a model's `obs.request` would put into a source, a caption or an event, while
   a stream is live.
 
@@ -45,6 +46,8 @@ __all__ = [
 #: At most one note to the person in this time.
 NOTICE_GAP_S = 30.0
 _MARK = {"de": "ausgeblendet", "en": "hidden"}
+#: What is held back from chat while no stream is live: real secrets, nothing else.
+_SECRETS_ONLY = frozenset({"secret", "too_long"})
 #: What a note calls each kind of finding: (German, English).
 _KIND_NAMES = {
     "secret": ("ein Passwort oder Schlüssel", "a password or key"),
@@ -72,6 +75,19 @@ _FILE_SETTINGS = frozenset({"file", "local_file", "text_file"})
 _FILE_LISTS = frozenset({"playlist", "files"})
 _FILE_FIELDS = frozenset({"imageFilePath", "recordDirectory"})
 _ABSOLUTE_PATH = re.compile(r"(?:[A-Za-z]:[\\/]|\\\\|/)[^\r\n\t]{0,1024}")
+#: Settings that pick a device by its id. Never shown; skipped when the value looks like one.
+_DEVICE_SETTINGS = frozenset(
+    {"device_id", "video_device_id", "last_video_device_id", "audio_device_id", "monitor_id"}
+)
+_DEVICE_ID = re.compile(
+    r"default|disabled|\{[0-9a-fA-F.\-]{8,64}\}(?:\.\{[0-9a-fA-F\-]{36}\})?"
+    r"|[^\r\n]{0,200}\\\\\?\\[^\r\n]{1,400}"
+    r"|(?:alsa_|bluez_|v4l2|pulse|/dev/)[\w.\-:/]{0,200}"
+)
+#: Settings whose long numbers are points in time.
+_TIME_KEY = re.compile(r"(?i:time|date|^ts$|expires|created|updated|since|until|_at$)|[a-z]At$")
+#: Seconds from the year 2000 to 2100.
+_UNIX_TIME = (946_684_800, 4_102_444_800)
 #: Request fields that name a thing in OBS. Read on their own, never as part of what is shown.
 _LABEL = re.compile(r"\w*(?:Name|Uuid|Kind|Type|Action)")
 _UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.IGNORECASE)
@@ -83,15 +99,16 @@ _SCRIPT_URL = re.compile(r"(?:data|javascript|vbscript):", re.IGNORECASE)
 _EMBEDDED = re.compile(
     r"(?<![A-Za-z])(?:data:[\w.+/\-]{0,100}[;,]|(?:javascript|vbscript):(?=\S))"
     r"|[(='\"][ ]{0,8}(?:data|javascript|vbscript):"
-    r"|@import",
+    r"|@import(?![ \t]{0,8}(?:url\([ \t]{0,8})?['\"]?https://fonts\.googleapis\.com/)",
     re.IGNORECASE,
 )
+_CSS_ESCAPE = re.compile(r"\\(?:([0-9a-fA-F]{1,6})[ \t]?|([^\r\n0-9a-fA-F]))")
 _MARKUP = re.compile(r"[<{]|url\(", re.IGNORECASE)
 #: What a browser ignores in front of an address, and anywhere inside it.
 _LEADING = "".join(map(chr, range(33)))
 _IGNORED = {9: None, 10: None, 13: None}
 #: A number this long can be a phone or account number.
-_LONG_NUMBER = 1_000_000
+_LONG_NUMBER = 100_000_000
 _MAX_COLOUR = 0xFFFFFFFF
 _MAX_STRINGS = 100
 _MAX_NAMES = 200
@@ -133,6 +150,16 @@ def _values(value: Any, keys: tuple[str, ...]) -> Iterator[tuple[tuple[str, ...]
         yield keys, value
 
 
+def _picks_a_device(keys: tuple[str, ...], text: str) -> bool:
+    return (
+        len(keys) == 3
+        and keys[0] == "request_data"
+        and keys[1] in _SETTINGS
+        and keys[2] in _DEVICE_SETTINGS
+        and _DEVICE_ID.fullmatch(text) is not None
+    )
+
+
 def _names_a_file(keys: tuple[str, ...], text: str) -> bool:
     if len(keys) == 2:
         known = keys[0] == "request_data" and keys[1] in _FILE_FIELDS
@@ -156,8 +183,25 @@ def _check_number(keys: tuple[str, ...], value: float) -> None:
         and "color" in keys[2].lower()
         and 0 <= value <= _MAX_COLOUR
     )
-    if not colour:
+    name = next((key for key in reversed(keys) if key), "")
+    first, last = _UNIX_TIME
+    time_of = _TIME_KEY.search(name) and (
+        first <= value < last or first * 1000 <= value < last * 1000
+    )
+    if not (colour or time_of):
         raise _UnshowableError("number")
+
+
+def _css_plain(text: str) -> str:
+    """CSS with its escapes read."""
+
+    def _char(match: re.Match[str]) -> str:
+        if match.group(1) is None:
+            return match.group(2)
+        code = int(match.group(1), 16)
+        return chr(code) if code < 0x110000 and not 0xD800 <= code <= 0xDFFF else ""
+
+    return _CSS_ESCAPE.sub(_char, text)
 
 
 def _readings(keys: tuple[str, ...], text: str) -> Iterator[str]:
@@ -175,10 +219,13 @@ def _readings(keys: tuple[str, ...], text: str) -> Iterator[str]:
         cleaned = text.translate(_IGNORED)
         if _EMBEDDED.search(cleaned):
             raise _UnshowableError("script_url")
-        # A backslash in CSS or markup can spell any letter.
-        if "\\" in text and (name == "css" or _MARKUP.search(text)):
-            raise _UnshowableError("unreadable")
         yield text
+        # A backslash in CSS or markup can spell any letter: read what it spells as well.
+        if "\\" in text and (name == "css" or _MARKUP.search(text)):
+            spelled = _css_plain(cleaned)
+            if _EMBEDDED.search(spelled):
+                raise _UnshowableError("script_url")
+            yield spelled
         plain = decode(text)
         if plain == text:
             return
@@ -219,7 +266,7 @@ def _read_request(arguments: Mapping[str, Any]) -> _Request:
             elif isinstance(item, int | float) and not isinstance(item, bool):
                 _check_number(keys, item)
             elif isinstance(item, str):
-                if _names_a_file(keys, item):
+                if _names_a_file(keys, item) or _picks_a_device(keys, item):
                     continue
                 label = len(keys) == 2 and keys[0] == "request_data" and _LABEL.fullmatch(keys[1])
                 if label and keys[1].endswith("Uuid") and _UUID.fullmatch(item):
@@ -294,7 +341,8 @@ class OutgoingGuard:
         """Why this call of a model may not run, or None."""
         if name.endswith("twitch.chat.send"):
             text = str(arguments.get("text", ""))
-            kinds = self._chat.check(text, whole=True).kinds if text else ()
+            only = None if self.live() else _SECRETS_ONLY
+            kinds = self._chat.check(text, whole=True, only=only).kinds if text else ()
             return self._refuse("chat", kinds) if kinds else None
         if not name.endswith("obs.request") or not self.live():
             return None

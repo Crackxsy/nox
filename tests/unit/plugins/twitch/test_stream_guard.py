@@ -1,6 +1,6 @@
-"""The Twitch plugin's own stream guard: no chat line with private data leaves, whoever wrote it -
-the model, a built-in command or the core. Chat is public whether or not a stream is live. All
-values are made up; the only server is the loopback fake."""
+"""The Twitch plugin's own stream guard, whoever wrote the line - the model, a built-in command or
+the core: secrets never leave, other private data not while OBS reports a stream. All values are
+made up; the only server is the loopback fake."""
 
 from __future__ import annotations
 
@@ -43,9 +43,10 @@ async def _joined(plugin) -> None:  # type: ignore[no-untyped-def]
     ],
 )
 async def test_a_private_line_never_reaches_chat(irc_server: FakeIrcServer, text: str) -> None:
-    logger = RecordingLogger()
-    plugin = create(make_api(FakeClient(), port=irc_server.port, logger=logger))
+    logger, client = RecordingLogger(), FakeClient()
+    plugin = create(make_api(client, port=irc_server.port, logger=logger))
     await _joined(plugin)
+    await client.fire("stream.started")
     try:
         with pytest.raises(IpcError, match="stream guard"):
             await plugin.chat_send(ChatSendInput(text=text))
@@ -66,6 +67,33 @@ async def test_an_ordinary_line_still_goes_out(irc_server: FakeIrcServer) -> Non
         await plugin.stop()
 
     assert result["sent"] is True
+
+
+@pytest.mark.parametrize(
+    "text", ["Ruf 0171 2345678 an", f"Hier spricht {NAME}", "Er wohnt Musterstraße 12"]
+)
+async def test_without_a_stream_only_secrets_are_held(irc_server: FakeIrcServer, text: str) -> None:
+    client = FakeClient()
+    plugin = create(make_api(client, port=irc_server.port))
+    await _joined(plugin)
+    await client.fire("stream.started")
+    await client.fire("stream.ended")
+    try:
+        result = await plugin.chat_send(ChatSendInput(text=text))
+    finally:
+        await plugin.stop()
+
+    assert result["sent"] is True
+
+
+async def test_a_secret_is_held_without_a_stream_too(irc_server: FakeIrcServer) -> None:
+    plugin = create(make_api(FakeClient(), port=irc_server.port))
+    await _joined(plugin)
+    try:
+        with pytest.raises(IpcError, match="stream guard"):
+            await plugin.chat_send(ChatSendInput(text="Das Passwort ist Sonnenblume42"))
+    finally:
+        await plugin.stop()
 
 
 def test_the_names_come_from_the_settings(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -110,7 +110,9 @@ class TwitchPlugin:
         self.moderation = ModerationGate(
             blocklist=[str(b) for b in api.config.get("moderation_blocklist", [])]
         )
-        #: Chat is public: every line is screened for private data, whoever wrote it.
+        #: Chat is public: every line is screened, whoever wrote it. For secrets at all times,
+        #: for other private data while OBS reports a stream.
+        self.live = False
         names = private_names(api)
         self.guard = StreamGuard(lambda: names)
         self.rate_limiter = RateLimiter(
@@ -177,7 +179,15 @@ class TwitchPlugin:
     # -- lifecycle ---------------------------------------------------------------------------
 
     async def start(self) -> None:
+        self.api.events.on("stream.started", self._on_stream_started)
+        self.api.events.on("stream.ended", self._on_stream_ended)
         self.client.start()
+
+    async def _on_stream_started(self, _name: str, _payload: dict[str, Any]) -> None:
+        self.live = True
+
+    async def _on_stream_ended(self, _name: str, _payload: dict[str, Any]) -> None:
+        self.live = False
 
     async def stop(self) -> None:
         await self.client.stop()
@@ -446,7 +456,8 @@ class TwitchPlugin:
         if outbound.changes:
             self.api.log.info("twitch.outbound_cleaned", changes=list(outbound.changes))
         text = outbound.text
-        held = self.guard.check(text, whole=True).kinds
+        only = None if self.live else frozenset({"secret", "too_long"})
+        held = self.guard.check(text, whole=True, only=only).kinds
         if held:
             # The kinds only, never the line.
             self.api.log.warning("twitch.outbound_private", kinds=list(held))

@@ -22,7 +22,7 @@ permissions:
 events:
   emits: [twitch.connected, twitch.disconnected, twitch.chat_message, twitch.command_invoked,
           stream.funken_awarded, stream.minigame_started, stream.minigame_ended]
-  listens: []
+  listens: [stream.started, stream.ended]   # while live, chat lines are screened more closely
 # Secret *names* only - the values live in the OS keyring. They are filled in by the dashboard's
 # Twitch login (OAuth device code, `nox.settings.twitch_auth`), by `nox onboard`, or by hand via
 # `nox secrets set nox/twitch/oauth_token`. The channel to join is plain config, not a secret.

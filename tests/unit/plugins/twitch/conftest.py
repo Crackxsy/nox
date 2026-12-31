@@ -45,7 +45,7 @@ TWITCH_MANIFEST: dict[str, Any] = {
             "stream.minigame_started",
             "stream.minigame_ended",
         ],
-        "listens": [],
+        "listens": ["stream.started", "stream.ended"],
     },
     "secrets": ["nox/twitch/oauth_token", "nox/twitch/bot_username"],
     # Placeholder; `make_api` overrides this with the fake server's actual ephemeral port.
