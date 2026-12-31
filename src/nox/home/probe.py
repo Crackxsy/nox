@@ -9,9 +9,12 @@ four things went wrong in words the Settings page can act on:
 * `no_token` - nothing stored under `nox/home/access_token` yet,
 * `blocked` - the active privacy mode or the profile allow-list refused the host,
 * `unauthorized` - the host answered, and rejected the token,
-* `unreachable` - nothing answered at that address.
+* `unreachable` - nothing answered at that address,
+* `cleartext_refused` - another computer did not answer over TLS, and the owner has not allowed
+  sending the token unencrypted to it.
 
-Whenever the token went to another computer over plain `http`, the result carries a warning.
+The token leaves this computer without TLS only to the host named in `home.cleartext_host`
+(`uses_tls`); whenever it did, the result carries a warning.
 
 `ok` also carries the Home Assistant version, which is the one piece of evidence that the thing
 answering really is Home Assistant and not some other service on that port.
@@ -32,10 +35,22 @@ from nox.security.egress import EgressDenied
 
 log = get_logger(__name__)
 
-__all__ = ["ProbeResult", "cleartext_warning", "probe_home_assistant"]
+__all__ = [
+    "CLEARTEXT_HINT",
+    "ProbeResult",
+    "cleartext_warning",
+    "probe_home_assistant",
+    "uses_tls",
+]
 
 #: A connection test a person is waiting for. Longer than this and "unreachable" is the answer.
 PROBE_TIMEOUT_S = 5.0
+
+#: Said when only TLS was tried because clear text is not allowed for this address.
+CLEARTEXT_HINT = (
+    "nothing answered over TLS, and the access token is not sent unencrypted to another computer. "
+    "Serve Home Assistant over TLS, or allow it by entering its address as home.cleartext_host"
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,9 +73,33 @@ class ProbeResult:
         }
 
 
+def _named_host(typed: str) -> str:
+    """The computer named in `home.cleartext_host`, also when it was typed as `http://name` or
+    `name:8123`; `""` for anything else."""
+    text = typed.strip().casefold().removeprefix("http://").split("/", 1)[0]
+    if "@" in text:
+        return ""
+    if text.startswith("["):
+        return text[1:].partition("]")[0]
+    if text.count(":") == 1:
+        return text.partition(":")[0]
+    return text  # a name, an IPv4 address or a bare IPv6 address
+
+
+def uses_tls(settings: HomeConfig) -> bool:
+    """Whether the connection to Home Assistant is encrypted: always when `home.tls` says so, and
+    towards another computer unless its owner named that very address for clear text."""
+    if settings.tls:
+        return True
+    if is_loopback(settings.host):
+        return False
+    named = _named_host(settings.cleartext_host)
+    return not named or named != settings.host.strip().casefold().strip("[]")
+
+
 def cleartext_warning(settings: HomeConfig) -> str:
     """What to tell the user when the access token crosses the network unencrypted, else `""`."""
-    if settings.tls or is_loopback(settings.host):
+    if uses_tls(settings) or is_loopback(settings.host):
         return ""
     return (
         f"the access token and every command go unencrypted (http) to {settings.host}: others "
@@ -69,7 +108,7 @@ def cleartext_warning(settings: HomeConfig) -> str:
 
 
 def _base_url(settings: HomeConfig) -> str:
-    scheme = "https" if settings.tls else "http"
+    scheme = "https" if uses_tls(settings) else "http"
     return f"{scheme}://{settings.host}:{settings.port}"
 
 
@@ -92,6 +131,8 @@ async def probe_home_assistant(
         return ProbeResult(ok=False, code="blocked", detail=exc.reason)
     except httpx.HTTPError as exc:
         detail = type(exc).__name__
+        if uses_tls(settings) and not settings.tls:
+            return ProbeResult(ok=False, code="cleartext_refused", detail=CLEARTEXT_HINT)
         return ProbeResult(ok=False, code="unreachable", detail=detail, warning=warning)
     if response.status_code in (401, 403):
         return ProbeResult(ok=False, code="unauthorized", warning=warning)

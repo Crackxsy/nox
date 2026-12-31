@@ -176,6 +176,10 @@ Type: filesandordirs; Name: "{localappdata}\Nox\node\app"
 [CustomMessages]
 english.WhereIsNox=You find Nox as an icon at the bottom right, next to the clock. On Windows 11 it is often hidden behind the small arrow (^). Right-click the icon to open the dashboard.
 german.WhereIsNox=Du findest Nox als Symbol unten rechts neben der Uhr. Unter Windows 11 steckt es oft hinter dem kleinen Pfeil (^). Mit einem Rechtsklick auf das Symbol öffnest du das Dashboard.
+english.NodeUnpairAsk=Sign this PC off at your Nox at home and delete its key?%n%nIf you say no, it stays in the list of devices there and can connect again after a new installation.
+german.NodeUnpairAsk=Diesen PC bei deinem Nox zu Hause abmelden und seinen Schlüssel löschen?%n%nBei Nein bleibt er dort in der Geräteliste und kann sich nach einer neuen Installation wieder verbinden.
+english.NodeUnpairFailed=Your Nox at home could not be signed off from, so this PC stays in the list of devices there. Remove it there under Devices.
+german.NodeUnpairFailed=Das Abmelden bei deinem Nox zu Hause hat nicht geklappt, dieser PC bleibt dort in der Geräteliste. Entferne ihn dort unter Geräte.
 english.PinResetName=Nox - reset the PIN
 german.PinResetName=Nox – PIN zurücksetzen
 english.SandboxRulesGroup=Security:
@@ -771,6 +775,28 @@ begin
   RemoveDir(ExpandConstant('{userappdata}\Nox'));
 end;
 
+{ A paired node signs off at home before it goes, so it does not stay in the list of devices and
+  its key does not stay on this PC. Asked like the data: never silently, never elevated. }
+procedure OfferNodeUnpair();
+var
+  Code: Integer;
+begin
+  if UninstallSilent() or RunsElevated() or
+    (not FileExists(ExpandConstant('{localappdata}\Nox\node\node.json'))) then
+    Exit;
+  if SuppressibleMsgBox(CustomMessage('NodeUnpairAsk'), mbConfirmation, MB_YESNO, IDNO) <> IDYES then
+  begin
+    Log('Node pairing kept');
+    Exit;
+  end;
+  Code := -1;
+  if not RunNox('nox.cli node unpair', Code) then
+    Code := -1;
+  Log('Node unpair: ' + IntToStr(Code));
+  if Code <> 0 then
+    SuppressibleMsgBox(CustomMessage('NodeUnpairFailed'), mbInformation, MB_OK, IDOK);
+end;
+
 { Uninstall removes the rules whenever they may be there - independent of the task, so rules an
   older build or "nox sandbox firewall install" added go too. It runs the protected copy when its
   SHA-256 matches, else the (equally checked) copy in the install folder; never anything unchecked.
@@ -788,6 +814,7 @@ begin
   end;
   if CurUninstallStep <> usUninstall then
     Exit;
+  OfferNodeUnpair();
   OfferDataRemoval();
   State := SandboxRulesState();
   if State = RulesAbsent then

@@ -313,6 +313,22 @@ class HealthHistoryResult(BaseModel):
     entries: list[HealthHistoryEntry] = Field(default_factory=list)
 
 
+class HealthErrorEntry(BaseModel):
+    """One error from the small error log (`nox.core.error_log`): codes, never message text."""
+
+    ts: str
+    level: str
+    source: str = ""
+    event: str = ""
+    error_type: str = ""
+
+
+class HealthErrorsResult(BaseModel):
+    """`health.errors {limit?}` response, newest first."""
+
+    entries: list[HealthErrorEntry] = Field(default_factory=list)
+
+
 class ConfigEffective(BaseModel):
     """`config.effective {}` response: the merged, validated `NoxConfig` the running core actually
     uses, as a read-only JSON tree for the dashboard Settings view. Redacted defensively even
@@ -436,6 +452,7 @@ RESPONSE_PAYLOAD_MODELS: dict[str, type[BaseModel]] = {
     "clip.export": ClipExportResult,
     "clip.trim": ClipTrimResult,
     "health.history": HealthHistoryResult,
+    "health.errors": HealthErrorsResult,
     "config.effective": ConfigEffective,
     "config.get": ConfigSnapshot,
     "config.set": ConfigSetResult,

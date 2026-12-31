@@ -542,6 +542,7 @@ class NodeListener:
         p.M_SECURITY_KILL: p.SecurityKill,
         p.M_BLOB: p.Blob,
         p.M_RENEW: p.RenewRequest,
+        p.M_LEAVE: None,
         p.M_INITIALIZED: None,
         p.M_LIST_CHANGED: None,
         p.M_VOICE_HEARD: p.VoiceHeard,
@@ -605,6 +606,12 @@ class NodeListener:
             if not self._take_chunk(session, params):
                 await self._violation(session, method, msg_id, ERR_INVALID_PARAMS, "blob")
                 return
+        elif method == p.M_LEAVE:
+            # A node may only remove itself. As a task: the removal closes this very connection,
+            # which is read by the caller of this method; `nox/revoked` is the answer.
+            self._append_audit("node.leave", session.device_id, "allow", "requested")
+            self._spawn(self._pairing.revoke(session.device_id, reason="left"))
+            return
         elif method == p.M_RENEW:
             assert isinstance(params, p.RenewRequest)
             await self._renew(session, msg_id, params)

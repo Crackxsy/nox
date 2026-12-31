@@ -21,6 +21,7 @@ from typing import Any
 
 import structlog
 
+from nox.core.error_log import BACKUPS, MAX_BYTES, errors_filename
 from nox.core.redact import mask_personal
 
 REDACTED = "[REDACTED]"
@@ -180,6 +181,23 @@ def configure_logging(
             )
         )
         handlers.append(file_handler)
+        errors_handler = logging.handlers.RotatingFileHandler(
+            logs_dir / errors_filename(filename),
+            maxBytes=MAX_BYTES,
+            backupCount=BACKUPS,
+            encoding="utf-8",
+            delay=True,  # no file until something goes wrong
+        )
+        errors_handler.setFormatter(
+            structlog.stdlib.ProcessorFormatter(
+                processors=[
+                    structlog.stdlib.ProcessorFormatter.remove_processors_meta,
+                    structlog.processors.JSONRenderer(),
+                ],
+                foreign_pre_chain=shared,
+            )
+        )
+        handlers.append(errors_handler)
 
     if console:
         console_handler = logging.StreamHandler(console_stream or sys.stderr)
@@ -195,7 +213,8 @@ def configure_logging(
         handlers.append(console_handler)
 
     for handler in handlers:
-        handler.setLevel(numeric_level)
+        errors_only = isinstance(handler, logging.handlers.RotatingFileHandler)
+        handler.setLevel(max(numeric_level, logging.ERROR) if errors_only else numeric_level)
         root.addHandler(handler)
     _handlers.extend(handlers)
     return handlers

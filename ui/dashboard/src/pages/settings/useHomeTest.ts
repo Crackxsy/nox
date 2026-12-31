@@ -4,7 +4,7 @@
  * It is a hook rather than three `useState` calls inside the integrations section for the same
  * reason `useSecrets` is: the button owns a real request, that request has exactly one outcome at
  * a time, and the outcome has to be readable in words — not as a green tick that means "we sent
- * something". The core answers with one of six codes and this hook maps each one onto its own
+ * something". The core answers with one of seven codes and this hook maps each one onto its own
  * sentence; an unknown code keeps the core's own wording instead of inventing a friendlier one.
  */
 
@@ -23,6 +23,7 @@ const CODE_KEYS: Record<string, Key> = {
   unreachable: 'home_test_unreachable',
   blocked: 'home_test_blocked',
   http_error: 'home_test_http_error',
+  cleartext_refused: 'home_test_cleartext_refused',
 };
 
 export interface HomeTestController {

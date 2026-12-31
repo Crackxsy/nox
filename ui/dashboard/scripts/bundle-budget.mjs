@@ -15,7 +15,10 @@
  * added to that section. The views that show health reasons (`HealthParts`, `HealthHistoryTable`)
  * fetch the health copy (`de.health` / `en.health`): the larger is added to each of them. The first
  * start fetches its own copy (`de.first` / `en.first`), added to `FirstRun`; the PIN dialog
- * (`PinDialog`) and the PIN settings (`PinManage`) their own (`de.pin` / `en.pin`).
+ * (`PinDialog`) and the PIN settings (`PinManage`) their own (`de.pin` / `en.pin`). The Fähigkeiten
+ * tab (`Capabilities`) fetches its copy (`de.caps` / `en.caps`), added to that tab; the Geräte area
+ * (`DevicesArea`) `de.devices` / `en.devices`; the settings tiles fetched on their own `de.tiles` /
+ * `en.tiles`, added to each of them and to the first start, which shows some.
  * Exits non-zero over budget; prints the table either way, so CI logs show the trend.
  *
  * Usage: node scripts/bundle-budget.mjs [distDir]
@@ -57,13 +60,31 @@ const NODE_COPY = ['de.nodes', 'en.nodes'];
 const HEALTH_COPY = ['de.health', 'en.health'];
 const FIRST_COPY = ['de.first', 'en.first'];
 const PIN_COPY = ['de.pin', 'en.pin'];
+const CAPS_COPY = ['de.caps', 'en.caps'];
+const DEVICES_COPY = ['de.devices', 'en.devices'];
+const TILES_COPY = ['de.tiles', 'en.tiles'];
+const TILES = new Set([
+  'RemoteMaintenance',
+  'AboutTile',
+  'LocalAiTile',
+  'ConsentTile',
+  'ProfileTile',
+  'PersonalityTile',
+  'FirstRun',
+]);
 const HEALTH_VIEWS = new Set(['HealthParts', 'HealthHistoryTable']);
+const COPY = new Set(
+  [DICTS, AREA_COPY, NODE_COPY, HEALTH_COPY, FIRST_COPY, PIN_COPY, CAPS_COPY, DEVICES_COPY, TILES_COPY].flat(),
+);
 const startDict = largest(DICTS);
 const areaCopy = largest(AREA_COPY);
 const nodeCopy = largest(NODE_COPY);
 const healthCopy = largest(HEALTH_COPY);
 const firstCopy = largest(FIRST_COPY);
 const pinCopy = largest(PIN_COPY);
+const capsCopy = largest(CAPS_COPY);
+const devicesCopy = largest(DEVICES_COPY);
+const tilesCopy = largest(TILES_COPY);
 const startJs = [...start].reduce((sum, k) => sum + gzipped(manifest[k].file), 0) + startDict;
 
 const css = new Set();
@@ -73,17 +94,16 @@ const cssTotal = [...css].reduce((sum, f) => sum + gzipped(f), 0);
 const lazyKeys = new Set();
 for (const k of Object.keys(manifest)) for (const d of manifest[k].dynamicImports ?? []) lazyKeys.add(d);
 const lazy = [...lazyKeys]
-  .filter(
-    (k) => ![...DICTS, ...AREA_COPY, ...NODE_COPY, ...HEALTH_COPY, ...FIRST_COPY, ...PIN_COPY].includes(
-      manifest[k].name,
-    ),
-  )
+  .filter((k) => !COPY.has(manifest[k].name))
   .map((k) => {
     const own = [...staticClosure(k)].filter((c) => !start.has(c));
     const size = own.reduce((sum, c) => sum + gzipped(manifest[c].file), 0);
     const name = manifest[k].name ?? k;
     const extra =
       (name === 'Nodes' ? nodeCopy : 0) +
+      (name === 'Capabilities' ? capsCopy : 0) +
+      (name === 'DevicesArea' ? devicesCopy : 0) +
+      (TILES.has(name) ? tilesCopy : 0) +
       (HEALTH_VIEWS.has(name) ? healthCopy : 0) +
       (name === 'FirstRun' ? firstCopy : 0) +
       (name === 'PinDialog' || name === 'PinManage' ? pinCopy : 0);

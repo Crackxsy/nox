@@ -1,7 +1,7 @@
 /**
- * Zuhause: the rooms of the house, their devices and their live state (Geräte › Zuhause), plus the
- * hook the whole dashboard shares for it - Heute shows scenes and favourites, the command palette
- * matches names, and all three read the one listing `useHome` keeps in `DashboardState.home`.
+ * Zuhause, the part the whole dashboard shares: the hook and the device row. Heute shows scenes and
+ * favourites, the command palette matches names, and the rooms (Geräte › Zuhause, `HomeRooms.tsx`,
+ * fetched with that area) read the same listing `useHome` keeps in `DashboardState.home`.
  *
  * The page is built around one honesty rule that a smart-home screen gets wrong more often than
  * any other: a toggle must never look as if it worked. Every control therefore carries its own
@@ -24,14 +24,13 @@ import { useCallback, useState } from 'react';
 
 import { failureKind, reasonText } from '../../../shared/errors';
 import { useRefreshOnConnect } from '../hooks';
-import type { Lang, T } from '../i18n';
+import type { T } from '../i18n';
 import { type IpcClient, api } from '../ipc';
 import {
   type DashboardState,
   type HomeEntity,
   applyHome,
   brightnessPct,
-  byArea,
   domainOf,
   parseHomeListing,
   parseHomeStatus,
@@ -245,100 +244,5 @@ export function EntityRow({
         <StateWord tone={stateTone(seen)} label={stateLabel(t, seen)} />
       )}
     </li>
-  );
-}
-
-export interface HomeRoomsProps {
-  t: T;
-  lang: Lang;
-  state: DashboardState;
-  client: IpcClient | null;
-  home: HomeController;
-  /** Takes the user to Settings › Zuhause, where the host and the token live. */
-  onOpenSettings: () => void;
-}
-
-/** Geräte › Zuhause: every room with its devices, or what to do when Home Assistant is not there. */
-export function HomeRooms({ t, state, client, home, onOpenSettings }: HomeRoomsProps) {
-  const disabled = client === null;
-  const rooms = byArea(state.home);
-  const { blocked } = home;
-
-  if (blocked) {
-    return (
-      <div className="empty">
-        <div className="grow">
-          <p className="row-t">{blocked.title}</p>
-          <p className="muted">{blocked.body}</p>
-          {blocked.detail && <p className="hint break detail-sub">{blocked.detail}</p>}
-        </div>
-        <button type="button" className="btn btn--sm" onClick={onOpenSettings}>
-          {t('home_open_settings')}
-        </button>
-      </div>
-    );
-  }
-
-  if (state.home.connected === false) {
-    return (
-      <div className="empty">
-        <div className="grow">
-          <p className="row-t">{t('home_disconnected')}</p>
-          <p className="muted">
-            {state.home.tokenPresent === false ? t('home_no_token') : t('home_disconnected_hint')}
-          </p>
-          {state.home.reason && <p className="hint break detail-sub">{state.home.reason}</p>}
-          <dl className="facts">
-            <dt>{t('setting_home_host')}</dt>
-            <dd className="break">
-              {state.home.host ? `${state.home.host}:${state.home.port ?? ''}` : t('home_state_unknown')}
-            </dd>
-          </dl>
-        </div>
-        <div className="btns">
-          <button type="button" className="btn btn--sm" onClick={onOpenSettings}>
-            {t('home_open_settings')}
-          </button>
-          <button type="button" className="btn btn--sm btn--plain" onClick={home.refresh} disabled={disabled}>
-            {home.loading ? t('home_loading') : t('home_refresh')}
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <>
-      {/*
-        Three different sentences, because "no rooms on screen" has three different causes:
-        nothing has been fetched yet, Home Assistant really has nothing Nox may touch, or the
-        list is there and this is just its description.
-      */}
-      <div className="sec-h">
-        <p className="lede">
-          {rooms.length > 0 ? t('home_hint') : state.home.loaded ? t('home_empty') : t('home_loading')}
-        </p>
-        <button type="button" className="btn btn--sm btn--plain" onClick={home.refresh} disabled={disabled}>
-          {home.loading ? t('home_loading') : t('home_refresh')}
-        </button>
-      </div>
-      {!state.home.areasAvailable && state.home.loaded && <p className="hint">{t('home_areas_unknown')}</p>}
-      {rooms.map(({ area, entities }) => {
-        const id = `home-area-${area ? area.replace(/[^a-zA-Z0-9]+/g, '-') : 'none'}`;
-        return (
-          <section key={area || 'home-no-area'} className="sub" aria-labelledby={id}>
-            <h4 id={id} className="sub-h">
-              {area || t('home_no_area')}
-            </h4>
-            <ul className="list list--rows">
-              {entities.map((entity) => (
-                <EntityRow key={entity.entityId} t={t} entity={entity} home={home} disabled={disabled} />
-              ))}
-            </ul>
-          </section>
-        );
-      })}
-      <p className="hint">{t('home_locks_note')}</p>
-    </>
   );
 }

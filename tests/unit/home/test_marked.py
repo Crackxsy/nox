@@ -83,7 +83,8 @@ def test_http_on_this_machine_needs_no_warning(host: str) -> None:
 
 @pytest.mark.parametrize("host", ["homeassistant.local", "192.168.0.20", "127.example.org"])
 def test_http_to_another_machine_is_warned_about_and_tls_is_not(host: str) -> None:
-    assert "unencrypted" in cleartext_warning(HomeConfig(host=host))
+    assert "unencrypted" in cleartext_warning(HomeConfig(host=host, cleartext_host=host))
+    assert cleartext_warning(HomeConfig(host=host)) == ""
     assert cleartext_warning(HomeConfig(host=host, tls=True)) == ""
 
 
@@ -99,7 +100,7 @@ def _factory(status: int) -> Any:
 
 @pytest.mark.parametrize(("status", "code"), [(200, "ok"), (401, "unauthorized")])
 async def test_the_connection_test_carries_the_warning(status: int, code: str) -> None:
-    settings = HomeConfig(host="homeassistant.local")
+    settings = HomeConfig(host="homeassistant.local", cleartext_host="homeassistant.local")
     result = await probe_home_assistant(settings, "test-token", _factory(status))
     assert result.code == code
     assert "unencrypted" in result.as_dict()["warning"]

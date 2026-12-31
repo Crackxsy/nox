@@ -188,6 +188,9 @@ TEXTS: dict[str, dict[str, str]] = {
         "status_none": "keine",
         "status_not_here": "auf diesem Gerät nicht verfügbar",
         "status_not_running": "läuft nicht",
+        "unpair_done": "Bei Nox abgemeldet. Schlüssel und Kopplung sind gelöscht.",
+        "unpair_local_only": "Schlüssel und Kopplung sind hier gelöscht. Nox war nicht "
+        "erreichbar: das Gerät bleibt dort gelistet, entferne es dort unter Geräte.",
         "status_removed": "Von Nox entfernt.",
         "status_unpaired": "Nicht gekoppelt.",
         "status_session": "Sitzung:   Nox steuert gerade Maus und Tastatur",
@@ -355,6 +358,9 @@ TEXTS: dict[str, dict[str, str]] = {
         "status_none": "none",
         "status_not_here": "not available on this device",
         "status_not_running": "not running",
+        "unpair_done": "Signed off and removed at Nox. Key and pairing are deleted.",
+        "unpair_local_only": "Key and pairing are deleted here. Nox could not be "
+        "reached: this device stays listed there, remove it there under Devices.",
         "status_removed": "Removed from Nox.",
         "status_unpaired": "Not paired.",
         "status_session": "Session:   Nox is controlling mouse and keyboard",

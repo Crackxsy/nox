@@ -13,11 +13,12 @@
 
 import { Suspense, lazy } from 'react';
 
-import { type Lang, type T, withNodeCopy } from '../i18n';
+import { type Lang, type T, withCapsCopy, withNodeCopy } from '../i18n';
 import type { IpcClient } from '../ipc';
 import type { DashboardState } from '../model';
 import { DevicesSection, type PairedNotice } from '../pages/Devices';
-import { type HomeController, HomeRooms } from '../pages/Home';
+import type { HomeController } from '../pages/Home';
+import { HomeRooms } from '../pages/HomeRooms';
 import { RemotePage } from '../pages/Remote';
 import { StreamTech } from '../pages/Stream';
 import { ChunkBoundary } from '../shell/ChunkBoundary';
@@ -25,13 +26,12 @@ import { LocalOnly } from '../shell/LocalOnly';
 import type { DevicesTab, Route } from '../shell/routes';
 import { SubTabs } from '../shell/SubTabs';
 
-// Their own chunks: the area stays within its budget, and the copy is loaded
-// with the area already.
+// Their own chunks, each with its own copy: the area stays within its budget.
 const ComputersSection = lazy(() =>
   withNodeCopy(() => import('../pages/Nodes')).then((m) => ({ default: m.ComputersSection })),
 );
 const CapabilitiesPage = lazy(() =>
-  import('../pages/Capabilities').then((m) => ({ default: m.CapabilitiesPage })),
+  withCapsCopy(() => import('../pages/Capabilities')).then((m) => ({ default: m.CapabilitiesPage })),
 );
 
 export interface DevicesAreaProps {

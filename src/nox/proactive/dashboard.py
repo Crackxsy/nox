@@ -8,7 +8,9 @@ also owns wiring; a future change can move them to their own module without chan
 
 from __future__ import annotations
 
+import asyncio
 import re
+from dataclasses import asdict
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
@@ -16,6 +18,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from nox.core.config import NoxConfig
+from nox.core.error_log import recent_errors
 from nox.core.health_reasons import (
     DETAIL_IN_LOG,
     is_reason_code,
@@ -25,7 +28,13 @@ from nox.core.health_reasons import (
 from nox.data.db import Database
 from nox.data.repos import HealthHistoryRepository
 from nox.ipc.dispatch import RequestContext
-from nox.ipc.protocol import ConfigEffective, HealthHistoryEntry, HealthHistoryResult
+from nox.ipc.protocol import (
+    ConfigEffective,
+    HealthErrorEntry,
+    HealthErrorsResult,
+    HealthHistoryEntry,
+    HealthHistoryResult,
+)
 from nox.ipc.roles import is_owner_role
 
 #: Any dotted key matching this is redacted in `config.effective` (defence in depth: `NoxConfig`
@@ -37,6 +46,19 @@ _SECRET_KEY = re.compile(r"(token|secret|password|api_key)", re.IGNORECASE)
 class HealthHistoryRequest(BaseModel):
     limit: int = Field(default=100, ge=1, le=1000)
     component: str = ""
+
+
+class HealthErrorsRequest(BaseModel):
+    limit: int = Field(default=30, ge=1, le=200)
+
+
+def make_health_errors_handler(logs_dir: Path) -> Any:
+    async def handler(_ctx: RequestContext, p: HealthErrorsRequest) -> dict[str, Any]:
+        found = await asyncio.to_thread(recent_errors, logs_dir, p.limit)
+        entries = [HealthErrorEntry(**asdict(e)) for e in found]
+        return HealthErrorsResult(entries=entries).model_dump(mode="json")
+
+    return handler
 
 
 def _redact(value: Any, *, key: str = "") -> Any:

@@ -214,6 +214,9 @@ a vendor cloud; every request goes to the address you configure and nowhere else
    current privacy mode.
 4. Enable the plugin: add `home` to `plugins.enabled` (dashboard: **Einstellungen → Plugins**).
 
+**Without HTTPS on another computer** Nox does not send the token until you enter that computer's
+address as `home.cleartext_host` (**Einstellungen → Zuhause**).
+
 **A Home Assistant somewhere else on the network** needs two allow-list entries, because Nox's
 network is default-deny and a plugin may only reach what its manifest declares:
 

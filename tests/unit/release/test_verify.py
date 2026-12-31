@@ -103,7 +103,7 @@ def test_an_expired_key_is_refused_from_the_day_after(
     make_key: Callable[..., ThrowawayKey],
 ) -> None:
     key = make_key(not_after="2026-10-21")
-    manifest = _manifest()
+    manifest = _manifest(created=dt.datetime(2026, 10, 21, tzinfo=dt.UTC))
     signature = sign_manifest(manifest, key.private)
     verify_release(manifest, signature, trusted_keys=[key.trusted], today=dt.date(2026, 10, 21))
     with pytest.raises(ReleaseVerificationError) as excinfo:

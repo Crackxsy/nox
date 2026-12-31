@@ -394,16 +394,18 @@ async def _to_the_end(announcement: Coroutine[Any, Any, None]) -> None:
     await asyncio.shield(task)
 
 
-def _mode_changed(previous: str, current: str, by: str) -> Event:
+def _mode_changed(state: _State, previous: str, current: str, by: str) -> Event:
+    # A switch does not end a game: whoever paused or went quiet for it must stay so.
+    game = state.get("system.game_running") is True
     return Event(
         name=E.SYSTEM_MODE_CHANGED,
-        payload={"previous": previous, "current": current, "reason": by},
+        payload={"previous": previous, "current": current, "reason": by, "game_running": game},
     )
 
 
 async def _commit(state: _State, bus: _Bus, mode: Mode, previous: str, by: str) -> None:
     await state.update("assistant.mode", mode.value, reason=f"mode switch by {by}")
-    await bus.publish(_mode_changed(previous, mode.value, by))
+    await bus.publish(_mode_changed(state, previous, mode.value, by))
 
 
 async def _give_up(
@@ -426,7 +428,7 @@ async def _give_up(
 
     async def announce() -> None:
         if active != before.id:  # the plugins follow the profile, so it is announced
-            await bus.publish(_mode_changed(mode, mode, by))
+            await bus.publish(_mode_changed(state, mode, mode, by))
         payload = {"target": target, "active": active, "closed": closed}
         await bus.publish(Event(name=E.SECURITY_PROFILE_SWITCH_FAILED, payload=payload))
 

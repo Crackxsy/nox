@@ -85,6 +85,24 @@ export function parseHealthHistory(payload: unknown): HealthHistoryEntry[] {
   return out;
 }
 
+/** One entry of the small error log (`health.errors`): codes, never message text. */
+export interface ErrorEntry {
+  ts: string;
+  source: string;
+  event: string;
+  errorType: string;
+}
+
+export function parseErrors(payload: unknown): ErrorEntry[] {
+  if (!isRecord(payload) || !Array.isArray(payload.entries)) return [];
+  return payload.entries.filter(isRecord).map((entry) => ({
+    ts: str(entry.ts),
+    source: str(entry.source),
+    event: str(entry.event),
+    errorType: str(entry.error_type),
+  }));
+}
+
 /** One `system.health_changed` event folded into the component list, keeping it sorted. */
 export function applyHealthChanged(
   current: HealthState | null,

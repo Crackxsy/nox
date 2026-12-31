@@ -49,6 +49,7 @@ DEVICE_SURFACE = frozenset(
         "day.reminder.cancel",
         "day.today",
         "extend.list",
+        "health.errors",  # codes only; a box without a screen is read from a paired device
         "health.get",
         "health.history",
         "home.command",
@@ -915,6 +916,7 @@ if sys.platform == "win32":
 #: this list or into `CALM_SNAPSHOT` - nothing is left undecided by default.
 LOCKED_SNAPSHOT = frozenset(
     {
+        "health.errors",
         "ai.setup.check",
         "ai.setup.start",
         "capabilities.report",

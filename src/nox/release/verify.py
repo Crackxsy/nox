@@ -5,7 +5,8 @@
 1. at least one release key is trusted (otherwise `SigningNotConfiguredError` - a distinct
    outcome, so a caller can say "not set up yet" instead of "verified");
 2. the detached signature names a trusted key that has not expired, and is a valid Ed25519
-   signature by that key over the manifest's exact bytes;
+   signature by that key over the manifest's exact bytes - and the manifest is not dated after
+   that key's last day, whatever this computer's clock says;
 3. the manifest is well-formed, names this project, and - when the caller knows them - the tag it
    asked for and the commit that tag points to;
 4. its version is not lower than the lowest one the caller still accepts (**rollback
@@ -145,6 +146,12 @@ def verify_release(
         manifest = parse_manifest(manifest_bytes)
     except ManifestError as exc:
         raise ReleaseVerificationError("bad_manifest", f"signed manifest refused: {exc}") from exc
+    if not key.valid_on(dt.date.fromisoformat(manifest.created[:10])):
+        raise ReleaseVerificationError(
+            "expired_key",
+            f"the manifest is dated {manifest.created[:10]}, after key {key_id} expired on "
+            f"{key.not_after}",
+        )
     if manifest.project != PROJECT:
         raise ReleaseVerificationError(
             "wrong_project", f"the manifest is for {manifest.project[:60]!r}, not {PROJECT}"
