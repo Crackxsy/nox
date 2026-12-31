@@ -91,6 +91,10 @@ class HomeGate:
         self._released = released
         self._list_timeout_s = list_timeout_s
 
+    def claims(self, text: str) -> bool:
+        """Whether `text` may be a home command; looks nothing up."""
+        return _could_be_command(text) and self._available()
+
     async def handle(self, text: str, language: str, conversation: str) -> str | None:
         """The reply to a home command that was carried out or tried; None: not one."""
         if not _could_be_command(text) or not self._available():

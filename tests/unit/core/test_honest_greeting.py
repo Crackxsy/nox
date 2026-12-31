@@ -76,3 +76,10 @@ def test_the_health_codes_still_say_what_fixes_it() -> None:
             "ai.ollama": _H(HealthStatus.AVAILABLE),
         }
         assert words in greeting_text("de", health, CHAIN), code
+
+
+def test_without_a_name_the_greeting_offers_the_setup_by_talking() -> None:
+    assert greeting_text("de", {}, CHAIN, offer_setup=True) == (
+        f"{GREETING['de']} Wenn du magst, sag „Nox, richte dich ein“."
+    )
+    assert "set yourself up" in greeting_text("en", {}, CHAIN, offer_setup=True)
