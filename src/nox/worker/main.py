@@ -183,8 +183,9 @@ class VoiceWorker:
         # Built only inside run(), after `worker.register` has returned the core's merged config:
         # register first, apply the config, only then build and load engines - never before.
         self.pipeline: VoicePipeline | None = None
-        #: How many `voice.mute` requests arrived.
+        #: How many `voice.mute` requests arrived, and what the last one asked for.
         self._mute_requests = 0
+        self._mute_wanted: bool | None = None
         self._pipeline_started = False
         self.register_response: dict[str, Any] = {}
 
@@ -297,7 +298,9 @@ class VoiceWorker:
 
     async def _on_voice_mute(self, payload: dict[str, Any], _req: Any = None) -> dict[str, Any]:
         self._mute_requests += 1
-        await self._pipeline_ready().set_muted(bool(payload.get("muted", True)))
+        self._mute_wanted = bool(payload.get("muted", True))
+        if self.pipeline is not None:  # still loading: `run` applies it before the start
+            await self.pipeline.set_muted(self._mute_wanted)
         return {"ok": True}
 
     async def _on_voice_latency(self, _payload: dict[str, Any], _req: Any = None) -> dict[str, Any]:
@@ -485,7 +488,11 @@ class VoiceWorker:
             self.stt, self.tts = await self._component_loader(self.voice_config)
         self.pipeline = self._pipeline_factory(self.emit, self.capture_allowed, self.voice_config)
         self.status.status = "running"
-        await self._apply_mute(self.register_response, self._mute_requests)
+        # A `voice.mute` that came while the engines loaded is newer than the registration reply,
+        # and either must be in force before the start opens the microphone.
+        await self._apply_mute(self.register_response, 0)
+        if self._mute_wanted is not None:
+            await self.pipeline.set_muted(self._mute_wanted)
         await self.pipeline.start()
         self._pipeline_started = True
         await self._report_ready()

@@ -258,6 +258,49 @@ async def test_real_pipeline_through_worker_gate(client: FakeIpcClient) -> None:
     await task
 
 
+async def test_a_mute_while_the_models_load_keeps_the_microphone_closed(
+    client: FakeIpcClient,
+) -> None:
+    audio_in, audio_out = FakeAudioInput(), FakeAudioOutput()
+    loading, loaded = asyncio.Event(), asyncio.Event()
+
+    async def load(_config: Any) -> tuple[Any, Any]:
+        loading.set()
+        await loaded.wait()
+        return FakeStt(), FakeTts()
+
+    def factory(emit: Any, capture_allowed: Any, _config: Any = None) -> VoicePipeline:
+        return DefaultVoicePipeline(
+            audio_in=audio_in,
+            audio_out=audio_out,
+            stt=FakeStt(),
+            tts=FakeTts(),
+            emit=emit,
+            capture_allowed=capture_allowed,
+            config=PipelineConfig(),
+        )
+
+    worker = VoiceWorker(
+        client=client,
+        service="voice",
+        pipeline_factory=factory,
+        component_loader=load,
+        heartbeat_s=10,
+    )
+    task = await run_worker(worker)
+    await asyncio.wait_for(loading.wait(), timeout=2)
+    reply = await client.deliver_request("voice.mute", {"muted": True})
+    loaded.set()
+    await settle(20)
+
+    assert reply == {"ok": True}
+    assert audio_in.started and audio_in.opens == 0  # never open, not even for a moment
+    pipeline: Any = worker.pipeline
+    assert pipeline.muted
+    worker.request_stop()
+    await task
+
+
 async def test_stt_transcribe_request(client: FakeIpcClient, tmp_path: Path) -> None:
     stt = FakeStt("hallo welt")
     worker = VoiceWorker(client=client, service="stt", pipeline_factory=spy_factory, stt=stt)
