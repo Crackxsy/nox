@@ -110,7 +110,9 @@ def test_a_genuine_release_starts_the_installer(tmp_path: Path) -> None:
 
 
 @needs_openssl
-@pytest.mark.parametrize("attack", ["changed_script", "changed_manifest", "foreign_key", "unsigned"])
+@pytest.mark.parametrize(
+    "attack", ["changed_script", "changed_manifest", "foreign_key", "unsigned"]
+)
 def test_anything_else_never_starts_the_installer(tmp_path: Path, attack: str) -> None:
     key = Ed25519PrivateKey.generate()
     served = tmp_path / "served"

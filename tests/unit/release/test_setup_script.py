@@ -192,7 +192,9 @@ def _uninstall(tmp_path: Path, *args: str) -> subprocess.CompletedProcess[str]:
     repo = _checkout(tmp_path)
     env = {**os.environ, "APPDATA": str(tmp_path / "appdata")}
     folders = ["-ShortcutDirectory", str(tmp_path), "-StartupDirectory", str(tmp_path)]
-    return _powershell(repo / "scripts" / "uninstall.ps1", ["-Language", "en", *folders, *args], env)
+    return _powershell(
+        repo / "scripts" / "uninstall.ps1", ["-Language", "en", *folders, *args], env
+    )
 
 
 def test_uninstall_keeps_the_data_unless_asked(tmp_path: Path) -> None:

@@ -237,9 +237,7 @@ def test_without_the_release_key_the_signing_job_fails_and_nothing_is_attached()
 def test_the_node_bundle_is_kept_even_when_signing_fails() -> None:
     """After a key leak the release is signed offline with the recovery key, from these files."""
     steps = _steps("manifest")
-    kept = next(
-        i for i, s in enumerate(steps) if s.get("with", {}).get("name") == "node-bundle"
-    )
+    kept = next(i for i, s in enumerate(steps) if s.get("with", {}).get("name") == "node-bundle")
     signing = [s.get("name") for s in steps].index("Write the manifest and sign it")
     assert kept < signing
 

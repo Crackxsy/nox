@@ -314,7 +314,7 @@ def test_both_languages_have_every_text() -> None:
 
 
 def selected_zone(page: str) -> str:
-    return page.split('<select id="timezone"', 1)[1].split(' selected>', 1)[0].rsplit('"', 2)[1]
+    return page.split('<select id="timezone"', 1)[1].split(" selected>", 1)[0].rsplit('"', 2)[1]
 
 
 def test_a_german_phone_is_offered_the_german_time_zone(portal: Any) -> None:

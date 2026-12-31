@@ -53,7 +53,7 @@ def _uninstall(root: Path, *, delete_data: bool, foreign: bool = False) -> tuple
         'systemctl() { echo "systemctl $*" >>"$calls"; }',
         'userdel() { echo "userdel $*" >>"$calls"; }',
         # Git Bash writes `C:/...`, whose colon would split the passwd line.
-        "if command -v cygpath >/dev/null; then NOX_HOME_DIR=$(cygpath -u \"$NOX_HOME_DIR\"); fi",
+        'if command -v cygpath >/dev/null; then NOX_HOME_DIR=$(cygpath -u "$NOX_HOME_DIR"); fi',
         'getent() { echo "nox:x:999:999::$NOX_HOME_DIR:/bin/false"; }',
         'say() { echo "$*"; }',
         'msg() { echo "$*"; }',
