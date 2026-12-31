@@ -276,6 +276,10 @@ async def test_an_obs_session_replayed_gives_the_events_it_stands_for(obs: FakeO
     await plugin.start()
     try:
         await wait_until(lambda: plugin.client.identified, what="the plugin to connect")
+        await wait_until(
+            lambda: any(n == "obs.privacy_scene_checked" for n, _ in client.events),
+            what="the privacy scene check on connect",
+        )
         await obs.replay_events(obs_events("obs_stream_session"))
         # A scene change after the whole recording is the marker that all of it was handled.
         await obs.emit("CurrentProgramSceneChanged", {"sceneName": "Start"})
@@ -290,6 +294,7 @@ async def test_an_obs_session_replayed_gives_the_events_it_stands_for(obs: FakeO
     names = [name for name, _ in seen[:-1]]  # without the marker
     assert names == [
         "obs.connected",
+        "obs.privacy_scene_checked",  # asked once per connection
         "obs.scene_changed",
         "stream.started",  # STARTING and STARTED are one start
         "obs.recording_changed",
