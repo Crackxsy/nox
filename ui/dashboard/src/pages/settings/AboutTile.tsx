@@ -8,7 +8,15 @@ import type { IpcClient } from '../../ipc';
 
 const RELEASES_URL = 'https://github.com/Crackxsy/nox/releases/latest';
 
-export function AboutTile({ t, client, version }: { t: T; client: IpcClient | null; version?: string }) {
+export interface AboutTileProps {
+  t: T;
+  client: IpcClient | null;
+  version?: string;
+  /** A paired device: setting Nox up belongs to the machine it runs on. */
+  device?: boolean;
+}
+
+export function AboutTile({ t, client, version, device }: AboutTileProps) {
   return (
     <section className="sec" aria-labelledby="h-about">
       <h2 id="h-about" className="sec-title">
@@ -19,16 +27,20 @@ export function AboutTile({ t, client, version }: { t: T; client: IpcClient | nu
       <a className="link" href={RELEASES_URL} target="_blank" rel="noreferrer">
         {t('about_update_link')}
       </a>
-      <p className="hint">{t('about_setup_hint')}</p>
-      <button
-        type="button"
-        className="btn btn--sm"
-        disabled={client === null}
-        // The shell owns the first start and listens for this.
-        onClick={() => window.dispatchEvent(new Event('nox:first-run'))}
-      >
-        {t('about_setup_again')}
-      </button>
+      {!device && (
+        <>
+          <p className="hint">{t('about_setup_hint')}</p>
+          <button
+            type="button"
+            className="btn btn--sm"
+            disabled={client === null}
+            // The shell owns the first start and listens for this.
+            onClick={() => window.dispatchEvent(new Event('nox:first-run'))}
+          >
+            {t('about_setup_again')}
+          </button>
+        </>
+      )}
     </section>
   );
 }

@@ -40,6 +40,8 @@ vi.mock('../ipc', async (importOriginal) => {
 const { App } = await import('../App');
 const { ConfigForm } = await import('../pages/settings/ConfigForm');
 const { AboutTile } = await import('../pages/settings/AboutTile');
+const { default: SettingsArea } = await import('../areas/SettingsArea');
+const { INITIAL_STATE } = await import('../model');
 
 const t = translator('de');
 const LOCAL: Auth = { kind: 'local', token: 'tok' };
@@ -112,6 +114,29 @@ describe('the first start and new versions', () => {
     const tile = link.closest('section')!;
     expect(within(tile).getByText(/0\.6\.0/)).toBeTruthy();
     expect(request).not.toHaveBeenCalled();
+  });
+
+  it('is not offered to a paired device, which may not set Nox up', async () => {
+    const client = { request: () => Promise.resolve({}) } as unknown as IpcClient;
+    render(
+      <SettingsArea
+        t={t}
+        lang="de"
+        state={INITIAL_STATE}
+        client={client}
+        device
+        page="system"
+        navigate={() => undefined}
+        theme="system"
+        onTheme={() => undefined}
+        providersFailed={false}
+        onRefreshProviders={() => undefined}
+      />,
+    );
+
+    await screen.findByRole('link', { name: t('about_update_link') });
+    expect(screen.queryByRole('button', { name: t('about_setup_again') })).toBeNull();
+    expect(screen.queryByText(t('about_setup_hint'))).toBeNull();
   });
 
   it('can be opened only where the core is reachable', () => {

@@ -369,7 +369,7 @@ export default function SettingsArea(props: SettingsAreaProps) {
             <HealthTable t={t} lang={lang} state={state} />
           </Suspense>
           <Suspense fallback={null}>
-            <AboutTile t={t} client={client} version={state.health?.build?.version} />
+            <AboutTile t={t} client={client} device={device} version={state.health?.build?.version} />
           </Suspense>
           <Suspense fallback={null}>
             <RemoteMaintenance t={t} lang={lang} client={client} />
