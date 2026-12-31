@@ -213,10 +213,8 @@ def configure_logging(
         handlers.append(console_handler)
 
     for handler in handlers:
-        small = isinstance(handler, logging.handlers.RotatingFileHandler) and not isinstance(
-            handler, logging.handlers.TimedRotatingFileHandler
-        )
-        handler.setLevel(max(numeric_level, logging.ERROR) if small else numeric_level)
+        errors_only = isinstance(handler, logging.handlers.RotatingFileHandler)
+        handler.setLevel(max(numeric_level, logging.ERROR) if errors_only else numeric_level)
         root.addHandler(handler)
     _handlers.extend(handlers)
     return handlers

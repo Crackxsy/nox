@@ -44,6 +44,14 @@ def test_a_sentence_or_a_name_is_not_passed_on(tmp_path: Path) -> None:
     assert entry.event == "" and entry.error_type == ""
 
 
+def test_an_overlong_name_is_dropped_whole(tmp_path: Path) -> None:
+    configure_logging(tmp_path, console=False, filename="core.log")
+    get_logger("nox.example").error("example." + "a" * 120 + " Alex")
+    shutdown_logging()
+    [entry] = recent_errors(tmp_path)
+    assert entry.event == ""
+
+
 def test_the_newest_come_first_and_the_buffer_stays_small(tmp_path: Path) -> None:
     configure_logging(tmp_path, console=False, filename="core.log")
     log = get_logger("nox.example")

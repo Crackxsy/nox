@@ -40,7 +40,10 @@ def errors_filename(log_filename: str) -> str:
 
 
 def _dotted(value: object) -> str:
-    return value if isinstance(value, str) and _DOTTED.fullmatch(value[:120]) else ""
+    # The length first: an overlong value is dropped whole, never cut and passed on.
+    if isinstance(value, str) and len(value) <= 120 and _DOTTED.fullmatch(value):
+        return value
+    return ""
 
 
 def _entry(line: str) -> ErrorEntry | None:
