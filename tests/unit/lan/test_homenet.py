@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import socket
 import struct
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -362,6 +363,7 @@ def test_the_range_sorts_adapters_like_the_routers(monkeypatch: pytest.MonkeyPat
         "virbr0",
         "vmnet8",
         "vboxnet0",
+        "br-vpn",
     ],
 )
 def test_a_default_route_through_a_tunnel_is_unread_whatever_answers(tunnel: str) -> None:
@@ -388,6 +390,7 @@ def test_a_default_route_through_a_tunnel_is_unread_whatever_answers(tunnel: str
         ["Ethernet 8", "Example Tunnel Adapter"],
         ["Ethernet 9", "VirtualBox Host-Only Ethernet Adapter"],
         ["vEthernet (External)", "TAP-Windows Adapter V9"],  # a tunnel renamed to look like one
+        ["vEthernet (VPN)", "Hyper-V Virtual Ethernet Adapter"],
     ],
     ids=[
         "unnamed",
@@ -402,6 +405,7 @@ def test_a_default_route_through_a_tunnel_is_unread_whatever_answers(tunnel: str
         "tunnel",
         "virtualbox",
         "renamed",
+        "vpn-switch",
     ],
 )
 def test_windows_counts_a_tunnel_as_unread_whatever_answers(labels: list[str]) -> None:
@@ -446,3 +450,31 @@ def test_a_hyper_v_guest_adapter_still_has_a_router() -> None:
         lambda _i, _h: "02:00:00:00:00:05",
     )
     assert found == ({"02:00:00:00:00:05"}, False)
+
+
+def test_a_look_at_the_network_meanwhile_waits_and_changes_nothing_that_is_saved(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen = [Network(gateways=HOME.gateways | CAFE.gateways)]
+    store = _store(tmp_path, seen)
+    load = store._load
+    looks: list[threading.Thread] = []
+    waited: list[bool] = []
+
+    def meanwhile() -> list[tuple[str, str]] | None:
+        if not looks:
+            seen[0] = HOME  # one network has gone by the time somebody else looks
+            looks.append(threading.Thread(target=store.at_home))
+            looks[0].start()
+            looks[0].join(0.5)
+            waited.append(looks[0].is_alive())
+        return load()
+
+    monkeypatch.setattr(store, "_load", meanwhile)
+    with pytest.raises(HomeNetworkError) as refused:
+        store.remember()
+    looks[0].join(5)
+
+    assert waited == [True]
+    assert refused.value.reason == "several_networks" and refused.value.networks
+    assert not (tmp_path / "lan_home.json").exists()

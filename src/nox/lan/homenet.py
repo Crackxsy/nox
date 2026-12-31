@@ -22,6 +22,7 @@ import re
 import socket
 import struct
 import sys
+import threading
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -39,6 +40,11 @@ __all__ = ["HOME_FILE", "HomeNetworkError", "HomeNetworks", "Network", "current_
 HOME_FILE = "lan_home.json"
 #: How many networks are kept; the oldest goes first.
 MAX_REMEMBERED = 16
+#: Always a tunnel, whatever else its name says (a switch called after a VPN counts as one).
+_TUNNEL = re.compile(
+    r"^(tun|tap|wg|ppp|utun|ipsec|zt)|vpn|wireguard|wintun|tunnel|tap-windows|tailscale|zerotier",
+    re.IGNORECASE,
+)
 #: Of those, the bridges and virtual switches: the router behind them is the network's own.
 _SWITCH = re.compile(r"^br-|^vethernet|hyper-v", re.IGNORECASE)
 #: Adapters whose address range says nothing about the network: tunnels, VPNs, virtual switches,
@@ -102,9 +108,10 @@ def _is_physical(labels: Sequence[str]) -> bool:
 
 
 def _may_be_a_tunnel(labels: Sequence[str]) -> bool:
-    """Anything called virtual that is not a bridge or switch; one that cannot be named, too."""
+    """Anything called a tunnel, or virtual and not a bridge or switch; an unnamed one, too."""
     return not labels or any(
-        _VIRTUAL.search(label) and not _SWITCH.search(label) for label in labels
+        _TUNNEL.search(label) or (_VIRTUAL.search(label) and not _SWITCH.search(label))
+        for label in labels
     )
 
 
@@ -300,10 +307,15 @@ class HomeNetworks:
         #: for exactly these: a person confirms this set and no other.
         self.several = False
         self.networks = ""
+        #: Looking and remembering run in threads: one at a time.
+        self._lock = threading.Lock()
 
-    def _look(self, now: Network) -> None:
-        self.several = len(now.gateways) > 1
-        self.networks = _hashed(repr(_entries(now))) if self.several else ""
+    def _look(self, now: Network) -> tuple[bool, str]:
+        """`several` and `networks` of this very snapshot, also kept for the status."""
+        several = len(now.gateways) > 1
+        networks = _hashed(repr(_entries(now))) if several else ""
+        self.several, self.networks = several, networks
+        return several, networks
 
     def _load(self) -> list[tuple[str, str]] | None:
         """The remembered (kind, hash) pairs; [] when there are none yet, None when the file is
@@ -324,6 +336,10 @@ class HomeNetworks:
 
     def at_home(self) -> bool:
         """Whether the listener may serve here."""
+        with self._lock:
+            return self._at_home()
+
+    def _at_home(self) -> bool:
         remembered = self._load()
         try:
             now = self._current()
@@ -344,11 +360,15 @@ class HomeNetworks:
         there is none to be told. More than one network is only saved when `confirmed` names
         exactly these (`networks`): the person was told. Raises `HomeNetworkError` when nothing
         was kept."""
+        with self._lock:
+            self._remember(confirmed)
+
+    def _remember(self, confirmed: str) -> None:
         try:
             now = self._current()
         except _UNREADABLE as exc:
             raise HomeNetworkError("this computer's network could not be read") from exc
-        self._look(now)
+        several, networks = self._look(now)
         if now.gateway_unread:
             raise HomeNetworkError(
                 "a connection of this computer has no router that can be identified (a VPN or "
@@ -364,12 +384,12 @@ class HomeNetworks:
             )
         before = self._load() or []
         # Judged on the very networks that get written below.
-        if self.several and confirmed != self.networks and any(n not in before for n in found):
+        if several and confirmed != networks and any(n not in before for n in found):
             raise HomeNetworkError(
                 "more than one network is connected, and all of them would be saved as home; "
                 "confirm that, or disconnect the others",
                 reason="several_networks",
-                networks=self.networks,
+                networks=networks,
             )
         kept = [n for n in before if n not in found] + found
         entries = [{"kind": kind, "id": value} for kind, value in kept[-MAX_REMEMBERED:]]
