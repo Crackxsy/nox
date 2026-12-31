@@ -358,6 +358,34 @@ def test_switched_off_the_newest_copy_expires_too(tmp_path: Path) -> None:
     assert list((tmp_path / "backups").iterdir()) == []
 
 
+def test_the_newest_copy_you_made_stays_until_you_delete_it(tmp_path: Path) -> None:
+    clock = Clock()
+    on = manager(tmp_path, clock, max_age_days=14)
+    make_database(on)
+    older = on.create("manual").path
+    clock.now += timedelta(days=1)
+    mine = on.create("manual").path
+    clock.now += timedelta(days=1)
+    on.create("auto")
+    off = manager(tmp_path, clock, enabled=False, max_age_days=14)
+    clock.now += timedelta(days=90)
+    off.tick()
+    assert [info.path for info in off.backups()] == [mine]
+    assert not older.exists()
+
+
+def test_the_number_kept_does_not_push_out_the_copy_you_made(tmp_path: Path) -> None:
+    clock = Clock()
+    backups = manager(tmp_path, clock, keep_count=2)
+    make_database(backups)
+    mine = backups.create("manual").path
+    for _ in range(4):
+        clock.now += timedelta(days=1)
+        backups.create("auto")
+    assert mine in [info.path for info in backups.backups()]
+    assert len(backups.backups()) == 3
+
+
 def test_after_a_long_pause_a_minimum_of_copies_stays(tmp_path: Path) -> None:
     clock = Clock()
     backups = manager(tmp_path, clock, max_age_days=14)

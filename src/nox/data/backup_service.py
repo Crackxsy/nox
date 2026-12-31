@@ -8,7 +8,8 @@ Rotation is also the retention promise: a backup older than `backup.max_age_days
 something you deleted leaves the backups after that many days of Nox running. With automatic
 backups on, the newest one and the newest `MIN_KEPT` Nox made by itself stay however old they are -
 after a long pause there is more than one state to go back to - and make way as new ones follow.
-With automatic backups off nothing follows, so every copy expires, the newest too.
+With automatic backups off nothing follows, so every copy Nox made expires, the newest too.
+The newest one the person made themselves always stays, until they delete it.
 """
 
 from __future__ import annotations
@@ -223,7 +224,7 @@ class BackupManager:
 
     def _last_complete_archive(self) -> Path | None:
         """The newest zip with nothing left out. With automatic backups off none is kept back:
-        every copy then expires."""
+        a zip then lives only as long as its database copy."""
         if not self._includes_files() or not self.policy.enabled:
             return None
         return next((zip_ for zip_ in list_archives(self.backups_dir) if is_complete(zip_)), None)

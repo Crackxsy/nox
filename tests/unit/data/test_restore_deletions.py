@@ -18,6 +18,8 @@ from nox.data.backup_service import BackupManager
 from nox.data.db import Database
 from nox.data.recovery import prepare_database, record_history_cleared, restore_backup
 from nox.data.repos import MemoryItemRepository, SessionRepository, TurnRepository
+from nox.data.stream_repos import ViewerMemoryRepository, ViewerRepository
+from nox.day.reminders import ReminderRepository
 from nox.security.audit import SqliteAuditLog
 
 NOW = datetime(2030, 3, 1, 12, 0, tzinfo=UTC)
@@ -258,3 +260,152 @@ def test_a_deleted_history_stays_deleted_after_a_restore(install: Install) -> No
     with closing(sqlite3.connect(install.db_path)) as conn:
         assert SqliteAuditLog(conn).verify_chain()
     assert b"zanzibar" not in install.db_path.read_bytes()
+
+
+# ---- what Nox deletes by itself is not noted -----------------------------------------------------
+
+_ASHORE = "SELECT count(*) FROM turns UNION ALL SELECT count(*) FROM memory_items UNION ALL " + (
+    "SELECT count(*) FROM viewers UNION ALL SELECT count(*) FROM viewer_memory"
+)
+
+
+def _wrong_clock(db: Database, ahead: timedelta) -> datetime:
+    """A computer clock that is `ahead`, for the caller and for the database alike."""
+    wrong = datetime.now(UTC) + ahead
+    with db.transaction() as conn:
+        conn.create_function("strftime", -1, lambda form, _when: wrong.strftime(form))
+    return wrong
+
+
+def _fill_expiring(install: Install) -> None:
+    until = datetime.now(UTC) + timedelta(days=30)
+    db = install.database()
+    try:
+        SessionRepository(db).create("companion", "balanced", session_id="s1")
+        TurnRepository(db).add("s1", "user", "important", retain_until=until)
+        MemoryItemRepository(db).add(type="user", text="fact", importance=0.5, retain_until=until)
+        ViewerRepository(db).touch("u1", "Sam", retain_until=until)
+        # Outlives its viewer's own date: it only goes because the viewer goes.
+        ViewerMemoryRepository(db).add("u1", "likes chess")
+    finally:
+        db.close()
+
+
+def _purge_a_year_ahead(install: Install) -> None:
+    db = install.database()
+    try:
+        wrong = _wrong_clock(db, timedelta(days=365))
+        assert TurnRepository(db).purge_expired(wrong) == 1
+        assert MemoryItemRepository(db).purge_expired(wrong) == 1
+        ViewerMemoryRepository(db).purge_expired(wrong)
+        assert ViewerRepository(db).purge_expired(wrong) == 1
+    finally:
+        db.close()
+
+
+def test_what_expired_under_a_wrong_clock_comes_back_with_a_restore(install: Install) -> None:
+    _fill_expiring(install)
+    backup = install.backup()
+
+    _purge_a_year_ahead(install)
+    install.manager.tick()
+    install.restore(backup)
+
+    assert install.column(_ASHORE) == [1, 1, 1, 1]
+
+
+def test_a_forgotten_viewer_stays_forgotten_after_a_restore(install: Install) -> None:
+    _fill_expiring(install)
+    backup = install.backup()
+
+    db = install.database()
+    try:
+        assert ViewerRepository(db).delete("u1")
+    finally:
+        db.close()
+    install.restore(backup)
+
+    assert install.column(_ASHORE) == [1, 1, 0, 0]
+
+
+def test_triggers_of_an_earlier_form_are_replaced(install: Install) -> None:
+    _fill_expiring(install)
+    install.backup()
+    for table, key in (("turns", "ts"), ("reminders", "created_at")):
+        install.run(f"DROP TRIGGER IF EXISTS deletion_log_{table}")
+        install.run(
+            f"CREATE TRIGGER deletion_log_{table} AFTER DELETE ON {table} BEGIN "
+            f"INSERT OR IGNORE INTO deletion_log VALUES ('{table}', old.id, old.{key}, '', "
+            "strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), ''); END"
+        )
+    backup = install.backup()  # holds the earlier form too
+    install.run("DROP TRIGGER deletion_log_turns")
+    install.run("CREATE TRIGGER deletion_log_turns AFTER DELETE ON turns BEGIN SELECT 1; END")
+    install.manager.tick()
+
+    triggers = "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = "
+    assert "retain_until" in str(install.column(triggers + "'deletion_log_turns'")[0])
+    assert install.column(triggers + "'deletion_log_reminders'") == []
+    install.restore(backup)
+    assert "retain_until" in str(install.column(triggers + "'deletion_log_turns'")[0])
+    assert install.column(triggers + "'deletion_log_reminders'") == []
+
+
+def test_what_nox_tidies_up_by_itself_is_not_noted(install: Install) -> None:
+    install.backup()
+    install.run(
+        "INSERT INTO reminders (id, text, due_at, created_at, fired_at, source) "
+        "VALUES ('r1', 'old', '2000-01-01T00:00:00+00:00', '2000-01-01T00:00:00+00:00', "
+        "'2000-01-01T00:00:00+00:00', 'chat')"
+    )
+    db = install.database()
+    try:
+        assert ReminderRepository(db).purge() == 1
+    finally:
+        db.close()
+    install.run("DELETE FROM proactive_notifications")
+
+    assert install.column("SELECT count(*) FROM deletion_log") == [0]
+    names = "SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = "
+    assert install.column(names + "'deletion_log_proactive_notifications'") == []
+
+
+# ---- a deletion record that cannot be read -------------------------------------------------------
+
+
+def test_a_damaged_deletion_record_is_set_aside_not_written_over(install: Install) -> None:
+    install.backup()
+    record = install.db_path.parent / "deletions.json"
+    record.write_text('{"rows": [[1, 2', encoding="utf-8")
+
+    install.forget_fact(install.add_fact("gone"))
+    install.manager.tick()
+
+    aside = list(record.parent.glob("deletions.json.unreadable-*"))
+    assert [path.read_text(encoding="utf-8") for path in aside] == ['{"rows": [[1, 2']
+    assert "memory_items" in record.read_text(encoding="utf-8")
+
+
+def test_a_deletion_record_that_cannot_be_opened_is_left_as_it_is(
+    install: Install, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    install.backup()
+    install.forget_fact(install.add_fact("gone"))
+    install.manager.tick()
+    record = install.db_path.parent / "deletions.json"
+    before = record.read_bytes()
+    install.forget_fact(install.add_fact("also gone"))
+    read_text = Path.read_text
+
+    def locked(path: Path, *args: object, **kwargs: object) -> str:
+        if path.name == "deletions.json":
+            raise PermissionError("in use")
+        return read_text(path, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(Path, "read_text", locked)
+    install.manager.tick()
+    with pytest.raises(OSError, match="in use"):
+        record_history_cleared(install.db_path, datetime.now(UTC))
+
+    assert record.read_bytes() == before
+    assert not list(record.parent.glob("deletions.json.unreadable-*"))

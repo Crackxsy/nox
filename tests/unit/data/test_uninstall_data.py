@@ -70,6 +70,7 @@ class Machine:
             self.home / "browser" / "profile" / "cookies",
             Path(self.config.paths.database_dir) / "recovery.json",
             Path(self.config.paths.database_dir) / "deletions.json",
+            Path(self.config.paths.database_dir) / f"deletions.json.unreadable-{stamp}",
             Path(self.config.paths.database_dir) / "damaged" / stamp / "nox.db",
             Path(self.config.paths.backups_dir) / f"nox-{stamp}-auto.db",
             Path(self.config.paths.backups_dir) / f"nox-{stamp}-auto.files.zip",

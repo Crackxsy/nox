@@ -303,18 +303,27 @@ _LOG_TABLE = "deletion_log"
 _DELETABLE: dict[str, tuple[str, str]] = {
     "turns": ("id", "ts"),
     "memory_items": ("id", "created_at"),
-    "reminders": ("id", "created_at"),
     "tasks": ("id", "created_at"),
     "viewers": ("twitch_user_id", "first_seen_at"),
     "viewer_memory": ("id", "created_at"),
     "chat_events": ("id", "ts"),
-    "proactive_notifications": ("id", "created_at"),
 }
 #: Rows that are not removed but marked as withdrawn: table -> the column that marks it.
 _WITHDRAWABLE = {"reminders": "cancelled_at", "watchers": "deleted_at"}
-#: So many rows expire here that only deletions before their time are noted; the retention job
-#: removes an expired one from a restored copy again.
-_EXPIRING = frozenset({"chat_events"})
+#: Rows here carry an expiry date, and Nox removes them by itself once it has passed. Only a
+#: deletion before that date is the person's and is noted: a computer clock that runs ahead must not
+#: turn what expired under it into something to delete from every good copy. The retention job
+#: removes what really has expired from a restored copy again. Reminders and notifications are not
+#: here at all: only Nox's own tidying removes their rows.
+_EXPIRING = frozenset({"turns", "memory_items", "viewers", "viewer_memory", "chat_events"})
+#: Child table -> (column, parent table, its key). What goes along when the parent expires is no
+#: deletion by the person either, so its notes are taken back. The trigger that does this names
+#: only the parent: one that named another table would stop a migration from rebuilding it.
+_CASCADED = {"viewer_memory": ("viewer_id", "viewers", "twitch_user_id")}
+_UNEXPIRED = (
+    "(old.retain_until IS NULL OR substr(old.retain_until, 1, 19) "
+    "> strftime('%Y-%m-%dT%H:%M:%S', 'now'))"
+)
 #: The entry for "the history was deleted up to `row_key`".
 _HISTORY = "audit_log"
 _CLEARED = "cleared"
@@ -359,34 +368,61 @@ def _tables(conn: sqlite3.Connection) -> set[str]:
     return {str(r[0]) for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
 
 
-def _install_log(conn: sqlite3.Connection) -> None:
-    """The note table and its triggers, for every table there is. Safe to repeat: a migration that
-    rebuilds a table takes its triggers with it."""
-    present = _tables(conn)
-    conn.execute(_LOG_SCHEMA)
+def _triggers(present: set[str]) -> dict[str, str]:
+    """Name -> statement of every trigger that notes a deletion, for the tables in `present`."""
+    wanted: dict[str, str] = {}
     insert = f"INSERT OR IGNORE INTO {_LOG_TABLE} VALUES"  # noqa: S608 - constants only
     for table, (number, key) in _DELETABLE.items():
         if table not in present:
             continue
-        when = (
-            "WHEN old.retain_until IS NULL OR substr(old.retain_until, 1, 19) "
-            "> strftime('%Y-%m-%dT%H:%M:%S', 'now') "
-            if table in _EXPIRING
-            else ""
+        when = f"WHEN {_UNEXPIRED} " if table in _EXPIRING else ""
+        parent_id = f"old.{_CASCADED[table][0]}" if table in _CASCADED else "''"
+        name = f"{_LOG_TABLE}_{table}"
+        wanted[name] = (
+            f"CREATE TRIGGER {name} AFTER DELETE ON {table} {when}"
+            f"BEGIN {insert} ('{table}', old.{number}, old.{key}, '', {_NOW_SQL}, {parent_id}); END"
         )
-        conn.execute(
-            f"CREATE TRIGGER IF NOT EXISTS {_LOG_TABLE}_{table} AFTER DELETE ON {table} {when}"
-            f"BEGIN {insert} ('{table}', old.{number}, old.{key}, '', {_NOW_SQL}, ''); END"
+    for child, (_column, parent, parent_key) in _CASCADED.items():
+        if child not in present or parent not in present:
+            continue
+        # The cascade has run by now, in the same statement: 'now' is the same as for its notes.
+        name = f"{_LOG_TABLE}_{parent}_expired"
+        wanted[name] = (
+            f"CREATE TRIGGER {name} AFTER DELETE ON {parent} WHEN NOT {_UNEXPIRED} "  # noqa: S608
+            f"BEGIN DELETE FROM {_LOG_TABLE} WHERE tbl = '{child}' AND mark = '' "
+            f"AND value = old.{parent_key} AND at = {_NOW_SQL}; END"
         )
     for table, mark in _WITHDRAWABLE.items():
         if table not in present:
             continue
-        conn.execute(
-            f"CREATE TRIGGER IF NOT EXISTS {_LOG_TABLE}_{table}_{mark} AFTER UPDATE OF {mark} "
+        name = f"{_LOG_TABLE}_{table}_{mark}"
+        wanted[name] = (
+            f"CREATE TRIGGER {name} AFTER UPDATE OF {mark} "
             f"ON {table} WHEN old.{mark} IS NULL AND new.{mark} IS NOT NULL "
             f"BEGIN {insert} ('{table}', old.id, old.created_at, '{mark}', {_NOW_SQL}, "
             f"new.{mark}); END"
         )
+    return wanted
+
+
+def _install_log(conn: sqlite3.Connection) -> None:
+    """The note table and its triggers, for every table there is. Safe to repeat: a migration that
+    rebuilds a table takes its triggers with it, and a trigger of an earlier form - also one in a
+    copy being restored - is replaced. The caller holds the transaction."""
+    present = _tables(conn)
+    conn.execute(_LOG_SCHEMA)
+    wanted = _triggers(present)
+    installed = {
+        str(row[0]): str(row[1])
+        for row in conn.execute("SELECT name, sql FROM sqlite_master WHERE type = 'trigger'")
+        if str(row[0]).startswith(f"{_LOG_TABLE}_")
+    }
+    for name, statement in installed.items():
+        if wanted.get(name) != statement:
+            conn.execute(f"DROP TRIGGER {name}")
+    for name, statement in wanted.items():
+        if installed.get(name) != statement:
+            conn.execute(statement)
 
 
 def _read_log(conn: sqlite3.Connection) -> _Deletions:
@@ -421,6 +457,9 @@ def _log_of(path: Path) -> _Deletions:
 
 
 def _log_file(directory: Path) -> _Deletions:
+    """What `deletions.json` holds. A damaged one is set aside, never written over. Raises
+    `OSError` when it cannot be opened or moved: what it says is unknown then, and nothing may
+    take its place."""
     path = directory / DELETIONS_FILE
     found = _Deletions()
     try:
@@ -431,8 +470,10 @@ def _log_file(directory: Path) -> _Deletions:
             found.forgotten[str(digest)] = str(at)
     except FileNotFoundError:
         return found
-    except (OSError, ValueError, KeyError, TypeError) as exc:
-        log.error("db.deletions_file_unreadable", error=type(exc).__name__)
+    except (ValueError, KeyError, TypeError) as exc:
+        aside = path.with_name(f"{path.name}.unreadable-{datetime.now(UTC):%Y%m%dT%H%M%S%fZ}")
+        path.replace(aside)
+        log.warning("db.deletions_file_unreadable", kept=aside.name, error=type(exc).__name__)
         return _Deletions()
     return found
 
@@ -545,9 +586,8 @@ def _clear_history(conn: sqlite3.Connection, before: datetime) -> None:
 
 
 def _apply_deletions(path: Path, deletions: _Deletions) -> None:
-    """Delete from the database at `path` what `deletions` names, and leave no readable trace."""
-    if not deletions:
-        return
+    """Delete from the database at `path` what `deletions` names, and leave no readable trace.
+    Its own notes are brought to the current form, also when there is nothing to delete."""
     with closing(sqlite3.connect(str(path), isolation_level=None)) as conn:
         conn.execute("PRAGMA foreign_keys = ON")
         conn.execute("PRAGMA secure_delete = ON")

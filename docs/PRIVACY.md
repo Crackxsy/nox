@@ -106,10 +106,14 @@ system's temporary folder.
   on, the newest copy and the three newest ones Nox made by itself (never more than `keep_count`)
   stay past that age until newer ones take their place, so a long pause does not leave a single
   state to go back to; something you delete is therefore gone from the backups after about 14 days
-  of Nox running. With `backup.enabled: false` no newer copy follows, so every copy expires after
-  14 days, the newest too. It can stay longer in the last complete zip while no newer one holds the
-  vault (see above) and in the two cases below. The dashboard (Settings, privacy, with your PIN) and
-  `nox backup purge` delete the copies at any time.
+  of Nox running. With `backup.enabled: false` no newer copy follows, so every copy Nox made
+  expires after 14 days, the newest too. It can stay longer in the last complete zip while no newer
+  one holds the vault (see above), in the newest backup you made yourself and in the two cases
+  below.
+- **The newest backup you made yourself** (`nox backup create`) is never deleted by rotation,
+  with automatic backups on or off. It still holds what you delete later, until you make a newer
+  one or delete it: the dashboard (Settings, privacy, with your PIN) and `nox backup purge` delete
+  the copies at any time.
 - **A recovery notice Nox cannot read** (`database/recovery.json`) pauses backups and rotation: it
   may say that the current database is only a stand-in. `nox backup acknowledge` keeps the file
   aside and resumes them. The copy before an update is still made.
@@ -121,15 +125,20 @@ system's temporary folder.
 - **A damaged database is never deleted.** It is moved to `database/damaged/` and stays there until
   you delete it (`nox backup purge --damaged`, or by hand). It may hold anything the database held.
 - **Restoring does not bring back what you deleted.** Nox notes each deletion - which table, which
-  row and when, never the content (for a deleted Twitch viewer the row is their numeric user ID) -
-  in the database, in every later backup and in `database/deletions.json`, and applies the notes to
-  the copy before it takes the database's place. This covers conversations, learned facts,
-  reminders, tasks, stream chat and viewers, notifications, withdrawn watchers and a deleted
-  history. So restoring is no way to get back something deleted by mistake. It does not cover
-  deletions made before the first backup of a Nox version that keeps these notes, a change to a row
-  (an edited fact comes back as it was), or files (the vault and your settings are not restored).
-  Device pairings, node certificates, open pairing codes, recording consents and remembered
-  permissions in the restored copy are revoked, so access you withdrew does not come back.
+  row and when, never the content (for a Twitch viewer, and for what was noted about one, their
+  numeric user ID is part of it) - in the database, in every later backup and in
+  `database/deletions.json`, and applies the notes to the copy before it takes the database's place.
+  This covers conversations, learned facts, tasks, stream chat and viewers, cancelled reminders,
+  withdrawn watchers and a deleted history. What Nox removes by itself - text and viewers past their
+  expiry date, old fired reminders and notifications - is not noted, so a wrong computer clock
+  cannot delete from your good backups; an older backup can bring such rows back, and the next
+  cleanup removes what has expired again. A `deletions.json` that cannot be read is kept aside,
+  never written over. So restoring is no way to get back something deleted by mistake. It does not
+  cover deletions made before the first backup of a Nox version that keeps these notes, a change to
+  a row (an edited fact comes back as it was), or files (the vault and your settings are not
+  restored). Device pairings, node certificates, open pairing codes, recording consents and
+  remembered permissions in the restored copy are revoked, so access you withdrew does not come
+  back.
 - **`user.yaml` copies:** before Nox changes your settings file it keeps up to ten earlier versions
   in `config-backups/` beside it.
 

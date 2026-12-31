@@ -164,8 +164,9 @@ def _expiry(manager: BackupManager) -> str:
     """Which copies stay past the age limit, in words."""
     policy = manager.policy
     if not policy.enabled:
-        return "the newest one too"
-    return f"the newest {min(MIN_KEPT, policy.keep_count)} automatic ones stay"
+        return "only the newest one you made yourself stays"
+    own = min(MIN_KEPT, policy.keep_count)
+    return f"the newest {own} automatic ones and the newest one you made yourself stay"
 
 
 def show_status(manager: BackupManager, say: Say) -> int:
@@ -491,6 +492,7 @@ def _targets(
     files = [base / name for base in bases for name in _OWN_FILES]
     files += [database / name for name in _DATABASE_FILES]
     files += database.glob(f"{NOTICE_FILE}.unreadable-*")
+    files += database.glob(f"{DELETIONS_FILE}.unreadable-*")
     files += backup_files(backups_dir)
     files += staging_files(database / "nox.db")
     files += set_aside_files(database / "nox.db")

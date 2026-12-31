@@ -121,10 +121,11 @@ class BackupConfig(StrictSection):
 
     enabled: bool = True
     interval_hours: int = Field(default=24, ge=1, le=168)
-    #: How many backups are kept at most.
+    #: How many backups are kept at most; the newest one you made yourself stays on top of that.
     keep_count: int = Field(default=7, ge=1, le=100)
-    #: A backup older than this is deleted (the newest one always stays), so what you deleted
-    #: leaves the backups within this many days.
+    #: A backup older than this is deleted, so what you deleted leaves the backups Nox makes within
+    #: this many days. The newest one stays while automatic backups are on, and the newest one you
+    #: made yourself always does, until you delete it.
     max_age_days: int = Field(default=14, ge=1, le=365)
     #: Also copy the vault, `user.yaml` and own profiles (`nox.data.backup_files`).
     include_files: bool = True

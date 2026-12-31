@@ -455,12 +455,15 @@ def prune_backups(
 ) -> list[Path]:
     """Delete backups beyond `keep_count` or older than `max_age`. Returns what was deleted.
 
-    The newest backup always stays, and so do the newest `min_keep` of the copies Nox made by
-    itself (never more than `keep_count`), however old they are: a long pause must not leave a
-    single state to go back to. They make way as newer copies follow. With `expire_newest` -
-    automatic backups are off, so none will follow - every backup goes with its age, the newest
-    one too. A path in `protect` is exempt from the count, never from the age. Half-written
-    copies older than an hour go too.
+    The newest copy the person made themselves (`manual`) always stays, whatever its age, the
+    number of copies or `expire_newest`: only they delete it.
+
+    The newest backup stays, and so do the newest `min_keep` of the copies Nox made by itself
+    (never more than `keep_count`), however old they are: a long pause must not leave a single
+    state to go back to. They make way as newer copies follow. With `expire_newest` - automatic
+    backups are off, so none will follow - every other backup goes with its age, the newest one
+    too. A path in `protect` is exempt from the count, never from the age. Half-written copies
+    older than an hour go too.
 
     `keep_archive`, the last complete zip of notes and settings, is exempt from the count even
     when its database copy goes. From the age it is exempt only with `keep_expired`, which the
@@ -473,7 +476,10 @@ def prune_backups(
     if not expire_newest:
         scheduled = [info.path for info in backups if info.kind in _SCHEDULED]
         spared = {info.path for info in backups[:1]} | set(scheduled[: min(min_keep, keep_count)])
+    mine = [info.path for info in backups if info.kind == "manual"][:1]
     for index, info in enumerate(backups):
+        if info.path in mine:
+            continue
         too_old = moment - info.created_at > max_age and info.path not in spared
         too_many = index >= keep_count and info.path not in protect
         if too_old or too_many:
