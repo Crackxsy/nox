@@ -49,9 +49,12 @@ SENSITIVE = (
     "Krankschreibung.pdf - Betrachter",
     "Diagnosen 2030.ods",
     "Liste der Diagnosen - Editor",
+    "Meine Diagnosen - Editor",
+    "Diagnosen von Alex.docx - Word",
 )
 HARMLESS = (
     "Kennzeichen beantragen",
+    "Diagnosen anzeigen - Windows",
     "Überstunden März.ods",
     "Netzwerkdiagnosen.pdf - Betrachter",
     "Schlüsseldienst Beispielstadt",
