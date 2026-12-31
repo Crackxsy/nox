@@ -15,7 +15,8 @@ Three refusals are worth naming, because each one is a loss a model would otherw
 * A write never creates missing parent folders. A typo in a folder name would build a tree nobody
   asked for, in a place nobody looks.
 * A read refuses a file that is not text. Feeding a JPEG into a prompt produces nonsense, costs a
-  fortune and teaches the model nothing.
+  fortune and teaches the model nothing. Office documents are the exception: their text is taken
+  out (`nox.files.documents`).
 """
 
 from __future__ import annotations
@@ -31,6 +32,7 @@ from pathlib import Path
 from typing import Any
 
 from nox.core.logging import get_logger
+from nox.files.documents import DocumentError, document_text, is_document
 from nox.files.recycle import RecycleError, to_recycle_bin
 from nox.files.roots import OutsideRootsError, Protection, holds_protected, resolve_inside
 from nox.files.sensitive import looks_sensitive
@@ -101,6 +103,27 @@ async def list_dir(
     return await asyncio.to_thread(work)
 
 
+def _ask_again(path: Path) -> dict[str, Any]:
+    return {"ok": False, "error": f"{path.name} looks sensitive; ask again so the user can confirm"}
+
+
+def _read_document(path: Path, size: int, max_chars: int, sensitive_allowed: bool) -> dict[str, Any]:
+    try:
+        text, truncated = document_text(path, max_chars)
+    except DocumentError as exc:
+        return {"ok": False, "error": f"{path.name}: {exc}"}
+    if not sensitive_allowed and looks_sensitive(path, text.encode("utf-8", errors="replace")):
+        return _ask_again(path)
+    return {
+        "ok": True,
+        "path": str(path),
+        "text": text,
+        "encoding": "utf-8",
+        "truncated": truncated,
+        "bytes": size,
+    }
+
+
 async def read_text(
     target: str,
     roots: list[str],
@@ -120,6 +143,8 @@ async def read_text(
         if path.is_dir():
             return {"ok": False, "error": f"{path} is a folder; use file.list"}
         size = path.stat().st_size
+        if is_document(path):
+            return _read_document(path, size, max_bytes, sensitive_allowed)
         try:
             with path.open("rb") as handle:
                 head = handle.read(max_bytes)
@@ -128,10 +153,7 @@ async def read_text(
         if b"\x00" in head[:SNIFF_BYTES]:
             return {"ok": False, "error": f"{path.name} is not a text file"}
         if not sensitive_allowed and looks_sensitive(path, head):
-            return {
-                "ok": False,
-                "error": f"{path.name} looks sensitive; ask again so the user can confirm",
-            }
+            return _ask_again(path)
         try:
             text = head.decode("utf-8")
         except UnicodeDecodeError:

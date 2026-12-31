@@ -66,6 +66,7 @@ TOOL_EFFECTS: Mapping[str, ToolEffects] = {
     "extend.propose": _ONLINE_KEEPS,  # an online coding session writes the change
     "extend.status": _LOCAL,
     **dict.fromkeys(("file.delete", "file.list", "file.move", "file.read", "file.roots"), _LOCAL),
+    **dict.fromkeys(("file.open", "file.search"), _LOCAL),
     "file.write": _KEEPS,
     "health.read": _LOCAL,
     **dict.fromkeys(("media.control", "media.now_playing"), _LOCAL),

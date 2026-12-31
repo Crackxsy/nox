@@ -53,7 +53,9 @@ file (`.env`) inside a project folder does not block the folder, but moving it a
 | --- | --- | --- |
 | `file.roots` | read | Which folders exist. Ask before guessing a path. |
 | `file.list` | read | Names, sizes, dates. Capped, and says when a listing was cut. |
-| `file.read` | read | Text only, capped. Refuses pictures and binaries. Asks first when the file looks sensitive (name or content). |
+| `file.read` | read | Text and office documents (`.docx`, `.xlsx`, `.pptx`, `.odt`, `.ods`, `.odp`), capped. Refuses pictures and binaries. Asks first when the file looks sensitive (name or content). |
+| `file.search` | read | By name or pattern, by words inside, by the days it was changed. Answers with paths, never with lines of a file. |
+| `file.open` | medium | Windows. Asks first. Shows a folder, or opens a document, picture, sound or video in your default program. |
 | `file.write` | medium | Asks first. Never replaces a file unless told to, never creates folders. |
 | `file.move` | medium | Asks first. Both ends inside a root, and profile rules apply to both. High when it may replace a file. Never remembered. |
 | `file.delete` | high | Asks first, and only into the Recycle Bin. |
@@ -62,6 +64,16 @@ file (`.env`) inside a project folder does not block the folder, but moving it a
 explicitly allowed the tool. A profile rule can narrow by folder, because each tool reports its path
 as the permission target: *writing is fine under Downloads, ask me anywhere else* is a rule, not a
 code change.
+
+## Searching and opening
+
+A search stays inside your folders and keeps out of everything listed above. A file that looks
+sensitive is not searched inside; the answer says how many were left out that way. A search ends
+after 10 seconds or 200000 entries and then says that it is incomplete. Without a folder it covers
+all configured folders, so a profile that narrows the file system asks you to name one.
+
+`file.open` opens only types that show or play. Programs, scripts, shortcuts, web pages, pictures
+with scripts in them (`.svg`), old or macro-carrying Office files and playlists are refused.
 
 ## Replacing
 
@@ -101,7 +113,8 @@ Everything outside `files.roots`, and:
 
 - run a program that is not a registered preset action,
 - change file permissions or owners,
-- read a file that is not text (no PDF or image extraction yet).
+- read a PDF, a picture or another file that is neither text nor one of the office documents above.
+  In a spreadsheet a date is read as the number it is stored as.
 
 Ask Nox - `capabilities.check` answers from a list rather than guessing, and says "no entry for
 that" when it does not know.

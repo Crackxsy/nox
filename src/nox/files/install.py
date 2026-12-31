@@ -13,6 +13,8 @@ the wrong answer to "why can't you look in my Downloads folder".
 
 from __future__ import annotations
 
+import os
+import sys
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -66,7 +68,8 @@ def install(core: CoreLike) -> ExtensionRuntime:
         return None
 
     settings: Any = lambda: core.config.files  # noqa: E731 - read per call, so a live apply lands
-    register_file_tools(core.tool_registry, settings, lambda: _protection(core))
+    show = os.startfile if sys.platform == "win32" else None
+    register_file_tools(core.tool_registry, settings, lambda: _protection(core), show=show)
     log.info(
         "files.installed",
         roots=len(config.roots),

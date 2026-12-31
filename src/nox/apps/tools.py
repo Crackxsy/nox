@@ -237,7 +237,7 @@ def register_open_tools(
     registry.register(
         ToolSpec(
             name="app.open",
-            description="Start an installed program by its name.",
+            description="Start an installed program",
             input_model=AppInput,
             risk=Risk.MEDIUM,
             side_effects=True,
@@ -264,7 +264,7 @@ def register_open_tools(
     registry.register(
         ToolSpec(
             name="web.open",
-            description="Show a web page in the user's own browser.",
+            description="Open a page in the browser",
             input_model=PageInput,
             risk=Risk.MEDIUM,
             side_effects=True,
