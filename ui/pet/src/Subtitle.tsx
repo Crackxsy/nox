@@ -47,7 +47,7 @@ export function Subtitle({ subtitle, suppressed }: SubtitleProps) {
   useEffect(() => {
     if (!live) return;
     // counted from the last piece: a slow voice may still be speaking a long sentence
-    const reading = pages.reduce((ms, page) => ms + pageDurationMs(page), 0);
+    const reading = pages.length > 1 ? pages.reduce((ms, page) => ms + pageDurationMs(page), 0) : 0;
     const timer = window.setTimeout(() => setExpired(key), reading + SUBTITLE_EXPIRY_MS);
     return () => window.clearTimeout(timer);
   }, [live, key, pages]);
