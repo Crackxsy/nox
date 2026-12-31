@@ -343,6 +343,9 @@ export const enMore: Record<MoreKey, string> = {
   remote_never: 'never',
 
   settings_title: 'Settings',
+  errors_title: 'Recent errors',
+  errors_show: 'Show',
+  errors_none: 'No errors recorded.',
   settings_health_title: 'Health history',
   settings_health_hint: 'Recent health changes per component.',
   settings_health_empty: 'No health history yet.',

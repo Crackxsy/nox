@@ -152,6 +152,7 @@ export const api = {
     c.request('remote.unpair', { device_id: deviceId }),
   healthHistory: (c: IpcClient, limit = 50, component = '') =>
     c.request('health.history', { limit, component }),
+  healthErrors: (c: IpcClient, limit = 30) => c.request('health.errors', { limit }),
   clipList: (c: IpcClient, status: string | null = null, limit = 50) =>
     c.request('clip.list', { status, limit }),
   clipTag: (c: IpcClient, clipId: string, tags: string[] | null, notes: string | null = null) =>

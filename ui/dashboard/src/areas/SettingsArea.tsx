@@ -55,6 +55,10 @@ const HealthHistoryTable = lazy(() =>
   })),
 );
 
+const RecentErrors = lazy(() =>
+  import('../pages/settings/RecentErrors').then((m) => ({ default: m.RecentErrors })),
+);
+
 // Nox-OS only, and the area's budget is tight: its own chunk, fetched when the System page opens.
 const RemoteMaintenance = lazy(() =>
   import('./settings/RemoteMaintenance').then((m) => ({ default: m.RemoteMaintenance })),
@@ -391,6 +395,9 @@ export default function SettingsArea(props: SettingsAreaProps) {
               <HealthHistoryTable t={t} lang={lang} history={data.history} />
             </Suspense>
           </details>
+          <Suspense fallback={null}>
+            <RecentErrors t={t} lang={lang} client={client} />
+          </Suspense>
           <p className="hint">{t('settings_file')}</p>
           <button type="button" className="btn btn--sm btn--plain" disabled={client === null} onClick={data.reload}>
             {t('settings_refresh')}

@@ -8,6 +8,11 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 
 ## [Unreleased]
 
+### Added (recent errors)
+
+- Settings, System shows the last errors, also after a restart or power cut: time, module, event
+  and kind of error. They are kept in a small error log next to the logs.
+
 ### Added (removing a second PC)
 
 - `nox-node unpair` signs a PC off at the Nox at home and deletes its key; uninstalling a node

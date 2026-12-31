@@ -355,6 +355,9 @@ export const deMore = {
 
   // -- settings -----------------------------------------------------------------------------------
   settings_title: 'Einstellungen',
+  errors_title: 'Letzte Fehler',
+  errors_show: 'Anzeigen',
+  errors_none: 'Keine Fehler aufgezeichnet.',
   settings_health_title: 'Zustandsverlauf',
   settings_health_hint: 'Letzte Zustandswechsel je Komponente.',
   settings_health_empty: 'Noch kein Zustandsverlauf vorhanden.',
