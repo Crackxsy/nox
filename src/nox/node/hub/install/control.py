@@ -26,6 +26,7 @@ from nox.ipc.roles import LOCAL_UI_ROLES, UI_ROLES
 from nox.node.hub.console import console_is_remote
 from nox.node.hub.install.games import resend_games_if_changed, send_games, watched_games
 from nox.node.hub.install.pairing_requests import EmptyRequest
+from nox.node.hub.install.zones import own_zones, send_zones
 from nox.node.hub.listener import NodeListener, NodeSession
 from nox.node.hub.ports import CoreServices
 from nox.node.hub.registry import NodeEntry, NodeRegistry
@@ -177,6 +178,11 @@ def build_world(
 
     pending: set[asyncio.Task[Any]] = set()
 
+    async def share_zones(entry: NodeEntry) -> bool:
+        if entry.session is None:
+            return not own_zones(config)
+        return await send_zones(config, entry.session)
+
     def violation(device_id: str, why: str) -> None:
         # A computer-use session this core never started: the connection ends (audited there).
         if listener is None:
@@ -213,6 +219,7 @@ def build_world(
         captures_root=lambda: captures,
         captures_within=trusted_folder(config.paths),
         privacy=lambda: security.privacy,
+        share_zones=share_zones,
     )
     return specs, control
 

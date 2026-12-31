@@ -77,14 +77,14 @@ import ctypes
 import re
 import sys
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from ctypes import wintypes
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
 from nox.core.globbing import value_matches
 from nox.core.logging import get_logger
-from nox.security.privacy import BUILTIN_ZONES
+from nox.security.privacy import BUILTIN_ZONES, ZoneSpec
 
 log = get_logger(__name__)
 
@@ -102,6 +102,7 @@ __all__ = [
     "program_name",
     "stop_hotkey_vks",
     "terminal_runs_nox",
+    "zone_among",
 ]
 
 PointerAction = Literal["move", "click", "double_click", "right_click", "scroll"]
@@ -1255,14 +1256,19 @@ def terminal_runs_nox(pid: int, *, is_nox: Callable[[int], bool]) -> bool:
     return False
 
 
-def _builtin_zone(title: str, process: str) -> str | None:
-    """The zone of a window by the shipped patterns, for a caller without a privacy service."""
-    for zone in BUILTIN_ZONES.values():
+def zone_among(zones: Iterable[ZoneSpec], title: str, process: str) -> str | None:
+    """The first of `zones` a window belongs to, by its title or program name."""
+    for zone in zones:
         if (title and any(value_matches(title, p) for p in zone.window_titles)) or (
             process and any(value_matches(process, p) for p in zone.processes)
         ):
             return zone.id
     return None
+
+
+def _builtin_zone(title: str, process: str) -> str | None:
+    """The zone of a window by the shipped patterns, for a caller without a privacy service."""
+    return zone_among(BUILTIN_ZONES.values(), title, process)
 
 
 def _process_name(pid: int) -> str:

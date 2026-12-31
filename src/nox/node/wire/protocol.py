@@ -92,6 +92,8 @@ M_REVOKED = "nox/revoked"
 M_POLICY = "nox/policy"
 #: core -> node: games to watch on top of the node's own list (an addition, never a removal).
 M_GAMES = "nox/games"
+#: core -> node: the user's own privacy zones, on top of the shipped ones (an addition only).
+M_ZONES = "nox/zones"
 M_PING = "nox/ping"
 M_PONG = "nox/pong"
 M_CONFIRM_RESULT = "nox/confirm_result"
@@ -156,6 +158,7 @@ CORE_TO_NODE: frozenset[str] = frozenset(
         M_REVOKED,
         M_POLICY,
         M_GAMES,
+        M_ZONES,
         M_PING,
         M_PONG,
         M_VOICE_SAY,
@@ -335,6 +338,14 @@ class Ping(_Peer):
     #: In a node's `nox/pong`: its own addresses now (like `NodeHello.addresses`).
     addresses: list[Annotated[str, StringConstraints(max_length=64)]] | None = Field(
         default=None, max_length=16
+    )
+
+
+class ZonesAdd(_Peer):
+    """`nox/zones`: program names or title words no input may go to (`privacy.zones`)."""
+
+    add: list[Annotated[str, Field(min_length=1, max_length=200)]] = Field(
+        default_factory=list, max_length=128
     )
 
 

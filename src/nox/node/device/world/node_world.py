@@ -34,6 +34,8 @@ Notice = Callable[[str], Awaitable[None]]
 
 
 MAX_SIDE_PX = 2560
+#: Zones of the core's user a node holds at most (`nox/zones`).
+MAX_EXTRA_ZONES = 512
 
 
 def downscale_png(png: bytes, longest: int = MAX_SIDE_PX) -> bytes | None:
@@ -119,6 +121,8 @@ class World:
     has_module: Callable[[str], bool] = installed
     #: Games the core asked this device to watch as well (`nox/games`); only ever grows.
     extra_games: set[str] = field(default_factory=set)
+    #: The core user's own privacy zones (`nox/zones`), on top of the shipped ones; only grows.
+    extra_zones: set[str] = field(default_factory=set)
     #: The session marker in the node's folder (`SESSION_MARKER`); None: none is kept.
     marker: Path | None = None
     _background: set[asyncio.Task[None]] = field(default_factory=set)
@@ -133,6 +137,14 @@ class World:
         for name in list(names)[:64]:
             if len(self.extra_games) < 256:
                 self.extra_games.add(name.strip())
+
+    def add_zones(self, entries: Iterable[str]) -> bool:
+        """`nox/zones`: more zones. False when they do not all fit (the core then sends nothing)."""
+        wanted = self.extra_zones | {entry.strip() for entry in entries if entry.strip()}
+        if len(wanted) > MAX_EXTRA_ZONES:
+            return False
+        self.extra_zones = wanted
+        return True
 
     def session_changed(self, active: bool, *, minutes: int = 120) -> None:
         """A session started or ended here (`ComputerUse` says so through its notice): a new

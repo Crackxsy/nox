@@ -900,6 +900,31 @@ def _routes(
     return routes
 
 
+#: The calls that type or click on a node.
+_INPUT_ROUTES = frozenset(
+    {"desktop.type_text", "computer.session_start", "computer.pointer", "computer.keys"}
+)
+#: Gives a node the user's privacy zones; False when it does not hold them.
+ShareZones = Callable[[NodeEntry], Awaitable[bool]]
+
+
+def _zones_first(share: ShareZones, inner: NodeAround | None) -> NodeAround:
+    """Nothing is typed or clicked on a node that does not hold the user's privacy zones."""
+
+    async def around(entry: NodeEntry, args: dict[str, Any], call: NodeCall) -> dict[str, Any]:
+        if not await share(entry):
+            return {
+                "ok": False,
+                "error": "privacy.zones_not_shared",
+                "detail": "this device could not be told your privacy zones, so nothing was sent; "
+                "update Nox on it",
+                "device": entry.label,
+            }
+        return await (inner(entry, args, call) if inner is not None else call())
+
+    return around
+
+
 def _fixed(risk: Risk) -> Callable[[dict[str, Any]], Risk]:
     return lambda _payload: risk
 
@@ -913,6 +938,7 @@ def world_specs(
     captures_root: Callable[[], Path],
     privacy: Callable[[], Any],
     captures_within: Path | None = None,
+    share_zones: ShareZones | None = None,
 ) -> list[ToolSpec]:
     """The routable specs of the world tools, each the core's own tool when the call stays here."""
 
@@ -923,6 +949,9 @@ def world_specs(
     for route in _routes(control, captures, privacy):
         mine = own(route.name)
         node_risk = route.node_risk
+        around = route.around
+        if share_zones is not None and route.name in _INPUT_ROUTES:
+            around = _zones_first(share_zones, around)
         specs.append(
             routed_spec(
                 name=route.name,
@@ -936,7 +965,7 @@ def world_specs(
                 node_target=route.target,
                 node_risk=_fixed(node_risk) if node_risk is not None else None,
                 remember_on_node=route.remember,
-                around=route.around,
+                around=around,
             )
         )
     return specs
