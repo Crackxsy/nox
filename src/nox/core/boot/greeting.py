@@ -34,6 +34,11 @@ _NOT_INSTALLED = {
     "de": "Claude Code ist auf diesem Rechner nicht installiert.",
     "en": "Claude Code is not installed on this computer.",
 }
+_PAID = {
+    "de": "Claude ist mit einem bezahlten Zugang angemeldet. Den nutze ich nicht, weil er extra "
+    "kostet.",
+    "en": "Claude is signed in with a paid account. I do not use it, because it costs extra.",
+}
 _NO_CONNECTION = {
     "de": "Es kommt gerade keine Verbindung zustande.",
     "en": "It cannot be reached right now.",
@@ -46,6 +51,7 @@ _NO_CONNECTION = {
 _FIXES: Mapping[str, Mapping[str, str]] = {
     "login_required": _LOGIN,
     "not_installed": _NOT_INSTALLED,
+    "paid_login_blocked": _PAID,
     "unreachable": _NO_CONNECTION,
     "probe_timeout": _NO_CONNECTION,
 }
@@ -97,18 +103,23 @@ def greeting_text(language: str, health: Mapping[str, _Health], chain: Sequence[
     german = language.startswith("de")
     if german:
         head = f"Hallo, ich bin Nox. {_name(preferred, language)} ist gerade nicht erreichbar"
-        tail = (
-            f", ich antworte erstmal über {_name(answering, language)} - das kann einfacher "
-            "klingen."
-            if answering is not None
-            else "."
-        )
+        tail = "."
+        if answering == "claude_code":
+            tail = ", ich antworte erstmal über Claude aus deinem Abo."
+        elif answering is not None:
+            tail = (
+                f", ich antworte erstmal über {_name(answering, language)} - das kann einfacher "
+                "klingen."
+            )
     else:
         head = f"Hi, I am Nox. {_name(preferred, language)} is not available right now"
-        tail = (
-            f", so {_name(answering, language)} is answering for now - it may sound simpler."
-            if answering is not None
-            else "."
-        )
-    fix = _fix_for(state.status, state.reason, language)
-    return f"{head}{tail} {fix}" if fix else f"{head}{tail}"
+        tail = "."
+        if answering == "claude_code":
+            tail = ", so Claude from your subscription is answering for now."
+        elif answering is not None:
+            tail = f", so {_name(answering, language)} is answering for now - it may sound simpler."
+    fixes = [_fix_for(state.status, state.reason, language)]
+    cloud = health.get("ai.claude_code")
+    if preferred != "claude_code" and cloud is not None and cloud.reason == "paid_login_blocked":
+        fixes.append(_pick(_PAID, language))
+    return " ".join([f"{head}{tail}", *(fix for fix in fixes if fix)])

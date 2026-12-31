@@ -46,6 +46,9 @@ from typing import Any, Literal, Protocol
 import httpx
 from pydantic import BaseModel, Field
 
+from nox.ai.billing import BilledError, CostKind, SpendGuard
+from nox.ai.cliwatch import read_result
+from nox.ai.cloudlog import CloudRecorder, recorded
 from nox.core.logging import get_logger
 from nox.core.state import PrivacyMode
 from nox.hands.capture_files import (
@@ -116,6 +119,9 @@ Grabber = Callable[[], Awaitable[bytes]]
 Indicator = Callable[[str, bool], Awaitable[None]]
 #: (png, prompt) -> description. A local or a cloud vision model.
 Describer = Callable[[bytes, str], Awaitable[str]]
+#: (png, prompt, still_allowed): `still_allowed()` is why the picture may not leave the machine
+#: right now (None when it may), asked again after everything that takes time.
+CloudDescriber = Callable[[bytes, str, Callable[[], str | None]], Awaitable[str]]
 
 
 def cloud_refusal(kind: str, privacy: PrivacyView) -> str | None:
@@ -359,6 +365,10 @@ class OllamaVision:
         return str((response.json().get("message") or {}).get("content", "")).strip()
 
 
+class CloudRefusedError(RuntimeError):
+    """Claude may not be asked, because it could cost money; the message says why."""
+
+
 class ClaudeVision:
     """Claude, through the same CLI the conversation uses, for one image and one question.
 
@@ -372,13 +382,36 @@ class ClaudeVision:
         *,
         env: dict[str, str] | None = None,
         timeout_s: float = 120.0,
+        refusal: Callable[[], Awaitable[str]] | None = None,
+        recorder: CloudRecorder | None = None,
+        cost: Callable[[], CostKind] = lambda: CostKind.UNKNOWN,
+        guard: SpendGuard | None = None,
+        allow_paid: bool = False,
     ) -> None:
         self._command = command
         self._env = env
         self._timeout = timeout_s
+        self._refusal = refusal
+        self._recorder = recorder
+        self._cost = cost
+        self._guard = guard
+        self._allow_paid = allow_paid
 
-    async def describe(self, png: bytes, prompt: str) -> str:
+    def _may_not(self, still_allowed: Callable[[], str | None]) -> str | None:
+        """Why the picture may not be sent now: the privacy decision, or the plan limit."""
+        return still_allowed() or (self._guard.spend_refusal() if self._guard else "") or None
+
+    async def describe(
+        self, png: bytes, prompt: str, still_allowed: Callable[[], str | None] = lambda: None
+    ) -> str:
+        if self._guard is not None and (spent := self._guard.spend_refusal()):
+            raise CloudRefusedError(spent)
+        if self._refusal is not None and (refused := await self._refusal()):
+            raise CloudRefusedError(refused)
+        if why := self._may_not(still_allowed):
+            raise CloudRefusedError(why)
         args = [*self._command(), "--input-format", "stream-json"]
+        data = base64.b64encode(png).decode("ascii")
         message = {
             "type": "user",
             "message": {
@@ -386,11 +419,7 @@ class ClaudeVision:
                 "content": [
                     {
                         "type": "image",
-                        "source": {
-                            "type": "base64",
-                            "media_type": "image/png",
-                            "data": base64.b64encode(png).decode("ascii"),
-                        },
+                        "source": {"type": "base64", "media_type": "image/png", "data": data},
                     },
                     {"type": "text", "text": prompt},
                 ],
@@ -406,20 +435,43 @@ class ClaudeVision:
             limit=8 * 1024 * 1024,
             creationflags=flags,
         )
-        try:
-            out, _err = await asyncio.wait_for(
-                proc.communicate((json.dumps(message) + "\n").encode("utf-8")), self._timeout
-            )
-        finally:
+        if why := self._may_not(still_allowed):
             await end_process(proc)
-        for raw in reversed(out.decode("utf-8", "replace").splitlines()):
-            with contextlib.suppress(ValueError):
-                item = json.loads(raw)
-                if isinstance(item, dict) and item.get("type") == "result":
-                    if item.get("is_error"):
-                        raise RuntimeError("the cloud model reported an error")
-                    return str(item.get("result", "")).strip()
-        raise RuntimeError("the cloud model gave no answer")
+            raise CloudRefusedError(why)
+        with recorded(
+            self._recorder,
+            reason="image_without_local_model",
+            model="claude",
+            cost=self._cost(),
+            chars_in=len(prompt) + len(data),
+        ) as call:
+            try:
+                run = await asyncio.wait_for(
+                    read_result(
+                        proc,
+                        (json.dumps(message) + "\n").encode("utf-8"),
+                        allow_paid=self._allow_paid,
+                    ),
+                    self._timeout,
+                )
+            except TimeoutError:
+                call.outcome = "timeout"
+                raise
+            except BilledError as exc:
+                call.cost, call.outcome = exc.cost, "limited"
+                if self._guard is not None:
+                    self._guard.note_billed(exc.cost, exc.resets_at)
+                raise CloudRefusedError(str(exc)) from exc
+            finally:
+                await end_process(proc)
+            if (item := run.result) is not None:
+                if item.is_error:
+                    raise RuntimeError("the cloud model reported an error")
+                answer = item.text.strip()
+                call.input_units, call.output_units = item.tokens_in, item.tokens_out
+                call.chars_out, call.outcome = len(answer), "ok"
+                return answer
+            raise RuntimeError("the cloud model gave no answer")
 
 
 # ---- the senses ----------------------------------------------------------------------------------
@@ -436,7 +488,7 @@ class Senses:
     camera: Grabber = grab_camera
     local_vision: Describer | None = None
     local_model: Callable[[], Awaitable[str | None]] | None = None
-    cloud_vision: Describer | None = None
+    cloud_vision: CloudDescriber | None = None
     indicator: Indicator | None = None
     #: The folder of Nox's own data the captures live in; nothing below it may be a link.
     within: Path | None = None
@@ -618,7 +670,9 @@ class Senses:
             }
         log.info("vision.cloud_describe", kind=kind)
         try:
-            text = await self.cloud_vision(png, prompt)
+            text = await self.cloud_vision(png, prompt, lambda: cloud_refusal(kind, self.privacy))
+        except CloudRefusedError as exc:
+            return {"ok": False, "error": "vision.unavailable", "detail": str(exc)}
         except (OSError, RuntimeError, TimeoutError) as exc:
             return {"ok": False, "error": "vision.failed", "detail": type(exc).__name__}
         return {

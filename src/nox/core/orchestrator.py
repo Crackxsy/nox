@@ -30,10 +30,10 @@ from nox.ai.errors import (
     ProviderError,
     RouterError,
 )
-from nox.ai.escalation import EscalationPolicy
+from nox.ai.escalation import ASKED_CLAUDE, EscalationPolicy, declines_claude
 from nox.ai.fastpath import FastPath
 from nox.ai.limits import ProviderLimit
-from nox.ai.notices import GAVE_UP_ON_TOOLS, failure_notice
+from nox.ai.notices import CLAUDE_NOT_REACHED, GAVE_UP_ON_TOOLS, failure_notice
 from nox.ai.tooluse import render_result
 from nox.core.completion import run_to_completion
 from nox.core.events import E, Event, EventBus
@@ -1280,6 +1280,9 @@ class Orchestrator:
                 }
             turn.provider = str(ready.get("provider", ""))
             turn.degraded = bool(ready.get("degraded", False))
+            if decision.reason == ASKED_CLAUDE and turn.provider != "claude_code" and not failed:
+                remark = CLAUDE_NOT_REACHED.get(language[:2], CLAUDE_NOT_REACHED["en"])
+                await self._add_remark(turn, remark, language, speech.speak, on_chunk)
             self._note_first_sentence(turn, started)
             turn.timings.total_ms = (time.perf_counter() - started) * 1000
             # A failure notice is Nox's, not an answer: the question is kept in the history, the
@@ -1391,6 +1394,7 @@ class Orchestrator:
                 ),
                 conversation=turn.conversation,
                 follow_up=turn.follow_up,
+                escalation=turn.escalated,
             )
             produced, calls, cut = await self._stream(
                 request, turn, language, speech, on_chunk, started
@@ -1533,6 +1537,7 @@ class Orchestrator:
         timeout_s: float | None = None,
         conversation: str = "",
         follow_up: bool = False,
+        escalation: str = "",
     ) -> AiRequest:
         """One model request. Built per step, because the messages grow with every tool result.
 
@@ -1546,13 +1551,30 @@ class Orchestrator:
             mode=str(self.state.get("assistant.mode")),
             privacy_mode=str(self.state.get("privacy.mode")),
             max_tokens=self.config.max_tokens,
-            metadata={"language": language, "session_id": conversation},
+            metadata={"language": language, "session_id": conversation, "escalation": escalation},
             context=context,
             tools=list(tools or []),
             tool_turn=tool_turn,
             follow_up=follow_up,
             **({"timeout_s": timeout_s} if timeout_s is not None else {}),
         )
+
+    async def _add_remark(
+        self,
+        turn: Turn,
+        text: str,
+        language: str,
+        speak: bool,
+        on_chunk: Callable[[str], Awaitable[None] | None] | None,
+    ) -> None:
+        """One sentence of Nox's own after the model's answer."""
+        before = turn.response
+        await self._deliver_plain(turn, text.strip(), language, speak=speak, on_chunk=None)
+        turn.response = before + text
+        if on_chunk is not None:
+            result = on_chunk(text)
+            if result is not None:
+                await result
 
     async def _deliver_plain(
         self,
@@ -1835,9 +1857,12 @@ class Orchestrator:
             log.warning("orchestrator.speech_failed", error=f"{type(exc).__name__}: {exc}")
 
     def _note_privacy(self, turn: Turn) -> None:
-        """Sticky privacy of the turn: private if cloud models were not allowed at any point, and
-        not to be stored at all if memory writes were not (privacy mode private, a zone)."""
-        if self.cloud_allowed is not None and not self.cloud_allowed():
+        """Sticky privacy of the turn: private if cloud models were not allowed at any point or the
+        user said no to Claude, and not to be stored at all if memory writes were not (privacy mode
+        private, a zone)."""
+        if declines_claude(turn.text) or (
+            self.cloud_allowed is not None and not self.cloud_allowed()
+        ):
             turn.private = True
         if self.private_session():
             turn.off_record = turn.unrecordable = True

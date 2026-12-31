@@ -343,7 +343,15 @@ def _build_senses(core: CoreLike, captures: Path, within: Path, privacy: Any) ->
         def command() -> list[str]:
             return [*claude.executable(), *claude.build_args("")]
 
-        senses.cloud_vision = ClaudeVision(command, env=getattr(claude, "_env", None)).describe
+        senses.cloud_vision = ClaudeVision(
+            command,
+            env=claude.environment(),
+            refusal=claude.billing_refusal,
+            recorder=claude.recorder,
+            cost=lambda: claude.cost_kind,
+            guard=claude,
+            allow_paid=claude.allow_paid_usage,
+        ).describe
 
     bus = getattr(core, "bus", None)
     if bus is not None:

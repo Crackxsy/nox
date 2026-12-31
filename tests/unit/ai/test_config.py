@@ -23,7 +23,7 @@ def test_from_mapping_ignores_unknown_keys_and_uses_defaults() -> None:
     cfg = AiConfig.from_mapping({"router": {"fallback_chain": ["ollama"], "future_key": 1}})
     assert cfg.router.fallback_chain == ["ollama"]
     assert cfg.providers.ollama.model
-    assert AiConfig.from_mapping(None).router.fallback_chain[0] == "claude_code"
+    assert AiConfig.from_mapping(None).router.fallback_chain[0] == "ollama"
 
 
 def test_chain_for_roles() -> None:

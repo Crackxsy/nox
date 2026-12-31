@@ -31,7 +31,12 @@ def test_shipped_manifest_loads_and_validates() -> None:
         "coding.session_ended",
         "coding.session_failed",
     ]
-    assert manifest.events.listens == ["security.kill_switch"]
+    assert manifest.events.listens == [
+        "security.kill_switch",
+        "security.panic",
+        "privacy.mode_changed",
+        "ai.provider_limited",
+    ]
     assert manifest.network.egress == []
 
 

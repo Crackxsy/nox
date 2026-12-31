@@ -3,7 +3,7 @@
 # server without one, an owner-only file (see nox.security.secrets).
 # Every key here is validated against the JSON schema generated from nox.core.config.NoxConfig.
 
-schema_version: 1
+schema_version: 2
 
 identity:
   name: Nox
@@ -219,12 +219,12 @@ voice:
 
 ai:
   router:
-    default_reasoner: claude_code   # the degradation chain below applies when it is unavailable
-    fallback_chain: [claude_code, ollama, rules]
-    roles: {}                       # per-role chains, e.g. chat: [ollama, claude_code, rules];
-                                    # a role without one uses fallback_chain. Chat used to start with
-                                    # the local 4B model "for speed": it answered every conversation,
-                                    # took 4-19 s and invented memories, while Claude took 4-9 s.
+    default_reasoner: claude_code   # asked first for hard turns only: "frag Claude", "denk nach",
+                                    # a long question nothing in memory answers
+    fallback_chain: [ollama, claude_code, rules]   # everyday turns: the local model first, Claude
+                                    # (subscription) only when it is missing or does not answer
+    roles: {}                       # per-role chains, e.g. chat: [claude_code, ollama, rules];
+                                    # a role without one uses fallback_chain
     background_budget_share: 0.30
     reserve_for_stream: true
     first_chunk_timeout_s: 20       # a chat answer that has not started by then: ask the next model
@@ -233,6 +233,8 @@ ai:
     claude_code:
       enabled: true
       command: "claude"
+      allow_paid_usage: false      # true = also use an API key, a Console/Bedrock/Vertex login or
+                                   # extra usage, which cost money on top of the subscription
       timeout_s: 120
       model: "sonnet"              # same first-token latency as the CLI default, lower cost
       health_roundtrip: false      # true = every health check also sends a real 1-token request

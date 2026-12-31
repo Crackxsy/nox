@@ -25,11 +25,35 @@ __all__ = [
 ]
 
 VERSION_KEY = "schema_version"
-CONFIG_SCHEMA_VERSION = 1
+CONFIG_SCHEMA_VERSION = 2
 
 ConfigMigration = Callable[[MutableMapping[str, Any]], None]
+
+
+def _local_model_first(data: MutableMapping[str, Any]) -> None:
+    """1 -> 2: the onboarding wrote Claude ahead of the local model, an order nobody was asked
+    about. Only its own three settings together count; an order set on the settings page or by
+    hand stands alone and stays."""
+    ai = data.get("ai")
+    if not isinstance(ai, MutableMapping):
+        return
+    router, providers = ai.get("router"), ai.get("providers")
+    if not isinstance(router, MutableMapping) or not isinstance(providers, Mapping):
+        return
+    claude = providers.get("claude_code")
+    chain = router.get("fallback_chain")
+    if (
+        router.get("default_reasoner") == "claude_code"
+        and isinstance(chain, list)
+        and list(chain) == ["claude_code", "ollama", "rules"]
+        and isinstance(claude, Mapping)
+        and claude.get("enabled") is True
+    ):
+        router["fallback_chain"] = ["ollama", "claude_code", "rules"]
+
+
 #: `version -> the step that turns it into version + 1`. One entry per version below the current.
-CONFIG_MIGRATIONS: Mapping[int, ConfigMigration] = {}
+CONFIG_MIGRATIONS: Mapping[int, ConfigMigration] = {1: _local_model_first}
 
 
 @dataclass(frozen=True, slots=True)

@@ -24,6 +24,15 @@ class ProviderUnavailableError(ProviderError):
         super().__init__(provider, message, retryable=False)
 
 
+class CloudWithheldError(ProviderUnavailableError):
+    """The privacy decision changed between choosing a cloud provider and sending to it: nothing
+    was sent, and nothing is wrong with the provider."""
+
+    def __init__(self, provider: str, reason: str) -> None:
+        super().__init__(provider, reason)
+        self.reason = reason
+
+
 class ProviderTimeoutError(ProviderError):
     """The provider did not answer within the request timeout."""
 

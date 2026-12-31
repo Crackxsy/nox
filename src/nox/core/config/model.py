@@ -59,7 +59,7 @@ class NoxConfig(StrictSection):
     """The merged, validated configuration. Mirrors `config/defaults.yaml` section for section."""
 
     #: Older files are migrated before they are validated (`nox.core.config.migrations`).
-    schema_version: int = Field(default=1, ge=1, le=1)
+    schema_version: int = Field(default=2, ge=1, le=2)
     identity: IdentityConfig = Field(default_factory=IdentityConfig)
     #: Every sub-directory is filled in by `PathsConfig` itself when it is not set, so the
     #: factory never has to name one.

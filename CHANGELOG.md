@@ -49,6 +49,21 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 
 - Calendar and reminder lists are closed to the model while a stream is live.
 
+### Changed (local first and Claude costs)
+
+- Nox asks the local model first; Claude answers hard turns, when you say 'ask Claude', or when no
+  local model does.
+- Claude is used on the subscription only: no API key, paid login or extra usage unless
+  `ai.providers.claude_code.allow_paid_usage` is on.
+- Every call to Claude is recorded in the audit log with time, reason, model, size and cost kind,
+  never its content.
+- Saying no to Claude keeps that turn local, and its question and answer out of later cloud prompts
+  and automatic memory.
+- Extra usage or an API key ends the running call everywhere, and coding sessions end in private
+  or offline mode.
+- The Claude-first order written by onboarding is now read as local first.
+- Switching to a privacy mode without cloud ends a running cloud answer or skill build.
+
 ### Fixed (first steps)
 
 - A failed start says why; setup offers to start Nox and says where its icon is.

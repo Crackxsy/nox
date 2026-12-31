@@ -10,9 +10,19 @@ from __future__ import annotations
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 
+import pytest
+
 from nox.ai.base import AiChunk, AiRequest
+from nox.ai.providers.claude_code import render_prompt
 from nox.core.orchestrator import Orchestrator
-from tests.unit.fakes import FakeBus, FakeRouter, FakeSpeaker, FakeState, FakeTurns
+from tests.unit.fakes import (
+    FakeBus,
+    FakeRouter,
+    FakeSpeaker,
+    FakeState,
+    FakeTurns,
+    make_orchestrator,
+)
 
 
 @dataclass
@@ -135,3 +145,42 @@ async def test_a_brief_moment_without_the_cloud_marks_the_whole_turn() -> None:
 
     assert switches.cloud, "back to the cloud at the end"
     assert turns.private == [True, True]
+
+
+def _cloud_prompt(request: AiRequest) -> str:
+    """What a cloud provider would send for this request."""
+    return "\n".join(render_prompt(request))
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "Mein Lieblingsfisch heißt Blubb, frag Claude nicht",
+        "Ohne Claude bitte: mein Lieblingsfisch heißt Blubb",
+        "My favourite fish is called Blubb, don't ask Claude",
+    ],
+)
+async def test_a_turn_without_claude_never_reaches_a_later_cloud_turn(said: str) -> None:
+    orchestrator, _, router, _, turns = make_orchestrator()
+    learned: list[str] = []
+    orchestrator.on_turn_complete = lambda user, _answer: learned.append(user)
+
+    await orchestrator.handle_text(said, speak=False)
+    await orchestrator.handle_text("Frag Claude, was er davon hält", speak=False)
+
+    assert turns.private == [True, True, False, False]
+    # A local model still gets the history; a cloud provider leaves both halves out.
+    assert said in [m.content for m in router.requests[1].messages]
+    sent = _cloud_prompt(router.requests[1])
+    assert "Blubb" not in sent
+    assert router.text not in sent
+    assert learned == ["Frag Claude, was er davon hält"]  # nothing learned from the first turn
+
+
+async def test_a_fast_path_answer_to_a_no_is_stored_private_too() -> None:
+    switches = Switches(cloud=True)
+    orchestrator, turns = _orchestrator(switches, lambda: None)
+
+    turn = await orchestrator.handle_text("Wie spät ist es, ohne Claude", speak=False)
+
+    assert turns.private == [True, True], turn.fast_path

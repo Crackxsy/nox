@@ -13,6 +13,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from nox.ai.cloudlog import audit_recorder
 from nox.capabilities.gaps import CURATED_GAPS
 from nox.capabilities.model import Gap
 from nox.core.events import E, Event
@@ -42,6 +43,12 @@ CORE_NAMESPACES = frozenset(
 )  # fmt: skip
 
 
+def _claude_of(core: Any) -> Any:
+    """The chat provider: it holds the plan limit every way to Claude shares."""
+    providers = getattr(core, "ai_providers", None) or []
+    return next((p for p in providers if p.info.id == "claude_code"), None)
+
+
 class SkillRef(BaseModel):
     id: str = Field(min_length=2, max_length=40)
 
@@ -59,7 +66,12 @@ class SkillsRuntime:
         self._unsubs = [
             core.security.killswitch.register_stop_hook("skills.build", self._on_kill),
             core.bus.subscribe(E.SYSTEM_STARTED, self._on_started),
+            core.bus.subscribe(E.PRIVACY_MODE_CHANGED, self._on_privacy),
+            core.bus.subscribe(E.PRIVACY_CAPTURE_CHANGED, self._on_privacy),
         ]
+
+    async def _on_privacy(self, _event: Event) -> None:
+        await self.service.withdraw_cloud()
 
     async def _on_kill(self) -> None:
         await self.service.halt()
@@ -140,6 +152,9 @@ def install(core: Any) -> SkillsRuntime | None:
         plugins_root=nox_home() / "plugins",
         builder=ClaudeCodeSkillBuilder(
             command=core.config.ai.providers.claude_code.command,
+            allow_paid_usage=core.config.ai.providers.claude_code.allow_paid_usage,
+            recorder=audit_recorder(core.security.audit),
+            guard=_claude_of(core),
             allows_cloud=core.security.privacy.allows_cloud,
             max_turns=cfg.max_turns,
             timeout_s=cfg.build_timeout_s,

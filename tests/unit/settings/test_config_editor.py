@@ -73,7 +73,7 @@ async def test_set_writes_only_the_user_layer_and_reports_restart_required(
     assert result["applied"] == []
     assert result["restart_required"] == ["voice.stt.wake_word"]
     written = read_yaml(user_config)
-    assert written == {"voice": {"stt": {"wake_word": "Luna"}}}
+    assert written == {"schema_version": 2, "voice": {"stt": {"wake_word": "Luna"}}}
     # The Defaults layer is never written to.
     assert "Luna" not in file_text(defaults_path)
 
@@ -106,7 +106,7 @@ async def test_an_invalid_value_is_reported_per_path_and_never_reaches_the_file(
     assert "identity.ui_language" in result["errors"]
     assert result["restart_required"] == ["voice.stt.wake_word"]
     written = read_yaml(user_config)
-    assert written == {"voice": {"stt": {"wake_word": "Luna"}}}  # the good half still applied
+    assert written["voice"] == {"stt": {"wake_word": "Luna"}}  # the good half still applied
 
 
 async def test_a_value_outside_a_numeric_bound_is_rejected(

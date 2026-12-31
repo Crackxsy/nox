@@ -822,6 +822,13 @@ export interface CodingSessionEnded {
   outcome?: string;
   summary?: string;
   repair_attempts?: number;
+  model?: string;
+  chars_in?: number;
+  chars_out?: number;
+  input_units?: number;
+  output_units?: number;
+  cost?: string;
+  limit_resets_at?: number;
 }
 
 export interface CodingSessionFailed {
@@ -829,6 +836,13 @@ export interface CodingSessionFailed {
   reason: string;
   repair_attempts?: number;
   detail?: string;
+  model?: string;
+  chars_in?: number;
+  chars_out?: number;
+  input_units?: number;
+  output_units?: number;
+  cost?: string;
+  limit_resets_at?: number;
 }
 
 export interface ProactiveNotification {
