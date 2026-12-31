@@ -100,7 +100,11 @@ def attach_control(satellites: SatelliteHub, control: NodeControl) -> None:
     """Computer use and the satellites under the computer-use lock: the node Nox controls
     is refused (`controlled_here`) - and every node while a binding is saturated, when nobody
     can be told apart from the controlled PC any more; while any session runs, voice turns from
-    other nodes are marked as holding unreadable untrusted content, like paired-device chat."""
+    other nodes are marked as holding unreadable untrusted content, like paired-device chat.
+
+    Deliberately not a condition of the access policy (`nox.security.access`): the policy answers
+    for one request of a client a person clicks in. A satellite is no such client - what counts
+    here is which device sends voice and audio, keyed by its device id, on a path of its own."""
 
     def controlled(device_id: str) -> bool:
         return bool(control.locked(device_id) or control.is_saturated())
