@@ -86,6 +86,8 @@ SUBSCRIPTIONS = [
     #: `config.set pet.variant` publishes this; the shell reloads the pet page with the new
     # variant so the setting takes effect without restarting Nox.
     "settings.changed",
+    #: Safety notices go to the tray as well: a panic hides the pet, and the dashboard may be shut.
+    "proactive.notification",
 ]
 #: The answer to `node.computer.status`, fed through the event path (`_on_status`).
 NODE_STATUS = "node.computer.status"
@@ -471,6 +473,8 @@ class ShellApp:
             self._apply_settings_changed(payload)
         if name == "health.report":
             self._watch_voice(payload)
+        if name == "proactive.notification" and payload.get("priority") == "security":
+            self.tray.notify("Nox", str(payload.get("text", "")), critical=True)
         changed = self.model.apply_event(name, payload)
         if changed:
             self.tray.refresh(self.model)

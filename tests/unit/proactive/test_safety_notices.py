@@ -152,3 +152,15 @@ async def test_a_detached_relay_says_nothing() -> None:
     relay.relay.detach()
     await relay.send(E.OBS_PRIVACY_SCENE_CHECKED, **_missing())
     assert relay.texts == []
+
+
+async def test_an_incomplete_stop_is_a_security_notice_that_is_not_spoken() -> None:
+    speaker = FakeSpeaker()
+    service, _, _ = make_service(speaker=speaker)
+    relay = SafetyNoticeRelay(service, language=lambda: "de")
+
+    await relay.stop_incomplete()
+
+    record = service.store.list_recent(1)[0]
+    assert record.priority == "security" and record.text.startswith("Stopp unvollständig")
+    assert speaker.calls == []
