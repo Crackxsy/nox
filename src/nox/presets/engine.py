@@ -60,6 +60,19 @@ _SPACES = re.compile(r"\s+")
 #: filler words ("gaming mode bitte an") fits; a sentence that explains something does not.
 MAX_COMMAND_WORDS = 6
 
+#: The words that may stand around a phrase (as `normalise` writes them). Any other word means the
+#: sentence says more than the phrase - "kein gaming mode", "gaming mode beenden" - and goes to
+#: the model instead. A list of negations would always miss one.
+_FILLER_WORDS = frozenset(
+    """
+    nox hey hi hallo ok okay bitte please mal jetzt dann doch gleich wieder now then
+    an ein einschalten anschalten anmachen aktivieren starten start starte aktivier aktiviere
+    mach mache schalte schalt geh gehe los lass lasst uns wir ich will wollen mochte mochten
+    den die das der dem in im ins zu zum zur auf modus mode zeit preset routine
+    on turn switch activate enable run launch go the let lets s to time i we want
+    """.split()
+)
+
 #: Openings that make a sentence a question about a preset rather than a request for it. A
 #: transcript rarely carries a question mark, so the first word has to carry that job. Sentences
 #: caught here are not refused - they go to the model, which can still activate a preset through
@@ -156,8 +169,13 @@ def normalise(text: str) -> str:
     return _SPACES.sub(" ", _NOT_WORD.sub(" ", without_accents)).strip()
 
 
+def _only_fillers(haystack: str, needle: str) -> bool:
+    return all(word in _FILLER_WORDS for word in haystack.replace(needle, " ").split())
+
+
 def match_phrase(text: str, presets: list[PresetConfig]) -> PresetConfig | None:
-    """Find the enabled preset whose longest registered phrase occurs in `text`.
+    """Find the enabled preset whose longest registered phrase occurs in `text`, with nothing but
+    filler words around it.
 
     Like the fast path in `nox.ai.fastpath`, this must never swallow a real question. Talking
     *about* a preset is not activating it, so two guards come before the search: a question mark
@@ -180,7 +198,8 @@ def match_phrase(text: str, presets: list[PresetConfig]) -> PresetConfig | None:
             continue
         for phrase in preset.triggers.phrases:
             needle = f" {normalise(phrase)} "
-            if len(phrase) > best_length and needle in haystack:
+            found = len(phrase) > best_length and needle in haystack
+            if found and _only_fillers(haystack, needle):
                 best, best_length = preset, len(phrase)
     return best
 
