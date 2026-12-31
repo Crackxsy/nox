@@ -253,7 +253,7 @@ The mode **Work** (dashboard, or said to this computer: "Arbeitsmodus" / "work m
 `work` profile in force. While it is, the cloud is closed for the conversation as well as for
 tools: only the local model answers, and neither the conversation nor facts from it are stored.
 Because nothing is stored, a follow-up question does not know the answer before it. The mode and
-its profile survive a restart. Leaving it ("Arbeitsmodus aus", or another mode in the dashboard)
+its profile survive a restart. Leaving it ("Arbeitsmodus aus" said on its own, or another mode in the dashboard)
 opens both again; what was said in work mode is not there to be sent anywhere. The `offline`
 profile closes the cloud for the conversation in the same way. Without a local model Nox can only
 answer its built-in commands in work mode.

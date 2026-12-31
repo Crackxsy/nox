@@ -52,23 +52,28 @@ _START_WORK = [
     ),
     re.compile(rf"\b{_WORK} (starten|aktivieren|einschalten)\b"),
 ]
-#: Leaving work reopens the cloud, so the short words "aus", "ab" and "weg" count only close
-#: behind the mode and at the end: not in "ab jetzt an" or "an und das Licht aus".
+#: Leaving work reopens the cloud, so the whole sentence has to be that order (`fullmatch`):
+#: only filler words between the verb and the mode, a verb or "aus" behind it ends the sentence.
+#: A conjunction, another object, "an" or anything unclear keeps work on.
+_FILL = r"(?: (?:den|die|das|dem|der|the|bitte|jetzt|wieder|mal|please|now))*"
+_LEAD = r"(?:(?:hey|ok|okay|nox|bitte|jetzt|please|now) )*(?:(?:den|die|das|the) )?"
+_TAIL = r"(?: (?:bitte|jetzt|mal|please|now))*"
+_OFF_AFTER = (
+    r"(?:aus|ab|off|weg|ende|vorbei|schluss|beenden|beende|verlassen|ausschalten|abschalten"
+    r"|ausmachen|deaktivieren|stoppen|stopp|stop)"
+)
 _END_WORK = [
-    re.compile(
-        rf"\b{_WORK}( (?!(an|ein|on)\b)\w+){{0,2}}? (aus|ab|off|weg)"
-        rf"( bitte| wieder| jetzt| mal)*$"
-    ),
-    re.compile(
-        rf"\b{_WORK}\b.*\b(beenden|beende|ende|verlassen|vorbei|schluss|ausschalten|abschalten"
-        rf"|ausmachen|deaktivieren|stoppen|stopp|stop)\b"
-    ),
-    re.compile(
-        rf"\b(beende|verlasse|deaktiviere|deaktivier|stoppe|stopp|end|stop|leave|exit|quit"
-        rf"|disable|deactivate)\b.*\b{_WORK}\b"
-    ),
-    re.compile(rf"\b(switch|turn|shut) off( the)? {_WORK}\b"),
-    re.compile(rf"\b(raus aus|out of|(geh|gehe) aus)( dem| the)? {_WORK}\b"),
+    re.compile(_LEAD + order + _TAIL)
+    for order in (
+        rf"{_WORK}{_FILL} {_OFF_AFTER}",
+        rf"(?:beende|verlasse|verlass|deaktiviere|deaktivier|stoppe|stopp|end|stop|leave|exit"
+        rf"|quit|disable|deactivate){_FILL} {_WORK}",
+        rf"(?:schalte|schalt|mache|mach){_FILL} {_WORK}{_FILL} "
+        rf"(?:aus|ab|weg|ausschalten|abschalten)",
+        rf"(?:switch|turn|shut){_FILL} {_WORK}{_FILL} (?:off|down)",
+        rf"(?:switch|turn|shut) off{_FILL} {_WORK}",
+        rf"(?:(?:geh|gehe)(?: raus)? aus|raus aus|get out of|out of){_FILL} {_WORK}",
+    )
 ]
 _START = [
     re.compile(r"\b(lass|lasst)( uns)?\b.*\b(streamen|stream|live)\b"),
@@ -83,9 +88,14 @@ _END = [
     re.compile(r"\bstream\b.*\b(beenden|beende|aus|stoppen|stopp|ende|vorbei|schluss)\b"),
     re.compile(r"\b(beende|stoppe|stopp|end|stop)\b.*\bstream\b"),
 ]
-#: "Back to normal" leaves whichever of these modes is on.
-_NORMAL = re.compile(r"\b(begleiter|normal|normaler|normalen) ?(modus|mode)\b")
-_LEAVABLE = frozenset({Mode.STREAM, Mode.WORK})
+#: "Back to normal" leaves whichever of these modes is on; work only as a whole order.
+_NORMAL_MODE = r"(?:begleiter|normal|normaler|normalen|companion) ?(?:modus|mode)"
+_NORMAL = re.compile(rf"\b{_NORMAL_MODE}\b")
+_NORMAL_ORDER = re.compile(
+    rf"{_LEAD}(?:(?:schalte|schalt|mach|wechsle|wechsel|geh|gehe|go|switch){_FILL} )?"
+    rf"(?:(?:zurück|back) )?(?:(?:in|auf|zu|zum|to|into) )?(?:(?:den|the) )?"
+    rf"{_NORMAL_MODE}(?: (?:an|ein|on|zurück|bitte|jetzt|please|now))*"
+)
 
 _APOSTROPHE = re.compile(r"['`´’]")
 _PUNCTUATION = re.compile(r"[!.…,;:\"-]+")
@@ -112,9 +122,11 @@ def _command(text: str) -> str:
 
 def _leaves(command: str) -> frozenset[Mode]:
     """The modes an end phrase ends; empty when `command` is none."""
+    if _NORMAL_ORDER.fullmatch(command):
+        return frozenset({Mode.STREAM, Mode.WORK})
     if _NORMAL.search(command):
-        return _LEAVABLE
-    if any(pattern.search(command) for pattern in _END_WORK):
+        return frozenset({Mode.STREAM})
+    if any(pattern.fullmatch(command) for pattern in _END_WORK):
         return frozenset({Mode.WORK})
     if any(pattern.search(command) for pattern in _END):
         return frozenset({Mode.STREAM})

@@ -196,3 +196,58 @@ def test_from_now_on_still_starts_the_work_mode(text: str) -> None:
 )
 def test_switching_something_else_off_does_not_leave_work(text: str) -> None:
     assert match_mode_intent(text) is not Mode.COMPANION
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Arbeitsmodus an und das Licht ausschalten",
+        "Arbeitsmodus ein und die Musik stoppen",
+        "Arbeitsmodus und Stream beenden",
+        "Arbeitsmodus Musik stoppen",
+        "Arbeitsmodus an, Benachrichtigungen deaktivieren",
+        "Beende die Musik im Arbeitsmodus",
+        "Schalte im Arbeitsmodus das Licht aus",
+        "Mach das Licht im Arbeitsmodus aus",
+        "Schalte den Arbeitsmodus an und die Musik ab",
+        "Stoppe den Timer, Arbeitsmodus bleibt",
+        "Disable notifications in work mode",
+        "Stop the music in work mode",
+        "Switch off the lights in work mode",
+        "Work mode on and lights off",
+        "Stop the timer and keep work mode",
+        "End the call, then work mode",
+        "Arbeitsmodus statt normaler Modus",
+        "Erkläre mir den normalen Modus",
+        "I like normal mode",
+        "Arbeitsmodus an und Begleitermodus aus",
+        "Disable notifications in normal mode",
+    ],
+)
+async def test_an_off_word_aimed_elsewhere_keeps_work_on(text: str) -> None:
+    core = _Core("work")
+    gate = core.gate()
+    await gate.handle(text, "de")
+    assert Mode.COMPANION not in core.switched and core.mode == "work"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Bitte beende jetzt den Arbeitsmodus",
+        "Nox, den Arbeitsmodus bitte wieder ausschalten",
+        "Mach den Arbeitsmodus jetzt mal aus",
+        "Please turn the work mode off now",
+        "Disable the work mode, please",
+        "Hey Nox, Arbeitsmodus aus",
+        "Normaler Modus",
+        "Zurück zum normalen Modus",
+        "Wechsle in den normalen Modus",
+        "Switch back to normal mode",
+        "Begleitermodus an",
+    ],
+)
+async def test_a_plain_order_still_leaves_work(text: str) -> None:
+    core = _Core("work")
+    await core.gate().handle(text, "de")
+    assert core.switched == [Mode.COMPANION]
