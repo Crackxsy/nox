@@ -15,7 +15,9 @@ the dashboard.
 Depending on what you enabled at onboarding (`nox onboard`) or later:
 
 - **Microphone audio** — only while actively listening (push-to-talk held, or after the wake word
-  fires), never persisted as raw audio (see "What is stored" below).
+  fires), never persisted as raw audio (see "What is stored" below). A new installation keeps the
+  microphone off until you say yes - in the first start, in Settings or in `nox onboard`; an
+  installation that has run before keeps what it had.
 - **Screen / HUD** — only for features that need it (e.g. Rocket League observation), and never
   while a privacy zone is active (see below).
 - **Camera** — off by default; only if you explicitly enable it.
@@ -42,6 +44,9 @@ cannot be hidden or disabled by configuration.
   chose, under the rules below.
 - **Logs** — local, JSON-structured, filtered for personally-identifying content and secrets
   before being written, rotated (14 days by default).
+- **Facts about you** — short sentences Nox picks up from conversations, kept until you delete
+  them (Settings › About you). The learning switch beside them (`memory.capture_enabled`) takes
+  effect at once; off, nothing new is noted on its own, while "remember this" still works.
 - **Memory / vault notes** — local files in your chosen vault folder, meant to be yours: readable,
   portable, and never written to while a privacy zone is active for the thing being discussed.
 - **The database** (`nox.db`, SQLite, in the `database` folder of the data folder) — conversation
