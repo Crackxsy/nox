@@ -439,7 +439,9 @@ class StreamGuard:
         self._tail = ""
         self._at = 0.0
 
-    def check(self, text: str, *, mark: str = "[hidden]") -> Screened:
+    def check(self, text: str, *, mark: str = "[hidden]", whole: bool = False) -> Screened:
+        """`screen`, with what went out before. `whole`: the text goes out as it is or not at all,
+        so one with a find leaves the memory as it was."""
         try:
             self._known = tuple(self._names())
         except Exception as exc:  # noqa: BLE001 - the names last read still count
@@ -459,6 +461,8 @@ class StreamGuard:
                 found = screen(view, names=self._known, mark=mark).kinds
                 if found:
                     return Screened(None, found)
+        if whole and result.kinds:
+            return result
         tail = f"{tail} {out}".strip()
         if len(tail) > TAIL_CHARS:
             cut = tail[-TAIL_CHARS:]

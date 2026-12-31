@@ -446,7 +446,7 @@ class TwitchPlugin:
         if outbound.changes:
             self.api.log.info("twitch.outbound_cleaned", changes=list(outbound.changes))
         text = outbound.text
-        held = self.guard.check(text).kinds
+        held = self.guard.check(text, whole=True).kinds
         if held:
             # The kinds only, never the line.
             self.api.log.warning("twitch.outbound_private", kinds=list(held))

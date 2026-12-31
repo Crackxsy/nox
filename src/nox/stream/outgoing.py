@@ -215,7 +215,7 @@ class OutgoingGuard:
                 return self._refuse("screen", (exc.kind,))
         else:
             return None
-        kinds = guard.check(text).kinds if text else ()
+        kinds = guard.check(text, whole=True).kinds if text else ()
         return self._refuse(surface, kinds) if kinds else None
 
     def _refuse(self, surface: str, kinds: tuple[str, ...]) -> str:

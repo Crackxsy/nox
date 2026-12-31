@@ -314,3 +314,12 @@ def test_no_field_of_an_obs_request_carries_private_text_past(arguments: dict[st
 )
 def test_ordinary_obs_settings_still_pass(arguments: dict[str, Any]) -> None:
     assert Setup().guard.tool_refusal("obs.request", arguments) is None
+
+
+def test_a_refused_line_does_not_push_the_sent_one_out_of_memory() -> None:
+    guard = Setup().guard
+    assert guard.tool_refusal("twitch.chat.send", {"text": "Das Passwort ist"}) is None
+    refused = "erika@example.org " + "und dann noch viel mehr Text " * 10
+    assert guard.tool_refusal("twitch.chat.send", {"text": refused})
+
+    assert guard.tool_refusal("twitch.chat.send", {"text": "Sonnenblume42"})

@@ -244,6 +244,9 @@ stream:
     private_names: ["Erika Mustermann", "Beispielmann"]
 ```
 
+In an OBS request every setting is read, addresses also percent-decoded; only the path of a local
+file is skipped, and a `data:` or `javascript:` address is refused on air.
+
 A place that can be pointed at is replaced by "hidden" in speech; otherwise the sentence is not
 said. A chat line or an OBS call is not sent at all. A silent note on your screen says which kind of
 thing was held back, never the thing itself. Calendar and reminder lists, like notes, memory and
@@ -257,7 +260,7 @@ with a word like "wrong" or "new". When a value is split over two sentences, the
 said by the time the second is held back. The names in Nox's memory are not known to the Twitch
 plugin, so they are checked only for lines a model writes through Nox. It also holds back harmless
 things at times: counting to seven aloud, or a business address you meant to show (a `!schedule`
-text with an e-mail address is not sent). It does not look at pictures or sound: what your screen,
+text with an e-mail address is not sent). It does not read the files or web pages a source loads. It does not look at pictures or sound: what your screen,
 camera and microphone send to OBS is not touched, and a text you put into OBS yourself, or one set
 before the stream began, stays as it is. Steps of a preset you wrote are run as they are (the
 Twitch plugin still checks their chat lines). A reminder or notice of Nox's own is still said on air
