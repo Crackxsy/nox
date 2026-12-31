@@ -294,20 +294,42 @@ def test_onboard_cli_is_re_runnable_and_merges(
     assert written["identity"]["ui_language"] == "en"  # updated by the second run
 
 
+_OFF = '{"capture": {"microphone": false}}'
+_ON = '{"capture": {"microphone": true}}'
+_WAITING = '{"awaiting_microphone": true}'
+_NAMED = "identity:\n  name: Kumo\n"
+
+
 @pytest.mark.parametrize(
-    ("before", "kept"),
+    ("user_yaml", "privacy_json", "has_run", "kept"),
     [
-        ("privacy:\n  capture:\n    microphone: true\n", True),  # answered yes before
-        ("privacy:\n  capture:\n    microphone: false\n", False),
-        ("identity:\n  name: Kumo\n", True),  # set up before: what is in force stays
+        ("privacy:\n  capture:\n    microphone: true\n", _OFF, False, True),  # said yes here
+        ("privacy:\n  capture:\n    microphone: false\n", _ON, True, False),
+        (_NAMED, _OFF, True, False),  # switched off while Nox ran
+        (_NAMED, _ON, False, True),
+        (_NAMED, None, True, True),  # has run: what is in force stays
+        (_NAMED, None, False, False),  # set up, never started: nobody said yes
+        ("plugins:\n  enabled: []\n", None, False, False),  # written by the Linux installer
+        (_NAMED, _WAITING, True, False),  # started, the question still open
+        (_NAMED, "not json", True, False),
     ],
 )
-def test_onboard_cli_enter_keeps_the_microphone_of_an_earlier_setup(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, before: str, kept: bool
+def test_onboard_cli_enter_opens_the_microphone_only_if_it_is_open(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    user_yaml: str,
+    privacy_json: str | None,
+    has_run: bool,
+    kept: bool,
 ) -> None:
     path = default_user_config_path(tmp_path / "AppData" / "Roaming")
     path.parent.mkdir(parents=True)
-    path.write_text(before, encoding="utf-8")
+    path.write_text(user_yaml, encoding="utf-8")
+    if privacy_json is not None:
+        (path.parent / "privacy.json").write_text(privacy_json, encoding="utf-8")
+    if has_run:
+        (path.parent / "database").mkdir()
+        (path.parent / "database" / "nox.db").touch()
 
     exit_code, output = _run_onboard(monkeypatch, tmp_path, SKIP_EVERYTHING)
 

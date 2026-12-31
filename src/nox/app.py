@@ -118,6 +118,7 @@ from nox.security.killswitch import KillReport
 from nox.security.privacy import PRIVACY_STATE_FILE, privacy_state_for_workers
 from nox.security.service import SecurityContext
 from nox.settings.devices import voice_worker_request
+from nox.settings.first_start import keep_microphone_closed_until_asked
 from nox.skills.worker_launch import SkillWorkerLauncher, sandbox_factory_for
 from nox.stream.booking import FunkenBooking
 from nox.stream.funken import FunkenService
@@ -568,6 +569,8 @@ class NoxCore:
             privacy_mode=self._privacy_mode,
         )
         self.sessions = SessionRepository(self.db)
+        # Before the session row, which is what marks an installation as one that has run.
+        await keep_microphone_closed_until_asked(self)
         await asyncio.to_thread(
             self.sessions.create,
             self._current_mode(),

@@ -293,6 +293,7 @@ def install(core: _Core) -> MemoryRuntime:
         vault_dir=vault_dir,
         zones=privacy,
         indexer=indexer,
+        learning=lambda: core.config.memory.capture_enabled,
     )
 
     adapter = _PromptAdapter(core.orchestrator, retrieval, k=cfg.retrieval_k)
