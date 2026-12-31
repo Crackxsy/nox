@@ -9,7 +9,7 @@
  * used to appear eleven times out of eleven, which is the same as not appearing at all.
  */
 
-import { useMemo, useState } from "react";
+import { Suspense, lazy, useMemo, useState } from "react";
 
 import { errorText } from "../../../../shared/errors";
 import {
@@ -31,6 +31,9 @@ import { usePinGate } from "../../shell/pinGate";
 import { useUnsaved } from "../../shell/unsaved";
 import { HotkeyField, MultiChoice } from "./ChoiceFields";
 import { PetPreview } from "./PetPreview";
+
+// Loaded with the page that shows it: its words and code are of no use anywhere else.
+const ZonesField = lazy(() => import("./ZonesField"));
 
 export interface ConfigFormProps {
   t: T;
@@ -318,6 +321,20 @@ export function ConfigForm({
           />
         );
       case "list[str]":
+        if (spec.path === "privacy.zones") {
+          return (
+            <Suspense fallback={null}>
+              <ZonesField
+                id={id}
+                t={t}
+                options={spec.options}
+                value={Array.isArray(value) ? value.map(String) : []}
+                disabled={disabled}
+                onChange={(next) => setValue(spec.path, next)}
+              />
+            </Suspense>
+          );
+        }
         return (
           <textarea
             id={id}
@@ -370,7 +387,8 @@ export function ConfigForm({
         <span className="setting-control">
           {renderControl(spec)}
           {spec.type === "list[str]" &&
-            spec.path !== "voice.stt.vocabulary" && (
+            spec.path !== "voice.stt.vocabulary" &&
+            spec.path !== "privacy.zones" && (
               <span id={`${id}-hint`} className="hint">
                 {t("settings_list_hint")}
               </span>

@@ -367,6 +367,8 @@ export const de = {
   device_lan_off: 'Nox lässt gerade keine Geräte herein. Deine Kopplung bleibt bestehen; sobald es wieder geht, verbindet sich diese Seite von selbst.',
   device_reconnect: 'Jetzt neu verbinden',
   pair_no_storage: 'Dieser Browser speichert nichts (privater Modus?). Die Kopplung gilt nur, solange dieser Tab offen ist.',
+  perm_lang: 'de',
+  setting_privacy_zones: 'Das soll Nox nie sehen',
   perm_title: 'Darf Nox das?',
   perm_sentence: 'Nox möchte {0}: {1}',
   perm_sentence_no_target: 'Nox möchte {0}.',

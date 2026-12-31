@@ -31,6 +31,7 @@ import { refusalText } from './hooks';
 import { auditActionLabel, auditToolLabel, fill, type Key, rememberLabel, type T } from './i18n';
 import { type IpcClient, IpcError, api } from './ipc';
 import { type PermissionPrompt, needsDevicePin, secondsLeft } from './model';
+import { SENTENCES } from './permissionSentences';
 import { StopButton } from './shell/stop';
 import { Filled } from './ui';
 
@@ -83,6 +84,17 @@ const QUESTION_KEYS: Record<string, Key> = {
 export function questionFor(t: T, action: string): string {
   const key = QUESTION_KEYS[action];
   return key ? t(key) : t('perm_title');
+}
+
+/**
+ * What this tool does and whether it can be undone, in one sentence. A tool without one (an MCP
+ * server's, a learned skill) says so, and to assume it cannot be undone.
+ */
+export function plainFor(t: T, tool: string, action: string): string {
+  // Every OBS request type is its own action.
+  const name = action.startsWith('request.') ? 'request' : action.replace(/\./g, '_');
+  const table = SENTENCES[t('perm_lang') === 'en' ? 'en' : 'de'];
+  return table[`${tool}_${name}`] ?? table.unknown!;
 }
 
 /** Seconds left at which the countdown is said out loud, once each. */
@@ -335,6 +347,9 @@ function PromptBody({
       <p id={`${idBase}-sentence`} className="ask-what">
         {sentence}
       </p>
+      <p id={`${idBase}-plain`} className="hint" data-testid="perm-plain">
+        {plainFor(t, prompt.tool, prompt.action)}
+      </p>
       {prompt.detail && (
         <CallDetail
           key={prompt.id}
@@ -548,7 +563,7 @@ function PromptDialog(props: PermissionPromptProps & { prompt: PermissionPrompt;
         role="alertdialog"
         aria-modal="true"
         aria-labelledby="perm-title"
-        aria-describedby="perm-sentence perm-risk"
+        aria-describedby="perm-sentence perm-plain perm-risk"
         tabIndex={-1}
         className="perm-dialog ask"
       >
@@ -575,7 +590,7 @@ export function PermissionInline(props: PermissionPromptProps & { idBase?: strin
       key={prompt.id}
       className="ask"
       aria-labelledby={`${idBase}-title`}
-      aria-describedby={`${idBase}-sentence ${idBase}-risk`}
+      aria-describedby={`${idBase}-sentence ${idBase}-plain ${idBase}-risk`}
     >
       <PromptBody
         {...props}

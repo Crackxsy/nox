@@ -350,6 +350,8 @@ export const en: Record<CoreKey, string> = {
   device_lan_off: 'Nox is not letting devices in right now. Your pairing stays; this page reconnects on its own once it works again.',
   device_reconnect: 'Reconnect now',
   pair_no_storage: 'This browser stores nothing (private mode?). The pairing lasts only while this tab is open.',
+  perm_lang: 'en',
+  setting_privacy_zones: 'What Nox must never see',
   perm_title: 'May Nox do this?',
   perm_sentence: 'Nox wants to {0}: {1}',
   perm_sentence_no_target: 'Nox wants to {0}.',

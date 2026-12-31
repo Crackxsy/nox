@@ -27,6 +27,7 @@ import {
   slugify,
 } from '../model';
 import { usePinGate } from '../shell/pinGate';
+import { useUnsaved } from '../shell/unsaved';
 import { Tile } from '../ui';
 import { ActionCard } from './presets/ActionCard';
 import { ActionForm } from './presets/ActionForm';
@@ -39,6 +40,13 @@ export interface PresetsPageProps {
 }
 
 const EMPTY: PresetsPayload = { enabled: true, presets: [], actions: [] };
+
+/** Whether an open editor holds something that is not in `stored` (a new one: not blank). */
+function changed<E extends { id: string }>(open: E | null, stored: E[], blank: E): boolean {
+  if (open === null) return false;
+  const before = stored.find((entry) => entry.id === open.id) ?? blank;
+  return JSON.stringify(open) !== JSON.stringify(before);
+}
 
 export function PresetsPage({ t, client }: PresetsPageProps) {
   const [data, setData] = useState<PresetsPayload>(EMPTY);
@@ -53,6 +61,11 @@ export function PresetsPage({ t, client }: PresetsPageProps) {
   const [loadFailed, setLoadFailed] = useState(false);
   const action = useIpcAction(client, t);
   const pinGate = usePinGate(t);
+  useUnsaved(
+    changed(editing, data.presets, blankPreset('')) ||
+      changed(editingAction, data.actions, blankAction('')),
+    t('settings_leave_confirm'),
+  );
 
   // A failed listing is said in the page (with a way to try again), never an unhandled rejection.
   const load = useCallback(async (c: IpcClient, cancelled: () => boolean) => {
@@ -68,8 +81,11 @@ export function PresetsPage({ t, client }: PresetsPageProps) {
 
   useRefreshOnConnect(client, load);
 
-  /** Write one list back through the settings path, then re-read what the core accepted. */
-  const persist = async (path: string, value: unknown) => {
+  /**
+   * Write one list back through the settings path, then re-read what the core accepted; `done`
+   * closes the editor whose entry that was, and only that one.
+   */
+  const persist = async (path: string, value: unknown, done: () => void) => {
     if (!client) return;
     setSaveError('');
     try {
@@ -85,36 +101,40 @@ export function PresetsPage({ t, client }: PresetsPageProps) {
       }
       const listing = await api.presetsList(client);
       setData(parsePresets(listing));
-      setEditing(null);
-      setEditingAction(null);
+      done();
     } finally {
       // One attempt, one PIN - whatever came of it.
       setPin('');
     }
   };
 
+  const closePreset = (id: string) => () =>
+    setEditing((open) => (open && (open.id || slugify(open.name)) === id ? null : open));
+  const closeAction = (id: string) => () =>
+    setEditingAction((open) => (open && (open.id || slugify(open.name)) === id ? null : open));
+
   const savePreset = (preset: Preset) => {
     const id = preset.id || slugify(preset.name);
     const others = data.presets.filter((entry) => entry.id !== id);
-    void action.run(`save:${id}`, () => persist('presets.items', [...others, { ...preset, id }]));
+    void action.run(`save:${id}`, () => persist('presets.items', [...others, { ...preset, id }], closePreset(id)));
   };
 
   const deletePreset = (id: string) => {
     const remaining = data.presets.filter((entry) => entry.id !== id);
-    void action.run(`delete:${id}`, () => persist('presets.items', remaining));
+    void action.run(`delete:${id}`, () => persist('presets.items', remaining, closePreset(id)));
   };
 
   const saveAction = (entry: PresetAction) => {
     const id = entry.id || slugify(entry.name);
     const others = data.actions.filter((other) => other.id !== id);
     void action.run(`save-action:${id}`, () =>
-      persist('presets.actions', [...others, { ...entry, id }]),
+      persist('presets.actions', [...others, { ...entry, id }], closeAction(id)),
     );
   };
 
   const deleteAction = (id: string) => {
     const remaining = data.actions.filter((entry) => entry.id !== id);
-    void action.run(`delete-action:${id}`, () => persist('presets.actions', remaining));
+    void action.run(`delete-action:${id}`, () => persist('presets.actions', remaining, closeAction(id)));
   };
 
   const runPreset = (id: string) => {
