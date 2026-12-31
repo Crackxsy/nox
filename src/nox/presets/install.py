@@ -24,6 +24,7 @@ from nox.presets.gate import FROM_SATELLITE, SATELLITE_AGENT, VoicePresetGate
 from nox.presets.ipc import register_preset_ipc
 from nox.presets.tools import register_preset_tools
 from nox.presets.triggers import PresetTriggers
+from nox.security.model import SEALING_PROFILES
 from nox.tools.executor import ToolExecutor
 from nox.tools.registry import ToolRegistry
 from nox.voice.base import TtsRequest
@@ -98,7 +99,11 @@ def install(core: CoreLike) -> PresetsRuntime:
         if mode not in {member.value for member in Mode}:
             known = ", ".join(sorted(member.value for member in Mode))
             raise ValueError(f"unknown mode {mode!r}; known modes: {known}")
-        if _mode(core) == mode:
+        if _mode(core) == mode and (
+            mode != Mode.WORK.value
+            # "work" counts as done only with a profile that keeps cloud and memory closed.
+            or core.security.engine.active_profile().id in SEALING_PROFILES
+        ):
             return
         # The mode and its profile together: changing the mode alone left the profile in force,
         # so a preset's "stream" could never start Twitch or OBS.

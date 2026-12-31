@@ -118,6 +118,7 @@ from nox.private.install import announce_unreadable_choice
 from nox.security.access import AccessPolicy
 from nox.security.killstate import KILL_STATE_FILE
 from nox.security.killswitch import KillReport
+from nox.security.model import SEALING_PROFILES
 from nox.security.privacy import PRIVACY_STATE_FILE, privacy_state_for_workers
 from nox.security.service import SecurityContext
 from nox.settings.devices import voice_worker_request
@@ -634,6 +635,7 @@ class NoxCore:
             switch=self._switch_mode,
             current_mode=self._current_mode,
             stream_plugins=self._stream_plugin_statuses,
+            sealed=self._profile_sealed,
         )
         await self.orchestrator.start()
         notices = CaptureNoticeSpeaker(
@@ -666,6 +668,12 @@ class NoxCore:
             guard=guard,
             by_person=True,  # only the mode gate calls this: the person's own words
         )
+
+    def _profile_sealed(self) -> bool:
+        """Whether the profile in force keeps cloud or memory closed; unknown counts as yes."""
+        if self.security is None:
+            return True
+        return str(self.security.engine.active_profile().id) in SEALING_PROFILES
 
     def _stream_plugin_statuses(self) -> list[PluginStatus]:
         """The enabled plugins the stream profile runs, each running or with its reason."""

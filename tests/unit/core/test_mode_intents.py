@@ -79,6 +79,7 @@ class _Core:
             switch=self.switch,
             current_mode=lambda: self.mode,
             stream_plugins=lambda: self.plugins,
+            sealed=lambda: False,
             sleep=no_wait,
         )
 
@@ -129,6 +130,7 @@ async def test_waits_for_plugins_that_are_still_starting() -> None:
         switch=core.switch,
         current_mode=lambda: core.mode,
         stream_plugins=lambda: core.plugins,
+        sealed=lambda: False,
         sleep=sleep,
     )
     answer = await gate.handle("Lass uns streamen", "de")

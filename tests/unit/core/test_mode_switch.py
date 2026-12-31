@@ -147,7 +147,12 @@ async def test_a_spoken_switch_that_is_refused_says_so(language: str) -> None:
             State(), Engine("offline"), Bus(), mode, by="voice", guard=guard("offline")
         )
 
-    gate = ModeGate(switch=switch, current_mode=lambda: "companion", stream_plugins=list)
+    gate = ModeGate(
+        switch=switch,
+        current_mode=lambda: "companion",
+        stream_plugins=list,
+        sealed=lambda: False,
+    )
     said = await gate.handle("lass uns streamen", language)
     assert said is not None and "PIN" in said
 

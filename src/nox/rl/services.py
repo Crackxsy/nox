@@ -15,7 +15,14 @@ from typing import Any, Protocol
 
 from nox.core.events import E, Event, EventBus
 from nox.core.logging import get_logger
-from nox.core.modes import ModeGuard, ModeSwitchError, close_after_failed_switch, unseals
+from nox.core.modes import (
+    STRICTEST_PROFILE,
+    ModeGuard,
+    ModeSwitchError,
+    close_after_failed_switch,
+    profile_for,
+    unseals,
+)
 from nox.core.state import Mode
 from nox.data.rl_repos import (
     RlEventRepository,
@@ -23,6 +30,7 @@ from nox.data.rl_repos import (
     RlReplayRepository,
     default_retain_until,
 )
+from nox.security.model import SEALING_PROFILES
 from nox.voice.base import Channel, TtsRequest
 
 log = get_logger(__name__)
@@ -49,7 +57,8 @@ class RlModeBridge:
     Mirrors what the `mode.set` request does (mode + security profile + event), triggered by the
     plugin's game detector instead of a dashboard or voice request. Nobody can enter a PIN here, so
     where `guard` asks for one only the mode changes. The end of the game puts back the profile that
-    was active before it, and leaves whatever was chosen during the game. When the security profile
+    was active before it, and leaves whatever was chosen during the game. The mode "work" only
+    returns with a profile that closes cloud and memory. When the security profile
     does not switch, the published event says so instead of implying that it did.
     """
 
@@ -63,6 +72,7 @@ class RlModeBridge:
         self._unsubs: list[Any] = []
         self._previous_mode = "companion"
         self._previous_profile: str | None = None
+        self._in_game = False
         #: The payload of a failed profile switch still to be reported.
         self._switch_failed: dict[str, Any] | None = None
 
@@ -70,6 +80,7 @@ class RlModeBridge:
         self._unsubs = [
             self._bus.subscribe(E.GAME_DETECTED, self._on_detected),
             self._bus.subscribe(E.GAME_ENDED, self._on_ended),
+            self._bus.subscribe(E.SYSTEM_MODE_CHANGED, self._on_mode_changed),
         ]
 
     async def stop(self) -> None:
@@ -77,9 +88,20 @@ class RlModeBridge:
             unsub()
         self._unsubs = []
 
+    async def _on_mode_changed(self, ev: Event) -> None:
+        """A mode chosen while the game runs is the one to return to (the bridge's own events,
+        with a reason starting "game.", are no choice)."""
+        current = str(ev.payload.get("current") or "")
+        own = str(ev.payload.get("reason") or "").startswith("game.")
+        if not self._in_game or own or current in ("", "rocket_league"):
+            return
+        self._previous_mode = current
+        self._previous_profile = str(self._security.active_profile().id)
+
     async def _on_detected(self, ev: Event) -> None:
         if str(ev.payload.get("game", "")) != "rocket_league":
             return
+        self._in_game = True
         current = str(self._state.get("assistant.mode") or "companion")
         if current != "rocket_league":
             self._previous_mode = current
@@ -104,10 +126,13 @@ class RlModeBridge:
     async def _on_ended(self, ev: Event) -> None:
         if str(ev.payload.get("game", "")) != "rocket_league":
             return
+        self._in_game = False
         previous = str(self._state.get("assistant.mode") or "companion")
         current = self._previous_mode if previous == "rocket_league" else previous
         reason = "game.ended"
-        if str(self._security.active_profile().id) == "rocket_league":
+        if current == Mode.WORK.value:
+            current, reason = self._resume_work(reason)
+        elif str(self._security.active_profile().id) == "rocket_league":
             reason = self._mode_reason(reason, self._previous_profile or self._guard.baseline())
         await self._state.update("assistant.mode", current, reason="game.ended")
         await self._bus.publish(
@@ -122,6 +147,18 @@ class RlModeBridge:
             )
         )
         await self._report_failed_switch()
+
+    def _resume_work(self, trigger: str) -> tuple[str, str]:
+        """The mode and reason after a game that returns to work: the work profile, else the
+        strictest, and without either not the mode "work"."""
+        if str(self._security.active_profile().id) in SEALING_PROFILES:
+            return Mode.WORK.value, trigger
+        reason = self._mode_reason(trigger, profile_for(Mode.WORK))
+        if str(self._security.active_profile().id) not in SEALING_PROFILES:
+            reason = self._mode_reason(trigger, STRICTEST_PROFILE)
+        if str(self._security.active_profile().id) in SEALING_PROFILES:
+            return Mode.WORK.value, reason
+        return Mode.COMPANION.value, self._mode_reason(trigger, self._guard.baseline())
 
     async def _report_failed_switch(self) -> None:
         payload, self._switch_failed = self._switch_failed, None
