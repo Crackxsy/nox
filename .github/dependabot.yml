@@ -3,7 +3,9 @@
 version: 2
 
 updates:
-  - package-ecosystem: pip
+  # `uv`, not `pip`: it changes uv.lock together with pyproject.toml. installer/requirements.lock
+  # is written from uv.lock (installer/build.py) and CI says when it has to be written again.
+  - package-ecosystem: uv
     directory: "/"
     schedule:
       interval: weekly
