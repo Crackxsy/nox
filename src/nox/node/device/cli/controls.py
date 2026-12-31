@@ -57,7 +57,7 @@ def status(home: NodeHome) -> list[str]:
 
 def log_lines(home: NodeHome, *, limit: int = 50) -> list[str]:
     audit = open_audit(home)
-    entries = audit.entries(since_seq=max(0, audit.count() - limit), limit=limit)
+    entries = audit.tail(limit)
     # Every field is escaped on the way out too: an entry written before this check existed,
     # or by anything else, still cannot drive the terminal or fake a line.
     x = escape_controls
