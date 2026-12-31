@@ -87,7 +87,7 @@ call you (say "ich heiße ..."), whether to be especially careful (privacy level
 it should go on remembering things about you, and a female or male voice (heard from the next start; only when such voices are
 installed). Start every answer with "Nox", or hold the talk key. "Nox, weiter" skips a question,
 "Nox, Einrichtung beenden" ends it. Anything else you say while a question is open is done as
-usual; the question waits for two minutes.
+usual; the question waits for two minutes. A bare "Nox, stopp" or the emergency stop ends it.
 
 The microphone switch, the PIN, sign-ins and the downloads stay on the screen. By talking, privacy
 is only made stricter: remembering can be switched off, and it is switched on at the screen only.

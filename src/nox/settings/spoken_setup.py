@@ -9,7 +9,7 @@ computer reach it: nothing from a chat, a paired device, a node's microphone or 
 follow-up without the name or the key.
 
 While a question stands, only a clear answer is taken: every other sentence goes its ordinary way
-and the question waits until its time is up. A name comes from "ich heiße ..." only, because a
+and the question waits until its time is up; a stop phrase or the emergency stop ends it. A name comes from "ich heiße ..." only, because a
 single word ("leiser", "Pause") may as well be an order.
 
 What it writes is what the settings page writes, with the same PIN gate. Talking only ever makes
@@ -33,6 +33,7 @@ from nox.core.feedback import Unrecorded
 from nox.core.logging import get_logger
 from nox.core.spoken_confirmation import match_answer
 from nox.core.state import PrivacyMode
+from nox.voice.barge_in import is_stop_phrase
 
 log = get_logger(__name__)
 
@@ -294,7 +295,9 @@ class SetupGate:
         question = self._open(conversation)
         if question is None:
             return
-        if not self.claims(text, conversation):
+        if is_stop_phrase(text):  # also the emergency stop: the question ends
+            del self._questions[conversation]
+        elif not self.claims(text, conversation):
             question.other = text
 
     def handle_remote(self, text: str, language: str) -> str | None:
