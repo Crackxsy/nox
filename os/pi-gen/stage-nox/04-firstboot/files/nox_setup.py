@@ -1217,6 +1217,9 @@ class PortalRequest:
     peer: str = ""
     #: The portal's one-time ticket for the claim link (counts the claim on the hotspot side).
     ticket: str | None = field(default=None, repr=False)
+    #: The zone chosen on the phone, and "de" when the phone speaks German.
+    timezone: str | None = None
+    language: str | None = None
 
 
 def parse_portal_request(raw: bytes) -> PortalRequest:
@@ -1230,7 +1233,7 @@ def parse_portal_request(raw: bytes) -> PortalRequest:
     except (ValueError, RecursionError, UnicodeDecodeError):
         raise ProvisionError("not_json") from None
     # PIN and maintenance passphrase never travel over the hotspot's plain HTTP.
-    allowed = {"v", "wifi", "claim_code", "peer", "ticket"}
+    allowed = {"v", "wifi", "claim_code", "peer", "ticket", "timezone", "language"}
     if not isinstance(data, dict) or set(data) - allowed:
         raise ProvisionError("unknown_field")
     if data.get("v") != 1 or isinstance(data.get("v"), bool):
@@ -1260,7 +1263,20 @@ def parse_portal_request(raw: bytes) -> PortalRequest:
         not isinstance(ticket, str) or not re.fullmatch(r"[A-Za-z0-9_-]{16,64}", ticket)
     ):
         raise ProvisionError("invalid_ticket")
-    return PortalRequest(wifi=wifi, claim_code=code, peer=peer, ticket=ticket)
+    timezone = data.get("timezone")
+    if timezone is not None and (not isinstance(timezone, str) or not timezone_ok(timezone)):
+        raise ProvisionError("invalid_timezone")
+    language = data.get("language")
+    if language not in (None, "de"):
+        raise ProvisionError("invalid_language")
+    return PortalRequest(
+        wifi=wifi,
+        claim_code=code,
+        peer=peer,
+        ticket=ticket,
+        timezone=timezone,
+        language=language,
+    )
 
 
 def take_request(system: System) -> PortalRequest | None:
@@ -1319,6 +1335,26 @@ def join_wifi(system: System, wifi: Wifi) -> tuple[bool, str]:
     return False, join_error(done.stderr)
 
 
+def _current(system: System, path: str) -> str:
+    try:
+        return system.read(Path(path), 4096).decode("utf-8", "replace").strip()
+    except OSError:
+        return ""
+
+
+def apply_region(system: System, request: PortalRequest) -> None:
+    """Time zone and language as the phone's form had them: without a setup card nothing else
+    sets them, and reminders would ring by London time."""
+    zone = request.timezone
+    if zone and zone != _current(system, "/etc/timezone") and _set_timezone(system, zone):
+        # A running Nox keeps the zone it started with.
+        system.systemctl("try-restart", "nox.service")
+    # Only over the image's own default: what a setup card chose stays.
+    locale = _current(system, "/etc/default/locale")
+    if request.language == "de" and (not locale or "LANG=en_GB" in locale):
+        _set_locale(system, "de_DE")
+
+
 def apply(
     system: System,
     helper: Callable[[System, list[str]], dict[str, Any]] = ask_helper,
@@ -1343,6 +1379,7 @@ def apply(
         write_status(system, error=str(answer.get("code", "stage_failed"))[:40])
         return 0
     write_status(system, code_ok=True, error=None)
+    apply_region(system, request)
     if request.wifi is None:
         write_status(system, state="ready")
         return 0
