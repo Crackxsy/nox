@@ -53,7 +53,9 @@ async def test_what_the_gate_leaves_goes_to_the_model() -> None:
         {"channel": VOICE_CHANNEL, "unsure": True},
     ],
 )
-async def test_words_that_may_not_be_the_owners_or_were_heard_unsurely_never_reach_it(kw: dict[str, Any]) -> None:
+async def test_words_that_may_not_be_the_owners_or_were_heard_unsurely_never_reach_it(
+    kw: dict[str, Any],
+) -> None:
     orch, _bus, router, _speaker, _turns = make()
     orch.home_gate = gate = Gate()
     await orch.start()
