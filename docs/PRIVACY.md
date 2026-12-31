@@ -99,16 +99,17 @@ allows it (otherwise they keep the database folder's protection, which they had 
 copy is made nothing of the database is written outside the backup folder - not even to the
 system's temporary folder.
 
-- **What you delete does not live on in backups.** A backup made after a deletion does not contain
-  the deleted rows (its search indexes are rebuilt and the file is compacted). Backups made before
-  are deleted by rotation: at most 7 are kept (`backup.keep_count`) and none older than 14 days
-  (`backup.max_age_days`); the newest one always stays. With automatic backups on, something you
-  delete is therefore gone from the backups **within 14 days** of Nox running. With
-  `backup.enabled: false` the newest existing copy stays until you delete it.
-- **One exception to the 14 days:** while Nox runs in safe mode on an empty stand-in database
-  (the real one was lost or damaged beyond repair), it makes and deletes no backups, so that
-  nothing displaces the last good copy. This ends when you restore or leave safe mode;
-  `nox backup purge` deletes the copies at any time.
+- **What you delete leaves the backups after a while, not at once.** A backup made after a
+  deletion does not contain the deleted rows (its search indexes are rebuilt and the file is
+  compacted). Backups made before are deleted by rotation: at most 7 are kept
+  (`backup.keep_count`) and none older than 14 days (`backup.max_age_days`); the newest one always
+  stays. With automatic backups on, something you delete is therefore usually gone from the backups
+  within 14 days of Nox running. It can stay longer: in the last complete zip while no newer one
+  holds the vault (see above), with `backup.enabled: false`, where the newest existing copy stays
+  until you delete it, and in the case below. `nox backup purge` deletes the copies at any time.
+- **Safe mode:** while Nox runs in safe mode on an empty stand-in database (the real one was lost
+  or damaged beyond repair), it makes and deletes no backups, so that nothing displaces the last
+  good copy. This ends when you restore or leave safe mode.
 - **Forgetting everything** includes the backups: `nox backup purge --damaged` deletes all of them
   and the set-aside databases at once.
 - **A damaged database is never deleted.** It is moved to `database/damaged/` and stays there until
