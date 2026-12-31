@@ -498,18 +498,15 @@ async def test_a_sandbox_that_refuses_the_run_is_not_a_pass(
 
 
 async def test_hooks_of_the_checkout_are_not_run(workspace: Path, tmp_path: Path) -> None:
-    """A hook is a file in the checkout the session writes to; committing must not run it."""
+    """Nox's own git commands run no hook, the user's included."""
     marker = tmp_path / "hook-ran"
-    hooks = workspace / ".githooks"
-    hooks.mkdir()
-    for name in ("pre-commit", "post-checkout"):
+    hooks = workspace / ".git" / "hooks"
+    hooks.mkdir(exist_ok=True)
+    for name in ("pre-commit", "post-checkout", "reference-transaction"):
         (hooks / name).write_text(
             f"#!/bin/sh\necho ran >> '{marker.as_posix()}'\n", encoding="utf-8", newline="\n"
         )
         (hooks / name).chmod(0o755)
-    git(workspace, "add", "-A")
-    git(workspace, "commit", "-m", "hooks")
-    git(workspace, "config", "core.hooksPath", ".githooks")
     engine, _ = runner(config(workspace))
 
     proposal = await engine.propose("write something into the readme")

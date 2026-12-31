@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import shutil
 import subprocess
 import sys
 from collections.abc import Callable
@@ -259,22 +260,78 @@ async def test_ignored_paths_are_not_taken(workspace: Path) -> None:
     assert (workspace / "local.env").is_file()
 
 
-async def test_configured_hooks_in_the_checkout_are_not_changed_by_a_proposal(
+@pytest.mark.parametrize(
+    "setting",
+    [
+        ("include.path", "../shared.cfg"),
+        ("include.path", "../not-there-yet.cfg"),
+        ("includeIf.gitdir:**.path", "../shared.cfg"),
+    ],
+    ids=["include", "missing", "conditional"],
+)
+async def test_settings_that_read_further_files_are_refused(
+    workspace: Path, setting: tuple[str, str]
+) -> None:
+    write(workspace / "shared.cfg", "[core]\n\tabbrev = 12\n")
+    commit_all(workspace)
+    git(workspace, "config", *setting)
+    called: list[Path] = []
+
+    proposal = await propose(workspace, called.append)
+
+    assert proposal.state is ProposalState.FAILED
+    assert "include" in proposal.note
+    assert not called
+
+
+@pytest.mark.parametrize("where", [".githooks", ".", "linked-folder", "linked-hook"])
+async def test_hooks_that_live_in_the_checkout_are_refused(workspace: Path, where: str) -> None:
+    write(workspace / "tools" / "pre-commit", "#!/bin/sh\nexit 0\n")
+    commit_all(workspace)
+    hooks = workspace / ".git" / "hooks"
+    if where == "linked-folder":  # nothing configured: the default folder leads there
+        shutil.rmtree(hooks, ignore_errors=True)
+        link_folder(workspace / "tools", hooks)
+    elif where == "linked-hook":
+        if sys.platform == "win32":
+            pytest.skip("a link to a file needs extra rights on Windows")
+        hooks.mkdir(exist_ok=True)
+        os.symlink(workspace / "tools" / "pre-commit", hooks / "pre-commit")
+    else:
+        git(workspace, "config", "core.hooksPath", where)
+    called: list[Path] = []
+
+    proposal = await propose(workspace, called.append)
+
+    assert proposal.state is ProposalState.FAILED
+    assert "hooks" in proposal.note
+    assert not called
+
+
+async def test_hooks_outside_the_checkout_are_fine(workspace: Path, tmp_path: Path) -> None:
+    (tmp_path / "hooks").mkdir()
+    git(workspace, "config", "core.hooksPath", (tmp_path / "hooks").as_posix())
+
+    proposal = await propose(workspace, lambda f: write(f / "README.md", "changed\n"))
+
+    assert proposal.state is ProposalState.READY, proposal.note
+
+
+async def test_a_file_in_place_of_a_folder_does_not_remove_what_is_held_back(
     workspace: Path,
 ) -> None:
-    write(workspace / ".githooks" / "pre-commit", "#!/bin/sh\nexit 0\n")
+    write(workspace / "meta" / ".gitmodules", "# kept\n")
+    write(workspace / "meta" / "other.txt", "x\n")
     commit_all(workspace)
-    git(workspace, "config", "core.hooksPath", ".githooks")
 
     def session(folder: Path) -> None:
-        write(folder / ".githooks" / "pre-commit", "#!/bin/sh\nexit 1\n")
-        write(folder / ".githooks" / "post-checkout", "#!/bin/sh\nexit 1\n")
-        write(folder / "README.md", "changed\n")
+        shutil.rmtree(folder / "meta")
+        write(folder / "meta", "a file now\n")
 
     proposal = await propose(workspace, session)
 
-    assert [entry["path"] for entry in proposal.files] == ["README.md"]
-    assert "git hooks" in proposal.note
+    assert "meta/.gitmodules" in files_on(workspace, proposal.branch or "HEAD")
+    assert "meta (" in proposal.note
 
 
 async def test_submodule_settings_are_not_taken(workspace: Path) -> None:

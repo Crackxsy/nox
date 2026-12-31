@@ -3,9 +3,10 @@
 The coding session never works in the user's checkout. It gets a throwaway folder below it, holding
 the committed files and an empty `.git` of its own, and afterwards only the *contents* of files are
 taken from there into a new branch: no `.git`, no links, no submodules, nothing the user's checkout
-ignores, nothing below a configured hooks folder. The commit is put together with git's low-level
-commands, so the user's checkout - its files, its index and the branch it is on - is never touched,
-and nothing the session wrote can configure a git command that Nox runs.
+ignores. A repository whose git settings or hooks could be fed from files in the checkout is refused
+(`unsupported`): a merged proposal would change them. The commit is put together with git's
+low-level commands, so the user's checkout - its files, its index and the branch it is on - is never
+touched, and nothing the session wrote can configure a git command that Nox runs.
 
 That is the whole surface: there is deliberately no checkout, no merge, no push, no reset and no
 branch deletion. Everything destructive is left to the person who reads the diff, because the point
@@ -183,7 +184,44 @@ async def unsupported(repository: Path) -> str:
         return "has submodules, which proposals do not support"
     if any(path.split("/")[0] == SESSION_DIR for _mode, _sha, path in entries):
         return f"has committed files in {SESSION_DIR}, which proposals need for themselves"
+    listed = await run_git(
+        repository, "config", "--no-includes", "--show-scope", "--name-only", "-z", "--list"
+    )
+    fields = listed.split("\0")
+    own = [n for scope, n in zip(fields[::2], fields[1::2], strict=False) if scope != "global"]
+    if any(n.startswith(("include.", "includeif.")) for n in own):
+        return (
+            "has include or includeIf in its git config, so files that a proposal could change "
+            "may be part of its settings; put those settings into the config itself"
+        )
+    # Without `_SAFE`: its own `core.hooksPath` would be the answer.
+    code, out, err = await _execute(
+        ["git", "-C", str(repository), "rev-parse", "--git-path", "hooks"],
+        timeout_s=GIT_TIMEOUT_S,
+    )
+    if code != 0:
+        raise _failed("rev-parse", code, err)
+    hooks = out.decode("utf-8", errors="replace").strip()
+    if await asyncio.to_thread(_hooks_in_checkout, repository, hooks):
+        return (
+            "has git hooks inside the checkout (core.hooksPath or a link), where a proposal could "
+            "change them; proposals need them outside"
+        )
     return ""
+
+
+def _hooks_in_checkout(repository: Path, hooks: str) -> bool:
+    """Whether the hooks folder, or a hook in it, is or leads to a place in the checkout outside
+    `.git`; as named and with links followed."""
+
+    def inside(path: Path, top: Path) -> bool:
+        return path.is_relative_to(top) and not path.is_relative_to(top / ".git")
+
+    named = Path(os.path.abspath(repository / hooks))
+    top = repository.resolve()
+    if inside(named, Path(os.path.abspath(repository))) or inside(named.resolve(), top):
+        return True
+    return named.is_dir() and any(inside(hook.resolve(), top) for hook in named.iterdir())
 
 
 # ---- the copy --------------------------------------------------------------------------------
@@ -323,27 +361,6 @@ def _compare(
     return changed, removed, links
 
 
-async def _hooks_folder(repository: Path) -> str:
-    """The user's `core.hooksPath` as a prefix of committed paths, if it lies in the checkout."""
-    code, out, err = await _execute(
-        ["git", "-C", str(repository), "config", "--path", "--get", "core.hooksPath"],
-        timeout_s=GIT_TIMEOUT_S,
-    )
-    if code == 1:  # not set
-        return ""
-    if code != 0:
-        raise _failed("config", code, err)
-    return _prefix_within(repository, out.decode("utf-8", errors="replace").strip())
-
-
-def _prefix_within(repository: Path, configured: str) -> str:
-    top = repository.resolve()
-    folder = (top / configured).resolve()
-    if not folder.is_relative_to(top) or folder == top:
-        return ""
-    return f"{folder.relative_to(top).as_posix()}/".casefold()
-
-
 async def _filtered(repository: Path, paths: Iterable[str]) -> set[str]:
     """Those of `paths` that the checkout's attributes send through a configured filter."""
     out = await _git_bytes(
@@ -378,17 +395,19 @@ async def take_over(repository: Path, folder: Path, base: str, branch: str, mess
     changed, removed, links = await asyncio.to_thread(_compare, folder, tree, base)
 
     why: dict[str, str] = dict.fromkeys(links, "a link")
-    hooks = await _hooks_folder(repository)
     for path in [*changed, *removed]:
         if path in tree and tree[path][0] == _LINK and path in changed:
             why[path] = "a link"
         elif PurePosixPath(path).name.casefold() in _LEFT_OUT_NAMES:
             why[path] = "submodules"
-        elif hooks and path.casefold().startswith(hooks):
-            why[path] = "git hooks"
     new = [path for path in changed if path not in tree and path not in why]
     why.update(dict.fromkeys(await _ignored(repository, new), "ignored"))
     why.update(dict.fromkeys(await _filtered(repository, changed), "goes through a git filter"))
+    # A file where a folder was drops everything below it from the tree, what is held back too.
+    held = [path.casefold() for path in why]
+    for path in changed:
+        if any(other.startswith(f"{path.casefold()}/") for other in held):
+            why.setdefault(path, "would replace a folder that holds something left as it is")
 
     zero = "0" * len(base)
     index = [f"0 {zero}\t{path}" for path in removed if path not in why]
