@@ -168,7 +168,7 @@ export const de = {
   presets_run_ok: 'Alle Schritte liefen durch',
   presets_run_partial: 'Ein Schritt hat nicht geklappt',
   presets_run_partial_many: 'Mehrere Schritte haben nicht geklappt',
-  no_token: 'Kein Sitzungs-Token. Diese Seite über die Nox-Shell öffnen (Infobereich → Dashboard).',
+  no_token: 'Nicht angemeldet. Rechtsklick aufs Nox-Symbol neben der Uhr → „Dashboard öffnen“.',
   unknown: 'unbekannt',
   status_available: 'verfügbar',
   status_limited: 'eingeschränkt',

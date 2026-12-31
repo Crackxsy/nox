@@ -554,6 +554,15 @@ export function App({ auth, lang, theme: initialTheme, onDeviceGone, notice }: A
     setFirstRunStarted(true);
   }
   const showFirstRun = firstRunStarted && !firstRunClosed;
+  // Settings can ask for the first start again, after it was finished or skipped.
+  useEffect(() => {
+    const again = () => {
+      setFirstRunStarted(true);
+      setFirstRunClosed(false);
+    };
+    window.addEventListener('nox:first-run', again);
+    return () => window.removeEventListener('nox:first-run', again);
+  }, []);
 
   // The page goes `inert` only once the sheet or the first run is really on screen: while its
   // chunk loads (or if it fails to), Stopp and the page stay usable.

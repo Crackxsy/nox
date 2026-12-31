@@ -114,7 +114,10 @@ to download.
   `THIRD_PARTY_LICENSES.md` and `SOURCE.txt` are installed into `{app}`.
 - Start-menu shortcut running `runtime\pythonw.exe "{app}\app\start_nox.pyw"` - the launcher
   puts `{app}\app` on `sys.path` itself and, if Nox cannot start, writes the reason to
-  `%LOCALAPPDATA%\Nox\startup-error.log` and shows it in a message box.
+  `%LOCALAPPDATA%\Nox\startup-error.log` and shows it in a message box - also when the supervisor
+  gives up with an exit code ("already running", for example).
+- The last page offers to start Nox (ticked) and says where its icon is; a silent install starts
+  nothing.
 - `{app}\nox.cmd` (full install; `nox-node.cmd` for a node) and `{app}` on the user's PATH, so
   `nox resume`, `nox pin reset` or `nox doctor` work in a new terminal. It runs
   `runtime\python.exe -I -m nox.cli`.

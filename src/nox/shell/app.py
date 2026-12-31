@@ -656,21 +656,44 @@ class ShellApp:
         self._persist_state()
         self.tray.show_size(name)
 
-    def open_dashboard(self) -> None:
+    def open_dashboard(self) -> bool:
+        """Open the dashboard in the browser; False when that did not work, and it is said."""
+        de = self.language.startswith("de")
         if self.token is None or self.endpoints is None:
-            self.tray.notify("Nox", "Dashboard unavailable: core offline")
-            return
+            self.tray.notify(
+                "Nox",
+                "Nox startet noch. Versuche es gleich noch einmal."
+                if de
+                else "Nox is still starting. Try again in a moment.",
+            )
+            return False
         token = role_token(self.token, "dashboard")  # a browser never gets the shell's own
-        self._open_url(dashboard_url(self.endpoints.http_port, token, self.endpoints.host))
+        url = dashboard_url(self.endpoints.http_port, token, self.endpoints.host)
+        try:
+            opened = self._open_url(url) is not False  # `webbrowser.open` answers False
+        except Exception:  # noqa: BLE001 - whatever the browser does, the shell stays
+            log.exception("shell.dashboard_open_failed")
+            opened = False
+        if not opened:
+            self.tray.notify(
+                "Nox",
+                "Dein Browser ließ sich nicht öffnen. Klicke mit rechts auf das Nox-Symbol und "
+                "wähle „Dashboard öffnen“."
+                if de
+                else "Your browser could not be opened. Right-click the Nox icon and choose "
+                "“Open dashboard”.",
+            )
+        return opened
 
     def _open_dashboard_on_first_start(self) -> None:
         """Once per installation: a first start that shows nothing but a tray icon leaves the
-        user without the guided steps, and without a way to find them."""
+        user without the guided steps, and without a way to find them. Done only once the browser
+        really opened; until then the next connection or start tries again."""
         if not self.state.first_start_pending or self.token is None or self.endpoints is None:
             return
-        self.state.first_start_pending = False
-        self._persist_state()  # before opening: a crash must not reopen it on every start
-        self.open_dashboard()
+        if self.open_dashboard():
+            self.state.first_start_pending = False
+            self._persist_state()
 
     def _watch_voice(self, payload: dict[str, Any]) -> None:
         """Notify once when Nox cannot speak or hear; the tray tooltip keeps saying it."""
