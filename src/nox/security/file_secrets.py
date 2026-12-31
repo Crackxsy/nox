@@ -25,6 +25,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import stat
 import sys
 import tempfile
@@ -150,7 +151,8 @@ class FileSecretStore:
         self._check_trusted(info)
         readable_by_others = self._foreign_readers()
         try:
-            data = json.loads(self._path.read_text(encoding="utf-8"))
+            content = self._path.read_bytes()
+            data = json.loads(content.decode("utf-8"))
         except (OSError, ValueError) as exc:
             raise SecretStoreError(f"{self._path} cannot be read: {type(exc).__name__}") from exc
         if not isinstance(data, dict) or data.get("version") != _FORMAT_VERSION:
@@ -158,12 +160,19 @@ class FileSecretStore:
                 f"{self._path} is not a Nox secrets file (version {_FORMAT_VERSION})"
             )
         secrets = data.get("secrets", {})
-        if not isinstance(secrets, dict):
-            raise SecretStoreError(f"{self._path} has no secrets table")
-        values = {str(k): str(v) for k, v in secrets.items()}
+        # What `_write` would not write back is not ours to rewrite: it would be lost.
+        if (
+            data.keys() - {"version", "secrets"}
+            or not isinstance(secrets, dict)
+            or not all(isinstance(value, str) for value in secrets.values())
+        ):
+            raise SecretStoreError(
+                f'{self._path} holds more than "version" and a "secrets" table of texts; '
+                "refusing it, so that nothing in it gets lost"
+            )
         if readable_by_others:
-            self._make_private(values)
-        return values
+            self._make_private(content)
+        return dict(secrets)
 
     def _check_trusted(self, info: os.stat_result) -> None:
         if not stat.S_ISREG(info.st_mode):
@@ -198,15 +207,9 @@ class FileSecretStore:
             f"run in PowerShell: {_repair_command(self._path, found)}"
         )
 
-    def _make_private(self, values: dict[str, str]) -> None:
-        """A copied or hand-made file: write it anew, for the current user alone."""
-        try:
-            self._write(values)
-        except OSError as exc:
-            raise SecretStoreError(
-                f"{self._path} is readable by other accounts and cannot be replaced: "
-                f"{type(exc).__name__}"
-            ) from exc
+    def _make_private(self, content: bytes) -> None:
+        """A copied or hand-made file: the same bytes in a new file of the current user alone."""
+        self._replace(content)
         log.warning(
             "secrets.file_rights_repaired",
             path=str(self._path),
@@ -215,24 +218,40 @@ class FileSecretStore:
 
     def _write(self, values: dict[str, str]) -> None:
         payload = json.dumps({"version": _FORMAT_VERSION, "secrets": values}, indent=1)
+        self._replace(payload.encode("utf-8"))
+
+    def _replace(self, content: bytes) -> None:
         # mkstemp creates a new file (O_EXCL) with mode 0600 on POSIX, so no existing file or
         # planted link is ever opened. On Windows the ACL goes on before any secret is written.
-        fd, tmp_name = tempfile.mkstemp(dir=self._home, prefix=".secrets-", suffix=".tmp")
-        tmp = Path(tmp_name)
         try:
-            if not restrict_to_owner(tmp):
-                raise SecretStoreError(f"could not restrict {tmp} to its owner; nothing written")
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                fd = -1
-                handle.write(payload)
-                handle.flush()
-                os.fsync(handle.fileno())
-            os.replace(tmp, self._path)
-        except BaseException:
-            if fd >= 0:
-                os.close(fd)
-            tmp.unlink(missing_ok=True)
-            raise
+            fd, tmp_name = tempfile.mkstemp(dir=self._home, prefix=".secrets-", suffix=".tmp")
+            tmp = Path(tmp_name)
+            try:
+                if not restrict_to_owner(tmp):
+                    raise SecretStoreError(
+                        f"could not restrict {tmp} to its owner; nothing written"
+                    )
+                with os.fdopen(fd, "wb") as handle:
+                    fd = -1
+                    handle.write(content)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                os.replace(tmp, self._path)
+            except BaseException:
+                if fd >= 0:
+                    os.close(fd)
+                tmp.unlink(missing_ok=True)
+                raise
+        except PermissionError as exc:
+            raise SecretStoreError(
+                f"{self._path} is write-protected or open in another program; it is unchanged. "
+                "Clear the read-only mark or close that program, then try again"
+            ) from exc
+        except OSError as exc:
+            raise SecretStoreError(
+                f"{self._path} could not be written ({exc.strerror or type(exc).__name__}); "
+                "it is unchanged"
+            ) from exc
         _fsync_dir(self._home)
 
     def __repr__(self) -> str:
@@ -245,7 +264,8 @@ class FileSecretStore:
 def _repair_command(path: Path, found: ForeignAccess) -> str:
     """PowerShell that leaves `path` to the current user alone. SIDs, not names: no variable to
     expand, the same in every language of Windows."""
-    quoted = "'" + str(path).replace("'", "''") + "'"
+    # PowerShell takes the typographic quotes for quotes too; each one is escaped by doubling it.
+    quoted = "'" + re.sub("(['\u2018\u2019\u201a\u201b])", r"\1\1", str(path)) + "'"
     steps = [f"takeown /F {quoted}"] if found.owner else []
     steps.append(f"icacls {quoted} /inheritance:r /grant:r '*{found.user}:F'")
     if found.others:
