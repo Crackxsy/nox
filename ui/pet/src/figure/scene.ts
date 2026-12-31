@@ -13,6 +13,7 @@ import {
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 import type { Pose } from './contract';
+import { type HitBox, figureHitBox } from './hitBox';
 import { FigureModel } from './model';
 
 const FOV = 28;
@@ -22,6 +23,8 @@ const MAX_PIXEL_RATIO = 2;
 
 export interface FigureScene {
   readonly model: FigureModel;
+  /** The part of the canvas the figure stands in. */
+  readonly hitBox: HitBox;
   resize(size: number, pixelRatio: number): void;
   frame(pose: Pose, dt: number, snap?: boolean): void;
   dispose(): void;
@@ -84,6 +87,7 @@ export function createScene(
 
   return {
     model,
+    hitBox: figureHitBox(size, MARGIN),
     resize(pixels, pixelRatio) {
       renderer.setPixelRatio(Math.min(pixelRatio, MAX_PIXEL_RATIO));
       renderer.setSize(pixels, pixels, false);
