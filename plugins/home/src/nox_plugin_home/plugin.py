@@ -27,6 +27,7 @@ from collections.abc import Coroutine, Sequence
 from typing import Any
 from urllib.parse import urlsplit
 
+from nox.core.config.features import UNREADABLE_ENTITIES
 from nox.core.events import HealthStatus
 from nox.core.state import PrivacyMode
 from nox.home.boundary import (
@@ -77,6 +78,11 @@ DEVICE_LIMITS = {
 
 #: Entities a scene must not carry along: running one is never confirmed as part of a scene.
 CONFIRMED_DOMAINS = ("script", "automation")
+
+UNREADABLE_REASON = (
+    "home.never_bulk or home.relays in user.yaml cannot be read: lights, scenes and commands for "
+    "several devices wait until it is fixed"
+)
 
 #: The area, device and entity registries, or three `None`s when the token may not read them.
 RegistryLists = tuple[
@@ -321,8 +327,13 @@ class HomePlugin:
             and entity_id in self.settings.roomless_allowed
         )
 
+    def _marks_unreadable(self) -> bool:
+        return UNREADABLE_ENTITIES in (*self.settings.never_bulk, *self.settings.relays)
+
     def _member_reason(self, member: str) -> str | None:
         """Why a scene or group may not take `member` along."""
+        if self._marks_unreadable():
+            return UNREADABLE_REASON
         attributes = self._inventory.attributes.get(member)
         reason = (
             self._inventory.hidden_reason(member)
@@ -365,6 +376,8 @@ class HomePlugin:
             if reason is not None:
                 raise ForbiddenEntityError(entity_id, reason)
             raise ValueError(f"{entity_id!r} is not an entity Nox can see in Home Assistant")
+        if domain == "light" and self._marks_unreadable():
+            raise ValueError(UNREADABLE_REASON)
         relay = entity_id in self.settings.relays
         if relay and domain == "light":
             raise ValueError(
@@ -417,6 +430,8 @@ class HomePlugin:
         kept: list[str] = []
         # Stopping something that moves takes everything along.
         if len(wanted) > 1 and service != "stop_cover":
+            if self._marks_unreadable():
+                return {"ok": False, "connected": True, "reason": UNREADABLE_REASON}
             kept = [item for item in wanted if item in self.settings.never_bulk]
             wanted = [item for item in wanted if item not in kept]
         if not wanted:

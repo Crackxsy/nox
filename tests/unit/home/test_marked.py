@@ -67,6 +67,12 @@ def test_a_release_for_short_commands_does_not_unmark_a_relay() -> None:
     assert resolve_intent("Relais drei an", snapshot) is None
 
 
+@pytest.mark.parametrize("key", ["never_bulk", "relays"])
+@pytest.mark.parametrize("text", ["alle Steckdosen aus", "alle Lichter aus", "Deckenlampe aus"])
+def test_no_short_command_guesses_around_an_unreadable_list(key: str, text: str) -> None:
+    assert resolve_intent(text, _snapshot(**{key: ["(setting unreadable: all)"]})) is None
+
+
 # ---- clear text ----------------------------------------------------------------------------------
 
 

@@ -20,9 +20,11 @@ every fallback value validates.
 from __future__ import annotations
 
 import copy
+import re
 from collections.abc import Callable, Mapping
 from typing import Any
 
+from nox.core.config.features import UNREADABLE_ENTITIES
 from nox.core.config.security import feed_host
 from nox.core.netloc import NetlocError, split_netloc
 from nox.security.hardlist import HARD_PROHIBITIONS
@@ -31,7 +33,13 @@ __all__ = ["DENY_LISTS", "MISSING", "SAFETY_RULES", "Rule"]
 
 #: The rules where a longer list protects more: even a misspelled key may add to them.
 DENY_LISTS: frozenset[str] = frozenset(
-    {"privacy.zones", "security.hard_prohibitions", "security.read_only_hosts"}
+    {
+        "privacy.zones",
+        "security.hard_prohibitions",
+        "security.read_only_hosts",
+        "home.never_bulk",
+        "home.relays",
+    }
 )
 
 
@@ -99,6 +107,27 @@ def _prohibitions(below: Any, user: Any) -> Any:
 def _areas(_below: Any, user: Any) -> Any:
     # An empty list means "every room", so "no room" needs an entry that matches none.
     return _valid_items(user, _text) or ["(setting unreadable: no room)"]
+
+
+_ENTITY_ID = re.compile(r"[a-z_]+\.[a-z0-9_]+")
+
+
+def _marked_entities(below: Any, user: Any) -> Any:
+    """A deny list of entity ids. A single text is one entry. What was written and cannot be kept
+    leaves `UNREADABLE_ENTITIES` on the list, so that nothing marked is ever taken for unmarked."""
+    merged = list(below) if isinstance(below, list) else []
+    if user is None:  # the key with nothing under it
+        return merged
+    items = user if isinstance(user, list) else [user]
+    valid = [
+        item
+        for item in items
+        if isinstance(item, str) and _ENTITY_ID.fullmatch(item.strip().lower())
+    ]
+    merged.extend(item for item in valid if item not in merged)
+    if len(valid) != len(items) and UNREADABLE_ENTITIES not in merged:
+        merged.append(UNREADABLE_ENTITIES)
+    return merged
 
 
 _PROVIDERS = frozenset({"claude_code", "ollama", "rules"})
@@ -175,6 +204,12 @@ SAFETY_RULES: Mapping[str, Rule] = {
     "plugins.enabled": _allow_list(_text),
     "home.areas_allowed": _areas,
     "home.quick_targets": _allow_list(_text),
+    "home.blind_covers": _allow_list(_text),
+    "home.roomless_allowed": _allow_list(_text),
+    "home.never_bulk": _marked_entities,
+    "home.relays": _marked_entities,
+    # without a readable last day the weaker sandbox is not accepted
+    "hands.accept_weak_sandbox_until": _fixed(""),
     # models, microphone, memory, stream
     "ai.router.default_reasoner": _fixed("rules"),
     "ai.router.fallback_chain": _provider_chain,

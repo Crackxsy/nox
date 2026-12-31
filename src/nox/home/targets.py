@@ -29,6 +29,7 @@ from difflib import SequenceMatcher
 from functools import lru_cache
 from typing import Any, Final
 
+from nox.core.config.features import UNREADABLE_ENTITIES
 from nox.home import lexicon
 from nox.home.boundary import (
     CONTROLLABLE_DOMAINS,
@@ -152,6 +153,11 @@ class IntentSnapshot:
     never_bulk: frozenset[str] = frozenset()
     #: Entity ids no short command moves (`home.relays`).
     relays: frozenset[str] = frozenset()
+
+    @property
+    def marks_unreadable(self) -> bool:
+        """Whether nobody can tell what the user marked: no lights, nothing for many."""
+        return UNREADABLE_ENTITIES in self.never_bulk | self.relays
 
     @classmethod
     def from_payload(
@@ -642,7 +648,9 @@ def _opens_a_way_in(entity: KnownEntity) -> bool:
 def _quick(entity: KnownEntity, snapshot: IntentSnapshot) -> bool:
     """Whether a short command may move this without a question. In doubt: no."""
     released = snapshot.released
-    if entity.entity_id in snapshot.relays:
+    if entity.entity_id in snapshot.relays or (
+        entity.domain == "light" and snapshot.marks_unreadable
+    ):
         return False
     if entity.entity_id in released or entity.domain in _QUICK_DOMAINS:
         return True
@@ -692,8 +700,11 @@ def resolve_targets(
         if entity.entity_id not in left_out and entity.area not in mentions.excluded_rooms
     ]
     # More than the one thing called by its own name is a command for many.
+    for_many = not mentions.named or len(chosen) > 1
+    if snapshot.marks_unreadable and (for_many or domain == "light"):
+        return None
     protected: set[str] = set()
-    if not mentions.named or len(chosen) > 1:
+    if for_many:
         protected = {e.entity_id for e in chosen if e.entity_id in snapshot.never_bulk}
     if protected:
         chosen = [entity for entity in chosen if entity.entity_id not in protected]

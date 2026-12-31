@@ -38,6 +38,7 @@ __all__ = [
     "RlBudgetConfig",
     "RlCalloutConfig",
     "RlConfig",
+    "UNREADABLE_ENTITIES",
     "RlDetectionConfig",
     "RlReplayConfig",
     "RlRetentionConfig",
@@ -394,6 +395,11 @@ class ClipsConfig(StrictSection):
 
 
 # ---- smart home ---------------------------------------------------------------------------------
+
+
+#: Stands in `home.never_bulk` or `home.relays` for entries that could not be read
+#: (`nox.core.config.safety`): nobody knows what was marked, so the home is strict with all of it.
+UNREADABLE_ENTITIES = "(setting unreadable: all)"
 
 
 class HomeConfig(StrictSection):

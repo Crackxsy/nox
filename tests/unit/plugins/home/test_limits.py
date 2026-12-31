@@ -332,6 +332,30 @@ async def test_a_release_without_a_room_needs_readable_rooms(
         await server.stop()
 
 
+# ---- a list that cannot be read ----
+
+
+@pytest.mark.parametrize("key", ["never_bulk", "relays"])
+async def test_an_unreadable_list_stops_lights_and_commands_for_many(
+    ha_server: FakeHomeAssistant, fake_client: FakeClient, home_config: Path, key: str
+) -> None:
+    _house(ha_server, FRIDGE, ("scene.gruppe", "wz", {"entity_id": ["light.wz_decke"]}))
+    api, plugin = await _plugin(ha_server, fake_client, home_config, **{key: 5})
+    try:
+        for tool, arguments in (
+            ("home.light", {"entity_ids": ["light.wz_decke"], "on": False}),
+            ("home.switch", {"entity_ids": ["switch.kaffee", "switch.kuehlschrank"], "on": False}),
+            ("home.scene", {"entity_id": "scene.gruppe"}),
+        ):
+            result = await api.tools.call(tool, arguments)
+            assert result["ok"] is False and "cannot be read" in result["reason"], result
+        assert ha_server.service_calls == []
+        single = await api.tools.call("home.switch", {"entity_ids": ["switch.kaffee"], "on": True})
+        assert single["ok"] is True, single
+    finally:
+        await plugin.stop()
+
+
 # ---- clear text ----
 
 
