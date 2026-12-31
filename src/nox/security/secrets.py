@@ -299,6 +299,8 @@ class PinStatus(BaseModel):
     locked_until: datetime | None = None
     remaining_attempts: int = 0
     reason: str = ""
+    #: A PIN was set, but the secret store in use does not have it: no entry can be right.
+    not_in_store: bool = False
 
 
 #: Why Argon2id is unavailable, for health and for the message the user sees. Empty means it is
@@ -483,11 +485,15 @@ class PinManager:
                 reason=f"secret store unavailable: {exc}",
             )
         if stored is None:
-            reason = "no PIN set"
-            if self._attempts.pin_recorded():
-                reason = _PIN_NOT_IN_STORE
+            missing = self._attempts.pin_recorded()
+            if missing:
                 log.error("security.pin_missing_from_store")
-            return PinStatus(ok=False, remaining_attempts=self._remaining(state), reason=reason)
+            return PinStatus(
+                ok=False,
+                remaining_attempts=self._remaining(state),
+                reason=_PIN_NOT_IN_STORE if missing else "no PIN set",
+                not_in_store=missing,
+            )
         if stored.startswith("argon2id$") and self._argon2 is None:
             # Not "wrong PIN": the stored hash is fine and the entered PIN may be too. Saying so
             # is the difference between a user retyping forever and a user reinstalling a package.
