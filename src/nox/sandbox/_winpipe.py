@@ -30,7 +30,7 @@ from nox.sandbox.model import SandboxUnavailable
 
 log = get_logger(__name__)
 
-__all__ = ["PipeListener", "pipe_sddl"]
+__all__ = ["MAX_INSTANCES", "PipeListener", "pipe_sddl"]
 
 Handler = Callable[[asyncio.StreamReader, asyncio.StreamWriter], Awaitable[None]]
 
@@ -38,7 +38,10 @@ _PIPE_ACCESS_DUPLEX = 0x00000003
 _FILE_FLAG_OVERLAPPED = 0x40000000
 _FILE_FLAG_FIRST_PIPE_INSTANCE = 0x00080000
 _PIPE_REJECT_REMOTE_CLIENTS = 0x00000008
-_PIPE_UNLIMITED_INSTANCES = 255
+#: Instances of one pipe, and so connections through it at once; as many as the proxy serves
+#: (`proxy.MAX_CONNECTIONS`). A client beyond that finds the pipe busy and waits or gives up.
+MAX_INSTANCES = 64
+_ERROR_PIPE_BUSY = 231
 _BUFSIZE = 64 * 1024
 
 
@@ -56,8 +59,11 @@ def new_pipe_name() -> str:
 class PipeListener:
     """Serves `handler` on a fresh named pipe until `close()`."""
 
-    def __init__(self, *, sddl: str, handler: Handler) -> None:
+    def __init__(self, *, sddl: str, handler: Handler, max_instances: int = MAX_INSTANCES) -> None:
         self.path = new_pipe_name()
+        self._max_instances = max_instances
+        #: One per instance that exists, waiting or connected.
+        self._slots = asyncio.Semaphore(max_instances)
         self._sddl = sddl
         self._handler = handler
         self._task: asyncio.Task[None] | None = None
@@ -79,6 +85,7 @@ class PipeListener:
         self._sa = _win32._SecurityAttributes(
             ctypes.sizeof(_win32._SecurityAttributes), self._sd, False
         )
+        await self._slots.acquire()
         first = self._instance(first=True)  # fails if anyone already holds the name
         self._task = asyncio.create_task(self._accept_loop(loop, first), name="nox-egress-pipe")
         log.info("sandbox.pipe_listening")
@@ -95,7 +102,7 @@ class PipeListener:
             self.path,
             flags,
             _PIPE_REJECT_REMOTE_CLIENTS,
-            _PIPE_UNLIMITED_INSTANCES,
+            self._max_instances,
             _BUFSIZE,
             _BUFSIZE,
             0,
@@ -109,10 +116,10 @@ class PipeListener:
                 self._pending = pipe
                 await loop._proactor.accept_pipe(pipe)
                 self._pending = None
-                connected, pipe = pipe, self._instance(first=False)
-                task = asyncio.create_task(self._serve(loop, connected))
+                task = asyncio.create_task(self._serve(loop, pipe))
                 self._connections.add(task)
-                task.add_done_callback(self._connections.discard)
+                task.add_done_callback(self._ended)
+                pipe = await self._next_instance()
         except asyncio.CancelledError:
             pass
         except OSError as exc:
@@ -122,6 +129,21 @@ class PipeListener:
                 with contextlib.suppress(Exception):
                     self._pending.close()
                 self._pending = None
+
+    def _ended(self, task: asyncio.Task[None]) -> None:
+        self._connections.discard(task)
+        self._slots.release()
+
+    async def _next_instance(self) -> Any:
+        """The next instance to wait on, once fewer than the limit are in use."""
+        await self._slots.acquire()
+        while True:
+            try:
+                return self._instance(first=False)
+            except OSError as exc:
+                if getattr(exc, "winerror", None) != _ERROR_PIPE_BUSY:
+                    raise
+            await asyncio.sleep(0.05)  # a closed instance is released a moment later
 
     async def _serve(self, loop: Any, pipe: Any) -> None:
         reader = asyncio.StreamReader(limit=_BUFSIZE)
