@@ -242,9 +242,7 @@ class HomePlugin:
             if raises_alarm(row.entity_id, row.state, row.attributes):
                 await self._send_alarm(row.entity_id, row.state, row.attributes)
 
-    async def _send_alarm(
-        self, entity_id: str, state: str, attributes: Mapping[str, Any]
-    ) -> None:
+    async def _send_alarm(self, entity_id: str, state: str, attributes: Mapping[str, Any]) -> None:
         """A sensor going off is never held back by the event limit."""
         if self._inventory.by_id(entity_id) is None:
             await self._load_new(entity_id)
