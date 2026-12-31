@@ -896,6 +896,8 @@ if mode == "signature":
     not_after, spki = keys[key_id]
     if datetime.datetime.now(datetime.timezone.utc).date().isoformat() > not_after:
         refuse("expired_key")
+    with open(os.path.join(folder, ".key.until"), "w") as handle:
+        handle.write(not_after)
     with open(os.path.join(folder, ".sig.bin"), "wb") as handle:
         handle.write(raw)
     with open(os.path.join(folder, ".key.pem"), "w") as handle:
@@ -926,6 +928,14 @@ elif mode == "manifest":
     source = document.get("source_commit")
     if not isinstance(source, str) or not re.match(r"^[0-9a-f]{40}$", source):
         refuse("bad_manifest")
+    # Not dated after the last day of the key that signed it, whatever this clock says.
+    until = os.path.join(folder, ".key.until")
+    if os.path.exists(until):
+        created = document.get("created")
+        if not isinstance(created, str) or not DAY.match(created[:10]):
+            refuse("bad_manifest")
+        if created[:10] > read(until, 64).decode("ascii"):
+            refuse("expired_key")
     if document["tag"] != tag:
         refuse("wrong_tag")
     if source != commit:

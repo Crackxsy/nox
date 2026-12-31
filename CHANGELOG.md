@@ -27,6 +27,27 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 - Switching the mode while a game runs no longer counts as the end of the game: background
   tasks stay paused, and tones, captions and the voice process priority stay as they were.
 
+### Added (recent errors)
+
+- Settings, System shows the last errors, also after a restart or power cut: time, module, event
+  and kind of error. They are kept in a small error log next to the logs.
+
+### Added (removing a second PC)
+
+- `nox-node unpair` signs a PC off at the Nox at home and deletes its key; uninstalling a node
+  asks whether to do that. A Nox that cannot be reached is named, to remove the device there.
+
+### Fixed (release checks)
+
+- A release manifest dated after the last day of the key that signed it is refused, also when
+  this computer's clock is set back.
+
+### Changed (Home Assistant connection)
+
+- The access token no longer goes unencrypted to another computer by itself: Nox tries TLS. A
+  Home Assistant on your network without HTTPS stays disconnected until you enter its address
+  under Settings, Home, "Unencrypted allowed for" (`home.cleartext_host`).
+
 ### Added (work mode)
 
 - A work mode, chosen in the dashboard or by voice: only the local model, nothing is stored.

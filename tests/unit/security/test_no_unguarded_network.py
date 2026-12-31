@@ -67,6 +67,9 @@ ALLOWED: dict[tuple[str, str], str] = {
     ("node/device/agent/base.py", "websockets.asyncio.client.connect"): (
         "the paired core only, certificate pinned"
     ),
+    ("node/device/cli/leave.py", "websockets.asyncio.client.connect"): (
+        "the paired core only, certificate pinned"
+    ),
     ("node/device/overlay.py", "websockets.asyncio.client.connect"): (
         "the paired core only, certificate pinned"
     ),

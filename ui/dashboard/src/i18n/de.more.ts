@@ -355,6 +355,9 @@ export const deMore = {
 
   // -- settings -----------------------------------------------------------------------------------
   settings_title: 'Einstellungen',
+  errors_title: 'Letzte Fehler',
+  errors_show: 'Anzeigen',
+  errors_none: 'Keine Fehler aufgezeichnet.',
   settings_health_title: 'Zustandsverlauf',
   settings_health_hint: 'Letzte Zustandswechsel je Komponente.',
   settings_health_empty: 'Noch kein Zustandsverlauf vorhanden.',
@@ -521,6 +524,8 @@ export const deMore = {
   home_test_unreachable: 'Unter dieser Adresse antwortet nichts.',
   home_test_blocked: 'Der aktuelle Privatsphäre-Modus oder das Profil sperrt diese Adresse.',
   home_test_http_error: 'Unerwartete Antwort von dieser Adresse.',
+  home_test_cleartext_refused:
+    'Verschlüsselt antwortet hier nichts, und unverschlüsselt schickt Nox den Token nicht an einen anderen Rechner. Richte HTTPS ein oder trage die Adresse unter „Unverschlüsselt erlaubt für“ ein.',
   home_step_1: 'Home Assistant öffnen und unten links auf deinen Namen klicken.',
   home_step_2: 'Reiter „Sicherheit“ → ganz unten „Langlebige Zugangstoken“ → „Token erstellen“.',
   home_step_3: 'Den angezeigten Token hier einfügen und speichern.',

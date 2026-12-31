@@ -588,7 +588,13 @@ connected node deletes its key and certificate ("Removed from Nox"). A node remo
 off is refused when it comes back. To pair such a device again, see
 [Certificate and authority errors](#certificate-and-authority-errors).
 
-`--uninstall` on the device removes the program and the autostart; remove the device in Nox too.
+On the device itself, `nox-node unpair` signs it off at Nox (which removes it as above) and
+deletes its key, certificate and pairing; the log stays. When Nox cannot be reached the key goes
+all the same, the command ends with exit code 3 and you remove the device in Nox. Uninstalling a node on Windows asks whether to do
+this; a silent or elevated uninstall leaves the pairing.
+
+`--uninstall` (Linux, macOS) removes the program and the autostart: run `nox-node unpair` first, or
+remove the device in Nox.
 
 ## Troubleshooting
 

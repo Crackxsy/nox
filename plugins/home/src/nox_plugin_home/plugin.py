@@ -39,7 +39,7 @@ from nox.home.boundary import (
     require_allowed,
     unreleased_cover_reason,
 )
-from nox.home.probe import cleartext_warning
+from nox.home.probe import CLEARTEXT_HINT, cleartext_warning, uses_tls
 from nox.plugins.api import PluginApi
 from nox.security.model import Risk
 
@@ -210,10 +210,7 @@ class HomePlugin:
         if not self.client.authenticated:
             if await self._token() is None:
                 return HealthStatus.UNAVAILABLE, "no access token stored: " + ACCESS_TOKEN_SECRET
-            return (
-                HealthStatus.UNAVAILABLE,
-                self.client.last_error or "not connected to Home Assistant",
-            )
+            return HealthStatus.UNAVAILABLE, self._why_not_connected()
         if not self._inventory.areas_available:
             return HealthStatus.LIMITED, "connected, but the area registry is not readable"
         return HealthStatus.AVAILABLE, f"connected (Home Assistant {self.client.ha_version})"
@@ -447,6 +444,13 @@ class HomePlugin:
 
     # -- tool plumbing ---------------------------------------------------------------------------
 
+    def _why_not_connected(self) -> str:
+        """The last error, and the way out when clear text was not allowed for this address."""
+        reason = self.client.last_error or "not connected to Home Assistant"
+        if uses_tls(self.settings) and not self.settings.tls:
+            return f"{reason}; {CLEARTEXT_HINT}"
+        return reason
+
     def _not_connected(self) -> dict[str, Any]:
         if self._blocked():
             return {
@@ -457,7 +461,7 @@ class HomePlugin:
         return {
             "ok": False,
             "connected": False,
-            "reason": self.client.last_error or "not connected to Home Assistant",
+            "reason": self._why_not_connected(),
         }
 
     async def _act(
@@ -538,10 +542,9 @@ class HomePlugin:
                 "areas_available": False,
                 "token_present": await self._token() is not None,
             }
-        not_connected = self.client.last_error or "not connected"
         return {
             "connected": self.client.authenticated,
-            "reason": "" if self.client.authenticated else not_connected,
+            "reason": "" if self.client.authenticated else self._why_not_connected(),
             "host": self.settings.host,
             "port": self.settings.port,
             "ha_version": self.client.ha_version,
