@@ -224,6 +224,12 @@ def _capture_for_worker(core: NoxCore) -> dict[str, Any]:
     return capture
 
 
+def _muted(core: NoxCore) -> bool:
+    """A worker starts unmuted, also one that is started again while Nox is muted."""
+    state = getattr(core, "state", None)
+    return state is not None and bool(state.get("assistant.muted"))
+
+
 def _capture_in_force(core: NoxCore, snapshot: dict[str, Any]) -> None:
     """The state tree does not follow the capture switches (only their events do), so a snapshot
     takes them from the privacy service: a page that loads says what is allowed now."""
@@ -703,6 +709,7 @@ class CoreHandlers:
             "ok": True,
             "config": voice_section_for_worker(core.config),
             "capture": _capture_for_worker(core),
+            "muted": _muted(core),
         }
 
     async def worker_ready(self, ctx: RequestContext, p: WorkerReady) -> dict[str, Any]:
@@ -715,7 +722,8 @@ class CoreHandlers:
         worker.registered.set()
         log.info("worker.ready", service=p.service, client=ctx.client_id)
         core.spawn_task(core.health.run_once())
-        return {"ok": True}
+        # A mute set while the engines loaded reached no worker: it was not ready yet.
+        return {"ok": True, "muted": _muted(core)}
 
     async def worker_heartbeat(self, ctx: RequestContext, p: WorkerHeartbeat) -> dict[str, Any]:
         core = self._core
