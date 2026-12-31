@@ -8,7 +8,10 @@ is off and how to turn it on. The listener itself only starts when `ipc.lan.enab
     when its addresses changed (a new DHCP lease) or the certificate nears its end
     (`LanListener`),
   * the device registry plugged into the hub's token store, so `device` sessions authenticate,
-  * the HTTPS listener (`nox.lan.app`) on `ipc.lan.host:port`,
+  * the HTTPS listener (`nox.lan.app`) on `ipc.lan.host:port`, open only in a home network
+    (`nox.lan.homenet`): elsewhere it is closed until the machine is back, or until a device is
+    paired at this computer, which makes that network home too. Not on Nox-OS (nobody sits at it)
+    and not for a loopback `host`,
   * on Nox-OS, the claim (`nox.noxos.claim`): until the device has an owner, the listener serves
     the claim and nothing else.
 
@@ -26,6 +29,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import ipaddress
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -46,6 +50,7 @@ from nox.ipc.roles import DEVICE_ROLE, UI_ROLES
 from nox.ipc.server import CLOSE_POLICY_VIOLATION, CLOSE_SIGNED_OUT
 from nox.lan.app import LanSettings, PairLimiter, create_lan_app
 from nox.lan.devices import CLIENT_PREFIX, LanDevices
+from nox.lan.homenet import HOME_FILE, HomeNetworks
 from nox.lan.tls import CaDamagedError, KeyNotProtectedError, TlsMaterial, ensure_tls
 from nox.noxos.claim import ClaimGate, ClaimService
 from nox.noxos.helper import unix_helper
@@ -73,6 +78,12 @@ TLS_TIMEOUT_S = 15.0
 EXPIRY_CHECK_S = 3600.0
 #: Extra first attempts for new addresses once the pairing total is full; only for pairing.
 PAIR_RESERVE = 512
+#: How often the network is compared with the home networks.
+HOME_CHECK_S = 15.0
+PAUSED_TEXT = (
+    "network access is paused: this is not a home network. Pairing a device at this computer "
+    "makes it one."
+)
 
 
 class PairStartRequest(BaseModel):
@@ -140,6 +151,9 @@ class LanRuntime:
     error: str = ""
     #: Why the last certificate check failed while the listener kept serving the old one.
     warning: str = ""
+    #: Closed because this is not a home network.
+    paused: bool = False
+    listener: LanListener | None = None
     tasks: set[asyncio.Task[None]] = field(default_factory=set)
     #: Set by `nox.node.hub.install`: redeems `POST /api/node/pair`. None: no such route.
     node_pair: Any = None
@@ -147,7 +161,10 @@ class LanRuntime:
 
     @property
     def running(self) -> bool:
-        return self.server is not None
+        """Network access is up as far as the rest of Nox is concerned. While `paused` the
+        listener is closed (`server` is None) and this stays true: the node listener has mutual TLS
+        of its own and must not give up waiting, and pairing at this computer stays possible."""
+        return self.server is not None or self.paused
 
     def urls(self) -> list[str]:
         return lan_urls(self.tls, self.port) if self.tls is not None else []
@@ -165,7 +182,9 @@ class LanRuntime:
 
 
 class LanListener:
-    """Certificates and the HTTPS listener over time: start, re-check, reload.
+    """Certificates and the HTTPS listener over time: start, re-check, reload, and closed outside
+    the home networks (`home`; None: everywhere is fine). `paired` says whether there are devices
+    already, whose network is then remembered once.
 
     `make_tls`, `build` and `sleep` are injected, so tests drive every path - a resolver that
     hangs, a key that cannot be protected, a certificate re-issued under the same or a new serial,
@@ -180,12 +199,18 @@ class LanListener:
         build: Callable[[TlsMaterial], Server],
         timeout_s: float = TLS_TIMEOUT_S,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        home: HomeNetworks | None = None,
+        paired: Callable[[], bool] = lambda: False,
     ) -> None:
         self._runtime = runtime
         self._make_tls = make_tls
         self._build = build
         self._timeout_s = timeout_s
         self._sleep = sleep
+        self._home = home
+        self._paired = paired
+        #: One change of the listener at a time: the certificate and the network rounds overlap.
+        self._lock = asyncio.Lock()
 
     async def _certificates(self) -> TlsMaterial | str:
         """Fresh certificates, or why there are none. Off the loop, never longer than the
@@ -211,19 +236,76 @@ class LanListener:
         log.info("lan.ready", urls=runtime.urls(), fingerprint=material.fingerprint)
         return True
 
-    async def start(self) -> bool:
-        material = await self._certificates()
-        if isinstance(material, str):
-            self._runtime.error = material
+    def _judge(self) -> bool:
+        assert self._home is not None
+        if not self._home.known() and self._paired():
+            self._home.remember()  # paired before networks were kept
+        return self._home.at_home()
+
+    async def _hold_if_away(self) -> bool:
+        """Outside the home networks there is no listener. True while that is so."""
+        runtime = self._runtime
+        if self._home is None:
             return False
-        self._runtime.tls = material
-        return await self._serve(material)
+        try:
+            here = await asyncio.wait_for(asyncio.to_thread(self._judge), self._timeout_s)
+        except Exception as exc:  # noqa: BLE001 - not knowing where we are is not being home
+            log.error("lan.network_unknown", error=f"{type(exc).__name__}: {exc}")
+            here = False
+        if here:
+            runtime.paused = False
+            return False
+        if runtime.server is not None:
+            await runtime.server.stop()
+            runtime.server = None
+        if not runtime.paused:
+            log.warning("lan.paused_foreign_network")
+        runtime.paused, runtime.error, runtime.warning = True, "", ""
+        return True
+
+    async def start(self) -> bool:
+        async with self._lock:
+            material = await self._certificates()
+            if isinstance(material, str):
+                self._runtime.error = material
+                return False
+            self._runtime.tls = material
+            if await self._hold_if_away():
+                return False
+            return await self._serve(material)
 
     async def recheck(self) -> None:
         """Compare the certificate with this machine once. A failed check while serving is a
         warning - the listener keeps the certificate it has - and is cleared by the next good one.
         A new serial (new addresses, a renamed machine, the end of its validity near) means a
         restart, because only a restarted listener serves the new certificate."""
+        async with self._lock:
+            if not await self._hold_if_away():
+                await self._renew()
+
+    async def check_network(self) -> None:
+        """Close the listener on leaving home, open it again on coming back."""
+        async with self._lock:
+            was_paused = self._runtime.paused
+            if not await self._hold_if_away() and was_paused:
+                await self._renew()
+
+    async def adopt_network(self) -> None:
+        """Its owner, at this computer, pairs a device here: this network is home from now on."""
+        if self._home is None:
+            return
+        await asyncio.to_thread(self._home.remember)
+        await self.check_network()
+
+    async def watch(self, interval_s: float = HOME_CHECK_S) -> None:
+        while True:
+            await self._sleep(interval_s)
+            try:
+                await self.check_network()
+            except Exception as exc:  # noqa: BLE001 - the watcher must outlive one bad round
+                log.error("lan.network_check_failed", error=f"{type(exc).__name__}: {exc}")
+
+    async def _renew(self) -> None:
         runtime = self._runtime
         material = await self._certificates()
         if isinstance(material, str):
@@ -347,11 +429,33 @@ def install(core: Any) -> LanRuntime:
             name="lan",
         )
 
-    listener = LanListener(runtime, make_tls=lambda: ensure_tls(tls_dir), build=build)
+    home = _home_for(cfg.host, nox_os=gate.nox_os, data_dir=Path(core.config.paths.data_dir))
+    listener = LanListener(
+        runtime,
+        make_tls=lambda: ensure_tls(tls_dir),
+        build=build,
+        home=home,
+        paired=lambda: any(d.revoked_at is None for d in devices.devices()),
+    )
+    runtime.listener = listener
     _keep(runtime, listener.run(), "nox-lan")
+    if home is not None:
+        _keep(runtime, listener.watch(), "nox-lan-home")
     _keep(runtime, _expire_regularly(devices), "nox-lan-expiry")
     _add_health_check(core, runtime)
     return runtime
+
+
+def _home_for(host: str, *, nox_os: bool, data_dir: Path) -> HomeNetworks | None:
+    """The home networks the listener is held to, or None where that would mean nothing: a
+    loopback address reaches no network, and a headless Nox-OS box has nobody at it to say that a
+    network is home."""
+    if nox_os or host == "localhost":
+        return None
+    with contextlib.suppress(ValueError):
+        if ipaddress.ip_address(host).is_loopback:
+            return None
+    return HomeNetworks(data_dir / HOME_FILE)
 
 
 async def _expire_regularly(devices: LanDevices) -> None:
@@ -398,6 +502,8 @@ def _add_health_check(core: Any, runtime: LanRuntime) -> None:
 
     async def probe() -> tuple[HealthStatus, str]:
         # Codes only (`nox.core.health_reasons`); the error texts go to the local log.
+        if runtime.paused:
+            return HealthStatus.LIMITED, note_detail("lan", "detail_in_log", PAUSED_TEXT)
         if runtime.server is None:
             if runtime.error:
                 return HealthStatus.UNAVAILABLE, note_detail("lan", "lan_failed", runtime.error)
@@ -436,6 +542,8 @@ def _register_requests(core: Any, runtime: LanRuntime) -> None:
                 "network access is off (ipc.lan.enabled)",
                 details={"reason": "off"},
             )
+        if runtime.paused:
+            raise IpcError(ERR_UNAVAILABLE, PAUSED_TEXT, details={"reason": "paused"})
         if runtime.tls is None or runtime.server is None:
             failed = bool(runtime.error)
             raise IpcError(
@@ -452,10 +560,11 @@ def _register_requests(core: Any, runtime: LanRuntime) -> None:
         return {
             "enabled": runtime.enabled,
             "running": runtime.running,
+            "paused": runtime.paused,
             "error": runtime.error if local else ("unavailable" if runtime.error else ""),
-            "warning": runtime.warning if local else "",
+            "warning": (PAUSED_TEXT if runtime.paused else runtime.warning) if local else "",
             "port": runtime.port,
-            "urls": runtime.urls(),
+            "urls": [] if runtime.paused else runtime.urls(),
             "fingerprint": runtime.tls.server_fingerprint if runtime.tls else "",
             "ca_fingerprint": runtime.tls.fingerprint if runtime.tls else "",
             "ca_url": "/nox-ca.crt",
@@ -479,8 +588,15 @@ def _register_requests(core: Any, runtime: LanRuntime) -> None:
         await authorize_admin(core, ctx, pin, action, local_needs_pin=local_needs_pin)
 
     async def h_pair_start(ctx: RequestContext, p: PairStartRequest) -> dict[str, Any]:
-        material = require_running()
+        # Only someone at this computer says which network is home; that is also the way out
+        # of a pause (a new router, say).
+        local = ctx.role != DEVICE_ROLE
+        if not (local and runtime.paused):
+            require_running()
         await authorize(ctx, p.pin, "lan.pair", local_needs_pin=True)
+        if local and runtime.listener is not None:
+            await runtime.listener.adopt_network()
+        material = require_running()
         start = await devices.start(name=p.name)
         urls = [f"{u}#pair={start.code}" for u in lan_urls(material, runtime.port)]
         if not urls:

@@ -6,14 +6,25 @@ from __future__ import annotations
 import asyncio
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from nox.core.events import HealthStatus
+from nox.ipc.errors import IpcError
 from nox.lan.devices import LanDevices
-from nox.lan.install import LanListener, LanRuntime, _add_health_check
+from nox.lan.install import (
+    EmptyRequest,
+    LanListener,
+    LanRuntime,
+    PairStartRequest,
+    _add_health_check,
+    _home_for,
+    _register_requests,
+)
 from nox.lan.tls import KeyNotProtectedError, TlsMaterial, ensure_tls
+from nox.security.access import Allow, Refuse
 
 
 def material(serial: int) -> TlsMaterial:
@@ -290,3 +301,175 @@ async def test_the_watcher_never_reports_a_serving_listener_as_off(runtime: LanR
         HealthStatus.AVAILABLE,
     ]
     assert len(built) == 1 and runtime.server is built[0] and runtime.error == ""
+
+
+# ---- only in a home network -------------------------------------------------------------------
+
+
+class Home:
+    """Stands in for `HomeNetworks`: where the machine is, as the test says."""
+
+    def __init__(self, *, at_home: bool = True, known: bool = True) -> None:
+        self.here = at_home
+        self.remembered = known
+        self.adopted = 0
+
+    def known(self) -> bool:
+        return self.remembered
+
+    def at_home(self) -> bool:
+        return self.here or not self.remembered
+
+    def remember(self) -> None:
+        self.adopted += 1
+        self.remembered = self.here = True
+
+
+def homed(
+    runtime: LanRuntime, home: Any, built: list[FakeServer], *answers: Any, paired: bool = False
+) -> LanListener:
+    certs = Certificates(*answers or (material(1),) * 6)
+
+    def build(m: TlsMaterial) -> FakeServer:
+        built.append(FakeServer(m.server_serial))
+        return built[-1]
+
+    return LanListener(runtime, make_tls=certs, build=build, home=home, paired=lambda: paired)
+
+
+async def test_in_a_foreign_network_nothing_listens(runtime: LanRuntime) -> None:
+    built: list[FakeServer] = []
+    assert not await homed(runtime, Home(at_home=False), built).start()
+
+    assert built == [] and runtime.server is None
+    assert runtime.paused and runtime.error == ""
+    assert (await probe(runtime))[0] is HealthStatus.LIMITED
+
+
+async def test_a_network_change_stops_the_listener_and_coming_home_starts_it(
+    runtime: LanRuntime,
+) -> None:
+    built: list[FakeServer] = []
+    home = Home()
+    lan = homed(runtime, home, built)
+    assert await lan.start()
+
+    home.here = False
+    await lan.check_network()
+    assert built[0].stopped and runtime.server is None and runtime.paused
+    await lan.recheck()  # the certificate round must not bring it back
+    assert len(built) == 1 and runtime.server is None
+
+    home.here = True
+    await lan.check_network()
+    assert len(built) == 2 and built[1].started and runtime.server is built[1]
+    assert not runtime.paused
+
+
+async def test_devices_paired_before_networks_were_kept_keep_their_network(
+    runtime: LanRuntime,
+) -> None:
+    home = Home(known=False)
+    assert await homed(runtime, home, [], paired=True).start()
+    assert home.adopted == 1
+
+
+async def test_without_paired_devices_nothing_is_remembered_on_its_own(
+    runtime: LanRuntime,
+) -> None:
+    home = Home(known=False)
+    assert await homed(runtime, home, []).start()
+    assert home.adopted == 0
+
+
+async def test_pairing_here_makes_a_paused_listener_serve(runtime: LanRuntime) -> None:
+    built: list[FakeServer] = []
+    home = Home(at_home=False)
+    lan = homed(runtime, home, built)
+    await lan.start()
+
+    await lan.adopt_network()
+
+    assert home.adopted == 1 and runtime.server is built[0] and not runtime.paused
+
+
+async def test_a_network_that_cannot_be_judged_counts_as_foreign(runtime: LanRuntime) -> None:
+    class Broken(Home):
+        def at_home(self) -> bool:
+            raise RuntimeError("no answer")
+
+    built: list[FakeServer] = []
+    assert not await homed(runtime, Broken(), built).start()
+    assert built == [] and runtime.paused
+
+
+def test_home_networks_are_only_asked_where_it_matters(tmp_path: Path) -> None:
+    assert _home_for("0.0.0.0", nox_os=False, data_dir=tmp_path) is not None
+    for loopback in ("127.0.0.1", "::1", "localhost"):
+        assert _home_for(loopback, nox_os=False, data_dir=tmp_path) is None
+    # A headless Nox-OS box has nobody at it who could say "this is home now".
+    assert _home_for("0.0.0.0", nox_os=True, data_dir=tmp_path) is None
+
+
+async def test_pairing_at_this_computer_resumes_and_is_the_way_back(
+    runtime: LanRuntime,
+) -> None:
+    """Never locked out: paused (a new router, say), the person pairs at the computer itself."""
+    built: list[FakeServer] = []
+    home = Home(at_home=False)
+    lan = homed(runtime, home, built)
+    runtime.listener = lan
+    await lan.start()
+    handlers: dict[str, Any] = {}
+    asked: list[str] = []
+
+    class Pins:
+        async def admin(self, client: Any, pin: str | None, action: str, **_kw: Any) -> Any:
+            asked.append(action)
+            return Allow() if pin == "246810" else Refuse("pin_required")
+
+    core = SimpleNamespace(
+        registry=SimpleNamespace(
+            register=lambda name, _model, handler, **_kw: handlers.__setitem__(name, handler),
+            policy=SimpleNamespace(pins=Pins()),
+        ),
+        security=SimpleNamespace(gate=SimpleNamespace(is_required=lambda: True)),
+    )
+    _register_requests(core, runtime)
+    here = SimpleNamespace(role="shell", client_id="terminal", client=None)
+
+    status = await handlers["lan.status"](here, EmptyRequest())
+    assert status["paused"] and status["running"] and status["urls"] == []
+    assert "home network" in status["warning"]
+
+    with pytest.raises(IpcError):
+        await handlers["lan.pair.start"](here, PairStartRequest(pin="000000"))
+    assert home.adopted == 0 and runtime.paused
+
+    paired = await handlers["lan.pair.start"](here, PairStartRequest(pin="246810"))
+    assert home.adopted == 1 and not runtime.paused and paired["code"]
+
+
+async def test_a_paired_device_cannot_declare_a_network_home(runtime: LanRuntime) -> None:
+    home = Home()
+    lan = homed(runtime, home, [])
+    runtime.listener = lan
+    await lan.start()
+    handlers: dict[str, Any] = {}
+
+    class Pins:
+        async def admin(self, *_a: Any, **_kw: Any) -> Any:
+            return Allow()
+
+    core = SimpleNamespace(
+        registry=SimpleNamespace(
+            register=lambda name, _model, handler, **_kw: handlers.__setitem__(name, handler),
+            policy=SimpleNamespace(pins=Pins()),
+        )
+    )
+    _register_requests(core, runtime)
+    device = SimpleNamespace(role="device", client_id="device:abc", client=None)
+
+    await handlers["lan.pair.start"](device, PairStartRequest())
+
+    assert home.adopted == 0
