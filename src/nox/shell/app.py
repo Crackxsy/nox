@@ -197,8 +197,10 @@ class ShellApp:
             on_click_through=self.set_click_through,
             on_obs_overlay=self.setup_obs_overlay,
             on_resume=self.resume_after_stop,
+            on_size=self.set_pet_size if create_pet_window else None,
             language=self.language,
         )
+        self.tray.show_size(self.state.size)
         # On screen while Nox uses mouse and keyboard, whatever the pet does.
         self.control_banner: ControlBanner | None = None
         #: The session token of the core that reported those sessions.
@@ -209,6 +211,7 @@ class ShellApp:
                 self.state,
                 on_moved=self._on_pet_moved,
                 default_monitor=self._default_monitor(),
+                on_menu=self.tray.size_menu.popup,
             )
             settings = self._quiet_settings()
             self.pet.set_frames(frames_message(settings, decide(settings, Observed())))
@@ -645,6 +648,13 @@ class ShellApp:
         self.state.click_through = enabled
         self._persist_state()
         self.tray.refresh(self.model)
+
+    def set_pet_size(self, name: str) -> None:
+        if self.pet is not None:
+            self.pet.set_size(name)
+        self.state.size = name
+        self._persist_state()
+        self.tray.show_size(name)
 
     def open_dashboard(self) -> bool:
         """Open the dashboard in the browser; False when that did not work, and it is said."""

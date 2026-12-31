@@ -1513,6 +1513,17 @@ The [release notes](docs/releases/v0.6.0.md) list what else to check.
 - Nox-OS setup takes the time zone from the phone.
 - A release without a signed manifest gets no files; Dependabot updates `uv.lock`.
 
+### Added (the figure)
+
+- Stop a running answer in the chat.
+- Three figure sizes (right-click or tray).
+- The first start shows what Nox heard.
+
+### Fixed (the figure)
+
+- Long captions stay until their last piece was shown.
+- Clicks beside the 3D figure reach the program underneath.
+
 ## [0.5.0] - 2026-10-14
 
 ### Changed

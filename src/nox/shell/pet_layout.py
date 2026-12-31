@@ -24,10 +24,13 @@ from dataclasses import dataclass
 
 __all__ = [
     "CORNER_MARGIN_PX",
+    "DEFAULT_SIZE",
     "MIN_VISIBLE_FRACTION",
+    "SIZES",
     "Monitor",
     "Rect",
     "corrected_rect",
+    "fitted_rect",
     "initial_rect",
     "pick_monitor",
     "without_monitor",
@@ -37,6 +40,9 @@ __all__ = [
 MIN_VISIBLE_FRACTION = 0.5
 #: Gap between the window and the monitor's edge when Nox picks the position.
 CORNER_MARGIN_PX = 24
+#: The figure's size steps: how much the window and the page in it are scaled.
+SIZES: dict[str, float] = {"small": 0.8, "medium": 1.0, "large": 1.4}
+DEFAULT_SIZE = "medium"
 
 
 @dataclass(frozen=True, slots=True)
@@ -145,6 +151,12 @@ def corrected_rect(window: Rect, setting: str, monitors: Sequence[Monitor]) -> R
     if visible >= window.area * MIN_VISIBLE_FRACTION:
         return window
     return _inside(window, _nearest(window, monitors))
+
+
+def fitted_rect(window: Rect, monitors: Sequence[Monitor]) -> Rect:
+    """`window` fully inside the monitor it is mostly on; unchanged without monitor information.
+    For a window that grew: unlike a drag, that must not push it over an edge."""
+    return _inside(window, _nearest(window, monitors)) if monitors else window
 
 
 def initial_rect(

@@ -8,7 +8,10 @@
  */
 
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { useState } from 'react';
 import { describe, expect, it } from 'vitest';
+
+import { IpcError } from '../../../shared/ipc';
 
 import { translator } from '../i18n';
 import type { Envelope, IpcClient } from '../ipc';
@@ -243,5 +246,115 @@ describe('while Nox controls a paired PC', () => {
   it('says on the controlled PC that nothing can be sent from here', () => {
     render(<ChatPage {...props} untrusted controlledHere />);
     expect(screen.getByText(t('chat_controlled_here'))).toBeTruthy();
+  });
+});
+
+/** A chat whose first answer stays open until the test ends it. */
+function openAnswer(stopFails = false) {
+  const texts: string[] = [];
+  let push: (delta: string) => void = () => undefined;
+  let fail: (error: Error) => void = () => undefined;
+  const client = {
+    request: (name: string, payload: Record<string, unknown>, onStream?: (env: Envelope) => void) => {
+      if (name !== 'chat.send') return Promise.resolve({});
+      texts.push(String(payload.text));
+      if (texts.length > 1) {
+        return stopFails
+          ? Promise.reject(new Error('abgelehnt'))
+          : Promise.resolve({ text: 'Gestoppt.', provider: 'fast', degraded: false });
+      }
+      push = (delta) => onStream?.(frame(delta));
+      return new Promise((_resolve, reject) => {
+        fail = reject;
+      });
+    },
+  } as unknown as IpcClient;
+  function Harness() {
+    const [messages, setMessages] = useState<ChatMessage[]>([]);
+    const [draft, setDraft] = useState('Erzähl etwas');
+    return (
+      <ChatPage
+        t={t}
+        lang="de"
+        client={client}
+        providers={[]}
+        messages={messages}
+        onMessages={setMessages}
+        draft={draft}
+        onDraft={setDraft}
+      />
+    );
+  }
+  render(<Harness />);
+  return {
+    texts,
+    push: (delta: string) => act(async () => push(delta)),
+    fail: (error: Error) => act(async () => fail(error)),
+  };
+}
+
+const stoppedByCore = () =>
+  new IpcError('unavailable', 'the answer was stopped', false, { reason: 'stopped' });
+
+async function ask() {
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: t('chat_send') }));
+  });
+}
+
+describe('stopping an answer', () => {
+  it('turns the send button into a stop button that ends the answer at once', async () => {
+    const chat = openAnswer();
+    await ask();
+    await chat.push('Es war ');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: t('chat_stop') }));
+    });
+    expect(chat.texts).toEqual(['Erzähl etwas', 'Stopp']);
+    await chat.push('einmal');
+    expect(screen.getByText('Es war')).toBeDefined();
+    expect(screen.queryByText(/einmal/)).toBeNull();
+    await chat.fail(stoppedByCore());
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByRole('button', { name: t('chat_send') })).toBeDefined();
+    expect(screen.getByRole('heading', { name: new RegExp(t('chat_stopped')) })).toBeDefined();
+  });
+
+  it('can be done with Escape from the field', async () => {
+    const chat = openAnswer();
+    await ask();
+    await act(async () => {
+      fireEvent.keyDown(screen.getByLabelText(t('chat_input_label')), { key: 'Escape' });
+    });
+    expect(chat.texts).toEqual(['Erzähl etwas', 'Stopp']);
+  });
+
+  it('says so, without a failure, when Nox was stopped from elsewhere', async () => {
+    const chat = openAnswer();
+    await ask();
+    await chat.push('Es war');
+    await chat.fail(stoppedByCore());
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByRole('heading', { name: new RegExp(t('chat_stopped')) })).toBeDefined();
+  });
+
+  it('keeps showing the answer and says why when stopping did not work', async () => {
+    const chat = openAnswer(true);
+    await ask();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: t('chat_stop') }));
+    });
+    expect(screen.getByRole('alert').textContent).toContain(t('chat_stop_failed'));
+    await chat.push('Es geht weiter');
+    expect(screen.getByText('Es geht weiter')).toBeDefined();
+  });
+
+  it('does not stop on the second half of a double click on send', async () => {
+    const chat = openAnswer();
+    await ask();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: t('chat_stop') }), { detail: 2 });
+    });
+    expect(chat.texts).toEqual(['Erzähl etwas']);
   });
 });

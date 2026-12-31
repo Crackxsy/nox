@@ -31,6 +31,7 @@ vi.mock('../figure/scene', () => ({
     return Promise.resolve({ dispose: () => {} });
   },
   createScene: () => ({
+    hitBox: { left: 0.25, top: 0.1, width: 0.5, height: 0.8 },
     resize: () => {},
     frame: () => {
       gpu.frames += 1;
@@ -73,6 +74,13 @@ describe('the 3D figure in the app', () => {
     view.rerender(app({ variantId: 'fox' }));
     expect(screen.getByTestId('procedural')).toBeDefined();
     expect(gpu.disposed).toBe(1);
+  });
+
+  it('marks how much of its square the figure fills, for clicks beside it', async () => {
+    render(app());
+    await waitFor(() => expect(document.querySelector('[data-hit-box]')).not.toBeNull());
+    const box = document.querySelector<HTMLElement>('[data-hit-box]')!;
+    expect([box.style.left, box.style.width, box.style.height]).toEqual(['25%', '50%', '80%']);
   });
 
   it('labels privacy in words', async () => {

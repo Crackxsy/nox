@@ -231,6 +231,9 @@ export const enMore: Record<MoreKey, string> = {
 
   chat_title: 'Chat',
   chat_input_label: 'Message to Nox',
+  chat_stop: 'Stop answer',
+  chat_stopped: 'Stopped',
+  chat_stop_failed: 'Could not stop',
   chat_send: 'Send',
   chat_sending: 'answering …',
   chat_empty: 'Ask Nox something — for example:',

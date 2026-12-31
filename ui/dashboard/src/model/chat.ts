@@ -11,6 +11,8 @@ export interface ChatMessage {
   text: string;
   /** true while stream frames are still arriving. */
   streaming: boolean;
+  /** The person stopped this answer; what is shown is as far as it got. */
+  stopped?: boolean;
   provider: string | null;
   degraded: boolean;
   error: string | null;
