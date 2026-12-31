@@ -368,20 +368,42 @@ class PinManager:
         except SecretStoreError as exc:
             log.error("security.pin_store_unreadable", error=str(exc))
         self._attempt_state()  # notes a restart of the computer while it can still be seen
+        self._device_state()
 
     def _attempt_state(self) -> PinAttemptState:
-        """The stored count and lockout. A running time ahead of this one is from before a restart
-        of the computer: it is stored as 0, this start, so that once the lockout has ended a later
-        running time cannot revive it."""
+        """The stored count and lockout of the local entry."""
         with self._lock:
-            state = self._attempts.load()
-            if state.locked_mono is not None and state.locked_mono > self._monotonic():
-                state = replace(state, locked_mono=0.0)
-                try:
-                    self._attempts.save(state)
-                except sqlite3.Error as exc:
-                    log.error("security.pin_attempts_not_saved", error=type(exc).__name__)
-            return state
+            return self._since_start(self._attempts.load(), self._attempts.save)
+
+    def _device_state(self) -> PinAttemptState:
+        """The count and lockout paired devices share."""
+        with self._lock:
+            return self._since_start(self._attempts.load_devices(), self._attempts.save_devices)
+
+    def _since_start(
+        self, state: PinAttemptState, save: Callable[[PinAttemptState], None]
+    ) -> PinAttemptState:
+        """A running time ahead of this one is from before a restart of the computer: it is stored
+        as 0, this start, so that once the lockout has ended a later running time cannot revive
+        it."""
+        if state.locked_mono is not None and state.locked_mono > self._monotonic():
+            state = replace(state, locked_mono=0.0)
+            try:
+                save(state)
+            except sqlite3.Error as exc:
+                log.error("security.pin_attempts_not_saved", error=type(exc).__name__)
+        return state
+
+    def _holds(self, state: PinAttemptState) -> bool:
+        """Whether the lockout of this state still lasts."""
+        return state.locked_until is not None and (
+            self._clock() < state.locked_until or self._running_time_left(state) > 0
+        )
+
+    def device_failures(self, device_id: str) -> int:
+        """Wrong PINs this paired device gave since it last gave the right one."""
+        with self._lock:
+            return self._attempts.device_failures(device_id)
 
     def _stored(self) -> str | None:
         """The stored PIN hash, noting that a PIN exists."""
@@ -426,7 +448,7 @@ class PinManager:
             state = self._attempt_state()
             if state.locked_until is None:
                 return False
-            if self._clock() >= state.locked_until and self._running_time_left(state) <= 0:
+            if not self._holds(state):
                 self._attempts.clear()
                 return False
             return True
@@ -449,6 +471,7 @@ class PinManager:
                 self._store.set(PIN_SECRET_NAME, hashed)
                 self._attempts.record_pin(True)
             self._attempts.clear()
+            self._attempts.forget_devices()
             self.weak_pin_seen = False
         self._audit.append(
             actor=by, action="pin.set", target="pin", details={"algorithm": self.algorithm}
@@ -466,32 +489,58 @@ class PinManager:
             except BaseException:
                 self._attempts.record_pin(recorded)
                 raise
+            self._attempts.forget_devices()
         self._audit.append(actor=by, action="pin.clear", target="pin")
 
-    async def verify_pin_async(self, pin: str, *, by: str = "user") -> PinStatus:
+    async def verify_pin_async(
+        self, pin: str, *, by: str = "user", device: str = "", device_limit: int = 0
+    ) -> PinStatus:
         """`verify_pin` in a worker thread.
 
         Argon2id is intentionally slow - hundreds of milliseconds - and this is called from IPC
         handlers running on the event loop.
         """
-        return await asyncio.to_thread(self.verify_pin, pin, by=by)
+        return await asyncio.to_thread(
+            self.verify_pin, pin, by=by, device=device, device_limit=device_limit
+        )
 
-    def verify_pin(self, pin: str, *, by: str = "user") -> PinStatus:
+    def verify_pin(
+        self, pin: str, *, by: str = "user", device: str = "", device_limit: int = 0
+    ) -> PinStatus:
+        """Check a PIN and count a wrong one. `device` is the paired device it came from: that is
+        counted apart from the local entry, so no device can lock the owner out here, and after
+        `device_limit` wrong ones the device's entries are no longer looked at."""
         with self._lock:
-            return self._verify_locked(pin, by=by)
+            return self._verify_locked(pin, by=by, device=device, device_limit=device_limit)
 
-    def _verify_locked(self, pin: str, *, by: str) -> PinStatus:
+    def _locked_out(self, state: PinAttemptState) -> PinStatus:
+        left = timedelta(seconds=self._running_time_left(state))
+        return PinStatus(
+            ok=False,
+            locked=True,
+            locked_until=max(state.locked_until or self._clock(), self._clock() + left),
+            remaining_attempts=0,
+            reason="locked out",
+        )
+
+    def _verify_locked(self, pin: str, *, by: str, device: str, device_limit: int) -> PinStatus:
         locked = self.is_locked()
         state = self._attempts.load()  # after `is_locked`, which forgets a lockout that passed
         if locked:
-            left = timedelta(seconds=self._running_time_left(state))
-            return PinStatus(
-                ok=False,
-                locked=True,
-                locked_until=max(state.locked_until or self._clock(), self._clock() + left),
-                remaining_attempts=0,
-                reason="locked out",
-            )
+            return self._locked_out(state)
+        own = 0
+        if device:
+            # A lockout of the local entry holds for devices too; not the other way round.
+            state = self._device_state()
+            if state.locked_until is not None:
+                if self._holds(state):
+                    return self._locked_out(state)
+                state = PinAttemptState()
+                self._attempts.save_devices(state)
+            own = self._attempts.device_failures(device)
+            if device_limit and own >= device_limit:
+                return PinStatus(ok=False, reason="too many wrong PINs from this device")
+        save = self._attempts.save_devices if device else self._attempts.save
         try:
             stored = self._stored()
         except SecretStoreError as exc:
@@ -523,11 +572,16 @@ class PinManager:
         failed = state.failed + 1
         locked_until = self._clock() + self._lockout if failed >= self._max_attempts else None
         locked_mono = None if locked_until is None else self._monotonic()
-        self._attempts.save(
-            PinAttemptState(failed=failed, locked_until=locked_until, locked_mono=locked_mono)
-        )
+        save(PinAttemptState(failed=failed, locked_until=locked_until, locked_mono=locked_mono))
+        if device:
+            self._attempts.set_device_failures(device, own + 1)
         if self._verify(stored, pin):
-            self._attempts.clear()
+            if device:
+                self._attempts.set_device_failures(device, 0)
+            else:
+                self._attempts.clear()
+            # The right PIN anywhere ends what wrong ones from devices had added up to.
+            self._attempts.save_devices(PinAttemptState())
             self._audit.append(actor=by, action="pin.verify", target="pin")
             self._upgrade_hash(stored, pin)
             if len(pin) < self._min_length:
@@ -535,6 +589,8 @@ class PinManager:
                 log.warning("security.pin_short", minimum=self._min_length)
             return PinStatus(ok=True, remaining_attempts=self._max_attempts)
         details = {"failed_attempts": str(failed)}
+        if device:
+            details["counted_for"] = "paired devices"
         if locked_until is not None:
             details["locked_until"] = locked_until.isoformat()
             self._audit.append(

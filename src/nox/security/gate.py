@@ -112,7 +112,19 @@ class SecurityChangeGate:
         """Whether a relaxing change needs a PIN right now."""
         return self._required and self._pin.is_set()
 
-    async def require(self, pin: str | None, *, action: str, by: str) -> None:
+    def device_failures(self, device_id: str) -> int:
+        """Wrong PINs a paired device gave since it last gave the right one."""
+        return self._pin.device_failures(device_id)
+
+    async def require(
+        self,
+        pin: str | None,
+        *,
+        action: str,
+        by: str,
+        device: str = "",
+        device_limit: int = 0,
+    ) -> None:
         """Raise `PinRequiredError` unless `pin` unlocks `action`.
 
         Verification runs in a thread: the hash is deliberately expensive and this is called from
@@ -123,7 +135,9 @@ class SecurityChangeGate:
         if not pin:
             self._deny(action, by, "no PIN supplied")
             raise PinRequiredError(action, f"{action} requires the security PIN")
-        status = await self._pin.verify_pin_async(pin, by=by)
+        status = await self._pin.verify_pin_async(
+            pin, by=by, device=device, device_limit=device_limit
+        )
         if status.ok:
             return
         self._deny(action, by, status.reason)

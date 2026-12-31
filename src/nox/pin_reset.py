@@ -179,6 +179,7 @@ def _remove(config: NoxConfig, store: SecretStore, text: dict[str, str]) -> None
             raise PinResetError(text["store"].format(error=exc)) from exc
         attempts = SqlitePinAttemptStore(database.connection, lock=database.lock)
         attempts.clear()  # a lockout too
+        attempts.forget_devices()
         attempts.record_pin(False)
     finally:
         database.close()
