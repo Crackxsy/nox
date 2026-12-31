@@ -1036,4 +1036,10 @@ export const deMore = {
   ssh_err_passphrase_locked: 'Zu viele falsche Wartungs-Passphrasen. Bitte später erneut versuchen.',
   ssh_err_passphrase_short: 'Eine Wartungs-Passphrase hat mindestens 12 Zeichen.',
   ssh_err_passphrase_exists: 'Es gibt schon eine Wartungs-Passphrase. Ändern geht nur mit der bisherigen.',
+  about_title: 'Neue Version',
+  about_version: 'Du hast Nox {0}.',
+  about_update_how: 'Nox sucht nicht selbst nach neuen Versionen. Steht auf der Download-Seite eine höhere Nummer, lade die neue Setup-Datei und starte sie. Deine Daten bleiben erhalten.',
+  about_update_link: 'Download-Seite öffnen',
+  about_setup_hint: 'Etwas übersprungen? Die Einrichtung vom ersten Start kannst du jederzeit wiederholen.',
+  about_setup_again: 'Einrichtung noch einmal durchgehen',
 } as const;

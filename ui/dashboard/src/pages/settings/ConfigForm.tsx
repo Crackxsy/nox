@@ -13,9 +13,11 @@ import { Suspense, lazy, useMemo, useState } from "react";
 
 import { errorText } from "../../../../shared/errors";
 import {
+  type Key,
   type T,
   fill,
   groupLabel,
+  hasKey,
   optionLabel,
   settingLabel,
   settingNullLabel,
@@ -51,6 +53,8 @@ export interface ConfigFormProps {
   /** Section heading (level 2) shown above the rows, when there are rows to show. */
   title?: string;
 }
+
+const hintKey = (path: string) => `setting_${path.replace(/\./g, "_")}_hint`;
 
 function pick(config: EditableConfig, paths: readonly string[]): SettingSpec[] {
   const byPath = new Map(config.schema.map((spec) => [spec.path, spec]));
@@ -240,12 +244,7 @@ export function ConfigForm({
               type="checkbox"
               checked={value === true}
               disabled={disabled}
-              aria-describedby={
-                spec.path === "desktop.computer_use.enabled" ||
-                spec.path === "memory.capture_enabled"
-                  ? `${id}-hint`
-                  : undefined
-              }
+              aria-describedby={hasKey(hintKey(spec.path)) ? `${id}-hint` : undefined}
               onChange={(e) => setValue(spec.path, e.target.checked)}
             />
             <span className="switch-track" aria-hidden="true">
@@ -398,52 +397,23 @@ export function ConfigForm({
                 {t("settings_list_hint")}
               </span>
             )}
-          {spec.path === "voice.stt.vocabulary" && (
-            <span className="hint">
-              {t("setting_voice_stt_vocabulary_hint")}
-            </span>
-          )}
-          {spec.path === "desktop.computer_use.enabled" && (
+          {/* Every setting with a `setting_<path>_hint` sentence shows it. */}
+          {spec.path !== "privacy.zones" && hasKey(hintKey(spec.path)) && (
             <span id={`${id}-hint`} className="hint">
-              {t("setting_desktop_computer_use_enabled_hint")}
-            </span>
-          )}
-          {spec.path === "memory.capture_enabled" && (
-            <span id={`${id}-hint`} className="hint">
-              {t("setting_memory_capture_enabled_hint")}
-            </span>
-          )}
-          {spec.path === "privacy.retention.raw_transcripts_days" && (
-            <span id={`${id}-hint`} className="hint">
-              {t("setting_privacy_retention_raw_transcripts_days_hint")}
-            </span>
-          )}
-          {spec.path === "voice.tts.steps" && (
-            <span id={`${id}-hint`} className="hint">
-              {t("setting_voice_tts_steps_hint")}
-            </span>
-          )}
-          {spec.path === "stream.ai_voice_disclosure.chat_text" && (
-            <span id={`${id}-hint`} className="hint">
-              {t("setting_stream_ai_voice_disclosure_chat_text_hint")}
+              {t(hintKey(spec.path) as Key)}
             </span>
           )}
           {spec.path === "pet.variant" && (
-            <>
-              <PetPreview
-                variant={String(
-                  valueOf(config, draft, spec.path) ?? "",
-                )}
-                alt={optionLabel(
-                  t,
-                  spec.path,
-                  String(valueOf(config, draft, spec.path) ?? ""),
-                )}
-              />
-              <span id={`${id}-hint`} className="hint">
-                {t("setting_pet_variant_hint")}
-              </span>
-            </>
+            <PetPreview
+              variant={String(
+                valueOf(config, draft, spec.path) ?? "",
+              )}
+              alt={optionLabel(
+                t,
+                spec.path,
+                String(valueOf(config, draft, spec.path) ?? ""),
+              )}
+            />
           )}
         </span>
         {message && (
