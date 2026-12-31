@@ -1,30 +1,45 @@
-"""Forgetting expired text: conversation turns and the Stream Bot's chat, when Nox starts and then
-every hour (`docs/PRIVACY.md`, "What is stored, and for how long").
+"""Forgetting what has expired: conversation turns, the Stream Bot's chat, the Rocket League tables
+and the remote protocol, when Nox starts and then every hour (`docs/PRIVACY.md`, "What is stored,
+and for how long").
 
-Only rows that carry a `retain_until` of their own are deleted, and only once it has passed. The
-audit log is trimmed too, by its own two periods (`security.audit`), when the caller passes them.
-Every run that deleted something is audited with the counts, never with the text.
+Rows that carry a `retain_until` of their own are deleted only once it has passed; `remote_audit`
+has a fixed period (`nox.remote.repo`). The audit log is trimmed too, by its own two periods
+(`security.audit`), when the caller passes them. Every run that deleted something is audited with
+the counts, never with the text. A table that gets a `retain_until` column belongs in here
+(`memory_items` has a loop of its own, `nox.memory.install`).
 """
 
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 
 from nox.core.boot.persistence import DbTurnStore
 from nox.core.config.security import AuditConfig
 from nox.core.logging import get_logger
 from nox.data.db import Database
+from nox.data.rl_repos import RlEventRepository, RlMatchRepository
+from nox.data.rl_vision_repos import RlVisionFrameRepository
 from nox.data.stream_repos import (
     ChatEventRepository,
     ViewerMemoryRepository,
     ViewerRepository,
     purge_all_expired,
 )
+from nox.remote.repo import RemoteRepository
 from nox.security.model import AuditLog
 
 log = get_logger(__name__)
 
 PURGE_INTERVAL_S = 3600.0
+
+#: Table -> what empties it of expired rows. One failing does not keep the others from running.
+_TABLES: tuple[tuple[str, Callable[[Database], int]], ...] = (
+    ("rl_events", lambda db: RlEventRepository(db).purge_expired()),
+    ("rl_vision_frames", lambda db: RlVisionFrameRepository(db).purge_expired()),
+    ("rl_matches", lambda db: RlMatchRepository(db).purge_expired()),
+    ("remote_audit", lambda db: RemoteRepository(db).purge_audit()),
+)
 
 
 async def purge_expired_text(
@@ -48,6 +63,11 @@ async def purge_expired_text(
         )
     except Exception as exc:  # noqa: BLE001 - the next run tries again
         log.warning("retention.purge_failed", what="stream", error=f"{type(exc).__name__}: {exc}")
+    for table, purge in _TABLES:
+        try:
+            counts[table] = await asyncio.to_thread(purge, db)
+        except Exception as exc:  # noqa: BLE001 - the next run tries again
+            log.warning("retention.purge_failed", what=table, error=f"{type(exc).__name__}: {exc}")
     # A queued log hands out the store that holds the rows.
     store = getattr(audit, "inner", audit)
     if audit_config is None:
