@@ -71,7 +71,7 @@ class TrayController:
         on_toggle_pet: Callable[[], None],
         on_privacy: Callable[[PrivacyMode], None],
         on_mute: Callable[[], None],
-        on_dashboard: Callable[[], None],
+        on_dashboard: Callable[[], object],
         on_kill: Callable[[], None],
         on_quit: Callable[[], None],
         on_click_through: Callable[[bool], None],
