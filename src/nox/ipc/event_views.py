@@ -147,6 +147,7 @@ _ANYONE: Mapping[str, Rules] = {
     E.VOICE_MUTED: _fields("muted"),
     E.VOICE_KILL_PHRASE: _fields("by language"),
     E.VOICE_STOP_PHRASE: _fields("language"),
+    E.VOICE_STT_FAILED: _fields("language failures"),
     E.VOICE_CAPTURE_NOTICE: _fields("notice"),
     E.TTS_STARTED: _fields("utterance_id channel engine"),
     E.TTS_CHUNK: _fields("utterance_id chars"),
