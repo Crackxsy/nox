@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import stat
 import tempfile
 from collections.abc import Iterable
 from pathlib import Path
@@ -54,8 +55,31 @@ def note(folders: Iterable[str]) -> None:
     _update(add=folders)
 
 
+def _make_writable(folder: Path) -> None:
+    """Lift read-only marks inside `folder`. A link or junction is neither entered nor touched,
+    nor is a file with a second name, whose rights that other name shares."""
+    waiting = [str(folder)]
+    while waiting:
+        path = waiting.pop()
+        try:
+            info = os.lstat(path)
+            if stat.S_ISLNK(info.st_mode) or os.path.isjunction(path):
+                continue
+            if stat.S_ISDIR(info.st_mode):
+                os.chmod(path, info.st_mode | stat.S_IRWXU)
+                with os.scandir(path) as entries:
+                    waiting.extend(entry.path for entry in entries)
+            elif info.st_nlink == 1:
+                os.chmod(path, info.st_mode | stat.S_IWRITE)
+        except OSError:
+            continue  # what stays is noted and tried again
+
+
 def _remove(folder: Path) -> bool:
     shutil.rmtree(folder, ignore_errors=True)
+    if os.path.lexists(folder):
+        _make_writable(folder)
+        shutil.rmtree(folder, ignore_errors=True)
     return not os.path.lexists(folder)
 
 

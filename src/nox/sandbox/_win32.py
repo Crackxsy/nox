@@ -78,6 +78,7 @@ OWNER_SECURITY_INFORMATION = 0x00000001
 DACL_SECURITY_INFORMATION = 0x00000004
 ACCESS_ALLOWED_ACE_TYPE = 0
 ACCESS_DENIED_ACE_TYPE = 1
+GENERIC_ALL = 0x10000000
 LABEL_SECURITY_INFORMATION = 0x00000010
 SDDL_REVISION_1 = 1
 
@@ -622,11 +623,11 @@ def _sid_text(sid: int) -> str:
         _k32.LocalFree(text)
 
 
-def file_principals(path: str) -> list[str]:
-    """The SIDs with a say over `path`: its owner and everyone its DACL allows anything.
+def file_security(path: str) -> tuple[str, list[tuple[str, int]]]:
+    """The owner's SID of `path` and `(SID, access mask)` of every allow entry of its DACL.
 
-    A missing DACL lets everyone in. An entry of another kind than allow or deny cannot be judged
-    here and raises.
+    A missing DACL lets everyone do everything. An entry of another kind than allow or deny cannot
+    be judged here and raises.
     """
     owner, dacl, descriptor = ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_void_p()
     code = _adv.GetNamedSecurityInfoW(
@@ -642,9 +643,10 @@ def file_principals(path: str) -> list[str]:
     if code:
         raise SandboxWin32Error(code, f"GetNamedSecurityInfoW failed for {path}")
     try:
-        found = [_sid_text(owner.value or 0)]
+        held_by = _sid_text(owner.value or 0)
         if not dacl.value:
-            return [*found, "S-1-1-0"]
+            return held_by, [("S-1-1-0", GENERIC_ALL)]
+        found: list[tuple[str, int]] = []
         # ACL: revision, padding, size, then the number of entries.
         count = wintypes.WORD.from_address(dacl.value + 4).value
         for index in range(count):
@@ -656,8 +658,10 @@ def file_principals(path: str) -> list[str]:
                 continue
             if kind != ACCESS_ALLOWED_ACE_TYPE:
                 raise SandboxWin32Error(0, f"{path} has an access entry of type {kind}")
-            found.append(_sid_text(ace.value + 8))  # behind the header and the access mask
-        return found
+            # header (4 bytes), access mask (4 bytes), then the SID
+            mask = DWORD.from_address(ace.value + 4).value
+            found.append((_sid_text(ace.value + 8), mask))
+        return held_by, found
     finally:
         _k32.LocalFree(descriptor)
 

@@ -32,7 +32,7 @@ import threading
 from collections.abc import Iterator
 from pathlib import Path
 
-from nox.ipc.tokens import others_with_access, restrict_to_owner
+from nox.ipc.tokens import ForeignAccess, foreign_access, restrict_to_owner
 from nox.security._logging import get_logger
 from nox.security.secret_names import SecretStoreError, validate_name
 
@@ -148,6 +148,7 @@ class FileSecretStore:
         except FileNotFoundError:
             return {}
         self._check_trusted(info)
+        readable_by_others = self._foreign_readers()
         try:
             data = json.loads(self._path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
@@ -159,14 +160,16 @@ class FileSecretStore:
         secrets = data.get("secrets", {})
         if not isinstance(secrets, dict):
             raise SecretStoreError(f"{self._path} has no secrets table")
-        return {str(k): str(v) for k, v in secrets.items()}
+        values = {str(k): str(v) for k, v in secrets.items()}
+        if readable_by_others:
+            self._make_private(values)
+        return values
 
     def _check_trusted(self, info: os.stat_result) -> None:
         if not stat.S_ISREG(info.st_mode):
             raise SecretStoreError(f"{self._path} is not a regular file (a link?); refusing it")
         if sys.platform == "win32":
-            self._check_acl()
-            return
+            return  # ownership and ACL: `_foreign_readers`
         if info.st_uid != os.getuid():
             raise SecretStoreError(f"{self._path} belongs to another user; refusing it")
         if info.st_mode & 0o077:
@@ -175,19 +178,40 @@ class FileSecretStore:
                 "run: chmod 600 on it"
             )
 
-    def _check_acl(self) -> None:
+    def _foreign_readers(self) -> bool:
+        """Windows: whether other accounts may read the file, which then is made anew. One that
+        another account owns or may change is refused: its content cannot be trusted."""
         try:
-            others = others_with_access(self._path)
+            found = foreign_access(self._path)
         except OSError as exc:
             raise SecretStoreError(
                 f"the access rights of {self._path} cannot be read; refusing it"
             ) from exc
-        if others:
+        if found is None:
+            return False
+        if found.owner is None and not found.may_write:
+            return True
+        who = "owned by" if found.owner else "open to changes by"
+        window = " in an administrator window" if found.owner else ""
+        raise SecretStoreError(
+            f"{self._path} is {who} another account; refusing it. If its content is yours{window}, "
+            f"run in PowerShell: {_repair_command(self._path, found)}"
+        )
+
+    def _make_private(self, values: dict[str, str]) -> None:
+        """A copied or hand-made file: write it anew, for the current user alone."""
+        try:
+            self._write(values)
+        except OSError as exc:
             raise SecretStoreError(
-                f"{self._path} is owned by or readable by another account ({', '.join(others)}); "
-                f'run: icacls "{self._path}" /inheritance:r /grant:r "%USERNAME%:F"'
-                " and remove the other entries"
-            )
+                f"{self._path} is readable by other accounts and cannot be replaced: "
+                f"{type(exc).__name__}"
+            ) from exc
+        log.warning(
+            "secrets.file_rights_repaired",
+            path=str(self._path),
+            advice="other accounts could read this file; renew the tokens stored in it",
+        )
 
     def _write(self, values: dict[str, str]) -> None:
         payload = json.dumps({"version": _FORMAT_VERSION, "secrets": values}, indent=1)
@@ -216,6 +240,18 @@ class FileSecretStore:
 
 
 # ---- platform helpers ----------------------------------------------------------------------------
+
+
+def _repair_command(path: Path, found: ForeignAccess) -> str:
+    """PowerShell that leaves `path` to the current user alone. SIDs, not names: no variable to
+    expand, the same in every language of Windows."""
+    quoted = "'" + str(path).replace("'", "''") + "'"
+    steps = [f"takeown /F {quoted}"] if found.owner else []
+    steps.append(f"icacls {quoted} /inheritance:r /grant:r '*{found.user}:F'")
+    if found.others:
+        listed = " ".join(f"'*{sid}'" for sid in found.others)
+        steps.append(f"icacls {quoted} /remove:g {listed}")
+    return "; ".join(steps)
 
 
 def _lock_fd(fd: int) -> None:

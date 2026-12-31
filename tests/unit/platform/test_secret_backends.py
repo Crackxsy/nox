@@ -2,17 +2,20 @@
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 import nox.security.secrets as secrets_module
 from nox.core.boot.health import core_health_checks
 from nox.core.events import HealthStatus
+from nox.ipc.tokens import ForeignAccess, foreign_access
 from nox.security.file_secrets import FileSecretStore
 from nox.security.secret_names import SecretStoreError, SecretStoreUnavailableError
 from nox.security.secrets import (
@@ -97,24 +100,88 @@ def test_a_corrupt_file_is_an_error_not_a_crash(tmp_path: Path) -> None:
         FileSecretStore(tmp_path).get("nox/home/access_token")
 
 
-def _grant_everyone(path: Path) -> None:
-    subprocess.run(  # noqa: S603 - fixed argv on a file of this test
-        [r"C:\Windows\System32\icacls.exe", str(path), "/grant", "*S-1-1-0:R"],
-        check=True,
-        capture_output=True,
+_SYSTEM32 = r"C:\Windows\System32"
+_VALUE = "-".join(["made", "up", "value"])
+
+
+def _icacls(*args: str) -> str:
+    done = subprocess.run(  # noqa: S603 - fixed program, files of this test
+        [rf"{_SYSTEM32}\icacls.exe", *args], check=True, capture_output=True
     )
+    return done.stdout.decode("ascii", errors="replace")
+
+
+def _hand_made_secrets_file(folder: Path, everyone: str) -> Path:
+    """A `secrets.json` written by hand into a folder that hands `everyone` rights to Everyone."""
+    folder.mkdir()
+    _icacls(str(folder), "/grant", f"*S-1-1-0:(OI)(CI){everyone}")
+    path = folder / "secrets.json"
+    path.write_text(
+        json.dumps({"version": 1, "secrets": {"nox/test/key": _VALUE}}), encoding="utf-8"
+    )
+    return path
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows ACLs")
-def test_a_secrets_file_others_may_read_is_refused(tmp_path: Path) -> None:
+@pytest.mark.parametrize("first_call", ["get", "set"])
+def test_a_copied_file_others_could_only_read_is_made_new_for_the_owner(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, first_call: str
+) -> None:
+    warned: list[tuple[str, dict[str, str]]] = []
+    monkeypatch.setattr(
+        "nox.security.file_secrets.log",
+        SimpleNamespace(
+            warning=lambda event, **fields: warned.append((event, fields)),
+            debug=lambda *_a, **_k: None,
+        ),
+    )
+    path = _hand_made_secrets_file(tmp_path / "home", "R")
+    assert foreign_access(path) is not None
+    store = FileSecretStore(path.parent)
+
+    if first_call == "get":
+        assert store.get("nox/test/key") == _VALUE
+    else:
+        store.set("nox/test/other", _VALUE)
+
+    assert foreign_access(path) is None
+    assert store.get("nox/test/key") == _VALUE
+    assert [event for event, _ in warned] == ["secrets.file_rights_repaired"]
+    assert "renew" in warned[0][1]["advice"] and _VALUE not in str(warned)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows ACLs")
+def test_a_file_others_may_change_is_refused_with_a_command_that_works(tmp_path: Path) -> None:
+    path = _hand_made_secrets_file(tmp_path / "it's $home", "M")
+    store = FileSecretStore(path.parent)
+
+    with pytest.raises(SecretStoreError) as refused:
+        store.get("nox/test/key")
+    with pytest.raises(SecretStoreError):
+        store.set("nox/test/other", _VALUE)
+
+    command = str(refused.value).split("run in PowerShell: ", 1)[1]
+    assert "%" not in command and "takeown" not in command
+    subprocess.run(  # noqa: S603 - the command under test, on a file of this test
+        [rf"{_SYSTEM32}\WindowsPowerShell\v1.0\powershell.exe", "-NoProfile", "-Command", command],
+        check=True,
+        capture_output=True,
+    )
+    assert store.get("nox/test/key") == _VALUE
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows ACLs")
+def test_a_file_of_another_owner_is_refused_and_takeown_is_named(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     store = FileSecretStore(tmp_path)
-    value = "-".join(["made", "up", "value"])
-    store.set("nox/test/key", value)
-    assert store.get("nox/test/key") == value
+    store.set("nox/test/key", _VALUE)
+    foreign = ForeignAccess(
+        user="S-1-5-21-1-1-1-1001", owner="S-1-5-21-1-1-1-1002", others=(), may_write=False
+    )
+    monkeypatch.setattr("nox.security.file_secrets.foreign_access", lambda _path: foreign)
 
-    _grant_everyone(tmp_path / "secrets.json")
-
-    with pytest.raises(SecretStoreError, match="icacls"):
+    with pytest.raises(SecretStoreError, match="takeown /F"):
         store.get("nox/test/key")
 
 
@@ -123,12 +190,12 @@ def test_a_secrets_file_whose_rights_cannot_be_read_is_refused(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     store = FileSecretStore(tmp_path)
-    store.set("nox/test/key", "made-up")
+    store.set("nox/test/key", _VALUE)
 
-    def broken(_path: Path) -> list[str]:
+    def broken(_path: Path) -> None:
         raise OSError("no access")
 
-    monkeypatch.setattr("nox.security.file_secrets.others_with_access", broken)
+    monkeypatch.setattr("nox.security.file_secrets.foreign_access", broken)
 
     with pytest.raises(SecretStoreError):
         store.get("nox/test/key")

@@ -29,7 +29,7 @@ from nox.security.model import (
     ProfileRule,
     Risk,
 )
-from nox.security.secret_names import SecretStoreUnavailableError
+from nox.security.secret_names import SecretStoreError, SecretStoreUnavailableError
 from nox.tools.registry import ToolRegistry, ToolSpec
 
 
@@ -300,7 +300,8 @@ class _Secrets:
     ("failure", "says"),
     [
         (None, "no Home Assistant token is stored"),
-        (SecretStoreUnavailableError("locked"), "secret store cannot be read"),
+        (SecretStoreUnavailableError("locked"), "unlock the keyring"),
+        (SecretStoreError("refusing it"), "nox secrets check"),
     ],
 )
 def test_an_unreadable_secret_store_is_not_called_a_missing_token(
@@ -326,3 +327,4 @@ def test_an_unreadable_secret_store_is_not_called_a_missing_token(
 
     assert home is not None and not home.usable
     assert says in home.reason
+    assert "keyring" not in home.reason or isinstance(failure, SecretStoreUnavailableError)
