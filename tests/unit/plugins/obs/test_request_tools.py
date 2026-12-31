@@ -408,6 +408,52 @@ async def test_privacy_check_fails_closed_when_obs_cannot_answer(
         await plugin.stop()
 
 
+async def test_a_request_under_way_when_the_panic_comes_changes_nothing(
+    obs_server: FakeObsServer, fake_client: FakeClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    api, plugin = await _plugin(obs_server, fake_client)
+    checking, go_on = asyncio.Event(), asyncio.Event()
+
+    async def slow_check(_data: Any) -> None:
+        checking.set()
+        await go_on.wait()
+
+    monkeypatch.setattr(plugin, "_check_privacy_scene", slow_check)
+    try:
+        call = asyncio.create_task(
+            api.tools.call(
+                "obs.request",
+                {
+                    "request_type": "SetCurrentProgramScene",
+                    "request_data": {"sceneName": "Live"},
+                },
+            )
+        )
+        await asyncio.wait_for(checking.wait(), timeout=5)
+        assert await plugin.before_panic_stop()
+        go_on.set()
+        with pytest.raises(PermissionError):
+            await call
+        switched = [d for t, d in obs_server.requests if t == "SetCurrentProgramScene"]
+        assert switched == [{"sceneName": "Technical Problems"}]
+    finally:
+        await plugin.stop()
+
+
+async def test_a_scene_switch_after_the_panic_changes_nothing(
+    obs_server: FakeObsServer, fake_client: FakeClient
+) -> None:
+    api, plugin = await _plugin(obs_server, fake_client)
+    try:
+        assert await plugin.before_panic_stop()
+        with pytest.raises(PermissionError):
+            await api.tools.call("obs.scene.switch", {"target": "Live"})
+        switched = [d for t, d in obs_server.requests if t == "SetCurrentProgramScene"]
+        assert switched == [{"sceneName": "Technical Problems"}]
+    finally:
+        await plugin.stop()
+
+
 async def test_after_panic_nothing_changes_but_reads_still_work(
     obs_server: FakeObsServer, fake_client: FakeClient
 ) -> None:
