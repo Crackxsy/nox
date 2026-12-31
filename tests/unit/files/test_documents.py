@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import lzma
 import threading
+import time
 import tracemalloc
 import zipfile
 from pathlib import Path
@@ -361,3 +362,113 @@ async def test_a_password_column_in_a_spreadsheet_is_asked_about(tmp_path: Path)
     risk, answer = await read(tmp_path, path)
 
     assert risk is Risk.HIGH and answer["ok"]
+
+
+# ---- what a check costs --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "password" + " " * 64_000,
+        "password'" + " " * 64_000,
+        "password:" + " " * 64_000,
+        "password" + " \t" * 32_000,
+        "\ttoken" + " " * 64_000 + "x",
+        "\t" + " " * 64_000,
+        "x\t" * 32_000,
+        "-----BEGIN " + "A " * 32_000,
+        "DE12" + " 1234" * 12_000 + "x",
+    ],
+    ids=[
+        "word-spaces",
+        "quote-spaces",
+        "colon-spaces",
+        "word-blanks",
+        "column-spaces",
+        "tab-spaces",
+        "cells",
+        "key-header",
+        "iban",
+    ],
+)
+def test_looking_for_secrets_costs_time_in_proportion(text: str) -> None:
+    """A file is anybody's: a pattern that tries every split of a run of blanks would hold the
+    interpreter for minutes on 256 KB."""
+    started = time.perf_counter()
+
+    looks_sensitive(Path("list.csv"), text.encode())
+
+    assert time.perf_counter() - started < 1.0
+
+
+def _declaring(path: Path, declaration: str, names: int, *, encoding: str = "utf-8") -> Path:
+    body = "".join(f"<p:n{i}/>" for i in range(names))
+    xml = f"<p:root {declaration}>{body}</p:root>"
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("word/document.xml", xml.encode(encoding))
+    return path
+
+
+def _refused_cheaply(path: Path, reason: str) -> None:
+    tracemalloc.start()
+    started = time.perf_counter()
+    try:
+        with pytest.raises(documents.DocumentError, match=reason):
+            documents.document_text(path, 1_000)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert time.perf_counter() - started < 5.0
+    assert peak < 8_000_000, peak
+
+
+@pytest.mark.parametrize(
+    "declaration",
+    [
+        'xmlns:p="{uri}"',
+        'xmlns:p = "{uri}"',
+        "xmlns:p\n=\n'{uri}'",
+        'xmlns:p="urn:x" xmlns="{uri}"',
+        'xmlns:p="{refs}"',
+    ],
+    ids=["prefixed", "spaced", "lines", "default", "character-references"],
+)
+def test_a_long_namespace_is_refused_before_the_tree_is_built(
+    tmp_path: Path, declaration: str
+) -> None:
+    """The tree writes the namespace into every different name: 100 KB of it and 300 names are
+    30 MB."""
+    written = declaration.format(uri="u" * 100_000, refs="&#117;" * 100_000)
+
+    _refused_cheaply(_declaring(tmp_path / "ns.docx", written, 300), "namespace")
+
+
+def test_a_long_namespace_in_utf16_is_refused(tmp_path: Path) -> None:
+    path = _declaring(tmp_path / "ns.docx", f'xmlns:p="{"u" * 100_000}"', 300, encoding="utf-16")
+
+    _refused_cheaply(path, "declaration or encoding")
+
+
+def test_a_namespace_of_ordinary_length_is_read(tmp_path: Path) -> None:
+    path = _declaring(tmp_path / "ns.docx", f'xmlns:p="{"u" * 256}"', 3)
+
+    assert documents.document_text(path, 1_000) == ("", False)
+
+
+@pytest.mark.parametrize(
+    ("body", "reason"),
+    [
+        ("".join(f'<a p:n{i}=""/>' for i in range(20_000)), "names"),
+        ("".join(f'<a xmlns:q="urn:{i}"/>' for i in range(500)), "namespace"),
+    ],
+    ids=["many-names", "many-namespaces"],
+)
+def test_what_multiplies_an_allowed_namespace_is_bounded_too(
+    tmp_path: Path, body: str, reason: str
+) -> None:
+    xml = f'<root xmlns:p="{"u" * 256}">{body}</root>'
+    path = package(tmp_path / "many.docx", word__document=xml)
+
+    with pytest.raises(documents.DocumentError, match=reason):
+        documents.document_text(path, 1_000)

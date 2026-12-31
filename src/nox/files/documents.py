@@ -15,6 +15,7 @@ import zipfile
 from collections.abc import Iterator
 from pathlib import Path
 from xml.etree import ElementTree
+from xml.parsers import expat
 
 __all__ = ["DOCUMENT_SUFFIXES", "DocumentError", "document_text", "is_document"]
 
@@ -28,6 +29,11 @@ MAX_PARTS = 2_000
 #: Tags in all parts read together (an element has one or two), and how deep they may nest.
 MAX_ELEMENTS = 600_000
 MAX_DEPTH = 200
+#: The tree writes the address of its namespace into every different element and attribute name,
+#: so the length of an address, the number of addresses and the number of names are bounded.
+MAX_NAMESPACE = 256
+MAX_NAMESPACES = 100
+MAX_NAMES = 5_000
 #: Only for these does `read(n)` unpack no more than it returns.
 _COMPRESSIONS = frozenset({zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED})
 
@@ -49,6 +55,8 @@ class _Package:
         self._archive = archive
         self._left = MAX_UNPACKED_BYTES
         self._tags = 2 * MAX_ELEMENTS
+        self._namespaces: set[str] = set()
+        self._tag_names: set[str] = set()
         infos = archive.infolist()
         if len(infos) > MAX_PARTS:
             raise DocumentError("it has too many parts; it is too large to read")
@@ -59,6 +67,28 @@ class _Package:
         """The parts matching `pattern`, whose one group is their number, in that order."""
         found = [(int(m.group(1)), name) for name in self.names if (m := re.match(pattern, name))]
         return [name for _, name in sorted(found)]
+
+    def _check_names(self, data: bytes) -> None:
+        """Refuse, before the tree is built, namespaces and names that would make it far larger
+        than the part. Read with the parser that builds it, so nothing is spelled around this,
+        but without namespaces: here a name stays as short as it is written."""
+
+        def element(name: str, attributes: dict[str, str]) -> None:
+            self._tag_names.add(name)
+            for key, value in attributes.items():
+                self._tag_names.add(key)
+                if key == "xmlns" or key.startswith("xmlns:"):
+                    if len(value) > MAX_NAMESPACE:
+                        raise DocumentError("it declares a namespace too long to read")
+                    self._namespaces.add(value)
+            if len(self._namespaces) > MAX_NAMESPACES:
+                raise DocumentError("it declares more namespaces than Nox reads")
+            if len(self._tag_names) > MAX_NAMES:
+                raise DocumentError("it holds more different names than Nox reads")
+
+        parser = expat.ParserCreate()
+        parser.StartElementHandler = element
+        parser.Parse(data, True)
 
     def xml(self, name: str) -> ElementTree.Element:
         info = self._parts.get(name)
@@ -78,6 +108,7 @@ class _Package:
         # UTF-8 without a zero byte, so that the declaration check below cannot be spelled around.
         if b"\x00" in data or b"<!DOCTYPE" in data or b"<!ENTITY" in data:
             raise DocumentError("it holds a declaration or encoding Nox does not read")
+        self._check_names(data)
         return ElementTree.fromstring(data)  # noqa: S314 - no DTD gets here, checked above
 
 
