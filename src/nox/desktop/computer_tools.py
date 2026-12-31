@@ -77,6 +77,7 @@ def register_computer_tools(
     timers: list[asyncio.TimerHandle] = []
 
     def end(reason: str) -> None:
+        computer.halt()
         while timers:
             timers.pop().cancel()
         computer.end_session(reason)

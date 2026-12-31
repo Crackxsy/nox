@@ -24,7 +24,7 @@ from pydantic import BaseModel, Field, model_validator
 from nox.core.logging import get_logger
 from nox.desktop import processes
 from nox.desktop.boundary import BoundaryError, check_process
-from nox.desktop.keyboard import TypingError, type_text
+from nox.desktop.keyboard import TypingError, TypingInterruptedError, type_text
 from nox.desktop.win32 import WindowInfo, WindowProbe
 from nox.security.model import Risk
 from nox.security.privacy import BUILTIN_ZONES, PrivacyService
@@ -71,9 +71,32 @@ class InputGuard(Protocol):
     def mark_input(self) -> None:
         """Synthetic input is about to go out (or just went out): arm the confirmation lock."""
 
+    def start_typing(self) -> str | None:
+        """Claim the keyboard for one text: why not, or None. Mouse and keys wait meanwhile."""
+
+    def typing_stopped(self) -> str | None:
+        """Stop hotkey, kill switch or a stop since `start_typing`: why, or None."""
+
+    def finish_typing(self) -> None:
+        """The text is done or given up."""
+
 
 class _TitleGuard:
     """Without computer use installed: still never type into a window naming Nox."""
+
+    _busy = False
+
+    def start_typing(self) -> str | None:
+        if self._busy:
+            return "Nox is already typing; wait until it is done"
+        self._busy = True
+        return None
+
+    def typing_stopped(self) -> str | None:
+        return None
+
+    def finish_typing(self) -> None:
+        self._busy = False
 
     def typing_refusal(
         self,
@@ -308,19 +331,44 @@ def _build_type(
         if refusal is not None:
             log.info("desktop.type_refused", pid=window.pid, reason=refusal)
             return {"ok": False, "error": refusal}
+        busy = guard.start_typing()
+        if busy is not None:
+            return {"ok": False, "error": busy}
+
+        def interrupt(enter: bool) -> str | None:
+            """Asked before every block of the text; the stop key last, nearest to the send."""
+            if game_pids():
+                return "a game is running; Nox does not send input anywhere while that is true"
+            now = next((w for w in probe.windows() if w.handle == window.handle), None)
+            if now is None:
+                return "that window is gone"
+            reason = guard.typing_refusal(
+                now.pid, now.title, now.handle, in_front=True, press_enter=enter
+            )
+            if reason is None:
+                reason = guard.typing_stopped()
+            if reason is None:
+                guard.mark_input()
+            return reason
+
         guard.mark_input()
         try:
-            typed = type_text(
+            typed = await type_text(
                 ref.text,
                 press_enter=ref.press_enter,
                 game_running=bool(games),
                 expected_window=window.handle,
+                interrupt=interrupt,
             )
+        except TypingInterruptedError as exc:
+            log.info("desktop.type_stopped", pid=window.pid, reason=str(exc), typed=exc.typed)
+            return {"ok": False, "error": str(exc), "characters": exc.typed}
         except TypingError as exc:
             log.info("desktop.type_failed", pid=window.pid, reason=str(exc))
             return {"ok": False, "error": str(exc)}
         finally:
             guard.mark_input()
+            guard.finish_typing()
         return {"ok": True, "window": _as_dict(window, zone_of), "characters": typed}
 
     return ToolSpec(

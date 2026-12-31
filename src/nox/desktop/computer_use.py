@@ -14,7 +14,8 @@ ends with the session. A visible notice is shown while it runs, and every action
 
 **Stop means stop.** The kill switch ends the session, and so does `stop_hotkey`
 (Ctrl+Alt+Shift+K by default), read from the key state before every single event, not only
-between actions.
+between actions. The same key, the kill switch and a stop end a `desktop.type_text` under way
+(`typing_stopped`), and while one types, mouse and keys wait.
 
 **Never while a game runs.** The rule `keyboard.py` set holds here too, checked in this module and
 not left to a caller: refused when a watched game is running anywhere, and when any game is in the
@@ -169,6 +170,9 @@ BLOCKED_COMBOS: frozenset[frozenset[str]] = frozenset(
         frozenset({"alt", "space"}),
     }
 )
+#: The shipped stop hotkey, for a caller that passes no reader of the configured one.
+DEFAULT_STOP_HOTKEY = "ctrl+alt+shift+k"
+_TYPING = "Nox is typing; wait until it is done"
 #: Seconds after Nox's last synthetic event during which a confirmation is still refused.
 CONFIRMATION_QUIET_S = 3.0
 #: Refused when Nox itself is in front: closing it would close the dialogs that guard it.
@@ -503,6 +507,18 @@ class _GuiThreadInfo(ctypes.Structure):
     )
 
 
+def _keys_down(user32: Any, vks: Sequence[int]) -> bool:
+    state = user32.GetAsyncKeyState
+    return bool(vks) and all(int(state(vk)) & 0x8000 for vk in vks)
+
+
+def hotkey_down(hotkey: str) -> bool:
+    """Whether the keys of `hotkey` are held down now. Raises where that cannot be read."""
+    if sys.platform != "win32" or not hasattr(ctypes, "windll"):
+        raise ComputerUseError("the stop hotkey cannot be read here")
+    return _keys_down(ctypes.windll.user32, stop_hotkey_vks(hotkey))
+
+
 class Win32Sender:
     """`SendInput` for one event at a time, plus the reads the guards need."""
 
@@ -560,8 +576,7 @@ class Win32Sender:
         return int(point.x), int(point.y)
 
     def stop_pressed(self) -> bool:
-        state = self._user32.GetAsyncKeyState
-        return bool(self._stop_vks) and all(int(state(vk)) & 0x8000 for vk in self._stop_vks)
+        return _keys_down(self._user32, self._stop_vks)
 
     def _send(self, event: Any) -> None:
         sent = int(self._user32.SendInput(1, ctypes.byref(event), ctypes.sizeof(_Input)))
@@ -649,6 +664,8 @@ class ComputerUse:
         focus_is_text: Callable[[], bool] | None = None,
         default_button: Callable[[], str | None] | None = None,
         runs_shell: Callable[[int], bool] | None = None,
+        stop_pressed: Callable[[], bool] | None = None,
+        stopped: Callable[[], bool] = lambda: False,
     ) -> None:
         self._enabled = enabled
         self._game_running = game_running
@@ -678,6 +695,11 @@ class ComputerUse:
         self._default_button = default_button or _default_button
         #: Whether an interactive shell runs beneath a window's process.
         self._runs_shell = runs_shell or _runs_shell
+        #: The stop hotkey and the kill switch as typing reads them (it has no sender).
+        self._stop_pressed = stop_pressed or (lambda: hotkey_down(DEFAULT_STOP_HOTKEY))
+        self._stopped = stopped
+        self._typing = False
+        self._halted = False
         self._last_event: float | None = None
 
     # -- sessions ------------------------------------------------------------------------------
@@ -744,6 +766,8 @@ class ComputerUse:
         if self._sender.stop_pressed():
             self.end_session("stop hotkey")
             raise ComputerUseError("stopped by the user's hotkey")
+        if self._typing:
+            raise ComputerUseError(_TYPING)
         return self._sender
 
     def _because(self) -> str:
@@ -761,7 +785,7 @@ class ComputerUse:
         """True while a session is open and for `CONFIRMATION_QUIET_S` after Nox's last event:
         the core then refuses an "allow" answer and privileged dashboard requests, so no click
         Nox synthesised can count as the user's decision."""
-        if self.active:
+        if self.active or self._typing:
             return True
         last = self._last_event
         return last is not None and self._clock() - last < CONFIRMATION_QUIET_S
@@ -819,6 +843,33 @@ class ComputerUse:
     def mark_input(self) -> None:
         """Typed input counts as Nox's last event: `blocks_confirmation` holds after it too."""
         self._last_event = self._clock()
+
+    def start_typing(self) -> str | None:
+        """Claim the keyboard for one text: why not, or None."""
+        if self._typing:
+            return "Nox is already typing; wait until it is done"
+        self._typing = True
+        self._halted = False
+        return None
+
+    def typing_stopped(self) -> str | None:
+        """Why a text under way stops now, or None: a stop, the kill switch or the hotkey."""
+        try:
+            if self._halted or self._stopped():
+                return "stopped"
+            if self._stop_pressed():
+                self.end_session("stop hotkey")
+                return "stopped by the user's hotkey"
+        except Exception:  # noqa: BLE001 - whether to stop cannot be read: stop
+            return "the stop hotkey cannot be read"
+        return None
+
+    def finish_typing(self) -> None:
+        self._typing = False
+
+    def halt(self) -> None:
+        """A stop: whatever is being typed ends before its next block."""
+        self._halted = True
 
     def _is_nox(self, window: tuple[Any, ...]) -> bool:
         pid, title = int(window[0]), str(window[1])
