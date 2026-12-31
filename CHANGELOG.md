@@ -16,12 +16,11 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
   `ai.providers.claude_code.allow_paid_usage` is on.
 - Every call to Claude is recorded in the audit log with time, reason, model, size and cost kind,
   never its content.
-- Saying no to Claude keeps that turn local.
+- Saying no to Claude keeps that turn local, and its question and answer out of later cloud prompts
+  and automatic memory.
 - Extra usage or an API key ends the running call everywhere, and coding sessions end in private
   or offline mode.
 - The Claude-first order written by onboarding is now read as local first.
-- Saying no to Claude also keeps that question and answer out of later cloud prompts and automatic
-  memory.
 - Switching to a privacy mode without cloud ends a running cloud answer or skill build.
 
 ### Fixed (first steps)
