@@ -4,6 +4,8 @@ Read tools (`browser.open`, `browser.read`, `browser.screenshot`) are LOW and al
 on a page (`browser.click`, `browser.type`, `browser.submit`) are MEDIUM and confirmed, and a
 "remember" is scoped to that one action on that one origin (`site:click@https://example.com`).
 `browser.*` is a cloud tool to the permission engine, so PRIVATE and OFFLINE refuse all of it.
+What the profile keeps (cookies, cache, site storage) is shown by `browserdata.size` and removed by
+`browserdata.delete` (confirmed every time) - local tools, so they work in every privacy mode.
 
 What makes it safe to point at the open web, below the model:
 
@@ -47,6 +49,8 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import ipaddress
+import os
+import shutil
 import time
 import uuid
 from collections.abc import Awaitable, Callable
@@ -71,6 +75,7 @@ __all__ = [
     "BrowserSettings",
     "judge_request",
     "page_origin",
+    "register_browser_data_tools",
     "register_browser_tools",
 ]
 
@@ -280,6 +285,23 @@ class BrowserSession:
     @property
     def current_url(self) -> str:
         return str(self._page.url) if self._page is not None else ""
+
+    # -- what the profile keeps -------------------------------------------------------------------
+
+    async def stored_bytes(self) -> int:
+        """Size of the profile and of what an interrupted deletion left of one."""
+        return await asyncio.to_thread(_profile_bytes, self._settings().profile_dir)
+
+    async def delete_data(self) -> int:
+        """Delete cookies, cache and site storage - the whole profile; the bytes freed. Waits for
+        the page action that runs. The folder is moved aside first, so a browser started meanwhile
+        gets a new, empty one, also when this call is cancelled. OSError when something stays."""
+        async with self._lock:
+            profile = _own_profile(self._settings().profile_dir)
+            await self.close()
+            size = await self.stored_bytes()
+            await asyncio.to_thread(_delete_profile, profile)
+            return size
 
     # -- lifecycle ------------------------------------------------------------------------------
 
@@ -564,6 +586,55 @@ def _prune(folder: Path, keep: int, within: Path) -> None:
             old.unlink()
 
 
+# ---- the profile ---------------------------------------------------------------------------------
+
+_ASIDE = ".deleted-"
+
+
+def _own_profile(profile_dir: str) -> Path:
+    """The profile folder, refused when it is not a full path or leads somewhere else."""
+    profile = Path(profile_dir)
+    if not profile_dir or not profile.is_absolute():
+        raise OSError("no browser profile folder is configured")
+    if profile.exists() and profile.resolve() != profile.parent.resolve() / profile.name:
+        raise OSError("the browser profile folder is a link to another place")
+    return profile
+
+
+def _leftovers(profile: Path) -> list[Path]:
+    return sorted(profile.parent.glob(profile.name + _ASIDE + "*"))
+
+
+def _profile_bytes(profile_dir: str) -> int:
+    try:
+        profile = _own_profile(profile_dir)
+    except OSError:
+        return 0
+    total = 0
+    for root in (profile, *_leftovers(profile)):
+        for folder, inner, files in os.walk(root):
+            inner[:] = [n for n in inner if not os.path.isjunction(os.path.join(folder, n))]
+            for name in files:
+                with contextlib.suppress(OSError):
+                    total += os.lstat(os.path.join(folder, name)).st_size
+    return total
+
+
+def _delete_profile(profile: Path) -> None:
+    if profile.exists():
+        aside = profile.with_name(f"{profile.name}{_ASIDE}{uuid.uuid4().hex[:8]}")
+        for attempt in range(10):  # a browser that just closed lets go a moment later
+            try:
+                profile.rename(aside)
+                break
+            except OSError:
+                if attempt == 9:
+                    raise
+                time.sleep(0.2)
+    for folder in _leftovers(profile):
+        shutil.rmtree(folder)  # never follows a link or junction out of the folder
+
+
 # ---- registration --------------------------------------------------------------------------------
 
 
@@ -721,3 +792,54 @@ def register_browser_tools(registry: ToolRegistry, session: BrowserSession) -> N
                 preview=_action_preview,
             )
         )
+
+
+class NoInput(BaseModel):
+    pass
+
+
+def register_browser_data_tools(registry: ToolRegistry, session: BrowserSession) -> None:
+    """`browserdata.size` and `browserdata.delete`, for the browser on this computer."""
+
+    async def size(_payload: dict[str, Any]) -> dict[str, Any]:
+        return {"ok": True, "bytes": await session.stored_bytes()}
+
+    async def note_size(payload: dict[str, Any]) -> None:
+        payload["stored_bytes"] = await session.stored_bytes()  # the confirmation says how much
+
+    async def delete(_payload: dict[str, Any]) -> dict[str, Any]:
+        try:
+            return {"ok": True, "bytes": await session.delete_data()}
+        except OSError as exc:
+            log.warning("browser.data_not_deleted", error=type(exc).__name__)
+            return {
+                "ok": False,
+                "error": "browser.data_not_deleted",
+                "detail": "not everything could be deleted; try again after a restart of Nox",
+            }
+
+    registry.register(
+        ToolSpec(
+            name="browserdata.size",
+            description="How much Nox's own browser keeps on disk (cookies, cache, site storage).",
+            input_model=NoInput,
+            risk=Risk.READ,
+            handler=size,
+            side_effects=False,
+            local=True,
+        )
+    )
+    registry.register(
+        ToolSpec(
+            name="browserdata.delete",
+            description="Delete what Nox's own browser keeps: cookies, cache and site storage. "
+            "Signs Nox out of every website. The user's own browser is not touched.",
+            input_model=NoInput,
+            risk=Risk.MEDIUM,
+            handler=delete,
+            side_effects=True,
+            local=True,
+            rememberable=False,
+            prepare=note_size,
+        )
+    )

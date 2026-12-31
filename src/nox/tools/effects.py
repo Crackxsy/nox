@@ -110,6 +110,7 @@ TOOL_EFFECTS: Mapping[str, ToolEffects] = {
         _ONLINE,
     ),
     "browser.screenshot": ToolEffects(network=True, captures="screen"),
+    **dict.fromkeys(("browserdata.delete", "browserdata.size"), _LOCAL),
     "camera.snapshot": ToolEffects(captures="camera"),
     "mic.record_long": ToolEffects(captures="microphone"),
     "screen.capture": _SCREEN,

@@ -372,6 +372,9 @@ titles until they are rotated out (see [Backups](#backups)).
   silent uninstall keeps it. Removing deletes what Nox made - settings, memory, backups, logs,
   models and its entries in the Credential Manager - and never the vault, the clips or files Nox
   does not know. Folders you moved outside the data folder lose only the database and backup files.
+- **Nox's own browser** (the `browser.*` tools) keeps cookies, cache and site storage in
+  `browser/profile` under Nox's home. Ask Nox how much that is (`browserdata.size`) or to delete it
+  (`browserdata.delete`, confirmed every time). Your own browser is never touched.
 - **Removed self-built skills** are moved to `skills/.trash` in the data folder, which keeps the
   last 20. Delete that folder to be rid of them.
 - **Database backups:** see [Backups](#backups) above. Deleting the data folder removes them,
