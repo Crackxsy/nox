@@ -80,6 +80,11 @@ ASKED_CLAUDE = "asked_claude"
 DECLINED_CLAUDE = "declined_claude"
 
 
+def declines_claude(text: str) -> bool:
+    """Whether the utterance says no to Claude."""
+    return _DECLINED_CLAUDE.search(text) is not None
+
+
 @dataclass(frozen=True, slots=True)
 class EscalationDecision:
     """The role the turn is sent with, and why. `reason` is empty for an ordinary chat turn."""
@@ -101,7 +106,7 @@ class EscalationPolicy:
         or 0.0 when nothing was retrieved."""
         # First, and also with escalation off: a no holds for the whole utterance, whatever a
         # later sentence says.
-        if _DECLINED_CLAUDE.search(text):
+        if declines_claude(text):
             return EscalationDecision(role=AiRole.CHAT, reason=DECLINED_CLAUDE)
         if not self.enabled:
             return EscalationDecision(role=AiRole.CHAT)
@@ -127,4 +132,5 @@ __all__ = [
     "MIN_GROUNDING_RELEVANCE",
     "EscalationDecision",
     "EscalationPolicy",
+    "declines_claude",
 ]

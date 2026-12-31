@@ -30,7 +30,7 @@ from nox.ai.errors import (
     ProviderError,
     RouterError,
 )
-from nox.ai.escalation import ASKED_CLAUDE, EscalationPolicy
+from nox.ai.escalation import ASKED_CLAUDE, EscalationPolicy, declines_claude
 from nox.ai.fastpath import FastPath
 from nox.ai.limits import ProviderLimit
 from nox.ai.notices import CLAUDE_NOT_REACHED, GAVE_UP_ON_TOOLS, failure_notice
@@ -1636,9 +1636,12 @@ class Orchestrator:
             log.warning("orchestrator.speech_failed", error=f"{type(exc).__name__}: {exc}")
 
     def _note_privacy(self, turn: Turn) -> None:
-        """Sticky privacy of the turn: private if cloud models were not allowed at any point, and
-        not to be stored at all if memory writes were not (privacy mode private, a zone)."""
-        if self.cloud_allowed is not None and not self.cloud_allowed():
+        """Sticky privacy of the turn: private if cloud models were not allowed at any point or the
+        user said no to Claude, and not to be stored at all if memory writes were not (privacy mode
+        private, a zone)."""
+        if declines_claude(turn.text) or (
+            self.cloud_allowed is not None and not self.cloud_allowed()
+        ):
             turn.private = True
         if self.private_session():
             turn.off_record = turn.unrecordable = True
