@@ -4,6 +4,7 @@
 * OBS has no privacy scene for the panic button, or a panic could not switch to it
   (`obs.privacy_scene_checked`, from the OBS plugin, or from the core when the plugin could not
   be asked).
+* A stop that was not asked for in the shell did not end everything.
 
 Each becomes a security notice: always shown, never spoken (Nox's voice may be on stream), and
 only the person dismisses it.
@@ -53,6 +54,14 @@ class SafetyNoticeRelay:
 
     async def _say(self, de: str, en: str) -> None:
         await self._service.notify("urgent", "security", self._text(de, en), speak=False)
+
+    async def stop_incomplete(self) -> None:
+        await self._say(
+            "Stopp unvollständig: nicht alles ließ sich anhalten. Beende Nox über sein Symbol "
+            "(„Beenden“); läuft dann noch etwas, melde dich ab oder starte den Rechner neu.",
+            "Stop incomplete: not everything could be stopped. Quit Nox from its icon; if "
+            "something is still running, sign out or restart the computer.",
+        )
 
     async def _on_switch_failed(self, event: Event) -> None:
         target = str(event.payload.get("target", ""))

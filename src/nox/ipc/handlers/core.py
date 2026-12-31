@@ -464,6 +464,8 @@ class CoreHandlers:
         assert self._core.security is not None
         origin = p.origin if p.origin in USER_KILL_ORIGINS else ctx.role
         report = await self._core.security.killswitch.engage(origin, p.reason)
+        if ctx.role != "shell":  # the shell reads this answer and warns itself
+            self._core.report_incomplete_stop(report)
         return {"ok": True, "report": report.model_dump(mode="json")}
 
     async def panic(self, ctx: RequestContext, p: SecurityPanic) -> dict[str, Any]:
