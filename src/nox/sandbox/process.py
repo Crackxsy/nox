@@ -26,19 +26,95 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import os
+import threading
+import time
 from collections import deque
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from pathlib import Path
 
 from nox.core.logging import get_logger
 
 log = get_logger(__name__)
 
-__all__ = ["MessageTooLarge", "ProcessIo", "RestartPolicy", "SandboxProcess"]
+__all__ = [
+    "DiskWatch",
+    "MessageTooLarge",
+    "ProcessIo",
+    "RestartPolicy",
+    "SandboxProcess",
+    "folder_bytes",
+]
 
 _CHUNK = 64 * 1024
 #: Chunks the stdout queue holds before the pump stops reading (and the child blocks on write).
 _QUEUE_CHUNKS = 64
+#: Pause between two measurements of a work directory; longer when measuring one takes long.
+_DISK_INTERVAL_S = 0.25
+
+
+def folder_bytes(folder: str | Path) -> int:
+    """The bytes of the files below `folder`. Links and junctions are not followed."""
+    total = 0
+    pending = [str(folder)]
+    while pending:
+        with contextlib.suppress(OSError), os.scandir(pending.pop()) as entries:
+            for entry in entries:
+                with contextlib.suppress(OSError):
+                    if entry.is_dir(follow_symlinks=False):
+                        if not entry.is_junction():
+                            pending.append(entry.path)
+                        continue
+                    try:
+                        # Not `entry.stat()`: on NTFS the listing keeps the old size of a file
+                        # that is still being written.
+                        total += os.lstat(entry.path).st_size
+                    except PermissionError:
+                        total += entry.stat(follow_symlinks=False).st_size
+    return total
+
+
+class DiskWatch:
+    """Calls `kill` once `folder` holds more than `limit` bytes beyond `before`."""
+
+    def __init__(
+        self, folder: str | Path, before: int, limit: int, kill: Callable[[], object]
+    ) -> None:
+        self.exceeded = False
+        self._folder = folder
+        self._before = before
+        self._limit = limit
+        self._kill = kill
+        self._done = threading.Event()
+        self._thread = threading.Thread(target=self._watch, name="nox-sandbox-disk", daemon=True)
+        self._thread.start()
+
+    def _over(self) -> bool:
+        if folder_bytes(self._folder) - self._before <= self._limit:
+            return False
+        self.exceeded = True
+        log.warning("sandbox.disk_limit", limit_bytes=self._limit)
+        return True
+
+    def _watch(self) -> None:
+        pause = _DISK_INTERVAL_S
+        while not self._done.wait(pause):
+            started = time.monotonic()
+            if self._over():
+                with contextlib.suppress(OSError, RuntimeError):  # already gone
+                    self._kill()
+                return
+            pause = max(_DISK_INTERVAL_S, 10 * (time.monotonic() - started))
+
+    def close(self) -> None:
+        self._done.set()
+        self._thread.join(timeout=10.0)
+
+    def finish(self) -> bool:
+        """Stop watching and look once more; True when the limit was passed."""
+        self.close()
+        return self.exceeded or self._over()
 
 
 class MessageTooLarge(ValueError):  # noqa: N818 - parallels SandboxUnavailable

@@ -65,6 +65,7 @@ import sys
 import tempfile
 import threading
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -84,7 +85,7 @@ from nox.sandbox.model import (
     SandboxMode,
     SandboxUnavailable,
 )
-from nox.sandbox.process import ProcessIo
+from nox.sandbox.process import DiskWatch, ProcessIo, folder_bytes
 from nox.sandbox.wfp import FORWARDER_PORTS, ports_by_sid
 
 if TYPE_CHECKING:
@@ -1088,6 +1089,7 @@ class WindowsSandbox:
         forwarder: Spawned | None = None
         identity: tuple[int, float] | None = None
         watch: _PortWatch | None = None
+        disk: DiskWatch | None = None
         try:
             port: int | None = None
             ports = range(0)
@@ -1096,6 +1098,7 @@ class WindowsSandbox:
                     work, proxy_socket, limits, sid
                 )
             env = self._child_env(work, port, extra_env, proxy_auth)
+            before = await asyncio.to_thread(folder_bytes, work)
             try:
                 spawned = self._w.spawn(
                     argv,
@@ -1110,7 +1113,10 @@ class WindowsSandbox:
             try:
                 if port is not None and identity is not None:
                     watch = _PortWatch(port, identity, ports, spawned.kill)
+                disk = DiskWatch(work, before, limits.disk_bytes, spawned.kill)
                 result = await asyncio.to_thread(_collect, spawned, limits)
+                if await asyncio.to_thread(disk.finish):
+                    result = replace(result, disk_exceeded=True)
                 if watch is not None and watch.problem is not None:
                     raise SandboxUnavailable(
                         f"the run was ended: {watch.problem} while it ran (failing closed)"
@@ -1119,6 +1125,8 @@ class WindowsSandbox:
             finally:
                 if watch is not None:
                     watch.close()
+                if disk is not None:
+                    disk.close()  # before the handles it would use are closed
                 spawned.close()
                 _close_fds(spawned)
         finally:
@@ -1180,6 +1188,7 @@ class WindowsSandbox:
                     work, proxy_socket, limits, sid
                 )
             env = self._child_env(work, port, extra_env, proxy_auth)
+            before = await asyncio.to_thread(folder_bytes, work)
             spawned = self._w.spawn(
                 argv,
                 cwd=str(work),
@@ -1204,6 +1213,7 @@ class WindowsSandbox:
             # A long-running server: its forwarder's ports are watched for as long as it lives;
             # a foreign listener there ends it (the caller sees the process exit).
             watch.append(_PortWatch(port, identity, ports, spawned.kill))
+        disk = DiskWatch(work, before, limits.disk_bytes, spawned.kill)
         stdin_fd: list[int | None] = [spawned.stdin_fd]
         lanes = {name: _Lane(f"nox-sbx-{spawned.pid}-{name}") for name in ("out", "err", "in")}
         waiter = _Lane(f"nox-sbx-{spawned.pid}-wait")
@@ -1234,6 +1244,7 @@ class WindowsSandbox:
 
         async def cleanup() -> None:
             close_in()
+            disk.close()  # before the handles it would use are closed
             for fd in (spawned.stdout_fd, spawned.stderr_fd):
                 with contextlib.suppress(OSError):
                     os.close(fd)
