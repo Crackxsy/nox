@@ -127,7 +127,11 @@ M_OBS_PANIC = "nox/obs/panic"
 FEATURE_VOICE = "voice"
 FEATURE_OVERLAY = "overlay"
 FEATURE_OBS_PANIC = "obs_panic"
-FEATURES: frozenset[str] = frozenset({FEATURE_VOICE, FEATURE_OVERLAY, FEATURE_OBS_PANIC})
+#: node -> core: a computer-use session there is bound to the program `session_start` names.
+FEATURE_SESSION_PROGRAM = "session_program"
+FEATURES: frozenset[str] = frozenset(
+    {FEATURE_VOICE, FEATURE_OVERLAY, FEATURE_OBS_PANIC, FEATURE_SESSION_PROGRAM}
+)
 
 #: Everything a node may send to the core - the role `node` allow-list. Anything else is answered
 #: with "method not found", counted, and after a few the connection is closed.

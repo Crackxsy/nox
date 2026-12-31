@@ -17,6 +17,7 @@ from nox.node.device.home import NodeHome
 from nox.node.device.keystore import NodeKeyStore
 from nox.node.device.tools import default_tools
 from nox.node.device.world.catalogue import world_tools
+from nox.node.hub.install.control import binds_sessions
 from nox.node.hub.install.zones import own_zones, send_zones
 from nox.node.wire import protocol as p
 from nox.node.wire.manifest import NodeManifest
@@ -186,3 +187,35 @@ async def test_the_call_goes_out_once_the_node_holds_the_zones(tmp_path: Path) -
 
     assert result.get("error") is None
     assert order == ["zones", "computer.keys"]
+
+
+# ---- an older node that cannot bind a session ----------------------------------------------------
+
+
+def test_this_release_says_that_it_binds_sessions_to_a_program() -> None:
+    assert p.FEATURE_SESSION_PROGRAM in p.FEATURES
+
+
+@pytest.mark.parametrize(
+    ("features", "binds"), [(["session_program", "voice"], True), (["voice"], False), ([], False)]
+)
+def test_the_core_reads_it_from_the_nodes_hello(features: list[str], binds: bool) -> None:
+    session = SimpleNamespace(hello=SimpleNamespace(features=features))
+    assert binds_sessions(SimpleNamespace(session=session)) is binds  # type: ignore[arg-type]
+
+
+async def test_an_older_node_is_told_to_update_before_anything_is_sent(tmp_path: Path) -> None:
+    calls: list[str] = []
+
+    async def answer(entry: Any, tool: str, args: Any, **_kwargs: Any) -> dict[str, Any]:
+        calls.append(tool)
+        return {"device": "Laptop", "result": {"ok": True}}
+
+    specs, _registry, control, _granted = routed_specs(
+        tmp_path, None, answer, binds_program=lambda _entry: False
+    )
+    result = await route_call(specs, "computer.session_start", START)
+
+    assert result["ok"] is False and result["error"] == "node.update_required"
+    assert "Nox auf dem PC" in result["detail"] and "aktualisieren" in result["detail"]
+    assert calls == [] and not control.locked(LAPTOP)

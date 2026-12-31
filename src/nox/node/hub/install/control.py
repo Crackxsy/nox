@@ -33,6 +33,7 @@ from nox.node.hub.registry import NodeEntry, NodeRegistry
 from nox.node.hub.satellites import SatelliteHub
 from nox.node.hub.session_access import NodeSessionCondition
 from nox.node.hub.world_routes import NodeActions, NodeControl, NodeLookups, world_specs
+from nox.node.wire import protocol as p
 from nox.node.wire.addresses import all_local_addresses
 from nox.security._events import publish_nowait
 from nox.security.access import Allow, ClientKind
@@ -43,6 +44,7 @@ log = get_logger(__name__)
 __all__ = [
     "ReleaseRequest",
     "attach_control",
+    "binds_sessions",
     "build_world",
     "connection_hook",
     "watch_sessions",
@@ -55,6 +57,13 @@ WATCH_INTERVAL_S = 1.0
 
 class ReleaseRequest(BaseModel):
     pin: str | None = Field(default=None, max_length=128)
+
+
+def binds_sessions(entry: NodeEntry) -> bool:
+    """Whether this node binds a session to a program (its hello says so). Without a connection
+    there is nothing to tell apart: the call itself answers that the device is offline."""
+    session = entry.session
+    return session is None or p.FEATURE_SESSION_PROGRAM in session.hello.features
 
 
 def connection_hook(
@@ -220,6 +229,7 @@ def build_world(
         captures_within=trusted_folder(config.paths),
         privacy=lambda: security.privacy,
         share_zones=share_zones,
+        binds_program=binds_sessions,
     )
     return specs, control
 

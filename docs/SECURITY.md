@@ -250,11 +250,15 @@ target:
   confirmation shows it, and every event goes only into its windows (the front window and, for the
   pointer, the window under it). Another program in front after the first action ends the session;
   before the first action it is only refused. A program name is what is compared, so every window
-  of that program counts.
+  of that program counts. For a store app the app's own process inside the Windows frame
+  (`ApplicationFrameHost.exe`) counts, and the frame itself cannot be named. A node whose version
+  cannot bind a session is not sent the call; the answer says to update Nox there.
   `desktop.type_text` sends its text in blocks of 20 characters and asks before each one again:
   stop hotkey, kill switch, a stop, a game, a waiting confirmation, the foreground window and the
   checks on that window below. It stops there and says how much had been typed; only one text is
-  typed at a time, and mouse and keys wait meanwhile.
+  typed at a time, and mouse and keys wait meanwhile. A title that the program makes from the
+  first typed line is not judged as a new window while the text is going out; a change of process,
+  or any other title, still is.
 
   The user ends the session with the stop hotkey, which this module never sends, and then answers. Every
   combination with the Windows key, Ctrl+Esc, Alt+Tab, Alt+Esc, Alt+Space, Ctrl+Alt+Del,

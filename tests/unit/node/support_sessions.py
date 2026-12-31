@@ -137,6 +137,7 @@ def routed_specs(
     *,
     linked: str | None = BROWSER,
     share_zones: Callable[..., Awaitable[bool]] | None = None,
+    binds_program: Callable[..., bool] | None = None,
 ) -> tuple[dict[str, Any], FakeRegistry, NodeControl, list[Any]]:
     """The core's routed tools for one laptop whose answers come from `answer`, with the
     registry, the session control and the grants they produce."""
@@ -171,6 +172,7 @@ def routed_specs(
         captures_root=lambda: tmp_path / "captures",
         privacy=lambda: privacy,
         share_zones=share_zones,
+        binds_program=binds_program,
     )
     return {s.name: s for s in specs}, registry, control, [granted, notices, ends]
 

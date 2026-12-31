@@ -925,6 +925,23 @@ def _zones_first(share: ShareZones, inner: NodeAround | None) -> NodeAround:
     return around
 
 
+def _current_node_only(binds: Callable[[NodeEntry], bool], inner: NodeAround) -> NodeAround:
+    """An older node would only answer "invalid arguments" to the program a session names."""
+
+    async def around(entry: NodeEntry, args: dict[str, Any], call: NodeCall) -> dict[str, Any]:
+        if not binds(entry):
+            return {
+                "ok": False,
+                "error": "node.update_required",
+                "detail": f"Nox auf dem PC {entry.label} aktualisieren: diese Version kann eine "
+                "Sitzung noch nicht an ein Programm binden. Es wurde nichts gesendet.",
+                "device": entry.label,
+            }
+        return await inner(entry, args, call)
+
+    return around
+
+
 def _fixed(risk: Risk) -> Callable[[dict[str, Any]], Risk]:
     return lambda _payload: risk
 
@@ -939,6 +956,7 @@ def world_specs(
     privacy: Callable[[], Any],
     captures_within: Path | None = None,
     share_zones: ShareZones | None = None,
+    binds_program: Callable[[NodeEntry], bool] | None = None,
 ) -> list[ToolSpec]:
     """The routable specs of the world tools, each the core's own tool when the call stays here."""
 
@@ -952,6 +970,9 @@ def world_specs(
         around = route.around
         if share_zones is not None and route.name in _INPUT_ROUTES:
             around = _zones_first(share_zones, around)
+        if binds_program is not None and route.name == "computer.session_start":
+            assert around is not None
+            around = _current_node_only(binds_program, around)
         specs.append(
             routed_spec(
                 name=route.name,
