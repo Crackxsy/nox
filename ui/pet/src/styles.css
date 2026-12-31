@@ -299,6 +299,12 @@ body {
   line-height: 0;
 }
 
+/* Not painted: marks where the figure stands, for clicks beside it (`hitRegions.ts`). */
+.pet-hitbox {
+  position: absolute;
+  pointer-events: none;
+}
+
 .pet-figure-canvas {
   display: block;
   background: transparent;

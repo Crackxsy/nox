@@ -10,6 +10,7 @@ import { showCombo } from '../combo';
 import { type Key, type Lang, type T, fill } from '../i18n';
 import { type IpcClient, api } from '../ipc';
 import { parseEditableConfig, parseHealthReport, parseVoiceModelStatus } from '../model';
+import type { Heard } from './firstRunHeard';
 
 interface Facts {
   key: string;
@@ -50,7 +51,38 @@ async function readFacts(client: IpcClient): Promise<Facts> {
   };
 }
 
-export function TalkStep({ t, lang, client }: { t: T; lang: Lang; client: IpcClient | null }) {
+/** "Say hello": what arrived, and what to check when nothing does. */
+function Probe({ t, heard }: { t: T; heard: Heard | null }) {
+  let lines: string[];
+  if (!heard) lines = [t('first_probe_waiting')];
+  else if (heard.kind === 'listening') lines = [t('first_probe_listening')];
+  else if (heard.kind === 'unclear') lines = [t('first_probe_unclear')];
+  else {
+    lines = [
+      fill(t('first_probe_heard'), heard.text),
+      t(heard.addressed ? 'first_probe_answer' : 'first_probe_not_addressed'),
+    ];
+  }
+  return (
+    <div role="status" data-testid="first-talk-probe">
+      {lines.map((line) => (
+        <p key={line}>{line}</p>
+      ))}
+    </div>
+  );
+}
+
+export function TalkStep({
+  t,
+  lang,
+  client,
+  heard = null,
+}: {
+  t: T;
+  lang: Lang;
+  client: IpcClient | null;
+  heard?: Heard | null;
+}) {
   const [facts, setFacts] = useState<Facts | null>(null);
 
   useEffect(() => {
@@ -86,6 +118,8 @@ export function TalkStep({ t, lang, client }: { t: T; lang: Lang; client: IpcCli
         facts.restart && <p className="alert">{t('first_talk_restart')}</p>
       )}
       {facts.trouble && <p className="alert">{t(facts.trouble)}</p>}
+      {/* Only when a spoken sentence can arrive at all. */}
+      {!facts.micOff && !facts.restart && facts.missing.length === 0 && <Probe t={t} heard={heard} />}
       <p>{t('first_talk_type')}</p>
     </>
   );

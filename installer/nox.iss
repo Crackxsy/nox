@@ -140,8 +140,9 @@ Root: HKCU64; Subkey: "Software\Classes\AppUserModelId\Nox.Node"; Flags: deletek
 ; Everything here that runs code from {app} (which the user's account can change) runs as the
 ; original, non-elevated user (runasoriginaluser) - also when Setup itself was started elevated.
 ; installer/test: tests/unit/installer/test_install_start.py checks that rule.
-; Optional immediate first start after install finishes (unchecked by default - never surprise-run).
-Filename: "{app}\runtime\pythonw.exe"; Parameters: """{app}\app\start_nox.pyw"""; WorkingDir: "{app}\app"; Description: "{cm:LaunchProgram,Nox}"; Flags: nowait postinstall skipifsilent unchecked runasoriginaluser; Check: IsCoreMode
+; The first start right after installing. Ticked: somebody who clicks "Finish" expects to meet
+; Nox, which then guides them through the setup; unticking it starts nothing.
+Filename: "{app}\runtime\pythonw.exe"; Parameters: """{app}\app\start_nox.pyw"""; WorkingDir: "{app}\app"; Description: "{cm:LaunchProgram,Nox}"; Flags: nowait postinstall skipifsilent runasoriginaluser; Check: IsCoreMode
 ; A core installed over a node: the node's logon task goes (the uninstall log of the node install
 ; is overwritten by this one, UninstallLogMode=overwrite, so uninstalling could not remove it).
 Filename: "{sys}\schtasks.exe"; Parameters: "/End /TN ""Nox Node"""; Flags: runhidden waituntilterminated runasoriginaluser; Check: IsCoreMode
@@ -173,14 +174,16 @@ Type: filesandordirs; Name: "{app}\sandbox"
 Type: filesandordirs; Name: "{localappdata}\Nox\node\app"
 
 [CustomMessages]
+english.WhereIsNox=You find Nox as an icon at the bottom right, next to the clock. On Windows 11 it is often hidden behind the small arrow (^). Right-click the icon to open the dashboard.
+german.WhereIsNox=Du findest Nox als Symbol unten rechts neben der Uhr. Unter Windows 11 steckt es oft hinter dem kleinen Pfeil (^). Mit einem Rechtsklick auf das Symbol öffnest du das Dashboard.
 english.PinResetName=Nox - reset the PIN
 german.PinResetName=Nox – PIN zurücksetzen
 english.SandboxRulesGroup=Security:
 german.SandboxRulesGroup=Sicherheit:
 english.SandboxRulesTask=Keep sandboxed commands away from this computer's local services and the home network (asks for administrator rights once)
 german.SandboxRulesTask=Sandbox von lokalen Diensten dieses Computers und vom Heimnetz fernhalten (fragt einmal nach Administratorrechten)
-english.SandboxRulesFailed=The sandbox network rules were not added (%1).%n%nNox works without them, but on this Windows build it then runs shell commands only if you accept the weaker sandbox in its settings. To add the rules later, run this setup again.
-german.SandboxRulesFailed=Die Netzwerkregeln der Sandbox wurden nicht angelegt (%1).%n%nNox funktioniert auch ohne sie, führt Befehle auf diesem Windows-Build dann aber nur aus, wenn du die schwächere Sandbox in den Einstellungen akzeptierst. Später nachholen: dieses Setup erneut ausführen.
+english.SandboxRulesFailed=The extra protection could not be set up (%1).%n%nNox still works. On some Windows versions it then does not run any commands on this PC. To catch up, simply run this setup again.
+german.SandboxRulesFailed=Der zusätzliche Schutz konnte nicht eingerichtet werden (%1).%n%nNox funktioniert trotzdem. Auf manchen Windows-Versionen führt es dann aber keine Befehle auf diesem PC aus. Zum Nachholen starte dieses Setup einfach noch einmal.
 english.SandboxRulesUninstallAsk=%1%n%nRemoving them needs administrator rights once: Windows will ask next. Remove Nox's sandbox network rules now?%n%n(If you say no, they stay until you run an administrator prompt with the command shown by "nox sandbox firewall remove".)
 german.SandboxRulesUninstallAsk=%1%n%nZum Entfernen braucht es einmal Administratorrechte: Windows fragt gleich danach. Die Netzwerkregeln der Nox-Sandbox jetzt entfernen?%n%n(Bei Nein bleiben sie bestehen, bis du den Befehl von "nox sandbox firewall remove" in einer Administrator-Eingabeaufforderung ausführst.)
 english.SandboxRulesUninstallFound=This setup did not add sandbox network rules itself, but Windows still has rules from Nox (from an older version or added by hand).
@@ -352,6 +355,19 @@ begin
     Result := Trim(PairPage.Values[0]);
   if Result = '' then
     Result := Trim(ExpandConstant('{param:PAIR|}'));
+end;
+
+{ The last page says where Nox went: only an icon near the clock, which nobody looks for. }
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if (CurPageID = wpFinished) and IsCoreMode() then
+  begin
+    WizardForm.FinishedLabel.Caption := WizardForm.FinishedLabel.Caption + #13#10#13#10 +
+      CustomMessage('WhereIsNox');
+    WizardForm.FinishedLabel.AdjustHeight;
+    WizardForm.RunList.Top := WizardForm.FinishedLabel.Top + WizardForm.FinishedLabel.Height +
+      ScaleY(12);
+  end;
 end;
 
 procedure InitializeWizard();

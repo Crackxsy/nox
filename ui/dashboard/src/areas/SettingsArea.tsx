@@ -59,6 +59,9 @@ const HealthHistoryTable = lazy(() =>
 const RemoteMaintenance = lazy(() =>
   import('./settings/RemoteMaintenance').then((m) => ({ default: m.RemoteMaintenance })),
 );
+const AboutTile = lazy(() =>
+  import('../pages/settings/AboutTile').then((m) => ({ default: m.AboutTile })),
+);
 // And the delete buttons of the privacy page, with the PIN copy the page fetches anyway.
 const DataTile = lazy(() =>
   withPinCopy(() => import('../pages/settings/DataTile')).then((m) => ({ default: m.DataTile })),
@@ -364,6 +367,9 @@ export default function SettingsArea(props: SettingsAreaProps) {
         <>
           <Suspense fallback={null}>
             <HealthTable t={t} lang={lang} state={state} />
+          </Suspense>
+          <Suspense fallback={null}>
+            <AboutTile t={t} client={client} device={device} version={state.health?.build?.version} />
           </Suspense>
           <Suspense fallback={null}>
             <RemoteMaintenance t={t} lang={lang} client={client} />

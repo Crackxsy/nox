@@ -26,6 +26,7 @@ import { LEARN_PATH, MIC_PATH, MemoryStep, MicStep } from './FirstRunConsent';
 import { TalkStep } from './FirstRunTalk';
 import { ThinkStep, useThinking } from './FirstRunThinking';
 import { markFirstRunDone, markFirstRunOpen } from './firstRunFlag';
+import type { Heard } from './firstRunHeard';
 
 const PinManage = lazy(() => withPinCopy(() => import('../pages/settings/PinManage')));
 
@@ -113,9 +114,11 @@ export interface FirstRunProps {
   /** The privacy level in force now: shown until one is chosen, so "Weiter" never changes it unasked. */
   currentPrivacy?: string | null;
   onDone: () => void;
+  /** What Nox heard last, for the "say hello" on the final page. */
+  heard?: Heard | null;
 }
 
-export default function FirstRun({ t, lang, client, currentPrivacy, onDone }: FirstRunProps) {
+export default function FirstRun({ t, lang, client, currentPrivacy, onDone, heard = null }: FirstRunProps) {
   const base = useId();
   const [index, setStep] = useState(0);
   const step = STEPS[index]!;
@@ -302,7 +305,7 @@ export default function FirstRun({ t, lang, client, currentPrivacy, onDone }: Fi
             </Suspense>
           )}
           {step === 'pin' && pinPending && <p className="hint">{t('first_pin_unsaved')}</p>}
-          {step === 'talk' && <TalkStep t={t} lang={lang} client={client} />}
+          {step === 'talk' && <TalkStep t={t} lang={lang} client={client} heard={heard} />}
           {step === 'download' && (
             <>
               <p className="hint">{t('ux_first_download_hint')}</p>

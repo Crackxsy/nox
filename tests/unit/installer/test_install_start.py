@@ -199,3 +199,75 @@ def test_only_the_program_itself_decides_what_of_the_data_goes() -> None:
     text = (REPO / "installer" / "nox.iss").read_text(encoding="utf-8-sig")
     deleted = text[text.index("[UninstallDelete]") : text.index("[CustomMessages]")]
     assert "{userappdata}" not in deleted and "vault" not in deleted.split("\nType:", 1)[1]
+
+
+# -- newcomers (BEF-erlebnis-E023, E003, E113, E009) ----------------------------------------------
+
+
+def _start_log(local_appdata: Path) -> str:
+    return (local_appdata / "Nox" / "startup-error.log").read_text(encoding="utf-8")
+
+
+def test_launcher_says_why_the_supervisor_gave_up(tmp_path: Path) -> None:
+    body = (
+        "START_PROBLEM = ''\n\n"
+        "def main():\n"
+        "    global START_PROBLEM\n"
+        "    START_PROBLEM = 'Nox laeuft schon.'\n"
+        "    return 1\n"
+    )
+    app = _fake_app(tmp_path, body)
+    result = _launch(app, tmp_path / "lad")
+    assert result.returncode == 1
+    assert "Nox laeuft schon." in _start_log(tmp_path / "lad")
+
+
+@pytest.mark.parametrize(
+    "body",
+    ["def main():\n    return 3\n", "def main():\n    raise SystemExit(3)\n"],
+)
+def test_launcher_never_ends_silently_with_an_error_code(tmp_path: Path, body: str) -> None:
+    app = _fake_app(tmp_path, body)
+    result = _launch(app, tmp_path / "lad")
+    assert result.returncode == 3
+    assert "3" in _start_log(tmp_path / "lad")
+
+
+@pytest.mark.parametrize(
+    "body",
+    ["def main():\n    return 130\n", "def main():\n    raise SystemExit(0)\n"],
+)
+def test_launcher_stays_quiet_when_nothing_went_wrong(tmp_path: Path, body: str) -> None:
+    app = _fake_app(tmp_path, body)
+    _launch(app, tmp_path / "lad")
+    assert not (tmp_path / "lad" / "Nox" / "startup-error.log").exists()
+
+
+def _iss() -> str:
+    return (REPO / "installer" / "nox.iss").read_text(encoding="utf-8-sig")
+
+
+def test_finishing_the_setup_starts_nox_unless_unticked() -> None:
+    lines = [
+        line
+        for line in _section(_iss(), "Run")
+        if "start_nox.pyw" in line and "postinstall" in line
+    ]
+    assert len(lines) == 1
+    assert "unchecked" not in lines[0]
+    assert "skipifsilent" in lines[0]  # a silent install still starts nothing
+
+
+def test_the_finished_page_says_where_nox_is() -> None:
+    script = _iss()
+    for language in ("english", "german"):
+        assert f"\n{language}.WhereIsNox=" in script
+    assert "wpFinished" in script and "CustomMessage('WhereIsNox')" in script
+
+
+def test_the_sandbox_message_points_nowhere_that_does_not_exist() -> None:
+    lines = [line for line in _iss().splitlines() if ".SandboxRulesFailed=" in line]
+    assert len(lines) == 2
+    for line in lines:
+        assert "weaker sandbox" not in line and "Sandbox in den Einstellungen" not in line
+        assert "settings" not in line.lower() and "Einstellungen" not in line

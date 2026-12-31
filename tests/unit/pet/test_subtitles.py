@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from typing import Any
 
@@ -9,7 +10,7 @@ import pytest
 
 from nox.core.config import NoxConfig
 from nox.core.events import E, Event, validate_payload
-from nox.pet.subtitles import MAX_CHARS, Subtitles, caption_text
+from nox.pet.subtitles import MAX_CHARS, Subtitles, caption_text, reading_s
 from tests.unit.fakes import FakeBus, FakeState, wait_until
 
 HOME = "/ho" + "me"  # built in two pieces: the privacy guard scans for user paths
@@ -23,6 +24,7 @@ def make(
     linger_s: float = 0.02,
     game_locked: Callable[[], bool] | None = None,
     stream_live: Callable[[], bool] = lambda: False,
+    clock: Callable[[], float] | None = None,
 ) -> tuple[Subtitles, FakeBus, FakeState, NoxConfig]:
     config = NoxConfig()
     config.pet.subtitles = on
@@ -35,6 +37,7 @@ def make(
         stream_live=stream_live,
         linger_s=linger_s,
         game_locked=game_locked,
+        **({} if clock is None else {"clock": clock}),
     )
     captions.start()
     return captions, bus, state, config
@@ -653,3 +656,46 @@ def test_a_caption_shows_numbers_places_and_names_as_they_are_said(
 ) -> None:
     monkeypatch.setenv("USERNAME", "mustermann")
     assert caption_text(sentence) == sentence
+
+
+#: Long enough for several pieces on the pet page (`ui/pet/src/captionLogic.ts`).
+LONG = ("Heute Abend bleibt es in der Stadt trocken und ruhig. " * 8).strip()[:400]
+
+
+PIECES_S = 28.0714
+
+
+async def finish(bus: FakeBus, uid: str = "u1") -> None:
+    await bus.publish(Event(name=E.TTS_FINISHED, payload={"utterance_id": uid, "ok": True}))
+
+
+async def test_a_long_caption_stays_until_its_last_piece_was_up() -> None:
+    now = [100.0]
+    _, bus, _, _ = make(linger_s=0.02, clock=lambda: now[0])
+    await say(bus, LONG)
+    now[0] += 5.0  # the voice was done long before the page showed every piece
+    await finish(bus)
+    await asyncio.sleep(0.2)
+    assert cleared(bus) == []
+
+
+async def test_a_long_caption_that_was_read_to_the_end_goes_as_usual() -> None:
+    now = [100.0]
+    _, bus, _, _ = make(linger_s=0.02, clock=lambda: now[0])
+    await say(bus, LONG)
+    now[0] += 120.0
+    await finish(bus)
+    await wait_until(lambda: bool(cleared(bus)), what="the caption to go")
+
+
+async def test_an_interrupted_long_caption_still_goes_at_once() -> None:
+    _, bus, _, _ = make()
+    await say(bus, LONG)
+    await bus.publish(Event(name=E.TTS_INTERRUPTED, payload={"utterance_id": "u1"}))
+    assert cleared(bus) == [{"utterance_id": "u1"}]
+
+
+def test_the_core_times_the_pieces_like_the_page() -> None:
+    # the same text and the same total as in `ui/pet/src/__tests__/captions.test.tsx`
+    assert reading_s(LONG) == pytest.approx(PIECES_S, abs=0.01)
+    assert reading_s(SENTENCE) == 0.0

@@ -209,6 +209,8 @@ def test_onboard_cli_in_german_asks_and_answers_in_german_only(
 
     Half a wizard in each language is what a first start must never look like.
     """
+    # the real command depends on whether this installation's `nox` is on PATH
+    monkeypatch.setattr("nox.onboarding.wizard.start_command", lambda: "nox supervisor")
     _, german = _run_onboard(monkeypatch, tmp_path, SKIP_EVERYTHING)
     assert "Datenordner" in german and "Vault-Ordner" in german
     assert "So geht es weiter:" in german and "nox supervisor" in german
