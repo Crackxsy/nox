@@ -30,6 +30,7 @@ __all__ = [
     "Monitor",
     "Rect",
     "corrected_rect",
+    "fitted_rect",
     "initial_rect",
     "pick_monitor",
     "without_monitor",
@@ -150,6 +151,12 @@ def corrected_rect(window: Rect, setting: str, monitors: Sequence[Monitor]) -> R
     if visible >= window.area * MIN_VISIBLE_FRACTION:
         return window
     return _inside(window, _nearest(window, monitors))
+
+
+def fitted_rect(window: Rect, monitors: Sequence[Monitor]) -> Rect:
+    """`window` fully inside the monitor it is mostly on; unchanged without monitor information.
+    For a window that grew: unlike a drag, that must not push it over an edge."""
+    return _inside(window, _nearest(window, monitors)) if monitors else window
 
 
 def initial_rect(

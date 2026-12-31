@@ -56,6 +56,7 @@ from nox.shell.pet_layout import (
     Monitor,
     Rect,
     corrected_rect,
+    fitted_rect,
     initial_rect,
     without_monitor,
 )
@@ -202,7 +203,8 @@ class PetWindow(QWidget):
         return round(width * self._zoom), round(height * self._zoom)
 
     def set_size(self, name: str) -> None:
-        """Change the size step: the figure keeps standing where it stood (bottom middle)."""
+        """Change the size step: the figure keeps standing where it stood (bottom middle), as
+        far as its screen allows."""
         self._zoom = SIZES.get(name, SIZES[DEFAULT_SIZE])
         width, height = self._scaled()
         x = self.x() + (self.width() - width) // 2
@@ -210,8 +212,8 @@ class PetWindow(QWidget):
         self.resize(width, height)
         self.view.setGeometry(0, 0, width, height)  # a hidden window gets no resize event
         self.view.setZoomFactor(self._zoom)
-        self.move(x, y)
-        self.keep_visible(notify=False)
+        fitted = fitted_rect(Rect(x, y, width, height), self._monitors())
+        self.move(fitted.x, fitted.y)
         if self._on_moved is not None:
             self._on_moved(self.x(), self.y())
 
