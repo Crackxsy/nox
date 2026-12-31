@@ -497,6 +497,8 @@ class CoreHandlers:
         pin = self._core.security.pin
         if pin.is_set():
             status = await pin.verify_pin_async(p.current_pin, by=ctx.role)
+            if status.not_in_store:  # no entry can be right: say what helps instead
+                raise IpcError(ERR_PERMISSION, status.reason, details={"reason": "not_in_store"})
             if not status.ok:
                 reason = "locked" if status.locked else "wrong_pin"
                 raise IpcError(
