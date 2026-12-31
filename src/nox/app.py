@@ -122,6 +122,7 @@ from nox.settings.first_start import keep_microphone_closed_until_asked
 from nox.skills.worker_launch import SkillWorkerLauncher, sandbox_factory_for
 from nox.stream.booking import FunkenBooking
 from nox.stream.funken import FunkenService
+from nox.stream.outgoing import build_outgoing_guard, core_on_air
 from nox.stream.responder import StreamResponder
 from nox.stream.sessions import StreamSessionService
 from nox.supervisor.client import SupervisorClient
@@ -559,9 +560,7 @@ class NoxCore:
             config,
             self.state,
             privacy_mode=self._privacy_mode,
-            stream_live=lambda: (
-                self.stream_sessions.is_active() if self.stream_sessions is not None else True
-            ),
+            stream_live=lambda: core_on_air(self),
             game_locked=lambda: game_guard.lock() is not None,
         )
         self.subtitles.start()
@@ -578,7 +577,10 @@ class NoxCore:
             self.security.privacy.mode.value,
             session_id=self.session_id,
         )
-        self.speaker = WorkerSpeaker(self.hub, lambda: self.workers.client_id("voice"))
+        guard = build_outgoing_guard(self)
+        self.speaker = WorkerSpeaker(
+            self.hub, lambda: self.workers.client_id("voice"), screen=guard.speech
+        )
         self.orchestrator = Orchestrator(
             bus=self.bus,
             state=self.state,
@@ -603,6 +605,8 @@ class NoxCore:
             cloud_allowed=self.security.privacy.allows_cloud,
             on_conversation_end=self._end_permission_session,
         )
+        self.orchestrator.screen_call = guard.tool_refusal
+        self.orchestrator.screen_spoken = guard.spoken
         # Private mode may have been kept on: known before the first turn can arrive.
         self.orchestrator.private_session = lambda: privacy.private_session
         policy = self.speech_policy
@@ -723,6 +727,7 @@ class NoxCore:
             config.stream.relevance,
             self.security.killswitch,
             facts=self._stream_facts,
+            screen=self.orchestrator.screen_call if self.orchestrator is not None else None,
         )
         self.stream_responder.start()
 

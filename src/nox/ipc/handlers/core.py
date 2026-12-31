@@ -66,6 +66,8 @@ from nox.security.privacy import (
 from nox.security.secrets import TrivialPinError
 from nox.settings.layers import UserConfigError
 from nox.settings.pin_removal import SWITCHED_OFF_PATHS, save_switched_off
+from nox.stream.guard import ON_AIR_PATH
+from nox.stream.outgoing import core_on_air
 from nox.voice.engine_status import HearingState, SpeechState
 
 if TYPE_CHECKING:
@@ -355,6 +357,9 @@ class CoreHandlers:
     async def state_get(self, ctx: RequestContext, p: StateGet) -> dict[str, Any]:
         core = self._core
         assert core.state is not None
+        if p.path == ON_AIR_PATH and ctx.role == "plugin":
+            # Not part of the state tree: the plugin that talks to others asks before it relaxes.
+            return {"path": p.path, "value": core_on_air(core)}
         snapshot = core.state.snapshot()
         _capture_in_force(core, snapshot)
         if ctx.role not in ("pet", "overlay", "plugin"):

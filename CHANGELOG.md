@@ -40,6 +40,15 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 - Restricting access to Nox's token and node folders has a time limit on Windows, and a failure for
   the node folder is logged.
 
+### Added (stream guard)
+
+- While a stream is live, secrets, contact data, addresses, user paths and known full names are held back from
+  speech, chat, OBS text and plan steps (`stream.guard.private_names`). Twitch chat always holds back secrets.
+
+### Changed (stream guard)
+
+- Calendar and reminder lists are closed to the model while a stream is live.
+
 ### Fixed (first steps)
 
 - A failed start says why; setup offers to start Nox and says where its icon is.

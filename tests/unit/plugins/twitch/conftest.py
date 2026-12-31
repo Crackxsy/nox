@@ -84,6 +84,8 @@ class FakeClient:
         }
         self.events: list[tuple[str, dict[str, Any]]] = []
         self.handlers: dict[str, list[Any]] = {}
+        #: What the core answers to "is a stream live?"; None: it does not know.
+        self.on_air: bool | None = None
 
     async def request(
         self, name: str, payload: Mapping[str, Any] | None = None, *, timeout: float | None = None
@@ -91,6 +93,8 @@ class FakeClient:
         if name == "plugin.secret.get":
             data = payload or {}
             return {"value": self.secrets.get(str(data.get("name", "")))}
+        if name == "state.get" and (payload or {}).get("path") == "stream.on_air":
+            return {"path": "stream.on_air", "value": self.on_air}
         return {}
 
     async def send_event(

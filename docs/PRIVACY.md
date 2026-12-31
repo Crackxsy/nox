@@ -233,6 +233,69 @@ is shown, and a caption already up is taken down at once, in private mode, in th
 mode, while Nox is muted or stopped, in stream mode or while a stream is live, while any game runs
 or a program owns the screen. The stream overlay never receives it. Nothing is stored.
 
+## Stream guard
+
+While others may be watching - OBS or your Twitch channel reports a stream, or the mode is
+`stream`; when Nox cannot tell, it assumes so - everything Nox is about to say, the chat lines it
+is about to send, and the text a model wants to put into an OBS source, caption or event are
+checked on your machine first. No model and no network are involved. While no stream is live, only
+real secrets (passwords, keys, tokens) are held back from chat; links, names and numbers pass.
+
+It looks for passwords, keys and tokens (also "the password is ..." when a value follows), e-mail
+addresses (also spelled "at ... dot"), IBANs, phone numbers (also in number words or digit by digit,
+when they begin like one or a word such as "number" announces them), IP and street addresses, user
+names in file paths, your computer's account name inside a path, text spelled out letter by letter
+behind a word such as "code" or "name", and full names: your display name if it has two words or
+more, names Nox has noted about you after words such as "sister" or "is called", and the ones you
+list:
+
+```yaml
+stream:
+  guard:
+    private_names: ["Erika Mustermann", "Beispielmann"]
+```
+
+Speech and chat are also read without their markup, because the voice drops it and viewers read
+past it.
+
+A link is not a secret because it is long. Held are a link with a secret parameter (`token=`,
+`key=`, ...), a password, a known key format (Discord webhooks, Streamlabs and StreamElements
+widget addresses, Twitch stream keys), a mail address, phone number, address, IP address or name.
+
+In an OBS request every setting, setting name and number is read, addresses also percent-decoded
+and CSS escapes resolved. Not read are absolute paths in OBS's own file settings and the ids of
+cameras, microphones and monitors. On air a call is refused when it holds a `data:` or
+`javascript:` address, an `@import` from anywhere but Google Fonts, an address with tabs or line
+breaks, or a number of nine digits or more that is neither a colour nor a time.
+
+A place that can be pointed at is replaced by "hidden" in speech; otherwise the sentence is not
+said. A chat line or an OBS call is not sent at all. A silent note on your screen says which kind of
+thing was held back, never the thing itself. Calendar and reminder lists, like notes, memory and
+files, are closed to the model on air.
+
+**What it cannot do.** It is a net, not a promise. It does not recognise: a name it was never told,
+a first name or nickname alone, private things in ordinary words ("I am at the doctor on Friday"), a
+spelling alphabet, something spelled out with nothing announcing it, a number with neither a leading
+zero nor a word announcing it, one dictated two digits at a time, numbers run together into one
+word, number words of other languages than German and English, a secret with neither a typical shape
+nor a word announcing it, a password that reads like a remark about one ("wrong", "secret"), a key
+inside the path of a link to a service it does not know. When a value is split over two sentences,
+the first half has been said by the time the second is held back. It does not decode HTML entities
+or base64, does not see what a script or style builds on a page, and does not read files or web
+pages a source loads. It does not look at pictures or sound: what your screen, camera and microphone
+send to OBS is not touched, and a text you put into OBS yourself, or one set before the stream
+began, stays as it is. Steps of a preset you wrote are run as they are, and what Nox types on your
+computer or in its browser is not checked. The Twitch plugin's own second check knows only the
+names in your configuration. A reminder or notice of Nox's own is said on air unless it holds one
+of the things above.
+
+**How Nox knows that you are live.** The Twitch plugin asks the core for every chat line and takes
+no answer for yes. After a start the Twitch channel counts as live until Twitch has answered, for
+about twenty seconds at most; if Twitch cannot be asked by then, only OBS and the stream mode
+count until it answers. A stream that OBS starts while Nox is not running is known once the OBS
+plugin is connected. A stream that ends while Nox is not running can leave its session open: Nox
+then counts as live until the next stream ends.
+
 ## Privacy modes
 
 | Mode | What changes |
