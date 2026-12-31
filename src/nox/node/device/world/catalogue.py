@@ -154,9 +154,14 @@ def _browser(world: World) -> list[NodeTool]:
 def _desktop_and_computer(world: World) -> list[NodeTool]:
     from nox.core.config.hands import ComputerUseConfig  # noqa: PLC0415
     from nox.desktop.computer_tools import register_computer_tools  # noqa: PLC0415
-    from nox.desktop.computer_use import ComputerUse, terminal_runs_nox  # noqa: PLC0415
+    from nox.desktop.computer_use import (  # noqa: PLC0415
+        ComputerUse,
+        terminal_runs_nox,
+        zone_among,
+    )
     from nox.desktop.process_probe import is_nox_process, nox_pids  # noqa: PLC0415
     from nox.desktop.tools import register_desktop_tools  # noqa: PLC0415
+    from nox.security.privacy import BUILTIN_ZONES, configured_zones  # noqa: PLC0415
 
     settings = ComputerUseConfig()
 
@@ -177,6 +182,10 @@ def _desktop_and_computer(world: World) -> list[NodeTool]:
         confirmation_pending=world.dialog_open,
         # A terminal running `nox-node` is Nox's own window here: never clicked.
         terminal_nox=lambda pid: terminal_runs_nox(pid, is_nox=is_nox_process),
+        # The shipped zones and what the core's user added.
+        zone_of=lambda title, process: zone_among(
+            [*BUILTIN_ZONES.values(), *configured_zones(sorted(world.extra_zones))], title, process
+        ),
     )
     scratch = ToolRegistry()
     # The permission side is the core's (a grant for this device); here the session is the

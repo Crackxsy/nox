@@ -92,6 +92,8 @@ M_REVOKED = "nox/revoked"
 M_POLICY = "nox/policy"
 #: core -> node: games to watch on top of the node's own list (an addition, never a removal).
 M_GAMES = "nox/games"
+#: core -> node: the user's own privacy zones, on top of the shipped ones (an addition only).
+M_ZONES = "nox/zones"
 M_PING = "nox/ping"
 M_PONG = "nox/pong"
 M_CONFIRM_RESULT = "nox/confirm_result"
@@ -125,7 +127,11 @@ M_OBS_PANIC = "nox/obs/panic"
 FEATURE_VOICE = "voice"
 FEATURE_OVERLAY = "overlay"
 FEATURE_OBS_PANIC = "obs_panic"
-FEATURES: frozenset[str] = frozenset({FEATURE_VOICE, FEATURE_OVERLAY, FEATURE_OBS_PANIC})
+#: node -> core: a computer-use session there is bound to the program `session_start` names.
+FEATURE_SESSION_PROGRAM = "session_program"
+FEATURES: frozenset[str] = frozenset(
+    {FEATURE_VOICE, FEATURE_OVERLAY, FEATURE_OBS_PANIC, FEATURE_SESSION_PROGRAM}
+)
 
 #: Everything a node may send to the core - the role `node` allow-list. Anything else is answered
 #: with "method not found", counted, and after a few the connection is closed.
@@ -156,6 +162,7 @@ CORE_TO_NODE: frozenset[str] = frozenset(
         M_REVOKED,
         M_POLICY,
         M_GAMES,
+        M_ZONES,
         M_PING,
         M_PONG,
         M_VOICE_SAY,
@@ -338,6 +345,14 @@ class Ping(_Peer):
     )
 
 
+class ZonesAdd(_Peer):
+    """`nox/zones`: program names or title words no input may go to (`privacy.zones`)."""
+
+    add: list[Annotated[str, Field(min_length=1, max_length=200)]] = Field(
+        default_factory=list, max_length=128
+    )
+
+
 class GamesAdd(_Peer):
     """`nox/games`: the core's watched games, added to the node's own list."""
 
@@ -398,6 +413,8 @@ class VoiceHeard(_Peer):
     turn_id: _TurnId
     text: str = Field(min_length=1, max_length=MAX_HEARD_CHARS)
     language: Language = "de"
+    #: The room the satellite says it stands in; empty: not set (or an older node).
+    room: str = Field(default="", max_length=40)
 
 
 class VoiceLevel(_Peer):

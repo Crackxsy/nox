@@ -68,6 +68,8 @@ class AgentBase:
         self.session_report: Callable[[], dict[str, Any] | None] = lambda: None
         #: The core's watched games (`nox/games`): added to this device's list, never removed.
         self.on_games: Callable[[list[str]], None] = lambda _games: None
+        #: The core user's privacy zones (`nox/zones`): False when they cannot be held here.
+        self.on_zones: Callable[[list[str]], bool] = lambda _zones: False
         #: call id -> (the running call, its JSON-RPC id)
         self._calls: dict[str, tuple[asyncio.Task[None], Any, str]] = {}
         self._last_core = time.monotonic()

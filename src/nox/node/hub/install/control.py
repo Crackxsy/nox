@@ -26,12 +26,14 @@ from nox.ipc.roles import LOCAL_UI_ROLES, UI_ROLES
 from nox.node.hub.console import console_is_remote
 from nox.node.hub.install.games import resend_games_if_changed, send_games, watched_games
 from nox.node.hub.install.pairing_requests import EmptyRequest
+from nox.node.hub.install.zones import own_zones, send_zones
 from nox.node.hub.listener import NodeListener, NodeSession
 from nox.node.hub.ports import CoreServices
 from nox.node.hub.registry import NodeEntry, NodeRegistry
 from nox.node.hub.satellites import SatelliteHub
 from nox.node.hub.session_access import NodeSessionCondition
 from nox.node.hub.world_routes import NodeActions, NodeControl, NodeLookups, world_specs
+from nox.node.wire import protocol as p
 from nox.node.wire.addresses import all_local_addresses
 from nox.security._events import publish_nowait
 from nox.security.access import Allow, ClientKind
@@ -42,6 +44,7 @@ log = get_logger(__name__)
 __all__ = [
     "ReleaseRequest",
     "attach_control",
+    "binds_sessions",
     "build_world",
     "connection_hook",
     "watch_sessions",
@@ -54,6 +57,13 @@ WATCH_INTERVAL_S = 1.0
 
 class ReleaseRequest(BaseModel):
     pin: str | None = Field(default=None, max_length=128)
+
+
+def binds_sessions(entry: NodeEntry) -> bool:
+    """Whether this node binds a session to a program (its hello says so). Without a connection
+    there is nothing to tell apart: the call itself answers that the device is offline."""
+    session = entry.session
+    return session is None or p.FEATURE_SESSION_PROGRAM in session.hello.features
 
 
 def connection_hook(
@@ -100,7 +110,11 @@ def attach_control(satellites: SatelliteHub, control: NodeControl) -> None:
     """Computer use and the satellites under the computer-use lock: the node Nox controls
     is refused (`controlled_here`) - and every node while a binding is saturated, when nobody
     can be told apart from the controlled PC any more; while any session runs, voice turns from
-    other nodes are marked as holding unreadable untrusted content, like paired-device chat."""
+    other nodes are marked as holding unreadable untrusted content, like paired-device chat.
+
+    Deliberately not a condition of the access policy (`nox.security.access`): the policy answers
+    for one request of a client a person clicks in. A satellite is no such client - what counts
+    here is which device sends voice and audio, keyed by its device id, on a path of its own."""
 
     def controlled(device_id: str) -> bool:
         return bool(control.locked(device_id) or control.is_saturated())
@@ -163,8 +177,11 @@ def build_world(
             result=what[:64],
         )
 
+    def entry_of(device_id: str) -> NodeEntry | None:
+        return next((e for e in registry.known() if e.device_id == device_id), None)
+
     def linked(device_id: str) -> str | None:
-        entry = next((e for e in registry.known() if e.device_id == device_id), None)
+        entry = entry_of(device_id)
         return entry.linked_device_id if entry is not None else None
 
     def label_of(device_id: str) -> str:
@@ -172,6 +189,11 @@ def build_world(
         return entry.label if entry is not None else device_id[:8]
 
     pending: set[asyncio.Task[Any]] = set()
+
+    async def share_zones(entry: NodeEntry) -> bool:
+        if entry.session is None:
+            return not own_zones(config)
+        return await send_zones(config, entry.session)
 
     def violation(device_id: str, why: str) -> None:
         # A computer-use session this core never started: the connection ends (audited there).
@@ -191,6 +213,7 @@ def build_world(
             linked=linked,
             addresses=addresses,
             own_addresses=all_local_addresses,
+            entry=entry_of,
         ),
         NodeActions(end_on_node=end_on_node, on_violation=violation, audit=audit_control),
         stop_hotkey=config.desktop.computer_use.stop_hotkey,
@@ -209,6 +232,8 @@ def build_world(
         captures_root=lambda: captures,
         captures_within=trusted_folder(config.paths),
         privacy=lambda: security.privacy,
+        share_zones=share_zones,
+        binds_program=binds_sessions,
     )
     return specs, control
 

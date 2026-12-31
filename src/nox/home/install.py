@@ -18,9 +18,10 @@ import httpx
 from nox.core.config import NoxConfig
 from nox.core.extension import ExtensionRuntime
 from nox.core.logging import get_logger
+from nox.home.gate import HomeGate
 from nox.home.ipc import register_home_ipc
 from nox.ipc.dispatch import RequestRegistry
-from nox.tools.executor import ToolExecutor
+from nox.tools.executor import ToolExecutor, ToolResult
 
 log = get_logger(__name__)
 
@@ -40,6 +41,7 @@ class CoreLike(Protocol):
     registry: RequestRegistry
     security: _SecurityLike
     state: Any
+    tool_registry: Any
 
 
 class _StateLike(Protocol):
@@ -69,6 +71,18 @@ def install(core: CoreLike) -> ExtensionRuntime:
     def client_factory(**kwargs: Any) -> httpx.AsyncClient:
         """Every probe goes through the core's egress guard, like every other outbound request."""
         return cast(httpx.AsyncClient, core.security.egress.client(**kwargs))
+
+    async def execute(name: str, arguments: dict[str, Any]) -> ToolResult:
+        return await core.tool_executor.call("companion", name, arguments, mode=_mode(core))
+
+    orchestrator = getattr(core, "orchestrator", None)
+    if orchestrator is not None:
+        # Short commands without a model; asked only for the owner's own words.
+        orchestrator.home_gate = HomeGate(
+            execute=execute,
+            available=lambda: core.tool_registry.get("home.list") is not None,
+            released=lambda: core.config.home.quick_targets,
+        )
 
     register_home_ipc(
         core.registry,

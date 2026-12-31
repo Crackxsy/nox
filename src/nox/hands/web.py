@@ -29,6 +29,7 @@ from urllib.parse import urlencode, urljoin, urlsplit
 import httpx
 from pydantic import BaseModel
 
+from nox.capabilities.model import CapabilityState
 from nox.core.logging import get_logger
 from nox.sandbox.netguard import BlockedAddress, NetGuard, resolve_all
 from nox.security.model import Risk
@@ -251,7 +252,15 @@ def register_web_tools(
     settings: WebPolicy,
     search_client_factory: SearchClientFactory | None = None,
 ) -> None:
-    """Register `web.fetch` and `web.search`. Both run below the privacy engine's cloud gate."""
+    """Register `web.fetch` and `web.search`. Both run below the privacy engine's cloud gate.
+    While no search server is set, `web.search` is reported as unavailable."""
+
+    def probe(tool_name: str) -> tuple[CapabilityState, str] | None:
+        if tool_name != "web.search" or settings().searxng_base_url:
+            return None
+        return CapabilityState.UNAVAILABLE, "no search server is set (hands.searxng_base_url)"
+
+    registry.add_availability_probe("hands.web_search", probe)
 
     class FetchInput(BaseModel):
         url: str

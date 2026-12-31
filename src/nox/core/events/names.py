@@ -25,6 +25,7 @@ class E:
     #: A stop phrase was heard that is not delivered as a request. Without the words: the core
     #: ends the voice turn that is still at work (`nox.core.orchestrator`).
     VOICE_STOP_PHRASE = "voice.stop_phrase"
+    VOICE_STT_FAILED = "voice.stt_failed"  # words for Nox could not be recognised
     VOICE_KILL_PHRASE = (
         "voice.kill_phrase"  # local kill phrase heard; core maps it to security.kill
     )

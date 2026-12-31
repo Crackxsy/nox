@@ -300,15 +300,23 @@ def test_a_restart_of_nox_does_not_help_a_clock_set_forward(
     assert again.verify_pin(PIN).locked
 
 
-@pytest.mark.parametrize(("waited", "locked"), [(60, True), (LOCKOUT_S + 1, False)])
-def test_after_a_restart_of_the_computer_the_date_decides(
-    db: Database, clock: MutableClock, waited: int, locked: bool
+@pytest.mark.parametrize(
+    ("waited", "uptime", "locked"),
+    [
+        (60, 20.0, True),
+        (LOCKOUT_S + 1, 20.0, True),  # the date alone proves nothing: it may have been set
+        (60, float(LOCKOUT_S), True),  # nor does the running time end it before the date does
+        (LOCKOUT_S + 1, float(LOCKOUT_S), False),
+    ],
+)
+def test_after_a_restart_of_the_computer_a_lockout_needs_date_and_running_time(
+    db: Database, clock: MutableClock, waited: int, uptime: float, locked: bool
 ) -> None:
-    """The running time starts again then, so the date is all there is to go by."""
+    """The running time starts again then; a lockout never takes more than one of its lengths."""
     _, store = _locked_out(db, clock, MonotonicClock(5000.0))
     clock.advance(waited)
 
-    again = _pin(store, db, clock=clock, monotonic_clock=MonotonicClock(20.0))
+    again = _pin(store, db, clock=clock, monotonic_clock=MonotonicClock(uptime))
 
     assert again.is_locked() is locked
 

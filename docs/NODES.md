@@ -380,6 +380,10 @@ in the node folder (preferences only, nothing secret, never *whether*).
   done) and the wake word on one without (a headless Pi has no key to hold): the microphone stays
   open and Nox reacts to its name ("Nox, ..."). `mode: push_to_talk` or `mode: wake_word` in
   `satellites.yaml` decides it yourself.
+- **Its room.** `nox-node voice setup` asks which room the device is in (`--room` sets it,
+  `room:` under `voice:` in `satellites.yaml`). Nox is told that "lights off" spoken there means
+  that room and no other. This guides the model; it is not a limit on what a satellite can
+  switch.
 - **Text, never audio.** Speech recognition runs here (faster-whisper, `tiny` on a Pi, `base`
   elsewhere - `stt_model` changes it); only the recognised **text** goes to Nox, at most 500
   characters per utterance. Audio never leaves the device and is never saved; the audit trails

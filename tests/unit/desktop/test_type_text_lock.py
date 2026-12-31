@@ -64,7 +64,7 @@ def setup(
 ) -> tuple[Any, ComputerUse, Probe, list[str]]:
     typed: list[str] = []
 
-    def fake_type(text: str, *, press_enter: bool, game_running: bool, expected_window: int) -> int:
+    async def fake_type(text: str, **_kwargs: Any) -> int:
         typed.append(text)
         return len(text)
 
@@ -132,9 +132,12 @@ async def test_without_computer_use_a_window_naming_nox_still_gets_nothing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     typed: list[str] = []
-    monkeypatch.setattr(
-        "nox.desktop.tools.type_text", lambda text, **_kw: typed.append(text) or len(text)
-    )
+
+    async def fake_type(text: str, **_kwargs: Any) -> int:
+        typed.append(text)
+        return len(text)
+
+    monkeypatch.setattr("nox.desktop.tools.type_text", fake_type)
     registry = ToolRegistry()
     register_desktop_tools(registry, Probe([DASHBOARD_TAB]), set)
     spec = registry.get("desktop.type_text")

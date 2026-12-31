@@ -22,6 +22,7 @@ from nox.core.toolloop import (
     REFUSED_BUDGET,
     REFUSED_NOT_OFFERED,
     REFUSED_TURN_OVER,
+    REFUSED_UNSURE,
     ToolLoop,
 )
 from nox.core.turnbudget import TurnBudget
@@ -433,3 +434,24 @@ async def test_a_tool_withdrawn_during_the_turn_is_refused() -> None:
 
     assert run.refused and run.error == REFUSED_WITHDRAWN
     assert recorder.calls == []
+
+
+async def test_words_heard_unsurely_may_only_look_things_up() -> None:
+    """BEF-sprache-V033: no action without a second asking."""
+    ran: list[str] = []
+
+    async def run(name: str, arguments: dict[str, Any]) -> Outcome:
+        ran.append(name)
+        return Outcome(ok=True)
+
+    offer = [LIGHT, OfferedTool(name="clock.now", description="", schema={}, read_only=True)]
+    seen: list[str] = []
+    loop = ToolLoop(offer=lambda: offer, call=run, user_message=lambda _, text: seen.append(text))
+    turn = loop.begin("t1", user_text="Licht an", unsure=True)
+
+    refused = await loop.execute(turn, "home.light", {})
+    allowed = await loop.execute(turn, "clock.now", {})
+
+    assert (refused.ok, refused.refused, refused.error) == (False, True, REFUSED_UNSURE)
+    assert allowed.ok and ran == ["clock.now"]
+    assert seen == []  # words that may be wrong do not count as the user's

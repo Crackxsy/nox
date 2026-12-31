@@ -10,7 +10,6 @@ through the permission engine, so a step that needs confirming asks when it gets
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -18,9 +17,10 @@ from pydantic import BaseModel, Field
 from nox.core.logging import get_logger
 from nox.ipc.dispatch import EmptyPayload, RequestContext, RequestRegistry
 from nox.ipc.errors import ERR_NOT_FOUND, ERR_PERMISSION, IpcError
-from nox.ipc.roles import DEVICE_ROLE, UI_ROLES, is_owner_role
+from nox.ipc.roles import UI_ROLES, is_owner_role
 from nox.plans.book import PlanBook
 from nox.plans.tools import step_view
+from nox.security.access import Allow
 from nox.tools.registry import ToolRegistry
 
 log = get_logger(__name__)
@@ -41,11 +41,9 @@ def register_plan_ipc(
     book: PlanBook,
     *,
     tools: ToolRegistry,
-    device_guard: Callable[[], Any] | None = None,
 ) -> None:
-    """Register the three `plans.*` requests for the UI roles. `device_guard` returns the core's
-    `DevicePinGuard` once network access installed one: approving a plan starts work in the
-    background, so from a paired device it needs the PIN."""
+    """Register the three `plans.*` requests for the UI roles. Approving a plan starts work in the
+    background, so the access policy asks a paired device for its PIN."""
 
     async def p_list(ctx: RequestContext, _payload: EmptyPayload) -> dict[str, Any]:
         # Arguments can carry note text and file contents: for this computer's own windows only.
@@ -56,11 +54,11 @@ def register_plan_ipc(
         }
 
     async def p_approve(ctx: RequestContext, payload: PlanRef) -> dict[str, Any]:
-        if ctx.role == DEVICE_ROLE:
-            guard = device_guard() if device_guard is not None else None
-            if guard is None:
-                raise IpcError(ERR_PERMISSION, "a paired device cannot approve plans here")
-            await guard.require(ctx.client, payload.pin, "plans.approve")
+        verdict = await registry.policy.pins.admin(
+            ctx.client, payload.pin, "plans.approve", local_needs_pin=False
+        )
+        if not isinstance(verdict, Allow):
+            raise IpcError(ERR_PERMISSION, verdict.reason)
         try:
             row = await book.start(payload.plan)
         except KeyError as exc:

@@ -382,6 +382,9 @@ USB-Lautsprechermikrofon.
   das Weckwort ohne Bildschirm - ein Pi ohne Taste: das Mikrofon bleibt offen und Nox reagiert
   auf seinen Namen („Nox, ...“). `mode: push_to_talk` / `wake_word` legt es fest. Modelle:
   `nox-node voice setup` (fragt zuerst; der Node lädt nie von selbst).
+- **Sein Raum.** `nox-node voice setup` fragt, in welchem Raum das Gerät steht (`--room` setzt
+  ihn, `room:` unter `voice:` in `satellites.yaml`). Nox erfährt, dass „Licht aus“ dort nur
+  diesen Raum meint. Das leitet das Modell an; es begrenzt nicht, was ein Satellit schalten kann.
 - **Text, nie Audio.** Die Spracherkennung läuft hier (faster-whisper, `tiny` auf einem Pi, sonst
   `base` - `stt_model` ändert es); nur der erkannte **Text** geht an Nox, höchstens 500 Zeichen pro
   Äußerung. Audio verlässt das Gerät nie und wird nie gespeichert; die Protokolle halten fest, dass

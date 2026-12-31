@@ -231,6 +231,7 @@ def test_every_tool_that_returns_note_text_is_marked(tmp_path: Path) -> None:
         "vault.read",
         "file.list",
         "file.read",
+        "file.search",
         "pm.project.list",
         "pm.epic.list",
         "pm.story.list",

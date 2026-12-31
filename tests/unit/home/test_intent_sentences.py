@@ -685,3 +685,37 @@ def test_a_door_opener_is_not_a_door_with_a_shutter(name: str) -> None:
     home = _covers_and_switches(f"cover|Rollo {name}|Küche|shutter")
     assert not isinstance(resolve_intent("alle Rollos hoch", home), IntentMatch)
     assert isinstance(resolve_intent(f"Rollo {name} auf", home), IntentRefusal)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Rollo ein bisschen runter",
+        "Rollo etwas hoch",
+        "fahr den Rollladen im Wohnzimmer ein bisschen runter",
+        "mach das Rollo etwas auf",
+        "lower the blinds a little",
+        "open the blinds a bit",
+        "Licht im Flur ein bisschen an",
+        "Stehlampe etwas an",
+    ],
+)
+def test_a_little_of_something_with_steps_is_left_to_the_model(text: str) -> None:
+    assert resolve_intent(text, HOUSE) is None
+
+
+@pytest.mark.parametrize(
+    ("text", "tool"),
+    [
+        ("Licht im Flur etwas heller", "home.light"),
+        ("Licht im Flur ein bisschen dunkler", "home.light"),
+        ("Fernseher im Wohnzimmer etwas lauter", "home.media"),
+        ("Rollladen im Wohnzimmer etwas auf 40 Prozent", "home.cover"),
+        ("fahr den Rollladen im Wohnzimmer ganz runter", "home.cover"),
+        ("mach die Kaffeemaschine ein bisschen an", "home.switch"),
+    ],
+)
+def test_a_little_keeps_a_step_a_position_and_a_plain_switch(text: str, tool: str) -> None:
+    result = resolve_intent(text, HOUSE)
+    assert isinstance(result, IntentMatch), f"{text!r} did not match: {result!r}"
+    assert result.tool == tool

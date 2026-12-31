@@ -24,7 +24,7 @@ from pydantic import BaseModel, Field, model_validator
 from nox.core.logging import get_logger
 from nox.desktop import processes
 from nox.desktop.boundary import BoundaryError, check_process
-from nox.desktop.keyboard import TypingError, type_text
+from nox.desktop.keyboard import TypingError, TypingInterruptedError, type_text
 from nox.desktop.win32 import WindowInfo, WindowProbe
 from nox.security.model import Risk
 from nox.security.privacy import BUILTIN_ZONES, PrivacyService
@@ -71,9 +71,32 @@ class InputGuard(Protocol):
     def mark_input(self) -> None:
         """Synthetic input is about to go out (or just went out): arm the confirmation lock."""
 
+    def start_typing(self) -> str | None:
+        """Claim the keyboard for one text: why not, or None. Mouse and keys wait meanwhile."""
+
+    def typing_stopped(self) -> str | None:
+        """Stop hotkey, kill switch or a stop since `start_typing`: why, or None."""
+
+    def finish_typing(self) -> None:
+        """The text is done or given up."""
+
 
 class _TitleGuard:
     """Without computer use installed: still never type into a window naming Nox."""
+
+    _busy = False
+
+    def start_typing(self) -> str | None:
+        if self._busy:
+            return "Nox is already typing; wait until it is done"
+        self._busy = True
+        return None
+
+    def typing_stopped(self) -> str | None:
+        return None
+
+    def finish_typing(self) -> None:
+        self._busy = False
 
     def typing_refusal(
         self,
@@ -261,6 +284,32 @@ def _build_stop(game_pids: GamePids) -> ToolSpec:
     )
 
 
+def _title_words(title: str) -> list[str]:
+    """A title's words without the marks editors add (unsaved, cut off)."""
+    words = (
+        w.lstrip("*\u25cf\u2022").removesuffix("\u2026").removesuffix("...") for w in title.split()
+    )
+    return [word for word in words if word]
+
+
+def _titled_by_typing(before: str, now: str, text: str) -> bool:
+    """Whether a title changed only because the program names itself after the first line typed:
+    what is new in it is the start of that line. Then the title accepted before typing still says
+    what the window is, and the words the user asked Nox to write are not judged as a window."""
+    old, new = _title_words(before), _title_words(now)
+    shortest = min(len(old), len(new))
+    head = 0
+    while head < shortest and old[head] == new[head]:
+        head += 1
+    tail = 0
+    while tail < shortest - head and old[-1 - tail] == new[-1 - tail]:
+        tail += 1
+    end = len(new) - tail
+    added, leading = " ".join(new[head:end]), " ".join(new[:end])
+    first = next((" ".join(line.split()) for line in text.splitlines() if line.strip()), "")
+    return not added or first.startswith(added) or first.startswith(leading)
+
+
 def _build_type(
     probe: WindowProbe, game_pids: GamePids, guard: InputGuard, zone_of: ZoneOf
 ) -> ToolSpec:
@@ -308,19 +357,49 @@ def _build_type(
         if refusal is not None:
             log.info("desktop.type_refused", pid=window.pid, reason=refusal)
             return {"ok": False, "error": refusal}
+        busy = guard.start_typing()
+        if busy is not None:
+            return {"ok": False, "error": busy}
+
+        def interrupt(enter: bool) -> str | None:
+            """Asked before every block of the text; the stop key last, nearest to the send."""
+            if game_pids():
+                return "a game is running; Nox does not send input anywhere while that is true"
+            now = next((w for w in probe.windows() if w.handle == window.handle), None)
+            if now is None:
+                return "that window is gone"
+            if now.pid != window.pid:
+                return "that window belongs to another program now"
+            title = now.title
+            if _titled_by_typing(window.title, title, ref.text):
+                title = window.title
+            reason = guard.typing_refusal(
+                now.pid, title, now.handle, in_front=True, press_enter=enter
+            )
+            if reason is None:
+                reason = guard.typing_stopped()
+            if reason is None:
+                guard.mark_input()
+            return reason
+
         guard.mark_input()
         try:
-            typed = type_text(
+            typed = await type_text(
                 ref.text,
                 press_enter=ref.press_enter,
                 game_running=bool(games),
                 expected_window=window.handle,
+                interrupt=interrupt,
             )
+        except TypingInterruptedError as exc:
+            log.info("desktop.type_stopped", pid=window.pid, reason=str(exc), typed=exc.typed)
+            return {"ok": False, "error": str(exc), "characters": exc.typed}
         except TypingError as exc:
             log.info("desktop.type_failed", pid=window.pid, reason=str(exc))
             return {"ok": False, "error": str(exc)}
         finally:
             guard.mark_input()
+            guard.finish_typing()
         return {"ok": True, "window": _as_dict(window, zone_of), "characters": typed}
 
     return ToolSpec(
