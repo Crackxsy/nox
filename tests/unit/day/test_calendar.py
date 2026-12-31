@@ -485,10 +485,11 @@ async def test_another_address_does_not_show_the_old_calendar() -> None:
 
 async def test_a_fetch_that_ends_after_disconnecting_keeps_nothing() -> None:
     urls = {"nox/calendar/google_ics_url": "https://calendar.example/a.ics"}
-    release = asyncio.Event()
+    started, release = asyncio.Event(), asyncio.Event()
 
     class _Held(_FakeStream):
         async def __aenter__(self) -> Any:
+            started.set()
             await release.wait()
             return await super().__aenter__()
 
@@ -498,8 +499,7 @@ async def test_a_fetch_that_ends_after_disconnecting_keeps_nothing() -> None:
 
     service, urls = _with_store(urls, client_factory=lambda **_kw: _Client(FEED))
     running = asyncio.create_task(service.refresh())
-    while not service.status()[0].configured:
-        await asyncio.sleep(0.01)
+    await started.wait()
     urls.clear()
     release.set()
     await running
