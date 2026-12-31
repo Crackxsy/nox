@@ -19,6 +19,14 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 - MCP sandbox hint and the node check after the audit clean-up.
 - The unused speaking style field is gone.
 
+### Fixed (after wave 2)
+
+- "Vergiss ..." deletes only when said at the computer (local voice, shell, dashboard there); from
+  a paired device or the phone Nox says where it works.
+- An office document with an oversized table of contents is refused before it is read.
+- Nox's browser acts on an element number only as it was when the question was asked, also on a
+  paired PC.
+
 ### Fixed (first steps)
 
 - A failed start says why; setup offers to start Nox and says where its icon is.

@@ -254,8 +254,6 @@ _STARTS_STREAM = frozenset({"StartStream", "ToggleStream", "StartOutput", "Toggl
 
 #: Stands for a stop whose words did not reach the core.
 STOP_WORD = "stopp"
-#: The channel of the phone over remote access (`nox.remote.install`).
-REMOTE_CHANNEL_PREFIX = "remote:"
 #: What a typed stop is answered with. Nothing is said aloud: silence is what was asked for.
 STOPPED_REPLY = {"de": "Gestoppt.", "en": "Stopped."}
 
@@ -582,6 +580,7 @@ class Orchestrator:
         follow_up: bool = False,
         untrusted: bool = False,
         unsure: bool = False,
+        local_owner: bool = False,
     ) -> Turn:
         """Process a user utterance. Cancels an in-flight turn (barge-in semantics).
 
@@ -599,6 +598,9 @@ class Orchestrator:
         as holding content Nox cannot read, and they take no shortcut (a routine, a mode, a
         setting, music, a memory or home command).
         `unsure`: the recogniser hardly trusts the words, so they switch and write nothing.
+        `local_owner`: typed by the owner in the shell or the dashboard on this computer. Every
+        other caller but the local voice counts as away: a command gate with `handle_remote`
+        only says where its command works.
 
         A bare stop phrase ("Nox, stopp") is not a turn: it ends the one that runs, whether it is
         still thinking, using a tool or speaking, and reaches no model.
@@ -648,6 +650,7 @@ class Orchestrator:
                     follow_up=follow_up,
                     untrusted=untrusted,
                     unsure=unsure,
+                    local_owner=local_owner,
                 )
             )
             self._active = task
@@ -1008,6 +1011,7 @@ class Orchestrator:
         follow_up: bool = False,
         untrusted: bool = False,
         unsure: bool = False,
+        local_owner: bool = False,
     ) -> Turn:
         started = time.perf_counter()
         request_id = request_id or uuid.uuid4().hex
@@ -1127,10 +1131,10 @@ class Orchestrator:
                 )
 
         if not (satellite or follow_up or untrusted):
+            at_the_computer = local_owner or channel == VOICE_CHANNEL
             for gate in self.command_gates:
-                # Over remote access a gate may only say where its command is carried out.
-                remote = channel.startswith(REMOTE_CHANNEL_PREFIX)
-                away = getattr(gate, "handle_remote", None) if remote else None
+                # Away from the computer a gate may only say where its command is carried out.
+                away = None if at_the_computer else getattr(gate, "handle_remote", None)
                 if away is not None:
                     spoken = away(text, language)
                 else:

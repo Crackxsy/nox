@@ -2,10 +2,10 @@
 library only.
 
 A document is a zip package of XML, and either can be built to use far more memory or time than
-the file is large. So the file, what its parts unpack to, how many elements they hold, how deep
-they nest and the text while it is collected are all bounded; only compressions whose reading can
-be bounded are unpacked, and a part with a document type declaration (the way to define entities)
-is refused. Each part is walked once.
+the file is large. So the file, its table of contents (before it is read), what its parts unpack
+to, how many elements they hold, how deep they nest and the text while it is collected are all
+bounded; only compressions whose reading can be bounded are unpacked, and a part with a document
+type declaration (the way to define entities) is refused. Each part is walked once.
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ import re
 import zipfile
 from collections.abc import Iterator
 from pathlib import Path
+from typing import IO
 from xml.etree import ElementTree
 from xml.parsers import expat
 
@@ -24,8 +25,9 @@ DOCUMENT_SUFFIXES = frozenset({".docx", ".xlsx", ".pptx", ".odt", ".ods", ".odp"
 #: The largest package opened, and the most its parts may unpack to together.
 MAX_FILE_BYTES = 32 * 1024 * 1024
 MAX_UNPACKED_BYTES = 16 * 1024 * 1024
-#: Entries in the package's table of contents.
+#: Entries in the package's table of contents, and the most bytes that table may take.
 MAX_PARTS = 2_000
+MAX_DIRECTORY_BYTES = 512 * 1024
 #: Tags in all parts read together (an element has one or two), and how deep they may nest.
 MAX_ELEMENTS = 600_000
 MAX_DEPTH = 200
@@ -48,6 +50,21 @@ def is_document(path: Path) -> bool:
 
 def _local(element: ElementTree.Element) -> str:
     return element.tag.rsplit("}", 1)[-1]
+
+
+def _check_directory(handle: IO[bytes]) -> None:
+    """Refuse a large table of contents before `zipfile` builds an object per entry.
+
+    The end record is read with `zipfile`'s own reader (zip64 included), so what is judged here
+    is what it would read. It goes by the size of the table, not by the number of entries the
+    record claims, so both are bounded."""
+    end = zipfile._EndRecData(handle)  # type: ignore[attr-defined]  # noqa: SLF001
+    if end is None:
+        return  # no package: opening it says so
+    size = end[zipfile._ECD_SIZE]  # type: ignore[attr-defined]  # noqa: SLF001
+    entries = end[zipfile._ECD_ENTRIES_TOTAL]  # type: ignore[attr-defined]  # noqa: SLF001
+    if size > MAX_DIRECTORY_BYTES or entries > MAX_PARTS:
+        raise DocumentError("it has too many parts; it is too large to read")
 
 
 class _Package:
@@ -275,8 +292,10 @@ def document_text(path: Path, max_chars: int) -> tuple[str, bool]:
     try:
         if path.stat().st_size > MAX_FILE_BYTES:
             raise DocumentError("it is too large to read")
-        with zipfile.ZipFile(path) as archive:
-            return _collect(_READERS[path.suffix.lower()](_Package(archive)), max_chars)
+        with path.open("rb") as handle:
+            _check_directory(handle)
+            with zipfile.ZipFile(handle) as archive:
+                return _collect(_READERS[path.suffix.lower()](_Package(archive)), max_chars)
     except DocumentError:
         raise
     # The parsers of a file anyone may have built raise more kinds than can be listed, and one

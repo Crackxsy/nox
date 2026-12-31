@@ -770,6 +770,7 @@ class CoreHandlers:
                     on_chunk=on_chunk,
                     channel=f"chat:{ctx.client_id}",
                     untrusted=untrusted,
+                    local_owner=is_owner_role(ctx.role),
                 )
         except asyncio.CancelledError:
             # The turn was ended (stop, or newer input), not this request: the page that waits

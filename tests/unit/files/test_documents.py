@@ -472,3 +472,76 @@ def test_what_multiplies_an_allowed_namespace_is_bounded_too(
 
     with pytest.raises(documents.DocumentError, match=reason):
         documents.document_text(path, 1_000)
+
+
+# ---- the table of contents, before it is read ----------------------------------------------------
+
+
+def listed(path: Path, extra: int, *, name_length: int = 8) -> Path:
+    """A Word document with `extra` further, empty parts."""
+    xml = f'<w:document xmlns:w="{W}"><w:body><w:p><w:t>x</w:t></w:p></w:body></w:document>'
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_STORED) as archive:
+        archive.writestr("word/document.xml", xml)
+        for number in range(extra):
+            archive.writestr(f"{number:0{name_length}d}", "")
+    return path
+
+
+def refused_unopened(path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    opened: list[object] = []
+
+    class Watched(zipfile.ZipFile):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            opened.append(args)
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(documents.zipfile, "ZipFile", Watched)
+    with pytest.raises(documents.DocumentError, match="too large"):
+        documents.document_text(path, 1_000)
+    assert not opened, "the table of contents was read"
+
+
+def _claim_one_entry(path: Path) -> None:
+    """The end record says one entry, whatever the table holds."""
+    data = bytearray(path.read_bytes())
+    end = data.rindex(b"PK\x05\x06")
+    data[end + 8 : end + 12] = (1).to_bytes(2, "little") * 2
+    path.write_bytes(data)
+
+
+def test_too_many_entries_are_refused_unopened(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = listed(tmp_path / "many.docx", documents.MAX_PARTS)
+
+    refused_unopened(path, monkeypatch)
+
+
+def test_a_large_table_is_refused_whatever_count_it_claims(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = listed(tmp_path / "long.docx", 1_500, name_length=600)
+    _claim_one_entry(path)
+
+    refused_unopened(path, monkeypatch)
+
+
+@pytest.mark.parametrize("extra", [3, 3_000])
+def test_a_zip64_table_is_judged_the_same(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, extra: int
+) -> None:
+    with monkeypatch.context() as patch:
+        patch.setattr(zipfile, "ZIP_FILECOUNT_LIMIT", 2)  # so that zip64 end records are written
+        path = listed(tmp_path / "wide.docx", extra)
+    assert b"PK\x06\x06" in path.read_bytes()
+
+    if extra > documents.MAX_PARTS:
+        refused_unopened(path, monkeypatch)
+    else:
+        assert documents.document_text(path, 1_000) == ("x", False)
+
+
+def test_a_package_with_many_slides_and_pictures_is_read(tmp_path: Path) -> None:
+    path = listed(tmp_path / "large.docx", documents.MAX_PARTS - 1, name_length=60)
+
+    assert documents.document_text(path, 1_000) == ("x", False)
