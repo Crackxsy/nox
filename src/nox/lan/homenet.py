@@ -31,6 +31,7 @@ import psutil
 
 from nox.core.logging import get_logger
 from nox.ipc.tokens import write_secret_file
+from nox.lan.tls import _primary_ipv4
 
 log = get_logger(__name__)
 
@@ -50,8 +51,6 @@ _VIRTUAL = re.compile(
     r"|loopback|pseudo",
     re.IGNORECASE,
 )
-#: A documentation address: it is nobody's, so the way to it is the default route.
-_ANYWHERE = ("192.0.2.1", 9)
 #: What reading the network can fail with.
 _UNREADABLE = (OSError, ValueError, AttributeError)
 
@@ -88,14 +87,8 @@ def current_network() -> Network:
 
 
 def _route_address() -> str | None:
-    """This computer's address on the adapter that holds the default route, or None. Connecting a
-    UDP socket only picks the route: nothing is sent."""
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
-        try:
-            probe.connect(_ANYWHERE)
-        except OSError:
-            return None
-        return str(probe.getsockname()[0])
+    """This computer's address on the adapter that holds the default route, or None."""
+    return _primary_ipv4()
 
 
 def _private_ranges() -> set[str]:

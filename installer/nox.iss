@@ -705,9 +705,14 @@ begin
     Log('Nox data kept: not asked');
     Exit;
   end;
-  Report := ExpandConstant('{tmp}\nox-data.txt');
-  if (not RunNox('nox.data.backup_cli uninstall-data --report "' + Report + '"', Code)) or
-      (Code <> 0) or (not LoadStringsFromFile(Report, Lines)) or (GetArrayLength(Lines) < 2) then
+  { In the per-user install folder, and gone as soon as it is read. }
+  Report := ExpandConstant('{app}\nox-data.txt');
+  Code := -1;
+  if RunNox('nox.data.backup_cli uninstall-data --report "' + Report + '"', Code) and (Code = 0) then
+    if not LoadStringsFromFile(Report, Lines) then
+      Code := -1;
+  DeleteFile(Report);
+  if (Code <> 0) or (GetArrayLength(Lines) < 2) then
   begin
     Log('Nox data kept: it could not be looked at');
     Exit;

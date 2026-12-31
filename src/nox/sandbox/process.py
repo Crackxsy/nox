@@ -111,6 +111,8 @@ def measure_folder(
                             if not entry.is_junction():
                                 pending.append(entry.path)
                             continue
+                        if entry.is_symlink():  # not followed, and its target path is no content
+                            continue
                         # Not `entry.stat()`: on NTFS the listing keeps the old size of a file
                         # that is still being written.
                         total += os.lstat(entry.path).st_size
