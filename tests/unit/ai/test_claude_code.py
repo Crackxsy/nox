@@ -302,6 +302,8 @@ async def test_subprocess_timeout_kills_child(
         # The time limit runs from before the start: on a busy machine it could end the child
         # before it ever said who it is. So the provider goes on only once it has.
         process = await spawn(args)
+        if "-p" not in args:  # the version and login probes write no file
+            return process
         for _ in range(1500):
             try:
                 children.append(psutil.Process(int(pidfile.read_text())))
