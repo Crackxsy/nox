@@ -18,9 +18,12 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
+from nox.core.logging import get_logger
 from nox.files.documents import DocumentError, document_text, is_document
 from nox.files.roots import Protection, off_limits
 from nox.files.sensitive import looks_sensitive
+
+log = get_logger(__name__)
 
 __all__ = ["Query", "search"]
 
@@ -64,6 +67,9 @@ def holds_text(path: Path, wanted: str, max_bytes: int) -> tuple[bool | None, in
             except UnicodeDecodeError:
                 text = head.decode("cp1252", errors="replace")
     except (OSError, DocumentError):
+        return False, 0
+    except Exception as exc:  # noqa: BLE001 - one file never ends the search
+        log.info("files.search_unreadable", error=type(exc).__name__)
         return False, 0
     if looks_sensitive(path, head):
         return None, len(head)

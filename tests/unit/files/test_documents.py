@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
+import lzma
+import threading
+import tracemalloc
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -10,6 +14,8 @@ import pytest
 
 from nox.core.config.files import FilesConfig
 from nox.files import documents
+from nox.files import tools as file_tools
+from nox.files.sensitive import looks_sensitive
 from nox.files.tools import register_file_tools
 from nox.security.model import Risk
 from nox.tools.registry import ToolRegistry, ToolSpec
@@ -166,3 +172,192 @@ async def test_words_inside_a_document_are_found(tmp_path: Path) -> None:
     answer = await tool.handler({"text": "hedge", "name": "", "folder": ""})
 
     assert [Path(row["path"]).name for row in answer["files"]] == ["letter.docx"]
+
+
+# ---- hostile documents ---------------------------------------------------------------------------
+
+
+def test_an_often_referenced_long_string_is_not_multiplied(tmp_path: Path) -> None:
+    """A spreadsheet stores a text once and refers to it: 300 references are 30 MB of text."""
+    shared = f'<sst xmlns="{S}"><si><t>{"a" * 100_000}</t></si></sst>'
+    cells = '<c t="s"><v>0</v></c>' * 300
+    sheet = f'<worksheet xmlns="{S}"><sheetData><row>{cells}</row></sheetData></worksheet>'
+    path = package(tmp_path / "big.xlsx", xl__sharedStrings=shared, xl__worksheets__sheet1=sheet)
+
+    tracemalloc.start()
+    try:
+        text, truncated = documents.document_text(path, 1_000)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+
+    assert len(text) == 1_000 and truncated
+    assert peak < 5_000_000, peak
+
+
+@pytest.mark.parametrize("method", [zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA])
+def test_only_compressions_with_a_bounded_read_are_unpacked(tmp_path: Path, method: int) -> None:
+    """For bzip2 and LZMA `read(n)` unpacks a whole block however small `n` is."""
+    path = tmp_path / "packed.docx"
+    with zipfile.ZipFile(path, "w", method) as archive:
+        xml = f'<w:document xmlns:w="{W}"><w:body><w:p><w:t>x</w:t></w:p></w:body></w:document>'
+        archive.writestr("word/document.xml", xml)
+
+    with pytest.raises(documents.DocumentError, match="compress"):
+        documents.document_text(path, 1_000)
+
+
+def test_a_stored_part_is_read(tmp_path: Path) -> None:
+    path = tmp_path / "stored.docx"
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_STORED) as archive:
+        xml = f'<w:document xmlns:w="{W}"><w:body><w:p><w:t>x</w:t></w:p></w:body></w:document>'
+        archive.writestr("word/document.xml", xml)
+
+    assert documents.document_text(path, 1_000) == ("x", False)
+
+
+def _nested(depth: int) -> str:
+    inner = "<w:p><w:r><w:t>leaf </w:t></w:r>" * depth + "</w:p>" * depth
+    return f'<w:document xmlns:w="{W}"><w:body>{inner}</w:body></w:document>'
+
+
+def test_nested_paragraphs_give_each_text_once(tmp_path: Path) -> None:
+    path = package(tmp_path / "nest.docx", word__document=_nested(50))
+
+    text, _ = documents.document_text(path, 100_000)
+
+    assert text.count("leaf") == 50
+
+
+@pytest.mark.parametrize(
+    ("name", "part"),
+    [
+        ("deep.docx", "word__document"),
+        ("deep.odt", "content"),
+        ("deep.pptx", "ppt__slides__slide1"),
+    ],
+)
+def test_too_deep_a_document_is_refused(tmp_path: Path, name: str, part: str) -> None:
+    path = package(tmp_path / name, **{part: _nested(5_000)})
+
+    with pytest.raises(documents.DocumentError, match="nested"):
+        documents.document_text(path, 1_000)
+
+
+def test_too_many_elements_are_refused_before_parsing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(documents, "MAX_ELEMENTS", 100)
+    path = word(tmp_path / "many.docx", *(["x"] * 100))
+
+    with pytest.raises(documents.DocumentError, match="too large"):
+        documents.document_text(path, 1_000)
+
+
+async def test_looking_into_a_slow_file_ends_and_then_asks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    release = threading.Event()
+
+    def slow(path: Path, max_chars: int) -> tuple[str, bool]:
+        release.wait(30)
+        return "", False
+
+    monkeypatch.setattr(file_tools, "document_text", slow)
+    monkeypatch.setattr(file_tools, "SCAN_TIMEOUT_S", 0.1, raising=False)
+    path = word(tmp_path / "slow.docx", "x")
+    tool = reader(tmp_path)
+    assert tool.prepare is not None and tool.scope is not None
+    payload = {"path": str(path)}
+
+    try:
+        await asyncio.wait_for(tool.prepare(payload), timeout=5)
+        # Not looked into is not the same as harmless.
+        assert tool.scope(payload).risk is Risk.HIGH
+    finally:
+        release.set()
+
+
+@pytest.mark.parametrize(
+    "xml",
+    [
+        '<?xml version="1.0" encoding="no-such-encoding"?><x/>',
+        '<?xml version="1.0" encoding="shift_jis"?><x/>',
+    ],
+)
+async def test_an_unknown_encoding_is_an_unreadable_document(tmp_path: Path, xml: str) -> None:
+    path = package(tmp_path / "enc.docx", word__document=xml)
+
+    _, answer = await read(tmp_path, path)
+
+    assert not answer["ok"] and "could not be read" in answer["error"]
+
+
+@pytest.mark.parametrize("error", [lzma.LZMAError, LookupError, KeyError, MemoryError])
+def test_whatever_reading_a_part_raises_is_reported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: type[Exception]
+) -> None:
+    def broken(_self: object, _name: str) -> None:
+        raise error("broken")
+
+    monkeypatch.setattr(documents._Package, "xml", broken)
+
+    with pytest.raises(documents.DocumentError):
+        documents.document_text(word(tmp_path / "a.docx", "x"), 100)
+
+
+async def test_one_broken_file_does_not_end_the_search(tmp_path: Path) -> None:
+    broken = '<?xml version="1.0" encoding="no-such-encoding"?><x/>'
+    package(tmp_path / "broken.docx", word__document=broken)
+    word(tmp_path / "letter.docx", "the hedge is cut")
+    registry = ToolRegistry()
+    register_file_tools(registry, lambda: FilesConfig(roots=[str(tmp_path)]))
+    tool = registry.get("file.search")
+    assert tool is not None
+
+    answer = await tool.handler({"text": "hedge", "name": "", "folder": ""})
+
+    assert [Path(row["path"]).name for row in answer["files"]] == ["letter.docx"]
+
+
+# ---- secrets in tables ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Passwort\tnicht-echt-123",
+        "Mail\tKennwort:\tnicht-echt-123",
+        "Mein Passwort \t nicht-echt-123",
+        "API-Key\t\tnicht-echt-123",
+        "Dienst\tPasswort\r\nMail\tx7",
+        "Passwort\tNotiz\nx7\t-",
+    ],
+)
+def test_a_secret_in_a_table_is_sensitive(text: str) -> None:
+    assert looks_sensitive(Path("list.csv"), text.encode())
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Obst\tMenge\nApfel\t3000",
+        "Reset your password on the page.\tSee below",
+        "Passwortregeln\nmindestens zwoelf Zeichen",
+    ],
+)
+def test_an_ordinary_table_is_not(text: str) -> None:
+    assert not looks_sensitive(Path("list.csv"), text.encode())
+
+
+async def test_a_password_column_in_a_spreadsheet_is_asked_about(tmp_path: Path) -> None:
+    row = (
+        '<row><c t="inlineStr"><is><t>Passwort</t></is></c>'
+        '<c t="inlineStr"><is><t>nicht-echt-123</t></is></c></row>'
+    )
+    sheet = f'<worksheet xmlns="{S}"><sheetData>{row}</sheetData></worksheet>'
+    path = package(tmp_path / "list.xlsx", xl__worksheets__sheet1=sheet)
+
+    risk, answer = await read(tmp_path, path)
+
+    assert risk is Risk.HIGH and answer["ok"]

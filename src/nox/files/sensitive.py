@@ -17,9 +17,14 @@ _NAME = re.compile(
     r"(?i)passw|kennw|secret|token|credential|zugangsdaten|private.?key|recovery|steuer|lohn"
     r"|gehalt|arzt|befund|diagnose|versicherung|kontoauszug|\biban\b|medical|salary|\btax"
 )
+_KEYWORD = r"(?:passwor[dt]|passwd|kennwort|pwd|api[_\-]?key|secret|token)"
 _TEXT = re.compile(
-    r"(?i)-----BEGIN [A-Z ]*PRIVATE KEY"
-    r"|(?:passwor[dt]|passwd|kennwort|pwd|api[_\-]?key|secret|token)[\"']?[ \t]*[=:][ \t]*\S{4,}"
+    r"(?im)-----BEGIN [A-Z ]*PRIVATE KEY"
+    rf"|{_KEYWORD}[\"']?[ \t]*[=:][ \t]*\S{{4,}}"
+    # A table is read with a tab between its cells: the value in the next cell ...
+    rf"|{_KEYWORD}[\"']?[ ]*:?[ ]*\t[ \t]*\S{{4,}}"
+    # ... or a whole column headed by the word, the values further down.
+    rf"|(?:^|\t)[ ]*{_KEYWORD}[ ]*:?[ ]*\t|\t[ ]*{_KEYWORD}[ ]*:?[ ]*(?=\r?$)"
     r"|\b[A-Z]{2}[0-9]{2}(?: ?[0-9]{4}){3,}(?: ?[0-9]{1,4})?\b"
     r"|\b(?:ghp|gho|github_pat)_[A-Za-z0-9_]{16,}|\bAKIA[0-9A-Z]{16}\b"
 )

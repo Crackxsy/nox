@@ -1,16 +1,17 @@
 """The text of an office document (Word, Excel, PowerPoint, OpenDocument), read with the standard
 library only.
 
-A document is a zip package of XML, and either can be built to use far more memory than the file
-is large. So the file, what its parts unpack to and the text taken out are all bounded, and a part
-with a document type declaration (the way to define entities) is refused.
+A document is a zip package of XML, and either can be built to use far more memory or time than
+the file is large. So the file, what its parts unpack to, how many elements they hold, how deep
+they nest and the text while it is collected are all bounded; only compressions whose reading can
+be bounded are unpacked, and a part with a document type declaration (the way to define entities)
+is refused. Each part is walked once.
 """
 
 from __future__ import annotations
 
 import re
 import zipfile
-import zlib
 from collections.abc import Iterator
 from pathlib import Path
 from xml.etree import ElementTree
@@ -24,6 +25,11 @@ MAX_FILE_BYTES = 32 * 1024 * 1024
 MAX_UNPACKED_BYTES = 16 * 1024 * 1024
 #: Entries in the package's table of contents.
 MAX_PARTS = 2_000
+#: Tags in all parts read together (an element has one or two), and how deep they may nest.
+MAX_ELEMENTS = 600_000
+MAX_DEPTH = 200
+#: Only for these does `read(n)` unpack no more than it returns.
+_COMPRESSIONS = frozenset({zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED})
 
 
 class DocumentError(Exception):
@@ -42,10 +48,12 @@ class _Package:
     def __init__(self, archive: zipfile.ZipFile) -> None:
         self._archive = archive
         self._left = MAX_UNPACKED_BYTES
+        self._tags = 2 * MAX_ELEMENTS
         infos = archive.infolist()
         if len(infos) > MAX_PARTS:
             raise DocumentError("it has too many parts; it is too large to read")
-        self.names = {info.filename for info in infos}
+        self._parts = {info.filename: info for info in infos}
+        self.names = set(self._parts)
 
     def numbered(self, pattern: str) -> list[str]:
         """The parts matching `pattern`, whose one group is their number, in that order."""
@@ -53,74 +61,149 @@ class _Package:
         return [name for _, name in sorted(found)]
 
     def xml(self, name: str) -> ElementTree.Element:
-        if name not in self.names:
+        info = self._parts.get(name)
+        if info is None:
             raise DocumentError("it lacks the part that holds its text")
-        with self._archive.open(name) as part:
+        if info.compress_type not in _COMPRESSIONS:
+            raise DocumentError("it is compressed in a way Nox does not unpack")
+        with self._archive.open(info) as part:
             data = part.read(self._left + 1)  # never more, whatever the package claims
         if len(data) > self._left:
             raise DocumentError("its text is too large to read")
         self._left -= len(data)
+        # Counted before parsing: the tree is what takes the memory.
+        self._tags -= data.count(b"<")
+        if self._tags < 0:
+            raise DocumentError("it holds too much markup; it is too large to read")
         # UTF-8 without a zero byte, so that the declaration check below cannot be spelled around.
         if b"\x00" in data or b"<!DOCTYPE" in data or b"<!ENTITY" in data:
             raise DocumentError("it holds a declaration or encoding Nox does not read")
         return ElementTree.fromstring(data)  # noqa: S314 - no DTD gets here, checked above
 
 
-def _joined(element: ElementTree.Element, tag: str) -> str:
-    return "".join(child.text or "" for child in element.iter() if _local(child) == tag)
+def _walk(root: ElementTree.Element) -> Iterator[tuple[ElementTree.Element, bool, int]]:
+    """Every element once on the way in and once on the way out, with its depth."""
+    stack = [(root, iter(root))]
+    yield root, False, 0
+    while stack:  # no recursion, and no element is visited from two of its ancestors
+        element, children = stack[-1]
+        child = next(children, None)
+        if child is None:
+            stack.pop()
+            yield element, True, len(stack)
+            continue
+        if len(stack) >= MAX_DEPTH:
+            raise DocumentError("it is nested too deeply to read")
+        yield child, False, len(stack)
+        stack.append((child, iter(child)))
+
+
+# The readers below yield the text in pieces, lines ended by a piece "\n", and build no string
+# of their own that a document could make large: `_collect` stops asking when it has enough.
 
 
 def _word(package: _Package) -> Iterator[str]:
-    for paragraph in package.xml("word/document.xml").iter():
-        if _local(paragraph) != "p":
-            continue
-        pieces = {"t": None, "tab": "\t", "br": "\n"}
-        yield "".join(
-            pieces[_local(child)] or child.text or ""
-            for child in paragraph.iter()
-            if _local(child) in pieces
-        )
+    for element, leaving, _ in _walk(package.xml("word/document.xml")):
+        kind = _local(element)
+        if leaving:
+            if kind == "p":
+                yield "\n"
+        elif kind == "t":
+            yield element.text or ""
+        elif kind in ("tab", "br"):
+            yield "\t" if kind == "tab" else "\n"
 
 
 def _sheets(package: _Package) -> Iterator[str]:
     shared: list[str] = []
     if "xl/sharedStrings.xml" in package.names:
-        table = package.xml("xl/sharedStrings.xml")
-        shared = [_joined(item, "t") for item in table if _local(item) == "si"]
+        texts: list[str] = []
+        for element, leaving, _ in _walk(package.xml("xl/sharedStrings.xml")):
+            kind = _local(element)
+            if kind == "t" and not leaving:
+                texts.append(element.text or "")
+            elif kind == "si":
+                if leaving:
+                    shared.append("".join(texts))
+                texts = []
     sheets = package.numbered(r"xl/worksheets/sheet(\d+)\.xml$")
     for number, name in enumerate(sheets, 1):
         yield f"# Sheet {number}"
-        for row in package.xml(name).iter():
-            if _local(row) != "row":
-                continue
-            cells = []
-            for cell in row:
-                kind = cell.get("t")
-                value = _joined(cell, "t" if kind == "inlineStr" else "v")
-                if kind == "s" and value.isdigit() and int(value) < len(shared):
-                    value = shared[int(value)]
-                cells.append(value)
-            yield "\t".join(cells)
+        yield "\n"
+        yield from _sheet(package.xml(name), shared)
+
+
+def _sheet(root: ElementTree.Element, shared: list[str]) -> Iterator[str]:
+    cells = 0
+    kind = ""  # of the open cell
+    parts: list[str] | None = None
+    for element, leaving, _ in _walk(root):
+        name = _local(element)
+        if name == "row":
+            cells = 0
+            if leaving:
+                yield "\n"
+        elif name == "c":
+            if not leaving:
+                kind, parts = element.get("t") or "", []
+            elif parts is not None:
+                value, parts = "".join(parts), None
+                if kind == "s" and value.isdecimal() and len(value) < 10:
+                    value = shared[int(value)] if int(value) < len(shared) else value
+                if cells:
+                    yield "\t"
+                cells += 1
+                yield value
+        elif parts is not None and not leaving and name == ("t" if kind == "inlineStr" else "v"):
+            parts.append(element.text or "")
 
 
 def _slides(package: _Package) -> Iterator[str]:
     for name in package.numbered(r"ppt/slides/slide(\d+)\.xml$"):
-        for paragraph in package.xml(name).iter():
-            if _local(paragraph) == "p":
-                yield _joined(paragraph, "t")
+        for element, leaving, _ in _walk(package.xml(name)):
+            kind = _local(element)
+            if leaving and kind == "p":
+                yield "\n"
+            elif not leaving and kind == "t":
+                yield element.text or ""
 
 
 def _open_document(package: _Package) -> Iterator[str]:
-    pending = [package.xml("content.xml")]
-    while pending:  # depth first without recursion, however deep the file nests
-        element = pending.pop()
-        kind = _local(element)
-        if kind == "table-row":
-            yield "\t".join(" ".join("".join(c.itertext()).split()) for c in element)
-        elif kind in ("p", "h"):
-            yield "".join(element.itertext())
-        else:
-            pending.extend(reversed(element))
+    """A line per paragraph, and per table row one with its cells."""
+    row: int | None = None  # the depth of the open table row
+    block: int | None = None  # the depth of the open paragraph or heading
+    cells = paragraphs = 0
+
+    def plain(text: str | None) -> str:
+        text = text or ""
+        return text if row is None else text.replace("\n", " ")  # a row stays one line
+
+    for element, leaving, depth in _walk(package.xml("content.xml")):
+        name = _local(element)
+        if not leaving:
+            if block is None and name in ("p", "h"):
+                block = depth
+                if row is not None and paragraphs:
+                    yield " "
+                paragraphs += 1
+            if block is not None:
+                yield plain(element.text)
+            elif name == "table-row" and row is None:
+                row, cells = depth, 0
+            elif row is not None and depth == row + 1:
+                if cells:
+                    yield "\t"
+                cells, paragraphs = cells + 1, 0
+        elif block is not None:
+            if depth != block:
+                yield plain(element.tail)
+                continue
+            block = None
+            if row is None:
+                yield "\n"
+        elif depth == row:
+            row = None
+            yield "\n"
 
 
 _READERS = {
@@ -133,28 +216,39 @@ _READERS = {
 }
 
 
+def _collect(pieces: Iterator[str], max_chars: int) -> tuple[str, bool]:
+    """The pieces as one text of at most `max_chars`, and whether there was more."""
+    kept: list[str] = []
+    length = newlines = 0
+    for piece in pieces:
+        if piece == "\n":
+            newlines += 1  # held back: line ends with no text after them are not "more"
+            continue
+        if not piece:
+            continue
+        room = max_chars + 1 - length
+        if kept and newlines:
+            kept.append("\n" * min(newlines, room))
+            length += len(kept[-1])
+            room -= len(kept[-1])
+        newlines = 0
+        kept.append(piece[:room])
+        length += len(kept[-1])
+        if length > max_chars:
+            break
+    return "".join(kept)[:max_chars], length > max_chars
+
+
 def document_text(path: Path, max_chars: int) -> tuple[str, bool]:
     """The text of the document at `path`, at most `max_chars`, and whether it was cut."""
     try:
         if path.stat().st_size > MAX_FILE_BYTES:
             raise DocumentError("it is too large to read")
-        lines: list[str] = []
-        length = 0
         with zipfile.ZipFile(path) as archive:
-            for line in _READERS[path.suffix.lower()](_Package(archive)):
-                lines.append(line)
-                length += len(line) + 1
-                if length > max_chars + 1:
-                    break
-    except (
-        OSError,
-        zipfile.BadZipFile,
-        zlib.error,
-        ElementTree.ParseError,
-        NotImplementedError,  # a compression method Python does not know
-        RuntimeError,  # an encrypted part
-        ValueError,
-    ) as exc:
+            return _collect(_READERS[path.suffix.lower()](_Package(archive)), max_chars)
+    except DocumentError:
+        raise
+    # The parsers of a file anyone may have built raise more kinds than can be listed, and one
+    # bad file must not end more than the reading of that file.
+    except Exception as exc:  # noqa: BLE001
         raise DocumentError("it could not be read as a document") from exc
-    text = "\n".join(lines).strip("\n")
-    return text[:max_chars], len(text) > max_chars

@@ -66,6 +66,8 @@ OPENABLE_SUFFIXES = frozenset(
 
 #: How many calls between permission check and handler are remembered.
 MAX_PENDING = 256
+#: The longest `prepare` of a read looks into the file before it asks without knowing.
+SCAN_TIMEOUT_S = 10.0
 
 PATH_FIELD = Field(min_length=1, max_length=400)
 
@@ -320,7 +322,12 @@ def _build_read(checked: _Checked) -> ToolSpec:
         if resolved is not None:
             # Read off the event loop here; `scope` cannot await. (`to_thread` works on a copy
             # of the context, so the note is set here.)
-            sensitive = await asyncio.to_thread(checked.scan, resolved)
+            try:
+                sensitive = await asyncio.wait_for(
+                    asyncio.to_thread(checked.scan, resolved), SCAN_TIMEOUT_S
+                )
+            except TimeoutError:
+                sensitive = True  # not looked into: in doubt the person is asked
             checked.note_scanned(resolved, sensitive)
 
     def scope(payload: dict[str, Any]) -> CallScope:
