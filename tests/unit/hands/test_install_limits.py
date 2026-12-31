@@ -9,10 +9,11 @@ import threading
 from datetime import date, timedelta
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
+from nox.ai.config import OllamaConfig
 from nox.core.config import HomeConfig
 from nox.core.config.hands import HandsConfig
 from nox.hands import install as hands
@@ -195,3 +196,28 @@ async def test_the_address_is_looked_up_beside_the_event_loop(
     after = len(looked_up_on)
     await asyncio.sleep(0.05)
     assert len(looked_up_on) == after, "stopped with the extension"
+
+
+@pytest.mark.parametrize("game_running", [True, False])
+def test_local_vision_leaves_the_graphics_memory_to_a_running_game(
+    tmp_path: Path, game_running: bool
+) -> None:
+    ollama = OllamaConfig(gpu_allowed_modes=["companion", "work"])
+    core = SimpleNamespace(
+        config=SimpleNamespace(
+            ai=SimpleNamespace(providers=SimpleNamespace(ollama=ollama)),
+            hands=SimpleNamespace(vision_model=""),
+        ),
+        security=SimpleNamespace(egress=SimpleNamespace(client=lambda **_kwargs: None)),
+        # The mode stays "work" while a game runs (`nox.rl.services`).
+        state=SimpleNamespace(state=SimpleNamespace(assistant=SimpleNamespace(mode="work"))),
+        ai_providers=[
+            SimpleNamespace(info=SimpleNamespace(id="ollama"), game_running=game_running)
+        ],
+        bus=None,
+    )
+
+    senses = hands._build_senses(core, tmp_path, tmp_path, privacy=None)  # noqa: SLF001
+
+    vision = cast("Any", senses.local_vision).__self__
+    assert vision._gpu_allowed() is not game_running  # noqa: SLF001
