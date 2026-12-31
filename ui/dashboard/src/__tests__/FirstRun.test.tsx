@@ -113,6 +113,9 @@ describe('the first run: privacy and downloads', () => {
   it('offers a security PIN after the privacy choice, and it can be skipped', async () => {
     await toPrivacy({ 'voice.model.status': PRESENT, 'voice.hearing.status': PRESENT });
     await click(t('ux_first_next'));
+    // Between the two: the microphone question and what Nox remembers.
+    await click(t('ux_first_skip'));
+    await click(t('ux_first_skip'));
     expect(heading()).toBe(t('first_pin_title'));
     expect(await screen.findByLabelText(t('pinmanage_new'))).toBeTruthy();
     await click(t('ux_first_skip'));

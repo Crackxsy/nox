@@ -40,9 +40,12 @@ async function toTalk(replies: Record<string, unknown> = {}) {
   await act(async () => {
     render(<FirstRun t={t} lang="de" client={client} onDone={vi.fn()} />);
   });
-  for (let i = 0; i < 6; i += 1) {
-    await act(async () => screen.getByRole('button', { name: t('ux_first_next') }).click());
-  }
+  const click = (name: string) => act(async () => screen.getByRole('button', { name }).click());
+  for (let i = 0; i < 5; i += 1) await click(t('ux_first_next'));
+  // The microphone question and what Nox remembers have their own tests.
+  await click(t('ux_first_skip'));
+  await click(t('ux_first_skip'));
+  await click(t('ux_first_next'));
 }
 
 const page = () => screen.getByRole('dialog').textContent ?? '';

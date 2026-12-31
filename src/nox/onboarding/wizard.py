@@ -497,6 +497,10 @@ def _prompt_answers() -> OnboardingAnswers:
     existing = load_existing_user_layer(default_user_config_path())
     existing_identity = existing.get("identity", {}) if isinstance(existing, dict) else {}
     existing_paths = existing.get("paths", {}) if isinstance(existing, dict) else {}
+    existing_privacy = existing.get("privacy", {}) if isinstance(existing, dict) else {}
+    existing_capture = (
+        existing_privacy.get("capture", {}) if isinstance(existing_privacy, dict) else {}
+    )
 
     answers = OnboardingAnswers()
     answers.ui_language = _ask_language(existing_identity)
@@ -527,7 +531,9 @@ def _prompt_answers() -> OnboardingAnswers:
     if typer.confirm(t["telegram_ask"], default=False):
         answers.telegram_bot_token = typer.prompt(t["telegram_value"], hide_input=True)
 
-    answers.microphone_enabled = typer.confirm(t["microphone"], default=True)
+    # On a new setup only a yes opens the microphone; a re-run keeps what is in force.
+    in_force = existing_capture.get("microphone", bool(existing))
+    answers.microphone_enabled = typer.confirm(t["microphone"], default=bool(in_force))
     answers.camera_enabled = typer.confirm(t["camera"], default=False)
 
     if typer.confirm(t["probe_ask"], default=True):

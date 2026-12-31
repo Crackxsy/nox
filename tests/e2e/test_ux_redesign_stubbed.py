@@ -106,6 +106,10 @@ class StubCore:
             "identity.name": "Nox",
             "identity.user_display_name": "",
             "voice.tts.engine": "piper",
+            # A new installation: the microphone waits for a yes.
+            "privacy.capture.microphone": False,
+            "memory.capture_enabled": True,
+            "privacy.retention.raw_transcripts_days": 7,
         }
     )
     mode: str = "companion"
@@ -687,7 +691,7 @@ def test_household_journey(journey: Journey) -> None:  # noqa: PLR0915 - one jou
     expect(page.locator(".app[data-conn=online]")).to_have_count(1, timeout=UI_TIMEOUT_MS)
 
     # 1. First run: name, what Nox thinks with, voice, the two downloads, privacy (Standard
-    # preselected), the voluntary PIN, how to talk.
+    # preselected), the microphone question, what Nox remembers, the voluntary PIN, how to talk.
     first = page.get_by_role("dialog", name="Wie heißt du?")
     expect(first).to_be_visible(timeout=UI_TIMEOUT_MS)
     journey.shot("01-first-run")
@@ -705,6 +709,26 @@ def test_household_journey(journey: Journey) -> None:  # noqa: PLR0915 - one jou
     page.get_by_role("button", name="Weiter").click()
     expect(page.get_by_role("radio", name=re.compile("^Standard"))).to_be_checked()
     page.get_by_role("button", name="Weiter").click()
+    # The microphone: neither answer chosen beforehand, and no way on without one but skipping.
+    mic = page.get_by_role("dialog", name="Darf Nox das Mikrofon benutzen?")
+    expect(mic.get_by_role("radio")).to_have_count(2)
+    expect(mic.get_by_role("radio", checked=True)).to_have_count(0)
+    expect(mic.get_by_role("button", name="Weiter")).to_be_disabled()
+    mic.get_by_role("radio", name=re.compile("^Ja")).focus()
+    page.keyboard.press("ArrowDown")  # the keyboard moves to "Nein" and chooses it
+    expect(mic.get_by_role("radio", name=re.compile("^Nein"))).to_be_checked()
+    journey.shot("01b2-first-run-mic")
+    journey.axe("first-run-mic")
+    journey.no_sideways_scroll()
+    mic.get_by_role("button", name="Weiter").click()
+    # What Nox remembers, with the learning switch on as shipped.
+    memory = page.get_by_role("dialog", name="Was Nox sich merkt")
+    learn = memory.get_by_role("checkbox", name="Aus Gesprächen Dinge über mich lernen")
+    expect(learn).to_be_checked()
+    journey.shot("01b3-first-run-memory")
+    journey.axe("first-run-memory")
+    journey.no_sideways_scroll()
+    memory.get_by_role("button", name="Weiter").click()
     # The PIN is voluntary: the step offers to set one, and skipping it sets none.
     pin = page.get_by_role("dialog", name="Sicherheits-PIN (freiwillig)")
     expect(pin.get_by_label("Neue PIN", exact=True)).to_be_visible(timeout=UI_TIMEOUT_MS)
@@ -721,6 +745,7 @@ def test_household_journey(journey: Journey) -> None:  # noqa: PLR0915 - one jou
     )
     assert stub.values["identity.user_display_name"] == "Mila"
     assert stub.values["voice.tts.engine"] == "supertonic"
+    assert stub.values["privacy.capture.microphone"] is False
     expect(page.get_by_role("region", name="Zuhause")).to_be_visible()
     journey.shot("02-heute")
     # Dein Tag: time and place are words, not code.

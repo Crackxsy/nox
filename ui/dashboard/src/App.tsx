@@ -52,7 +52,7 @@ import type { PairedNotice } from './pages/Devices';
 import { useHome } from './pages/Home';
 import { useStreamRefresh } from './pages/streamRefresh';
 import { type NoteKind, PermissionNote } from './PermissionNote';
-import { firstRunDone } from './areas/firstRunFlag';
+import { firstRunDone, firstRunOpen } from './areas/firstRunFlag';
 import { Today } from './areas/Today';
 import { CommandBar } from './shell/CommandBar';
 import { Header } from './shell/Header';
@@ -543,10 +543,11 @@ export function App({ auth, lang, theme: initialTheme, onDeviceGone, notice }: A
   const sheetPrompt = prompts.length > 0 && !inlineHere;
   const presence = presenceOf(state, online);
   const offline = Boolean(auth) && !online && status !== 'connecting' && !lanOff;
-  // Once started, the first run stays until it is finished or skipped - its own first step sets the
-  // name it is triggered by.
+  // Once started, the first run stays until it is finished or skipped, across a reload too - its
+  // own first step sets the name it is triggered by, and its questions must not get lost with that.
   const [firstRunStarted, setFirstRunStarted] = useState(false);
-  if (!firstRunStarted && !device && online && data.configLoaded && !data.userName && !firstRunClosed) {
+  const firstRunDue = !data.userName || firstRunOpen();
+  if (!firstRunStarted && !device && online && data.configLoaded && firstRunDue && !firstRunClosed) {
     setFirstRunStarted(true);
   }
   const showFirstRun = firstRunStarted && !firstRunClosed;
