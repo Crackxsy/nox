@@ -180,7 +180,8 @@ class DefaultRouter:
                 continue
             await self._emit_started(request, pid)
             try:
-                response = await asyncio.wait_for(provider.complete(request), timeout=timeout_s)
+                asked = self._with_cloud_reason(request, provider)
+                response = await asyncio.wait_for(provider.complete(asked), timeout=timeout_s)
             except (asyncio.CancelledError, KeyboardInterrupt):
                 raise
             except Exception as exc:  # noqa: BLE001 - every provider failure must fall through
@@ -222,7 +223,7 @@ class DefaultRouter:
             answering = False
             first_limit = self._first_chunk_limit(request, provider, candidates[index + 1 :], left)
             first_by = self._clock() + first_limit
-            iterator = provider.stream(request).__aiter__()
+            iterator = provider.stream(self._with_cloud_reason(request, provider)).__aiter__()
             try:
                 while True:
                     limit = request.timeout_s if answering else first_limit
@@ -382,6 +383,24 @@ class DefaultRouter:
         not only when the candidates are chosen: a privacy switch that comes on while a request
         is running must not let the fallback reach a cloud provider."""
         return "" if provider.info.local else self._cloud_block_reason(request)
+
+    def _with_cloud_reason(self, request: AiRequest, provider: AiProvider) -> AiRequest:
+        """`request` with why it goes to a cloud provider, for the cloud log: the escalation that
+        asked for it, a local model that could not answer, or the configured order."""
+        if provider.info.local:
+            return request
+        chain = self._cfg.chain_for(request.role)
+        before = chain[: chain.index(provider.info.id)] if provider.info.id in chain else []
+        local_before = any(
+            (other := self._providers.get(pid)) is not None
+            and other.info.local
+            and pid != RULES_PROVIDER_ID
+            for pid in before
+        )
+        why = request.metadata.get("escalation", "").split(" ")[0]
+        why = why or ("local_unavailable" if local_before else "configured_first")
+        metadata = {**request.metadata, "cloud_reason": f"{request.role.value}:{why}"}
+        return request.model_copy(update={"metadata": metadata})
 
     def _cloud_block_reason(self, request: AiRequest) -> str:
         if request.privacy_mode in CLOUD_BLOCKING_MODES:

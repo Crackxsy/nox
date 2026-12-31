@@ -16,6 +16,7 @@ from nox.ai.errors import NoProviderCause
 from nox.ai.language import Language, render_clock, render_weekday
 
 __all__ = [
+    "CLAUDE_NOT_REACHED",
     "GAVE_UP_ON_TOOLS",
     "failure_notice",
     "limit_notice",
@@ -33,6 +34,12 @@ GAVE_UP_ON_TOOLS = {
         "That did not work: I tried several tools and did not get anywhere. Tell me more "
         "precisely what to do, or try again in a moment."
     ),
+}
+
+#: Said after an answer to "frag Claude" that another model gave.
+CLAUDE_NOT_REACHED = {
+    "de": " Claude habe ich nicht erreicht, die Antwort kommt nicht von ihm.",
+    "en": " I could not reach Claude; this answer is not from it.",
 }
 
 #: What answers while Claude is out, by `AiProviderLimited.fallback`.

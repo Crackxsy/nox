@@ -7,8 +7,9 @@ the chain instead of behind it.
 
 The trigger is deliberately mechanical, so it can be tested and argued with:
 
-1. an explicit marker in the utterance ("denk nach", "think hard") - the user asked for it; or
-2. a long question *and* no relevant memory to ground it with. Length alone is not enough (a long
+1. Claude asked for by name ("frag Claude", "ask Claude"); or
+2. an explicit marker in the utterance ("denk nach", "think hard") - the user asked for it; or
+3. a long question *and* no relevant memory to ground it with. Length alone is not enough (a long
    dictated note is not a hard question) and missing memory alone is not enough (most chit-chat
    has no memory behind it either) - it takes both.
 
@@ -49,6 +50,15 @@ _EXPLICIT_MARKERS = re.compile(
     re.IGNORECASE,
 )
 
+#: Claude asked for by name. No negation fits between the verb and the name.
+_ASKED_CLAUDE = re.compile(
+    r"\b(?:frag|frage|nimm|lass|ask)\s+(?:(?:mal|bitte|doch|lieber|kurz|das)\s+){0,3}claude\b",
+    re.IGNORECASE,
+)
+
+#: `EscalationDecision.reason` when Claude was asked for by name.
+ASKED_CLAUDE = "asked_claude"
+
 
 @dataclass(frozen=True, slots=True)
 class EscalationDecision:
@@ -71,6 +81,8 @@ class EscalationPolicy:
         or 0.0 when nothing was retrieved."""
         if not self.enabled:
             return EscalationDecision(role=AiRole.CHAT)
+        if _ASKED_CLAUDE.search(text):
+            return EscalationDecision(role=AiRole.REASON, reason=ASKED_CLAUDE)
         if _EXPLICIT_MARKERS.search(text):
             return EscalationDecision(role=AiRole.REASON, reason="explicit_marker")
         words = len(text.split())
@@ -85,6 +97,7 @@ class EscalationPolicy:
 
 
 __all__ = [
+    "ASKED_CLAUDE",
     "LONG_QUESTION_WORDS",
     "MIN_GROUNDING_RELEVANCE",
     "EscalationDecision",

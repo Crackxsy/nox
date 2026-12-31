@@ -261,8 +261,9 @@ class VoiceConfig(StrictSection):
 ProviderId = Literal["claude_code", "ollama", "rules"]
 
 
-#: Ask the strongest backend first, then the local model, then the rules that always answer.
-DEFAULT_FALLBACK_CHAIN: list[ProviderId] = ["claude_code", "ollama", "rules"]
+#: The local model first, then Claude when it cannot answer, then the rules that always answer.
+#: Hard turns ask `default_reasoner` first (`nox.ai.escalation`).
+DEFAULT_FALLBACK_CHAIN: list[ProviderId] = ["ollama", "claude_code", "rules"]
 
 
 class AiRouterConfig(StrictSection):
@@ -270,8 +271,8 @@ class AiRouterConfig(StrictSection):
     fallback_chain: list[ProviderId] = Field(default_factory=lambda: list(DEFAULT_FALLBACK_CHAIN))
     background_budget_share: float = Field(default=0.30, ge=0.0, le=1.0)
     reserve_for_stream: bool = True
-    #: Per-role provider chains, e.g. `chat: [ollama, claude_code, rules]` to answer chat from the
-    #: local model first. A role without an entry uses `fallback_chain`.
+    #: Per-role provider chains, e.g. `chat: [claude_code, ollama, rules]` to answer chat from
+    #: Claude first. A role without an entry uses `fallback_chain`.
     roles: dict[str, list[str]] = Field(default_factory=dict)
     health_ttl_s: float = Field(default=60.0, gt=0.0)
     #: Seconds until a chat answer has to start before the next model is asked (`nox.ai.router`).
@@ -281,6 +282,8 @@ class AiRouterConfig(StrictSection):
 class ClaudeCodeProviderConfig(StrictSection):
     enabled: bool = True
     command: str = "claude"
+    #: API key, Console/Bedrock/Vertex login or extra usage: off, so nothing costs extra.
+    allow_paid_usage: bool = False
     timeout_s: float = Field(default=120.0, gt=0.0)
     model: str = ""  # empty = the CLI default; an alias (sonnet, haiku) or a full id
     safe_mode: bool = True  # no user hooks, plugins or tool servers in Nox's requests

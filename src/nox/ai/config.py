@@ -26,7 +26,9 @@ class RouterConfig(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     default_reasoner: str = "claude_code"
-    fallback_chain: list[str] = Field(default_factory=lambda: ["claude_code", "ollama", "rules"])
+    #: Everyday turns: the local model first, Claude when it cannot answer. `default_reasoner`
+    #: goes first for hard turns (`nox.ai.escalation`).
+    fallback_chain: list[str] = Field(default_factory=lambda: ["ollama", "claude_code", "rules"])
     background_budget_share: float = Field(default=0.30, ge=0.0, le=1.0)
     reserve_for_stream: bool = True
     roles: dict[str, list[str]] = Field(default_factory=dict)
@@ -58,6 +60,9 @@ class ClaudeCodeConfig(BaseModel):
 
     enabled: bool = True
     command: str = "claude"
+    #: Use Claude although it costs money on top of the subscription: an API key, a Console or
+    #: Bedrock/Vertex account, or extra usage after the plan limit.
+    allow_paid_usage: bool = False
     timeout_s: float = Field(default=120.0, gt=0.0)
     model: str = ""  # empty = CLI default; alias (sonnet, haiku) or full id
     safe_mode: bool = True  # --safe-mode: no user hooks/plugins/MCP in Nox requests
