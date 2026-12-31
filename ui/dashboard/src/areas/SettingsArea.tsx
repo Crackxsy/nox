@@ -25,9 +25,7 @@ import {
 import type { IpcClient } from '../ipc';
 import type { DashboardState } from '../model';
 import { ConfigForm } from '../pages/settings/ConfigForm';
-import { ConsentTile } from '../pages/settings/ConsentTile';
 import { IntegrationsSection } from '../pages/settings/IntegrationsSection';
-import { ProfileTile } from '../pages/settings/ProfileTile';
 import { useHomeTest } from '../pages/settings/useHomeTest';
 import { useSecrets } from '../pages/settings/useSecrets';
 import { useSettingsData } from '../pages/settings/useSettingsData';
@@ -68,6 +66,13 @@ const DataTile = lazy(() =>
 // Likewise for the KI page: the local-model setup sits below its providers and settings.
 const LocalAiTile = lazy(() =>
   import('../pages/settings/LocalAiTile').then((m) => ({ default: m.LocalAiTile })),
+);
+// The consents and the profile, each shown by one page only.
+const ConsentTile = lazy(() =>
+  import('../pages/settings/ConsentTile').then((m) => ({ default: m.ConsentTile })),
+);
+const ProfileTile = lazy(() =>
+  import('../pages/settings/ProfileTile').then((m) => ({ default: m.ProfileTile })),
 );
 // And the personality editor, which only the Nox page shows.
 const PersonalityTile = lazy(() =>
@@ -261,7 +266,9 @@ export default function SettingsArea(props: SettingsAreaProps) {
           <Suspense fallback={null}>
             <PinSection t={t} client={device ? null : client} onChanged={data.reload} />
           </Suspense>
-          <ConsentTile t={t} lang={lang} client={client} pinConfigured={data.pinConfigured} />
+          <Suspense fallback={null}>
+            <ConsentTile t={t} lang={lang} client={client} pinConfigured={data.pinConfigured} />
+          </Suspense>
           <Suspense fallback={null}>
             <DataTile t={t} lang={lang} client={device ? null : client} pinConfigured={data.pinConfigured} />
           </Suspense>
@@ -298,7 +305,9 @@ export default function SettingsArea(props: SettingsAreaProps) {
       body = (
         <>
           {forms}
-          <ProfileTile t={t} lang={lang} client={client} />
+          <Suspense fallback={null}>
+            <ProfileTile t={t} lang={lang} client={client} />
+          </Suspense>
           {integrations(['calendar'])}
         </>
       );
