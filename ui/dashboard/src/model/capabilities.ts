@@ -74,6 +74,8 @@ export interface McpServer {
 export interface McpServerList {
   /** Whether local servers run inside the sandbox at all on this machine. */
   sandboxed: boolean;
+  /** No sandbox, and programs run anyway (`mcp.allow_unsandboxed` in user.yaml). */
+  unsandboxed: boolean;
   servers: McpServer[];
 }
 
@@ -113,10 +115,11 @@ function parseMcpServer(raw: unknown): McpServer | null {
 }
 
 export function parseMcpServers(payload: unknown): McpServerList {
-  if (!isRecord(payload)) return { sandboxed: false, servers: [] };
+  if (!isRecord(payload)) return { sandboxed: false, unsandboxed: false, servers: [] };
   const servers = Array.isArray(payload.servers) ? payload.servers.map(parseMcpServer) : [];
   return {
     sandboxed: bool(payload.sandboxed),
+    unsandboxed: bool(payload.unsandboxed),
     servers: servers.filter((server): server is McpServer => server !== null),
   };
 }

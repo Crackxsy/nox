@@ -632,7 +632,9 @@ export const deMore = {
   caps_mcp_empty: 'Noch kein MCP-Server eingetragen',
   caps_mcp_empty_hint: 'Mit „Fähigkeit hinzufügen“ trägst du ein Programm oder eine Adresse ein.',
   caps_mcp_not_sandboxed:
-    'Nicht isoliert: Programme laufen mit deinen Rechten, bis die Sandbox installiert ist. Trag nur Programme ein, denen du vertraust.',
+    'Nicht isoliert: In user.yaml steht „mcp.allow_unsandboxed: true“, deshalb laufen Programme ohne Sandbox mit deinen Rechten. Trag nur Programme ein, denen du vertraust.',
+  caps_mcp_no_sandbox_refused:
+    'Hier gibt es keine Sandbox, deshalb startet Nox keine Programme. Nur „mcp.allow_unsandboxed: true“ in user.yaml startet sie trotzdem, dann mit deinen Rechten.',
   caps_mcp_badge_not_sandboxed: 'nicht isoliert',
   caps_mcp_state_disabled: 'ausgeschaltet',
   caps_mcp_state_blocked: 'blockiert',

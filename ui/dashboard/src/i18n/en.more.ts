@@ -618,7 +618,9 @@ export const enMore: Record<MoreKey, string> = {
   caps_mcp_empty: 'No MCP server added yet',
   caps_mcp_empty_hint: 'Use “Add capability” to add a program or an address.',
   caps_mcp_not_sandboxed:
-    'Not isolated: programs run with your rights until the sandbox is installed. Only add programs you trust.',
+    'Not isolated: user.yaml says “mcp.allow_unsandboxed: true”, so programs run without a sandbox, with your rights. Only add programs you trust.',
+  caps_mcp_no_sandbox_refused:
+    'There is no sandbox here, so Nox starts no programs. Only “mcp.allow_unsandboxed: true” in user.yaml starts them anyway, then with your rights.',
   caps_mcp_badge_not_sandboxed: 'not isolated',
   caps_mcp_state_disabled: 'switched off',
   caps_mcp_state_blocked: 'blocked',

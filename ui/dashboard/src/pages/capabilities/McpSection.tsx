@@ -80,7 +80,11 @@ export function McpSection({ t, client, revision, pinConfigured }: McpSectionPro
           {loadFailed}
         </p>
       )}
-      {list && !list.sandboxed && <p className="hint caps-emph">{t('caps_mcp_not_sandboxed')}</p>}
+      {list && !list.sandboxed && (
+        <p className="hint caps-emph">
+          {t(list.unsandboxed ? 'caps_mcp_not_sandboxed' : 'caps_mcp_no_sandbox_refused')}
+        </p>
+      )}
       {refusal && (
         <p role="alert" className="alert">
           {refusal}
