@@ -25,6 +25,7 @@ from nox.core.events import E, Event
 from nox.plugins.manager import PluginState
 from nox.security.model import Decision
 from tests._fake_cli import write_fake_cli
+from tests._fake_sandbox import StandInSandbox
 from tests.integration.test_coding_plugin import (
     FAKE_CLAUDE_SCRIPT,
     _coding_plugin_dir,
@@ -70,7 +71,9 @@ def _writing_fake_claude(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
-async def core(tmp_path: Path, checkout: Path):
+async def core(tmp_path: Path, checkout: Path, monkeypatch: pytest.MonkeyPatch):
+    # The confinement has its own tests; a CI machine may have no strong sandbox.
+    monkeypatch.setattr("nox.extend.install._sandbox", StandInSandbox)
     plugins_dir = _coding_plugin_dir(
         tmp_path, command=_writing_fake_claude(tmp_path), workspace=checkout
     )
@@ -127,6 +130,10 @@ async def test_a_proposal_ends_on_its_own_branch_tested_and_unmerged(
     assert proposal["state"] == "ready", proposal
     assert proposal["files"] == [{"change": "M", "path": "notes.txt"}]
     assert proposal["branch"].startswith("nox/proposal/")
+
+    # The session worked in a folder of its own inside the checkout, which is gone again.
+    assert not (checkout / ".nox-proposals").exists()
+    assert _git(checkout, "status", "--porcelain") == ""
 
     # The user's checkout is exactly where it was: same branch, file untouched, nothing merged.
     assert _git(checkout, "branch", "--show-current") == "main"

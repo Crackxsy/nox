@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import sys
 from collections.abc import MutableMapping
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -274,3 +275,14 @@ def test_an_older_file_is_migrated_when_it_is_saved(
     data = load_existing_user_layer(user_config)
     assert data == {"ipc": {"port": 8123}, "identity": {"name": "Luna"}, "schema_version": 2}
     assert "network:" in read(copies(user_config)[0])
+
+
+def test_writes_from_several_threads_all_survive(tmp_path: Path) -> None:
+    """`write_user_config` reads, merges and replaces; two of them at once must not lose one."""
+    path = tmp_path / "user.yaml"
+    keys = [f"key{index}" for index in range(24)]
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(lambda key: write_user_config(path, {key: 1}), keys))
+
+    assert set(keys) <= set(load_existing_user_layer(path))
+    assert not list(tmp_path.glob("*.tmp*"))

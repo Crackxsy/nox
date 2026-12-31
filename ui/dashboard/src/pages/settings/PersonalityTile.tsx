@@ -15,6 +15,7 @@ import { errorText } from '../../../../shared/errors';
 import type { T } from '../../i18n';
 import { type IpcClient, api } from '../../ipc';
 import type { Personality } from '../../model';
+import { useUnsaved } from '../../shell/unsaved';
 import { Tile } from '../../ui';
 
 export interface PersonalityTileProps {
@@ -40,6 +41,7 @@ export function PersonalityTile({ t, client, personality, failed, onSaved }: Per
   }
 
   const disabled = client === null;
+  useUnsaved(dirty && draft !== (personality?.text ?? ''), t('settings_leave_confirm'));
 
   const save = async () => {
     if (!client || saving) return;

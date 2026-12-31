@@ -19,13 +19,16 @@ the command verb only. What a phone can reach is deliberately small:
 Messages arrive one after the other, so a chat is answered in a task of its own and the commands
 that follow it act at once. Chats still run one at a time, in the order they came in; `/kill` drops
 them all, `/unpair` (or revoking the device) drops that device's.
+
+Anybody can write to the bot, so what senders that are not paired add to the two trails is bounded:
+a few messages per window are written down, the rest are only counted.
 """
 
 from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable, Mapping
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
 from nox.core.events import E, Event, EventBus, RemoteMessage
@@ -51,6 +54,10 @@ REMOTE_KILL_ORIGIN = "telegram"
 MAX_PENDING_CHATS = 8
 #: How long a message waits for its reply to leave before the next message is taken.
 REPLY_WAIT_S = 1.0
+#: Messages of senders that are not paired that are written down per window, all senders together
+#: (a sender id costs nothing). The rest are counted and summed up in one audit entry.
+UNPAIRED_ROWS_PER_WINDOW = 20
+UNPAIRED_WINDOW = timedelta(hours=1)
 
 Sender = Callable[[str, str], Awaitable[None]]
 StatusProvider = Callable[[], Mapping[str, str]]
@@ -129,6 +136,9 @@ class RemoteService:
         self._chats: dict[asyncio.Task[None], str] = {}
         self._chat_turn = asyncio.Lock()
         self._replies: set[asyncio.Task[None]] = set()
+        self._unpaired_since: datetime | None = None
+        self._unpaired_recorded = 0
+        self._unpaired_skipped = 0
 
     # -- lifecycle -------------------------------------------------------------------------------
 
@@ -141,6 +151,7 @@ class RemoteService:
             self._unsub()
             self._unsub = None
         self._drop_chats()
+        self._sum_up_unpaired()
 
     async def wait_idle(self) -> None:
         """Return once no chat is running or waiting."""
@@ -163,10 +174,11 @@ class RemoteService:
     async def handle(self, message: RemoteMessage) -> RemoteDecision:
         device = self._repo.find_device_for_sender(self._channel, message.sender_id)
         decision = self._policy.decide(message, device)
-        await self._record(message, decision)
+        if device is not None or self._admit_unpaired():
+            await self._record(message, decision)
         if not decision.allowed:
-            # An unpaired sender is ignored on the wire: it is audited, and it gets no answer at
-            # all, so the bot cannot be used to probe whether a Nox instance is listening.
+            # An unpaired sender is ignored on the wire: it is audited or counted, and it gets no
+            # answer at all, so the bot cannot be used to probe whether a Nox instance is listening.
             if decision.reason != "not_paired":
                 await self._reply(message, _DENY_TEXT.get(decision.reason, "Abgelehnt."))
             return decision
@@ -297,6 +309,36 @@ class RemoteService:
         return "\n".join(f"{key}: {value}" for key, value in values.items()) or "keine Daten"
 
     # -- audit + reply ---------------------------------------------------------------------------
+
+    def _admit_unpaired(self) -> bool:
+        """Whether one more message of a sender that is not paired is still written down."""
+        now = self._clock()
+        if self._unpaired_since is None or now - self._unpaired_since >= UNPAIRED_WINDOW:
+            self._sum_up_unpaired()
+            self._unpaired_since, self._unpaired_recorded = now, 0
+        if self._unpaired_recorded < UNPAIRED_ROWS_PER_WINDOW:
+            self._unpaired_recorded += 1
+            return True
+        if not self._unpaired_skipped:
+            log.warning("remote.unpaired_flood", recorded=self._unpaired_recorded)
+        self._unpaired_skipped += 1
+        return False
+
+    def _sum_up_unpaired(self) -> None:
+        count, self._unpaired_skipped = self._unpaired_skipped, 0
+        if not count:
+            return
+        log.warning("remote.unpaired_not_recorded", count=count)
+        if self._audit is not None:
+            self._audit.append(
+                actor="remote",
+                tool="remote",
+                action="unpaired_not_recorded",
+                target=f"{count} messages",
+                decision="deny",
+                result="not_paired",
+                details={"channel": self._channel},
+            )
 
     async def _record(self, message: RemoteMessage, decision: RemoteDecision) -> None:
         self._repo.append_audit(

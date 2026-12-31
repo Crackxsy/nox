@@ -13,10 +13,17 @@ import hashlib
 import secrets
 import sqlite3
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from nox.data.db import Database
 from nox.remote.models import DeviceRow
+
+#: How long a line of `remote_audit` is kept. The security audit has its own periods.
+AUDIT_RETENTION_DAYS = 30
+#: Upper bounds, so that a flood cannot fill the disk inside that period. Senders that are not
+#: paired have their own, much smaller one: they never push out what a paired device did.
+AUDIT_UNPAIRED_MAX_ROWS = 500
+AUDIT_MAX_ROWS = 5000
 
 
 def _iso(value: datetime | None) -> str | None:
@@ -235,6 +242,24 @@ class RemoteRepository:
             ),
         )
         return int(cursor.lastrowid or 0)
+
+    def purge_audit(self, now: datetime | None = None) -> int:
+        """Forget lines past `AUDIT_RETENTION_DAYS` and the oldest beyond the upper bounds."""
+        cutoff = (now or datetime.now(UTC)) - timedelta(days=AUDIT_RETENTION_DAYS)
+        removed = self._db.execute("DELETE FROM remote_audit WHERE ts < ?", (_iso(cutoff),))
+        count = int(removed.rowcount)
+        removed = self._db.execute(
+            "DELETE FROM remote_audit WHERE device_id = '' AND id NOT IN"
+            " (SELECT id FROM remote_audit WHERE device_id = '' ORDER BY id DESC LIMIT ?)",
+            (AUDIT_UNPAIRED_MAX_ROWS,),
+        )
+        count += int(removed.rowcount)
+        removed = self._db.execute(
+            "DELETE FROM remote_audit WHERE id NOT IN"
+            " (SELECT id FROM remote_audit ORDER BY id DESC LIMIT ?)",
+            (AUDIT_MAX_ROWS,),
+        )
+        return count + int(removed.rowcount)
 
     def audit_entries(self, limit: int = 100) -> list[sqlite3.Row]:
         return self._db.fetch_all(

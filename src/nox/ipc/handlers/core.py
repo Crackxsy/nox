@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, Field, StrictBool
@@ -38,6 +39,8 @@ from nox.core.modes import (
     switch_mode,
 )
 from nox.core.state import Mode, PrivacyMode, SystemLevel
+from nox.data.backup import BackupError
+from nox.data.recovery import record_history_cleared
 from nox.ipc import pet_view
 from nox.ipc.dispatch import EmptyPayload, RequestContext
 from nox.ipc.errors import ERR_PERMISSION, ERR_UNAVAILABLE, ERR_VALIDATION, IpcError
@@ -51,6 +54,7 @@ from nox.ipc.roles import (
 from nox.memory.capture import turn_origin
 from nox.private.install import PrivateRuntime
 from nox.security.access import Allow, Approval
+from nox.security.audit import HistoryRefusedError
 from nox.security.constants import RESUME_ROLES, USER_KILL_ORIGINS
 from nox.security.gate import PinRequiredError, relaxes_privacy
 from nox.security.model import Decision, Risk
@@ -147,6 +151,20 @@ class SecurityPinSet(BaseModel):
 
 class SecurityResume(BaseModel):
     pin: str | None = None
+
+
+class DataBackupsDelete(BaseModel):
+    """`data.backups.delete`: every backup and every database set aside."""
+
+    pin: str = Field(default="", max_length=128)
+
+
+class DataHistoryDelete(BaseModel):
+    """`data.history.delete`: the security log (not conversations or memory)."""
+
+    pin: str = Field(default="", max_length=128)
+    #: Delete the backups too: they still hold the history until they expire.
+    backups: StrictBool = False
 
 
 class PermissionReply(BaseModel):
@@ -297,6 +315,14 @@ class CoreHandlers:
         # `nox pin` and the dashboard on this computer, never a paired device: whoever sets the
         # PIN decides what it protects.
         reg("security.pin.set", SecurityPinSet, self.pin_set, roles=LOCAL_UI_ROLES)
+        # What cannot be undone: on the computer Nox runs on only, and with the PIN.
+        reg("data.status", EmptyPayload, self.data_status, roles=LOCAL_UI_ROLES)
+        reg(
+            "data.backups.delete", DataBackupsDelete, self.data_backups_delete, roles=LOCAL_UI_ROLES
+        )
+        reg(
+            "data.history.delete", DataHistoryDelete, self.data_history_delete, roles=LOCAL_UI_ROLES
+        )
         reg(
             "security.permission.reply",
             PermissionReply,
@@ -509,14 +535,7 @@ class CoreHandlers:
         assert self._core.security is not None
         pin = self._core.security.pin
         if pin.is_set():
-            status = await pin.verify_pin_async(p.current_pin, by=ctx.role)
-            if status.not_in_store:  # no entry can be right: say what helps instead
-                raise IpcError(ERR_PERMISSION, status.reason, details={"reason": "not_in_store"})
-            if not status.ok:
-                reason = "locked" if status.locked else "wrong_pin"
-                raise IpcError(
-                    ERR_PERMISSION, "the current PIN is not right", details={"reason": reason}
-                )
+            await self._prove_pin(ctx, p.current_pin)
         if not p.new_pin:
             await self._switch_off_without_pin()
             await asyncio.to_thread(pin.clear_pin, by=ctx.role)
@@ -526,6 +545,101 @@ class CoreHandlers:
         except ValueError as exc:
             raise IpcError(ERR_VALIDATION, str(exc), details={"reason": "too_short"}) from exc
         return {"ok": True}
+
+    async def _prove_pin(self, ctx: RequestContext, value: str) -> None:
+        assert self._core.security is not None
+        status = await self._core.security.pin.verify_pin_async(value, by=ctx.role)
+        if status.not_in_store:  # no entry can be right: say what helps instead
+            raise IpcError(ERR_PERMISSION, status.reason, details={"reason": "not_in_store"})
+        if not status.ok:
+            reason = "locked" if status.locked else "wrong_pin"
+            raise IpcError(
+                ERR_PERMISSION, "the current PIN is not right", details={"reason": reason}
+            )
+
+    async def data_status(self, ctx: RequestContext, p: EmptyPayload) -> dict[str, Any]:
+        core = self._core
+        assert core.security is not None and core.backups is not None
+        backups = core.backups
+        kept = await asyncio.to_thread(backups.backups)
+        return {
+            "backups": len(kept),
+            "newest": kept[0].created_at.isoformat() if kept else None,
+            "automatic": backups.policy.enabled,
+            "held": backups.held() or backups.unreadable(),
+            "pin_set": core.security.pin.is_set(),
+        }
+
+    async def data_backups_delete(
+        self, ctx: RequestContext, p: DataBackupsDelete
+    ) -> dict[str, Any]:
+        await self._may_delete(ctx, p.pin, backups=True)
+        return {"ok": True, "files": await self._delete_backups(ctx)}
+
+    async def data_history_delete(
+        self, ctx: RequestContext, p: DataHistoryDelete
+    ) -> dict[str, Any]:
+        await self._may_delete(ctx, p.pin, backups=p.backups)
+        core = self._core
+        assert core.security is not None and core.backups is not None
+        security, db_path = core.security, core.backups.db_path
+
+        def clear() -> int:
+            security.audit.flush()
+            if not security.audit_store.verify_chain_detailed().ok:
+                raise HistoryRefusedError("the audit chain does not verify")
+            # Noted first: without the note a restore would bring the history back.
+            record_history_cleared(db_path, datetime.now(UTC))
+            return security.audit_store.clear_history(actor=ctx.role)
+
+        try:
+            removed = await asyncio.to_thread(clear)
+        except HistoryRefusedError as exc:
+            raise IpcError(ERR_UNAVAILABLE, str(exc), details={"reason": "audit_broken"}) from exc
+        except OSError as exc:
+            raise IpcError(
+                ERR_UNAVAILABLE,
+                "the deletion cannot be noted, so nothing was deleted",
+                details={"reason": "not_saved"},
+            ) from exc
+        files = await self._delete_backups(ctx) if p.backups else 0
+        return {"ok": True, "entries": removed, "files": files}
+
+    async def _may_delete(self, ctx: RequestContext, pin: str, *, backups: bool) -> None:
+        """A PIN that is set and right, and - for the backups - copies that are not held."""
+        core = self._core
+        assert core.security is not None and core.backups is not None
+        if not core.security.pin.is_set():
+            raise IpcError(ERR_PERMISSION, "set a PIN first", details={"reason": "no_pin"})
+        await self._prove_pin(ctx, pin)
+        if backups and (core.backups.held() or core.backups.unreadable()):
+            raise IpcError(
+                ERR_UNAVAILABLE,
+                "the backups are held until the recovery notice is read",
+                details={"reason": "held"},
+            )
+
+    async def _delete_backups(self, ctx: RequestContext) -> int:
+        core = self._core
+        assert core.security is not None and core.backups is not None
+        try:
+            files = await asyncio.to_thread(core.backups.purge)
+        except BackupError as exc:
+            self._note_data_action(ctx, "backups.delete", "error")
+            raise IpcError(ERR_UNAVAILABLE, str(exc), details={"reason": "not_deleted"}) from exc
+        self._note_data_action(ctx, "backups.delete", "ok")
+        return files
+
+    def _note_data_action(self, ctx: RequestContext, action: str, result: str) -> None:
+        assert self._core.security is not None
+        self._core.security.audit.append(
+            actor=ctx.role,
+            tool="data",
+            action=action,
+            target="",
+            decision="allow",
+            result=result,
+        )
 
     async def _switch_off_without_pin(self) -> None:
         """Network access and computer control, saved and in effect at once; the PIN stays if

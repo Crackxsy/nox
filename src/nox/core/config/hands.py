@@ -11,7 +11,10 @@ and take every other setting with it.
 
 from __future__ import annotations
 
-from pydantic import Field, model_validator
+from datetime import date
+from typing import Any
+
+from pydantic import Field, PrivateAttr, field_validator, model_validator
 
 from nox.core.config.types import StrictSection
 
@@ -27,6 +30,13 @@ __all__ = [
 
 #: Same rule as a plugin id: it becomes the middle segment of `mcp.<server>.<tool>`.
 SERVER_ID_PATTERN = r"^[a-z][a-z0-9_]{1,31}$"
+
+#: How far ahead `hands.accept_weak_sandbox_until` may lie.
+WEAK_SANDBOX_MAX_DAYS = 7
+
+
+def _today() -> date:
+    return date.today()
 
 
 class McpServerConfig(StrictSection):
@@ -151,8 +161,11 @@ class HandsConfig(StrictSection):
     #: Run sandboxed code even when the sandbox is weaker than docs/SECURITY.md asks (the Windows
     #: low-integrity fallback reads the user's files and reaches the network; an AppContainer on a
     #: machine without loopback isolation reaches local services). Only the user can set this; off,
-    #: every such run is refused and says why.
+    #: every such run is refused and says why. Counts only up to `accept_weak_sandbox_until`.
     accept_weak_sandbox: bool = False
+    #: Last day (`YYYY-MM-DD`) the weaker sandbox is accepted, at most
+    #: `WEAK_SANDBOX_MAX_DAYS` ahead. Without it, or later, `accept_weak_sandbox` reads as off.
+    accept_weak_sandbox_until: str = ""
     #: Extra folders where `shell.run` may find a program given by bare name (for example the Git
     #: install's `cmd` folder). Only the system folders are trusted by default; argv0 with a path
     #: is never resolved anywhere. User-set only.
@@ -166,3 +179,48 @@ class HandsConfig(StrictSection):
     #: Preferred local vision model in Ollama for `vision.describe`; empty = the first installed
     #: model that declares vision. Nox never downloads one by itself.
     vision_model: str = ""
+
+    #: Whether the user switched `accept_weak_sandbox` on, also when that no longer counts.
+    _weak_asked: bool = PrivateAttr(default=False)
+
+    @field_validator("accept_weak_sandbox_until", mode="before")
+    @classmethod
+    def _unquoted_day(cls, value: Any) -> Any:
+        """YAML reads an unquoted date as a date."""
+        return value.isoformat() if isinstance(value, date) else value
+
+    @field_validator("accept_weak_sandbox_until")
+    @classmethod
+    def _is_a_day(cls, value: str) -> str:
+        if value:
+            date.fromisoformat(value)
+        return value
+
+    @model_validator(mode="after")
+    def _weak_sandbox_needs_a_near_date(self) -> HandsConfig:
+        if self.accept_weak_sandbox:
+            self._weak_asked = True
+            self.accept_weak_sandbox = self.weak_sandbox_accepted()
+        return self
+
+    def weak_sandbox_accepted(self, today: date | None = None) -> bool:
+        """Whether the weaker sandbox counts as accepted on `today`."""
+        if not self.accept_weak_sandbox or not self.accept_weak_sandbox_until:
+            return False
+        left = date.fromisoformat(self.accept_weak_sandbox_until) - (today or _today())
+        return 0 <= left.days <= WEAK_SANDBOX_MAX_DAYS
+
+    def weak_sandbox_notice(self, today: date | None = None) -> str:
+        """What to tell the user about the weaker sandbox; `""` when it was never switched on."""
+        if not (self._weak_asked or self.accept_weak_sandbox):
+            return ""
+        if self.weak_sandbox_accepted(today):
+            return (
+                f"the weaker sandbox is accepted until {self.accept_weak_sandbox_until} "
+                "(hands.accept_weak_sandbox)"
+            )
+        return (
+            "hands.accept_weak_sandbox does not count: it needs "
+            "hands.accept_weak_sandbox_until, a date (YYYY-MM-DD) at most "
+            f"{WEAK_SANDBOX_MAX_DAYS} days ahead"
+        )

@@ -1,7 +1,8 @@
 ﻿; Inno Setup script for Nox. Installs the embedded-Python payload produced by
 ; `installer/build.py` (build/app/ + build/runtime/) into a per-user LOCALAPPDATA location, with a
 ; Start-menu shortcut and an optional autostart entry. Never touches the user's vault (or any
-; existing vault path); uninstall removes only the program files it installed.
+; existing vault path). Uninstall removes the program files and asks about the data Nox collected:
+; keeping it is the default, a silent uninstall keeps it, the vault and the clips are never removed.
 ;
 ; The install itself needs no administrator. One optional step does (task "sandboxrules", ticked by
 ; default): one UAC prompt for the system's own Windows PowerShell, which adds Windows Filtering
@@ -163,8 +164,8 @@ Filename: "{app}\runtime\python.exe"; Parameters: "-I -m nox.cli sandbox reset";
 
 [UninstallDelete]
 ; Belt-and-braces: only ever delete program files. The user's vault, database, data folder and any
-; config outside {app} are never named here and are never touched - uninstall must leave the vault
-; and all user data exactly as it was. The one exception is program code too: the versions a node
+; config outside {app} are never named here - data goes only when the user chose so ([Code],
+; OfferDataRemoval), and then the program itself decides what is Nox's. The one exception is program code too: the versions a node
 ; installed itself from signed bundles; its identity, key and audit trail next to them stay.
 Type: filesandordirs; Name: "{app}\runtime"
 Type: filesandordirs; Name: "{app}\app"
@@ -236,6 +237,18 @@ german.NodeNoAdminInstall=Das Verbinden mit dem Nox zu Hause wird nur für einen
 english.NodeNotElevated=Connecting to the Nox at home never runs with administrator rights. Start Setup normally, not with "Run as administrator".
 german.NodeNotElevated=Das Verbinden mit dem Nox zu Hause läuft nie mit Administratorrechten. Starte Setup bitte normal, nicht mit „Als Administrator ausführen“.
 german.NodeStartNow=Jetzt mit Nox verbinden
+english.DataAsk=Keep your Nox data?
+german.DataAsk=Nox-Daten behalten?
+english.DataAskDetail=Nox has collected %1 of data in %2: settings, memory, conversations, backups, downloaded models and saved sign-ins.%n%nKept, Nox finds it again when you install it later. Removing it cannot be undone. Your notes (the vault) and your clips are never removed.
+german.DataAskDetail=Nox hat %1 Daten in %2 gesammelt: Einstellungen, Gedächtnis, Gespräche, Sicherungen, heruntergeladene Modelle und gespeicherte Zugänge.%n%nWenn du sie behältst, findet Nox sie bei einer neuen Installation wieder. Entfernen lässt sich nicht rückgängig machen. Deine Notizen (der Vault) und deine Clips werden nie entfernt.
+english.DataKeep=Keep the data
+german.DataKeep=Daten behalten
+english.DataRemove=Remove the data
+german.DataRemove=Daten entfernen
+english.DataNotRemoved=None of your Nox data was removed - is Nox still running? It stays in %1.
+german.DataNotRemoved=Von deinen Nox-Daten wurde nichts entfernt – läuft Nox noch? Sie liegen weiter in %1.
+english.DataPartly=Not all of your Nox data could be removed. What is left is in %1.
+german.DataPartly=Nicht alle Nox-Daten ließen sich entfernen. Der Rest liegt in %1.
 
 [Code]
 { No vault path is ever written or read by the installer itself - first-start config (vault path,
@@ -655,6 +668,93 @@ begin
     PairNode();
 end;
 
+{ ---- the data Nox collected ------------------------------------------------------------------
+  Uninstalling keeps it unless the user says otherwise; a silent uninstall never asks and keeps.
+  What goes is decided by the program itself (nox.data.backup_cli, an allow list): never the
+  vault, never the clips, no link is followed. That is code from the user-writable program folder,
+  so an elevated uninstall does not offer it. }
+
+var
+  DataRemovalTried: Boolean;
+
+function RunsElevated(): Boolean;
+var
+  Lua: Cardinal;
+begin
+  Result := IsAdmin() and ((not RegQueryDWordValue(HKLM64,
+    'SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System', 'EnableLUA', Lua)) or (Lua <> 0));
+end;
+
+function RunNox(const Arguments: String; var Code: Integer): Boolean;
+var
+  Python: String;
+begin
+  Python := ExpandConstant('{app}\runtime\python.exe');
+  Result := Exec(Python, '-I -m ' + Arguments, ExpandConstant('{app}\app'), SW_HIDE,
+    ewWaitUntilTerminated, Code);
+end;
+
+procedure OfferDataRemoval();
+var
+  Report, Message: String;
+  Lines, Labels: TArrayOfString;
+  Code: Integer;
+begin
+  if UninstallSilent() or RunsElevated() then
+  begin
+    Log('Nox data kept: not asked');
+    Exit;
+  end;
+  { In the per-user install folder, and gone as soon as it is read. }
+  Report := ExpandConstant('{app}\nox-data.txt');
+  Code := -1;
+  if RunNox('nox.data.backup_cli uninstall-data --report "' + Report + '"', Code) and (Code = 0) then
+    if not LoadStringsFromFile(Report, Lines) then
+      Code := -1;
+  DeleteFile(Report);
+  if (Code <> 0) or (GetArrayLength(Lines) < 2) then
+  begin
+    Log('Nox data kept: it could not be looked at');
+    Exit;
+  end;
+  SetArrayLength(Labels, 2);
+  Labels[0] := CustomMessage('DataKeep');
+  Labels[1] := CustomMessage('DataRemove');
+  if SuppressibleTaskDialogMsgBox(CustomMessage('DataAsk'),
+      FmtMessage(CustomMessage('DataAskDetail'), [Lines[0], Lines[1]]), mbConfirmation, MB_YESNO,
+      Labels, 0, IDYES) <> IDNO then
+  begin
+    Log('Nox data kept');
+    Exit;
+  end;
+  { A running node holds its files open: end it first. }
+  Exec(ExpandConstant('{sys}\schtasks.exe'), '/End /TN "Nox Node"', '', SW_HIDE,
+    ewWaitUntilTerminated, Code);
+  { The rights granted to the sandbox are recorded in the data: taken back before it goes. }
+  RunNox('nox.cli sandbox reset', Code);
+  if not RunNox('nox.data.backup_cli uninstall-data --remove', Code) then
+    Code := 2;
+  Log('Nox data removal: ' + IntToStr(Code));
+  DataRemovalTried := Code <> 2;
+  if Code = 0 then
+    Exit;
+  if Code = 2 then
+    Message := CustomMessage('DataNotRemoved')
+  else
+    Message := CustomMessage('DataPartly');
+  SuppressibleMsgBox(FmtMessage(Message, [Lines[1]]), mbInformation, MB_OK, IDOK);
+end;
+
+{ The sandbox reset of [UninstallRun] runs after the data went and leaves its marker behind. }
+procedure RemoveSandboxMarker();
+begin
+  if not DataRemovalTried then
+    Exit;
+  DeleteFile(ExpandConstant('{userappdata}\Nox\sandbox\legacy-acl-migrated'));
+  RemoveDir(ExpandConstant('{userappdata}\Nox\sandbox'));
+  RemoveDir(ExpandConstant('{userappdata}\Nox'));
+end;
+
 { Uninstall removes the rules whenever they may be there - independent of the task, so rules an
   older build or "nox sandbox firewall install" added go too. It runs the protected copy when its
   SHA-256 matches, else the (equally checked) copy in the install folder; never anything unchecked.
@@ -666,9 +766,13 @@ var
   Why: String;
 begin
   if CurUninstallStep = usPostUninstall then
+  begin
     RemoveFromUserPath(ExpandConstant('{app}'));
+    RemoveSandboxMarker();
+  end;
   if CurUninstallStep <> usUninstall then
     Exit;
+  OfferDataRemoval();
   State := SandboxRulesState();
   if State = RulesAbsent then
     Exit;

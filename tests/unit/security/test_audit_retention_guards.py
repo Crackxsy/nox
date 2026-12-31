@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import sqlite3
 import threading
+from contextlib import closing
+from pathlib import Path
 
 import pytest
 
 from nox.security import audit as audit_module
-from nox.security.audit import SqliteAuditLog
+from nox.security.audit import HistoryRefusedError, SqliteAuditLog
+from nox.security.constants import KILL_KEPT_ACTION
 from tests.unit.fakes import MutableClock
 
 DAY_S = 86_400
@@ -176,3 +179,103 @@ def test_the_segment_table_is_append_only(
 
     with pytest.raises(sqlite3.IntegrityError, match="append-only"):
         conn.execute(statement)
+
+
+# ---- the checkpoint row ------------------------------------------------------------------------
+
+
+def _without_newest_row(conn: sqlite3.Connection) -> None:
+    conn.execute("DROP TRIGGER audit_log_no_delete")
+    conn.execute("DELETE FROM audit_log WHERE seq = (SELECT MAX(seq) FROM audit_log)")
+    conn.commit()
+
+
+def test_a_removed_checkpoint_row_fails_the_check(
+    conn: sqlite3.Connection, clock: MutableClock
+) -> None:
+    audit = SqliteAuditLog(conn, clock=clock)
+    for name in ("1", "2", "3"):
+        _add(audit, name)
+    assert audit.verify_since_checkpoint().ok
+    _without_newest_row(conn)
+
+    for verdict in (audit.verify_since_checkpoint(), audit.verify_chain_detailed()):
+        assert not verdict.ok
+        assert verdict.first_bad_seq == 3
+
+
+def test_a_row_written_in_place_of_the_checkpoint_row_fails_the_check(
+    conn: sqlite3.Connection, clock: MutableClock
+) -> None:
+    audit = SqliteAuditLog(conn, clock=clock)
+    for name in ("1", "2"):
+        _add(audit, name)
+    assert audit.verify_since_checkpoint().ok
+    _without_newest_row(conn)
+    _add(audit, "forged")
+
+    assert not audit.verify_since_checkpoint().ok
+    assert not audit.verify_chain_detailed().ok
+
+
+# ---- deleting the history ----------------------------------------------------------------------
+
+
+def test_clearing_the_history_removes_the_entries_and_keeps_the_chain_whole(
+    conn: sqlite3.Connection, clock: MutableClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(audit_module, "PURGE_BATCH_ROWS", 2)
+    audit = SqliteAuditLog(conn, clock=clock)
+    for name in ("1", "2", "3", "4", "5"):
+        _add(audit, name, decision="deny", result="denied")
+    _add(audit, "stop", actor="user", tool="killswitch", action=KILL_KEPT_ACTION)
+    _add(audit, "6")
+    _add(audit, "newest")
+    clock.advance(1)
+
+    assert audit.clear_history() == 6
+
+    assert _targets(conn) == ["stop", "newest"]
+    assert audit.verify_chain()
+    assert audit.verify_since_checkpoint().ok
+
+
+def test_clearing_up_to_a_moment_leaves_what_came_after(
+    conn: sqlite3.Connection, clock: MutableClock
+) -> None:
+    audit = SqliteAuditLog(conn, clock=clock)
+    _add(audit, "1")
+    clock.advance(DAY_S)
+    cut = clock()
+    clock.advance(DAY_S)
+    _add(audit, "2")
+    _add(audit, "3")
+
+    assert audit.clear_history(before=cut) == 1
+    assert _targets(conn) == ["2", "3"]
+
+
+def test_a_broken_history_is_not_cleared(conn: sqlite3.Connection, clock: MutableClock) -> None:
+    audit = SqliteAuditLog(conn, clock=clock)
+    for name in ("1", "2", "3"):
+        _add(audit, name)
+    conn.execute("DROP TRIGGER audit_log_no_update")
+    conn.execute("UPDATE audit_log SET target = 'changed' WHERE seq = 2")
+    conn.commit()
+
+    with pytest.raises(HistoryRefusedError):
+        audit.clear_history()
+    assert _targets(conn) == ["1", "changed", "3"]
+
+
+def test_clearing_leaves_no_readable_trace_in_the_file(tmp_path: Path, clock: MutableClock) -> None:
+    path = tmp_path / "audit.db"
+    with closing(sqlite3.connect(path, check_same_thread=False)) as conn:
+        conn.execute("PRAGMA journal_mode = WAL")
+        audit = SqliteAuditLog(conn, clock=clock)
+        _add(audit, "zanzibar.example", decision="deny", result="denied")
+        _add(audit, "newest")
+        clock.advance(1)
+        assert audit.clear_history() == 1
+        files = [path, path.with_name("audit.db-wal")]
+        assert not [f for f in files if f.is_file() and b"zanzibar" in f.read_bytes()]

@@ -21,6 +21,7 @@ feed that was cut says so (`FeedStatus.truncated`).
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import itertools
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -445,6 +446,20 @@ class _Feed:
     truncated: bool = False
     #: A fetch is running right now.
     loading: bool = False
+    #: Digest of the address `events` belong to; "" while there is none.
+    address: str = ""
+
+
+def _digest(url: str | None) -> str:
+    """Tells one address from another without keeping it: a calendar address is a credential."""
+    return hashlib.sha256(url.encode()).hexdigest() if url else ""
+
+
+def _forget(feed: _Feed) -> None:
+    """Drop everything read from a feed; it counts as never looked at."""
+    feed.events, feed.error, feed.address = [], "", ""
+    feed.configured = feed.truncated = False
+    feed.fetched_at = feed.attempted_at = None
 
 
 def _safe_error(exc: BaseException) -> str:
@@ -481,10 +496,12 @@ def _zone_of(now: datetime) -> tzinfo:
 class CalendarService:
     """Fetches the configured feeds, caches their occurrences, answers "what is on today".
 
-    The credential store is only read by `refresh` (in a worker thread): whether a feed is
-    configured is cached with its events, so answering a question never blocks the event loop on
-    the keyring. A feed without a URL is re-checked every `UNCONFIGURED_RECHECK_S`, so a URL the
-    user just pasted shows up within a minute.
+    The credential store is only read in a worker thread, and whether a feed is configured is cached
+    with its events, so answering a question never blocks the event loop on the keyring. A feed
+    without a URL is re-checked every `UNCONFIGURED_RECHECK_S`, so a URL the user just pasted shows
+    up within a minute. With `verify_stored`, `ensure_fresh` also asks whether the address behind
+    the cached events is still the stored one: a calendar that was disconnected is gone with the
+    next question, not at the next refresh.
     """
 
     #: How soon a feed without a stored URL is looked at again.
@@ -499,7 +516,9 @@ class CalendarService:
         refresh_s: float = 900.0,
         lookahead_days: int = 7,
         clock: Callable[[], datetime] | None = None,
+        verify_stored: bool = False,
     ) -> None:
+        self._verify_stored = verify_stored
         self._feeds = {s.id: _Feed(source=s) for s in sources}
         self._secret = secret
         self._client_factory = client_factory
@@ -569,6 +588,11 @@ class CalendarService:
         """Refresh if the cache is older than the refresh interval, but never wait longer than
         `timeout_s` - a tool answer built from a quarter-hour-old cache beats no answer. A slow
         fetch goes on in the background; a feed with nothing cached yet says so in `status`."""
+        if self._verify_stored:
+            try:
+                await asyncio.wait_for(self._drop_disconnected(), timeout_s)
+            except TimeoutError:
+                log.warning("calendar.secret_check_slow", timeout_s=timeout_s)
         if self._pending is None or self._pending.done():
             if not self.is_stale() and not any(f.loading for f in self._feeds.values()):
                 return
@@ -578,6 +602,23 @@ class CalendarService:
             await asyncio.wait_for(asyncio.shield(self._pending), timeout_s)
         except TimeoutError:
             log.info("calendar.refresh_slow", timeout_s=timeout_s)
+
+    async def _drop_disconnected(self) -> None:
+        for feed in self._feeds.values():
+            if feed.address and await self._no_longer_stored(feed, feed.address):
+                _forget(feed)
+
+    async def _no_longer_stored(self, feed: _Feed, address: str) -> bool:
+        """Whether the store holds another address than `address`, or none. A store that cannot be
+        read says nothing either way."""
+        try:
+            url = await asyncio.to_thread(self._secret, feed.source.secret)
+        except Exception as exc:  # noqa: BLE001 - the next refresh reports it on the feed
+            log.warning(
+                "calendar.secret_read_failed", source=feed.source.id, error=type(exc).__name__
+            )
+            return False
+        return _digest(url) != address
 
     async def aclose(self) -> None:
         """Cancel a fetch `ensure_fresh` left running."""
@@ -600,9 +641,14 @@ class CalendarService:
             feed.error = f"credential store unavailable ({type(exc).__name__})"
             log.warning("calendar.secret_read_failed", source=feed.source.id, error=feed.error)
             return
-        feed.configured = bool(url)
+        address = _digest(url)
+        if address != feed.address:
+            # Another calendar, or none: nothing read before belongs to it.
+            _forget(feed)
+            feed.attempted_at = now
+        feed.configured, feed.address = bool(url), address
         if not url:
-            feed.events, feed.error = [], ""
+            feed.error = ""
             return
         tz = _zone_of(now)
         window_start = _local_midnight(now)
@@ -624,6 +670,10 @@ class CalendarService:
             return
         finally:
             feed.loading = False
+        # Disconnected while the feed was on its way.
+        if self._verify_stored and await self._no_longer_stored(feed, address):
+            _forget(feed)
+            return
         feed.events, feed.truncated = parsed.events, parsed.truncated
         feed.fetched_at, feed.error = now, ""
         log.info(

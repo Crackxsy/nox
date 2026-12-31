@@ -366,3 +366,34 @@ async def test_a_reply_that_hangs_does_not_hold_back_a_kill(
     finally:
         release.set()
     await kill
+
+
+# -- strangers do not fill the protocol ----------------------------------------------------------
+
+
+async def test_a_flood_from_strangers_is_counted_not_written(service, db, audit, clock) -> None:
+    budget = remote_service.UNPAIRED_ROWS_PER_WINDOW
+    for n in range(budget + 30):
+        decision = await service.handle(msg("hallo", sender_id=f"made-up-{n}", update_id=n + 1))
+        assert not decision.allowed and decision.reason == "not_paired"
+
+    assert len(db.fetch_all("SELECT id FROM remote_audit")) == budget
+    assert len(audit.entries) == budget
+
+    clock.advance(remote_service.UNPAIRED_WINDOW.total_seconds() + 1)
+    await service.handle(msg("hallo", sender_id="made-up-late", update_id=999))
+
+    assert len(db.fetch_all("SELECT id FROM remote_audit")) == budget + 1
+    summary = [e for e in audit.entries if e["action"] == "unpaired_not_recorded"]
+    assert [e["target"] for e in summary] == ["30 messages"]
+
+
+async def test_the_owner_is_recorded_while_strangers_flood(service, pairing, db) -> None:
+    await pair(service, pairing)
+    for n in range(remote_service.UNPAIRED_ROWS_PER_WINDOW + 5):
+        await service.handle(msg("hallo", sender_id=f"made-up-{n}", update_id=n + 1))
+    before = len(db.fetch_all("SELECT id FROM remote_audit WHERE command = 'status'"))
+
+    await service.handle(msg("/status", update_id=5000))
+
+    assert len(db.fetch_all("SELECT id FROM remote_audit WHERE command = 'status'")) == before + 1

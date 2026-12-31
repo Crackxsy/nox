@@ -21,6 +21,7 @@ from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from nox.core.state import PrivacyMode, SystemLevel
+from nox.ipc.tokens import role_token
 from nox.shell.control_banner import ControlBanner
 from nox.shell.dialogs import PermissionDialog, stop_failure_box, stop_failure_text
 from nox.shell.hotkeys import GlobalHotkeys, HotkeyTracker
@@ -396,8 +397,9 @@ class ShellApp:
         assert self.pet is not None
         if self.token is not None and self.endpoints is not None:
             variant = self._pet_variant()
+            token = role_token(self.token, "pet")  # never the shell's own
             self.pet.load(
-                pet_url(self.endpoints.http_port, self.token, self.endpoints.host, variant=variant)
+                pet_url(self.endpoints.http_port, token, self.endpoints.host, variant=variant)
             )
             self._pet_page_stale = False
             self._pet_page_token = self.token
@@ -648,7 +650,8 @@ class ShellApp:
         if self.token is None or self.endpoints is None:
             self.tray.notify("Nox", "Dashboard unavailable: core offline")
             return
-        self._open_url(dashboard_url(self.endpoints.http_port, self.token, self.endpoints.host))
+        token = role_token(self.token, "dashboard")  # a browser never gets the shell's own
+        self._open_url(dashboard_url(self.endpoints.http_port, token, self.endpoints.host))
 
     def _open_dashboard_on_first_start(self) -> None:
         """Once per installation: a first start that shows nothing but a tray icon leaves the

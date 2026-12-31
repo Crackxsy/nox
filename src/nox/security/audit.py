@@ -13,12 +13,14 @@ target loses its URL parameters and anything that looks like a secret before it 
 `purge_expired()` forgets entries past their retention period. What was removed leaves a segment
 behind (first and last seq, the hash before and after), and every removal is written into the chain
 as a row of its own. The chain verifies across a gap only for a segment such a row names.
+`clear_history()` is the same removal on the user's request, whatever the periods.
 
 Verification comes in two shapes. `verify_chain_detailed()` walks every row and is what a
 user-triggered check runs. Boot uses `verify_since_checkpoint()`, which walks forward from the last
 verified position and records a new checkpoint: the first boot on a database verifies everything,
 every later boot verifies only what was written since, so a log with two years of retention does
-not turn startup into a full-table scan.
+not turn startup into a full-table scan. The row a checkpoint was taken at has to be there,
+unchanged: retention never removes it, so its loss means the end of the log was cut off.
 """
 
 from __future__ import annotations
@@ -129,6 +131,10 @@ _COLUMNS = (
 
 #: `(first_seq, last_seq, prev_hash, last_hash)` of a removed stretch.
 Segment = tuple[int, int, str, str]
+
+
+class HistoryRefusedError(RuntimeError):
+    """The history was not deleted: the chain does not verify, so it stays as evidence."""
 
 
 class _BrokenLinkError(Exception):
@@ -378,8 +384,14 @@ class SqliteAuditLog:
         return self.verify_chain_detailed().ok
 
     def verify_chain_detailed(self) -> ChainVerification:
-        """Walk every row in seq order; report the first row whose hash or prev_hash is wrong."""
-        return self._verify_from(GENESIS_HASH, 1)
+        """Walk every row in seq order; report the first row whose hash or prev_hash is wrong,
+        or the row of the last checkpoint when it is gone."""
+        with self._walk_lock:
+            verification = self._walk(GENESIS_HASH, 1)[0]
+            lost = self._lost_checkpoint() if verification.ok else None
+        if lost is None:
+            return verification
+        return ChainVerification(ok=False, first_bad_seq=lost, checked=verification.checked)
 
     def verify_since_checkpoint(self) -> ChainVerification:
         """Verify everything written since the last successful check, then record a checkpoint.
@@ -391,6 +403,9 @@ class SqliteAuditLog:
         append-only triggers already force.
         """
         with self._walk_lock:
+            lost = self._lost_checkpoint()
+            if lost is not None:
+                return ChainVerification(ok=False, first_bad_seq=lost)
             checkpoint = self._checkpoint()
             start_hash, start_seq = checkpoint if checkpoint is not None else (GENESIS_HASH, 1)
             verification, head = self._walk(start_hash, start_seq)
@@ -398,8 +413,21 @@ class SqliteAuditLog:
                 self._write_checkpoint(*head)
         return verification
 
-    def _verify_from(self, prev_hash: str, expected_seq: int) -> ChainVerification:
-        return self._walk(prev_hash, expected_seq)[0]
+    def _lost_checkpoint(self) -> int | None:
+        """The seq of the checkpoint row when it is missing or no longer what was verified."""
+        checkpoint = self._checkpoint()
+        if checkpoint is None:
+            return None
+        recorded, seq = checkpoint[0], checkpoint[1] - 1
+        # _COLUMNS is a module constant, never caller input.
+        query = "SELECT " + ", ".join(_COLUMNS) + " FROM audit_log WHERE seq = ?"  # noqa: S608
+        with self._lock:
+            row = self._conn.execute(query, (seq,)).fetchone()
+        if row is not None:
+            entry = dict(zip(_COLUMNS, row, strict=True))
+            if entry["hash"] == recorded == self.compute_hash(entry, str(entry["prev_hash"])):
+                return None
+        return seq
 
     def _walk(
         self, prev_hash: str, expected_seq: int
@@ -484,20 +512,66 @@ class SqliteAuditLog:
         removed from a chain that does not verify from its first row, and the newest entry and the
         newest kill switch state always stay.
         """
+        now = self._clock()
         with self._walk_lock:
-            return self._purge(security_days=security_days, normal_days=normal_days)
+            try:
+                return self._purge(
+                    normal_before=now - timedelta(days=normal_days),
+                    security_before=now - timedelta(days=security_days),
+                )
+            except _BrokenLinkError as exc:
+                log.error("security.audit_purge_refused", seq=exc.args[0])
+                return 0
 
-    def _purge(self, *, security_days: int, normal_days: int) -> int:
+    def clear_history(self, *, before: datetime | None = None, actor: str | None = None) -> int:
+        """Delete the entries from before `before` (all of them without) on the user's request
+        and return how many went.
+
+        With `actor`, the deletion is written down first, so that row is the newest and stays.
+        Otherwise the newest entry stays, as does the newest kill switch state either way. Raises
+        `HistoryRefusedError`, removing nothing, when the chain does not verify.
+        """
+        cut = before or datetime.max.replace(tzinfo=UTC)
+        removed = 0
+        with self._walk_lock:
+            if not (self.verify_since_checkpoint().ok and self.verify_chain_detailed().ok):
+                raise HistoryRefusedError("the audit chain does not verify")
+            if actor is not None:
+                self.append(
+                    actor=actor,
+                    tool="data",
+                    action="history.delete",
+                    target="",
+                    decision="allow",
+                    result="ok",
+                )
+            with self._lock:
+                ceiling = self._last()[0]  # what is written from here on stays
+            try:
+                while batch := self._purge(normal_before=cut, security_before=cut, below=ceiling):
+                    removed += batch
+            except _BrokenLinkError as exc:
+                raise HistoryRefusedError(f"the chain breaks at entry {exc.args[0]}") from exc
+            # Deleted text must not stay readable in the write-ahead log.
+            with self._lock:
+                if not self._conn.in_transaction:
+                    self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+        log.info("security.audit_history_cleared", removed=removed)
+        return removed
+
+    def _purge(
+        self, *, normal_before: datetime, security_before: datetime, below: int | None = None
+    ) -> int:
         if not self.verify_since_checkpoint().ok:
             return 0
         now = self._clock()
-        normal_before = now - timedelta(days=normal_days)
-        security_before = now - timedelta(days=security_days)
         with self._lock:
             checkpoint = self._checkpoint()
             if checkpoint is None or self._conn.in_transaction:
                 return 0
             verified_seq = checkpoint[1] - 1
+            if below is not None:
+                verified_seq = min(verified_seq, below)
             stop = self._conn.execute(
                 "SELECT MAX(seq) FROM audit_log WHERE tool = 'killswitch' AND action IN (?,?,?,?)",
                 (
@@ -535,11 +609,7 @@ class SqliteAuditLog:
         with self._lock:
             if self._conn.in_transaction:
                 return 0
-            try:
-                written = self._remove(doomed, now.isoformat())
-            except _BrokenLinkError as exc:
-                log.error("security.audit_purge_refused", seq=exc.args[0])
-                return 0
+            written = self._remove(doomed, now.isoformat())
         self._announce(written)
         return len(doomed)
 
@@ -555,6 +625,8 @@ class SqliteAuditLog:
         """Delete `doomed` (ascending by seq), record their segments and write the row that names
         them, all or nothing. The caller holds the lock."""
         conn = self._conn
+        secure = conn.execute("PRAGMA secure_delete").fetchone()[0]
+        conn.execute("PRAGMA secure_delete = ON")  # removed rows are overwritten, not just freed
         conn.execute("BEGIN IMMEDIATE")
         try:
             conn.execute("DROP TRIGGER IF EXISTS audit_log_no_delete")
@@ -611,6 +683,8 @@ class SqliteAuditLog:
         except BaseException:
             conn.rollback()
             raise
+        finally:
+            conn.execute(f"PRAGMA secure_delete = {int(secure)}")
         return written
 
     def _check_links(

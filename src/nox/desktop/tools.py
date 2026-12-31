@@ -5,6 +5,9 @@ interesting case is not one match, it is several. "Close Chrome" with four Chrom
 *not* pick one: it reports the candidates and changes nothing. A guess here closes the wrong window,
 and the user cannot tell that a guess was made.
 
+A window of a privacy zone is listed without its title and is not found by it: what comes back
+from these tools goes to the model.
+
 The pair `desktop.window_close` and `desktop.process_stop` is the other place where the wording is
 the safety feature. Closing asks the program, which may still save or refuse; stopping kills it and
 loses whatever was unsaved. The descriptions say that in those words, because a model picking the
@@ -24,6 +27,7 @@ from nox.desktop.boundary import BoundaryError, check_process
 from nox.desktop.keyboard import TypingError, type_text
 from nox.desktop.win32 import WindowInfo, WindowProbe
 from nox.security.model import Risk
+from nox.security.privacy import BUILTIN_ZONES, PrivacyService
 from nox.tools.registry import ToolRegistry, ToolSpec
 
 log = get_logger(__name__)
@@ -35,6 +39,10 @@ __all__ = ["InputGuard", "register_desktop_tools"]
 PROCESS_LIMIT = 25
 
 GamePids = Callable[[], set[int]]
+#: The privacy zone of a window (title, process), or None (`PrivacyService.match_zone`).
+ZoneOf = Callable[[str, str], str | None]
+
+HIDDEN_TITLE = "[hidden: privacy]"
 
 
 class InputGuard(Protocol):
@@ -113,30 +121,33 @@ class TypeInput(WindowRef):
     press_enter: bool = False
 
 
-def _matches(windows: list[WindowInfo], ref: WindowRef) -> list[WindowInfo]:
+def _matches(windows: list[WindowInfo], ref: WindowRef, zone_of: ZoneOf) -> list[WindowInfo]:
     if ref.handle:
         return [window for window in windows if window.handle == ref.handle]
     needle = ref.title.strip().lower()
     return [
         window
         for window in windows
-        if needle in window.title.lower() or needle in window.process_name.lower()
+        if needle in window.process_name.lower()
+        # A protected title answers no question about what it says.
+        or (needle in window.title.lower() and zone_of(window.title, window.process_name) is None)
     ]
 
 
-def _as_dict(window: WindowInfo) -> dict[str, Any]:
+def _as_dict(window: WindowInfo, zone_of: ZoneOf) -> dict[str, Any]:
+    protected = zone_of(window.title, window.process_name) is not None
     return {
         "handle": window.handle,
-        "title": window.title,
+        "title": HIDDEN_TITLE if protected else window.title,
         "process": window.process_name,
         "pid": window.pid,
         "minimized": window.minimized,
     }
 
 
-def _one(windows: list[WindowInfo], ref: WindowRef) -> WindowInfo | dict[str, Any]:
+def _one(windows: list[WindowInfo], ref: WindowRef, zone_of: ZoneOf) -> WindowInfo | dict[str, Any]:
     """The single matching window, or the answer to give instead of guessing."""
-    found = _matches(windows, ref)
+    found = _matches(windows, ref, zone_of)
     if not found:
         asked = ref.title or ref.handle
         return {"ok": False, "error": f"no open window matches {asked!r}"}
@@ -144,12 +155,12 @@ def _one(windows: list[WindowInfo], ref: WindowRef) -> WindowInfo | dict[str, An
         return {
             "ok": False,
             "error": f"{len(found)} windows match; say which one by its handle",
-            "candidates": [_as_dict(window) for window in found],
+            "candidates": [_as_dict(window, zone_of) for window in found],
         }
     return found[0]
 
 
-def _build_windows(probe: WindowProbe, game_pids: GamePids) -> ToolSpec:
+def _build_windows(probe: WindowProbe, game_pids: GamePids, zone_of: ZoneOf) -> ToolSpec:
     async def handler(_payload: dict[str, Any]) -> dict[str, Any]:
         games = game_pids()
         return {
@@ -157,7 +168,7 @@ def _build_windows(probe: WindowProbe, game_pids: GamePids) -> ToolSpec:
             "windows": [
                 # The game is marked, not hidden: knowing it is open is observation, which is
                 # allowed. Acting on it is what the boundary refuses.
-                {**_as_dict(window), "is_game": window.pid in games}
+                {**_as_dict(window, zone_of), "is_game": window.pid in games}
                 for window in probe.windows()
             ],
         }
@@ -200,10 +211,11 @@ def _window_action(
     game_pids: GamePids,
     *,
     verb: str,
+    zone_of: ZoneOf,
 ) -> ToolSpec:
     async def handler(payload: dict[str, Any]) -> dict[str, Any]:
         ref = WindowRef.model_validate(payload)
-        window = _one(probe.windows(), ref)
+        window = _one(probe.windows(), ref, zone_of)
         if isinstance(window, dict):
             return window
         try:
@@ -214,7 +226,7 @@ def _window_action(
         worked = act(window.handle)
         return {
             "ok": worked,
-            "window": _as_dict(window),
+            "window": _as_dict(window, zone_of),
             "error": "" if worked else f"Windows did not {verb} that window",
         }
 
@@ -249,7 +261,9 @@ def _build_stop(game_pids: GamePids) -> ToolSpec:
     )
 
 
-def _build_type(probe: WindowProbe, game_pids: GamePids, guard: InputGuard) -> ToolSpec:
+def _build_type(
+    probe: WindowProbe, game_pids: GamePids, guard: InputGuard, zone_of: ZoneOf
+) -> ToolSpec:
     """The only tool that synthesises input, and the order of its checks is the safety.
 
     Refuse while a game runs, then find the window, then the boundary, then take focus and *verify*
@@ -267,7 +281,7 @@ def _build_type(probe: WindowProbe, game_pids: GamePids, guard: InputGuard) -> T
                 "ok": False,
                 "error": "a game is running; Nox does not send input anywhere while that is true",
             }
-        window = _one(probe.windows(), WindowRef(title=ref.title, handle=ref.handle))
+        window = _one(probe.windows(), WindowRef(title=ref.title, handle=ref.handle), zone_of)
         if isinstance(window, dict):
             return window
         try:
@@ -307,7 +321,7 @@ def _build_type(probe: WindowProbe, game_pids: GamePids, guard: InputGuard) -> T
             return {"ok": False, "error": str(exc)}
         finally:
             guard.mark_input()
-        return {"ok": True, "window": _as_dict(window), "characters": typed}
+        return {"ok": True, "window": _as_dict(window, zone_of), "characters": typed}
 
     return ToolSpec(
         name="desktop.type_text",
@@ -331,8 +345,11 @@ def register_desktop_tools(
     game_pids: GamePids,
     *,
     input_guard: InputGuard | None = None,
+    zone_of: ZoneOf | None = None,
 ) -> None:
-    """Register the `desktop.*` tools. `input_guard` is computer use's self-approval lock."""
+    """Register the `desktop.*` tools. `input_guard` is computer use's self-approval lock;
+    `zone_of` the configured privacy zones, the shipped ones without it."""
+    zone_of = zone_of or PrivacyService(zones=sorted(BUILTIN_ZONES)).match_zone
     actions = (
         (
             "desktop.window_focus",
@@ -360,13 +377,13 @@ def register_desktop_tools(
             "close",
         ),
     )
-    specs = [_build_windows(probe, game_pids), _build_processes()]
+    specs = [_build_windows(probe, game_pids, zone_of), _build_processes()]
     specs += [
-        _window_action(name, description, risk, act, probe, game_pids, verb=verb)
+        _window_action(name, description, risk, act, probe, game_pids, verb=verb, zone_of=zone_of)
         for name, description, risk, act, verb in actions
     ]
     specs.append(_build_stop(game_pids))
-    specs.append(_build_type(probe, game_pids, input_guard or _TitleGuard()))
+    specs.append(_build_type(probe, game_pids, input_guard or _TitleGuard(), zone_of))
     for spec in specs:
         registry.register(spec)
     log.info("desktop.tools_registered", count=len(specs))

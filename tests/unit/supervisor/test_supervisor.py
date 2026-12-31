@@ -601,3 +601,43 @@ async def test_the_restart_limit_holds_with_a_closed_stderr(
 
     assert sup.state is SupervisorState.SAFE_MODE
     assert await asyncio.to_thread(stderr.tried.wait, 5)
+
+
+# ---- a second start --------------------------------------------------------------------------
+
+
+async def test_a_second_start_leaves_the_running_instance_its_token(
+    sup_factory: Callable[..., Supervisor], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = sup_factory()
+    await first.start()
+    token_file = m.token_path(first._s.runtime_dir)
+    before = token_file.read_bytes()
+    second = Supervisor(first._s)
+
+    def never(_self: Supervisor) -> None:
+        raise AssertionError("a second start must not spawn anything")
+
+    monkeypatch.setattr(second, "_spawn_core", never.__get__(second))
+    with pytest.raises(supervisor_main.ControlPortBusyError):
+        await second.start()
+    await second.stop()
+
+    assert token_file.read_bytes() == before
+
+
+def test_main_says_that_nox_is_already_running(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    async def busy(_self: Supervisor) -> None:
+        raise supervisor_main.ControlPortBusyError("in use")
+
+    monkeypatch.setenv("NOX_HOME", str(tmp_path))
+    monkeypatch.setattr(supervisor_main, "configure_logging", lambda *_a, **_kw: None)
+    monkeypatch.setattr(supervisor_main, "shutdown_logging", lambda: None)
+    monkeypatch.setattr(Supervisor, "start", busy)
+
+    assert supervisor_main.main() == 1
+
+    said = capsys.readouterr().err
+    assert "already running" in said and "Traceback" not in said

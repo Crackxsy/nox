@@ -306,6 +306,28 @@ def check_installed() -> int:
     return sequence if isinstance(sequence, int) else 0
 
 
+def data_files() -> list[Path]:
+    """Stand-ins for what a person's Nox leaves behind; an uninstall without a question keeps it."""
+    home = Path(os.environ["APPDATA"]) / "Nox"
+    return [home / "vault" / "smoke-note.md", home / "logs" / "smoke.log"]
+
+
+def put_data() -> None:
+    for file in data_files():
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text("smoke", encoding="utf-8")
+    # What the uninstaller's question is built on, from the installed copy.
+    report = Path(tempfile.gettempdir()) / "nox-smoke-data.txt"
+    python = str(APP / "runtime" / "python.exe")
+    looked = subprocess.run(
+        [python, "-I", "-m", "nox.data.backup_cli", "uninstall-data", "--report", str(report)],
+        cwd=APP / "app",
+        timeout=600,
+        check=False,
+    )
+    check(looked.returncode == 0 and report.is_file(), "the data can be looked at")
+
+
 def uninstall(log: Path) -> None:
     uninstaller = APP / "unins000.exe"
     cmd = [str(uninstaller), *QUIET, f"/LOG={log}"]
@@ -327,6 +349,7 @@ def check_removed() -> None:
     check(not PROTECTED.exists(), "protected helper folder removed")
     check(not rules_present(), "no filter of Nox's provider left")
     check(not (APP / "nox.cmd").exists() and not on_user_path(), "nox command and PATH removed")
+    check(all(file.is_file() for file in data_files()), "a silent uninstall keeps the data")
 
 
 NODE_TASK = "Nox Node"
@@ -423,6 +446,7 @@ def main() -> int:
     check(second > first, f"the rule step ran again (sequence {first} -> {second})")
 
     step("3/6 uninstall")
+    put_data()
     uninstall(args.logs / "uninstall.log")
     check_removed()
 

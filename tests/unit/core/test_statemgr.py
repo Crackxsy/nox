@@ -122,12 +122,12 @@ async def test_restore_latest_and_schema_guard(repo: StateCheckpointRepository) 
     await fresh.update("voice.listening", True)
     assert fresh.state.version == 3  # continues from the restored version
 
+    # A broken row and one of another schema are passed over, never loaded.
     repo.save(99, "corrupt", "{not json")
-    broken = NoxStateManager(AsyncEventBus(), repo)
-    assert await broken.restore_latest() is False
-    other = NoxState(schema_version=2)
-    repo.save(5, "schema", other.model_dump_json())
-    assert await NoxStateManager(AsyncEventBus(), repo).restore_latest() is False
+    repo.save(5, "schema", NoxState(version=5, schema_version=2).model_dump_json())
+    again = NoxStateManager(AsyncEventBus(), repo)
+    assert await again.restore_latest() is True
+    assert (again.state.version, again.state.schema_version) == (2, 1)
 
 
 async def test_without_repository_everything_still_works() -> None:
@@ -136,3 +136,35 @@ async def test_without_repository_everything_still_works() -> None:
     await sm.checkpoint(immediate=True)
     assert await sm.restore_latest() is False
     await sm.close()
+
+
+@pytest.mark.parametrize(
+    "broken",
+    ["{not json", '{"version": "x"}', '{"schema_version": 99}', ""],
+)
+async def test_a_broken_newest_checkpoint_falls_back_to_the_one_before(
+    repo: StateCheckpointRepository, broken: str
+) -> None:
+    good = NoxState(version=7)
+    repo.save(7, "good", good.model_dump_json())
+    repo.save(8, "broken", broken)
+    repo.save(9, "broken", broken)
+    sm = NoxStateManager(AsyncEventBus(), repo)
+
+    assert await sm.restore_latest() is True
+    assert sm.state.version == 7
+    # The next checkpoint is newer than the broken ones, so it is found first.
+    assert await sm.update("assistant.mood.energy", 0.1) == 8
+    await sm.checkpoint(immediate=True)
+    assert repo.latest().version == 8  # type: ignore[union-attr]
+
+
+async def test_without_any_readable_checkpoint_the_state_stays_fresh(
+    repo: StateCheckpointRepository,
+) -> None:
+    repo.save(1, "broken", "{not json")
+    repo.save(2, "schema", NoxState(version=2, schema_version=2).model_dump_json())
+    sm = NoxStateManager(AsyncEventBus(), repo)
+
+    assert await sm.restore_latest() is False
+    assert sm.state.version == 0

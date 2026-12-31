@@ -67,6 +67,19 @@ MESSAGES: dict[str, dict[str, str]] = {
         "öffnen. Ohne Bildschirm: in user.yaml unter ipc: lan: enabled: true setzen.\n"
         "Danach Nox neu starten (auf dem Pi: sudo systemctl restart nox).",
         "starting": "Der Netzwerkzugriff startet gerade. Gleich noch einmal versuchen.",
+        "paused": "Der Netzwerkzugriff ist pausiert: Dieses Netz ist nicht als Heimnetz\n"
+        "bestätigt. Zuerst hier bestätigen: nox pair (ohne --node).",
+        "home_network": "Das Heimnetz ließ sich nicht bestätigen. Ist dieser Rechner mit dem\n"
+        "Router zu Hause verbunden? Dann noch einmal koppeln.",
+        "router_unknown": "Eine Verbindung dieses Rechners hat keinen erkennbaren Router, deshalb\n"
+        "lässt sich das Heimnetz nicht bestätigen. Das passiert mit VPN oder virtuellen\n"
+        "Netzwerkadaptern, direkter Einwahl (PPPoE), Mobilfunk oder stummem Router. Diese\n"
+        "Verbindung trennen, über den Router zu Hause verbinden und noch einmal koppeln.",
+        "several": "Gerade sind mehrere Netze verbunden. Beim Koppeln werden alle als Zuhause\n"
+        "gespeichert.",
+        "several_ask": "Alle als Zuhause speichern? [j/N] ",
+        "several_refused": "Nichts gespeichert. Die anderen Netze trennen, dann noch einmal: "
+        "nox pair",
         "bad_pin": "Die PIN stimmt nicht.",
         "failed": "Koppeln geht gerade nicht: {error}",
         "pin_prompt": "Sicherheits-PIN",
@@ -128,6 +141,17 @@ MESSAGES: dict[str, dict[str, str]] = {
         "Without a screen: set ipc: lan: enabled: true in user.yaml.\n"
         "Then restart Nox (on the Pi: sudo systemctl restart nox).",
         "starting": "Network access is starting. Try again in a few seconds.",
+        "paused": "Network access is paused: this network is not confirmed as your home\n"
+        "network. Confirm it here first: nox pair (without --node).",
+        "home_network": "The home network could not be confirmed. Is this computer connected to\n"
+        "your router at home? Then pair again.",
+        "router_unknown": "A connection of this computer has no router that can be identified, so\n"
+        "the home network cannot be confirmed. That happens with a VPN or virtual\n"
+        "network adapter, direct dial-up (PPPoE), mobile data or a silent router. Disconnect\n"
+        "it, connect through your router at home and pair again.",
+        "several": "More than one network is connected. Pairing saves all of them as home.",
+        "several_ask": "Save all of them as home? [y/N] ",
+        "several_refused": "Nothing saved. Disconnect the other networks, then run again: nox pair",
         "bad_pin": "That PIN is not right.",
         "failed": "Pairing is not possible right now: {error}",
         "pin_prompt": "Security PIN",
@@ -217,10 +241,14 @@ async def _request(
     pin: str | None,
     text: dict[str, str],
     request: str = "lan.pair.start",
+    *,
+    confirmed_networks: str = "",
 ) -> dict[str, Any]:
     payload: dict[str, Any] = {"name": name}
     if pin:
         payload["pin"] = pin
+    if confirmed_networks:
+        payload["confirmed_networks"] = confirmed_networks
     return await _call(runtime_dir, request, payload, text)
 
 
@@ -263,10 +291,8 @@ def render(
 def _explain(exc: IpcError, text: dict[str, str]) -> str:
     """What went wrong, decided on the core's structured reason - never on its English wording."""
     reason = str(exc.details.get("reason", ""))
-    if reason == "off":
-        return text["off"]
-    if reason == "starting":
-        return text["starting"]
+    if reason in ("off", "starting", "paused", "home_network", "router_unknown"):
+        return text[reason]
     if exc.code == ERR_PERMISSION:
         return text["bad_pin"]
     return text["failed"].format(error=exc.message)
@@ -276,23 +302,48 @@ def pair_in_terminal(
     runtime_dir: Path,
     *,
     ask_pin: Callable[[str], str],
+    ask: Callable[[str], str] | None = None,
     name: str = "",
     language: str = "de",
     say: Callable[[str], None] = print,
 ) -> None:
     """Ask the core for a code and print it. When the core wants the PIN, `ask_pin(prompt)` is
-    called once and the request repeated with it."""
+    called once and the request repeated with it. When more than one network would become home,
+    the person is asked first (`ask`, by default the terminal; no is the default)."""
     text = _text(language)
-    try:
-        result = asyncio.run(_request(runtime_dir, name, None, text))
-    except IpcError as exc:
-        if exc.code != ERR_PERMISSION:
-            raise PairingError(_explain(exc, text)) from exc
+    if ask is None and interactive_terminal():
+        ask = input
+    pin: str | None = None
+    confirmed = ""
+    while True:
         try:
-            result = asyncio.run(_request(runtime_dir, name, ask_pin(text["pin_prompt"]), text))
-        except IpcError as again:
-            raise PairingError(_explain(again, text)) from again
+            result = asyncio.run(
+                _request(runtime_dir, name, pin, text, confirmed_networks=confirmed)
+            )
+            break
+        except IpcError as exc:
+            networks = str(exc.details.get("networks", ""))
+            if exc.details.get("reason") == "several_networks" and networks != confirmed:
+                say(text["several"])
+                if not _says_yes(ask, text["several_ask"]):
+                    raise PairingError(text["several_refused"]) from exc
+                confirmed = networks
+            elif exc.code == ERR_PERMISSION and pin is None:
+                pin = ask_pin(text["pin_prompt"])
+            else:
+                raise PairingError(_explain(exc, text)) from exc
     say(render(result, language=language))
+
+
+def _says_yes(ask: Callable[[str], str] | None, question: str) -> bool:
+    """Only a typed yes counts; nobody to ask is a no."""
+    if ask is None:
+        return False
+    try:
+        answer = ask(question)
+    except EOFError:
+        return False
+    return answer.strip().lower() in ("j", "ja", "y", "yes")
 
 
 def render_node(result: dict[str, Any], *, language: str = "de") -> str:

@@ -207,8 +207,9 @@ export const api = {
   // -- devices in the home network (`nox.lan`) ---------------------------------------------------
   lanStatus: (c: IpcClient) => c.request('lan.status', {}),
   lanDevices: (c: IpcClient) => c.request('lan.devices.list', {}),
-  lanPairStart: (c: IpcClient, name: string, pin = '') =>
-    c.request('lan.pair.start', pin ? { name, pin } : { name }),
+  /** `networks`: `lan.status`'s, when the person saw that all of them become home. */
+  lanPairStart: (c: IpcClient, name: string, pin = '', networks = '') =>
+    c.request('lan.pair.start', { name, ...(pin && { pin }), ...(networks && { confirmed_networks: networks }) }),
   lanUnpair: (c: IpcClient, deviceId: string, pin = '') =>
     c.request('lan.unpair', pin ? { device_id: deviceId, pin } : { device_id: deviceId }),
   // -- Nox-OS remote maintenance (`nox.noxos`) -----------------------------------------------------

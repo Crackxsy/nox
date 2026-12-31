@@ -60,6 +60,13 @@ def _mode(core: CoreLike) -> str:
     return str(value) if value else DEFAULT_MODE
 
 
+def _sandbox() -> Any:
+    """Where a proposal's tests run; raises when this computer can build none."""
+    from nox.sandbox import make_sandbox  # noqa: PLC0415 - heavy, only when tests run
+
+    return make_sandbox()
+
+
 def install(core: CoreLike) -> ExtendRuntime:
     async def call_tool(name: str, arguments: dict[str, Any]) -> Any:
         return await core.tool_executor.call(
@@ -76,6 +83,7 @@ def install(core: CoreLike) -> ExtendRuntime:
         call_tool=call_tool,
         tool_known=lambda name: name in core.tool_registry,
         session_ended=session_ended,
+        sandbox=_sandbox,
     )
     register_extend_tools(core.tool_registry, runner)
     register_extend_ipc(core.registry, runner)
