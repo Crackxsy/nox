@@ -20,8 +20,11 @@ class _Devices:
     def devices(self) -> list[Any]:
         return [
             SimpleNamespace(
-                id=DEVICE, name="Tablet", paired_at=SimpleNamespace(isoformat=lambda: ""),
-                last_seen_at=None, revoked_at=None,
+                id=DEVICE,
+                name="Tablet",
+                paired_at=SimpleNamespace(isoformat=lambda: ""),
+                last_seen_at=None,
+                revoked_at=None,
             )
         ]
 

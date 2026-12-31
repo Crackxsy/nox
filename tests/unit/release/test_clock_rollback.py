@@ -8,8 +8,8 @@ from pathlib import Path
 import pytest
 
 from nox.release.verify import ReleaseVerificationError, verify_release
-from tests.unit.release.test_release_train import _installer_manifest_check
 from tests.unit.node.support_update import Key, signed_release, updater
+from tests.unit.release.test_release_train import _installer_manifest_check
 
 EARLY = dt.datetime(2026, 10, 20, tzinfo=dt.UTC)
 SEEN = dt.datetime(2026, 11, 10, tzinfo=dt.UTC)
