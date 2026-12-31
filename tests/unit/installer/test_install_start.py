@@ -172,7 +172,7 @@ def test_a_full_install_has_the_nox_command() -> None:
     assert len(path) == 1 and "NeedsUserPath" in path[0] and "IsNodeMode" not in path[0]
 
 
-# ---- uninstalling and the data ---------------------------------------------------------------------
+# ---- uninstalling and the data -------------------------------------------------------------------
 
 
 def _data_step() -> str:
