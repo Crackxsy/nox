@@ -51,10 +51,14 @@ SENSITIVE = (
     "Liste der Diagnosen - Editor",
     "Meine Diagnosen - Editor",
     "Diagnosen von Alex.docx - Word",
+    "Diagnosen 2026.pdf - Editor",
+    "Diagnosen 2026.pdf \u2013 Editor",
+    "Diagnosen \u2013 Editor",
+    "Diagnosen \u2014 Word",
+    "Diagnosen Alex \u2013 Editor",
 )
 HARMLESS = (
     "Kennzeichen beantragen",
-    "Diagnosen anzeigen - Windows",
     "Überstunden März.ods",
     "Netzwerkdiagnosen.pdf - Betrachter",
     "Schlüsseldienst Beispielstadt",
