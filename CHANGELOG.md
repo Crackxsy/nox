@@ -8,6 +8,11 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 
 ## [Unreleased]
 
+### Fixed (release checks)
+
+- A release manifest dated after the last day of the key that signed it is refused, also when
+  this computer's clock is set back.
+
 ### Changed (Home Assistant connection)
 
 - The access token no longer goes unencrypted to another computer by itself: Nox tries TLS. A
