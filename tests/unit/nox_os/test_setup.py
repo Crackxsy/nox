@@ -752,3 +752,66 @@ def test_nothing_is_decided_while_networkmanager_cannot_answer(
     setup.tick(system)
     assert not (tmp_path / "run/NetworkManager/system-connections").exists()
     assert json.loads(read(tmp_path, "run/nox-os/setup/status.json"))["hotspot"] == "down"
+
+
+# ---- time zone and language from the phone -------------------------------------------------
+
+
+def _zone(tmp_path: Path, name: str) -> None:
+    zone = tmp_path / "usr/share/zoneinfo" / name
+    zone.parent.mkdir(parents=True, exist_ok=True)
+    zone.write_bytes(b"TZif")
+
+
+def _image_defaults(tmp_path: Path, locale: str = "en_GB") -> None:
+    (tmp_path / "etc/timezone").write_text("Europe/London\n", "ascii")
+    (tmp_path / "etc/default").mkdir(exist_ok=True)
+    (tmp_path / "etc/default/locale").write_text(f"LANG={locale}.UTF-8\n", "ascii")
+
+
+def test_apply_sets_the_phones_time_zone_and_language(
+    tmp_path: Path, system: Any, run: FakeRun, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A file in place of the link: Windows lets no ordinary account make one.
+    monkeypatch.setattr(
+        setup.os, "symlink", lambda target, link: Path(link).write_text(target, "ascii")
+    )
+    _image_defaults(tmp_path)
+    _zone(tmp_path, "Europe/Berlin")
+    setup.boot(system)
+    _request(tmp_path, {"v": 1, "wifi": None, "timezone": "Europe/Berlin", "language": "de"})
+    setup.apply(system, helper=AskHelper())
+    assert read(tmp_path, "etc/timezone") == "Europe/Berlin\n"
+    assert read(tmp_path, "etc/localtime") == "/usr/share/zoneinfo/Europe/Berlin"
+    assert read(tmp_path, "etc/default/locale") == "LANG=de_DE.UTF-8\n"
+    assert run.ran("systemctl", "try-restart", "nox.service")
+
+
+def test_a_wrong_claim_code_changes_no_time_zone(tmp_path: Path, system: Any) -> None:
+    _image_defaults(tmp_path)
+    _zone(tmp_path, "Europe/Berlin")
+    setup.boot(system)
+    _request(tmp_path, {"v": 1, "wifi": None, "timezone": "Europe/Berlin", "language": "de"})
+    setup.apply(system, helper=AskHelper(WRONG_CODE))
+    assert read(tmp_path, "etc/timezone") == "Europe/London\n"
+    assert read(tmp_path, "etc/default/locale") == "LANG=en_GB.UTF-8\n"
+
+
+def test_an_unchanged_zone_and_a_chosen_language_are_left_alone(
+    tmp_path: Path, system: Any, run: FakeRun
+) -> None:
+    _image_defaults(tmp_path, locale="en_US")  # as a setup card chose it
+    setup.boot(system)
+    _request(tmp_path, {"v": 1, "wifi": None, "timezone": "Europe/London", "language": "de"})
+    setup.apply(system, helper=AskHelper())
+    assert read(tmp_path, "etc/default/locale") == "LANG=en_US.UTF-8\n"
+    assert not run.ran("systemctl", "try-restart", "nox.service")
+
+
+@pytest.mark.parametrize(
+    "extra", [{"timezone": "../etc"}, {"timezone": 3}, {"language": "fr"}], ids=str
+)
+def test_root_checks_zone_and_language_again(extra: dict[str, Any]) -> None:
+    raw = {"v": 1, "wifi": None, "claim_code": "ABCD-EFGH-JKMN", "peer": "10.42.0.20", **extra}
+    with pytest.raises(setup.ProvisionError):
+        setup.parse_portal_request(json.dumps(raw).encode())

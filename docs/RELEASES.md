@@ -227,25 +227,33 @@ nox update v0.7.1 --allow-downgrade       # an older release, deliberately
 
 ### Checking the installer before running it
 
-The first install starts with a downloaded script that cannot vouch for itself. To check it by
-hand, with nothing but `openssl`, `python3` and the public key printed in
-`src/nox/release/trusted_keys.py`. (No published release has these files yet - the latest, 0.5.0,
-has no assets - so the addresses below work only once a release is cut with them.)
+The first install starts with a downloaded script that cannot vouch for itself. This one command,
+also in [RASPBERRY_PI.md](RASPBERRY_PI.md#checked-install-recommended), needs only `curl`,
+`openssl` (3 or later) and `python3` and starts the installer only when the signature and the
+checksum match. (No published release has these files yet - the latest, 0.5.0, has no assets - so
+it works only once a release is cut with them.)
 
+<!-- checked-install -->
 ```bash
-base=https://github.com/Crackxsy/nox/releases/latest/download
-curl -fsSLO "$base/install-linux.sh" -O "$base/release-manifest.json" -O "$base/release-manifest.json.sig"
-# The public key: the public_key value from src/nox/release/trusted_keys.py, between PEM markers.
-printf -- '-----BEGIN PUBLIC KEY-----\n%s\n-----END PUBLIC KEY-----\n' '<public_key value>' > release.pub
-python3 -c 'import base64, json; open("sig.bin", "wb").write(base64.b64decode(json.load(open("release-manifest.json.sig"))["signature"]))'
-openssl pkeyutl -verify -pubin -inkey release.pub -rawin -in release-manifest.json -sigfile sig.bin
-grep -A2 '"install-linux.sh"' release-manifest.json   # size and SHA-256 listed for the script
-sha256sum install-linux.sh                              # must be the same SHA-256
+(
+  set -eu
+  cd "$(mktemp -d)"
+  base=https://github.com/Crackxsy/nox/releases/latest/download
+  curl -fsSLO "$base/install-linux.sh" -O "$base/release-manifest.json" -O "$base/release-manifest.json.sig"
+  printf -- '-----BEGIN PUBLIC KEY-----\n%s\n-----END PUBLIC KEY-----\n' 'MCowBQYDK2VwAyEAU+qRJ6vGP2JUXp8PFHXGKDjtD1yDmPAZj1Y7n7xth+o=' > nox.pub
+  python3 -I -c 'import base64,json; open("sig.bin","wb").write(base64.b64decode(json.load(open("release-manifest.json.sig"))["signature"]))'
+  openssl pkeyutl -verify -pubin -inkey nox.pub -rawin -in release-manifest.json -sigfile sig.bin
+  python3 -I -c 'import hashlib,json; a={x["name"]:x["sha256"] for x in json.load(open("release-manifest.json"))["assets"]}; a.get("install-linux.sh")==hashlib.sha256(open("install-linux.sh","rb").read()).hexdigest() or exit("STOP: install-linux.sh is not the file the release key signed")'
+  sudo bash install-linux.sh
+)
 ```
 
-`Signature Verified Successfully` and an identical SHA-256 mean the script is the one the release
-key signed. Or, on a machine that already runs Nox: `nox release verify release-manifest.json
---file install-linux.sh`.
+The key in the command is the signing key `306d7c114db7e216`, the first entry of
+`src/nox/release/trusted_keys.py`: it comes from the repository, never from the release. A release
+signed with the recovery key (only after a key leak, announced as a security advisory) needs the
+second key from that file instead. When the signing key is rotated, change the command in the
+three manuals that carry it (a test compares them). On a machine that already runs Nox:
+`nox release verify release-manifest.json --file install-linux.sh`.
 
 ## The manifest
 
@@ -330,8 +338,8 @@ trusted key has a last valid day (`not_after`, UTC); after it, signatures by tha
    does not itself trust or that has expired, signs, and checks the new signature before writing
    anything. All actions in the workflow are pinned to commit SHAs.
 3. **upload** - checks that the manifest lists exactly the files being uploaded, then attaches
-   them. If the manifest is unsigned (no secret), it attaches the checksummed files as before but
-   **not** the manifest, and fails the run with "Release not signed".
+   them. Without the secret the manifest job fails with "Release not signed", this job never
+   runs and **nothing** is attached; the built files stay as artifacts of the run.
 
 ## Setting up the release key (owner)
 
@@ -434,20 +442,24 @@ lists it, or until its `not_after` day - that is the window to close quickly.
 2. **New CI key** offline (steps 1-2 above).
 3. **Rotation release, signed with the recovery key** - not with the leaked one, whose signatures
    are worthless now. Pull request: remove the leaked key, add the new CI key. Tag the release; the
-   workflow attaches the checksummed files and fails with "Release not signed" (the secret is
-   gone). Download the files it attached, check them, and sign on the offline machine, in a
+   workflow fails with "Release not signed" (the secret is gone) and attaches nothing. Download
+   the files it built (artifacts of that run), check them, and sign on the offline machine, in a
    checkout of that tag:
 
    ```bash
-   gh release download vX.Y.Z -p 'nox-ui-vX.Y.Z.tar.gz' -p install-linux.sh \
-     -p 'nox-app-vX.Y.Z.zip' -p 'Nox-Setup-X.Y.Z.exe'
+   for name in ui-bundle windows-installer node-bundle; do
+     gh run download <run id> --repo Crackxsy/nox -n "$name" -D assets
+   done
+   cp scripts/install-linux.sh assets/
+   (cd assets && sha256sum install-linux.sh > install-linux.sh.sha256 &&
+     sha256sum nox-app-vX.Y.Z.zip > nox-app-vX.Y.Z.zip.sha256)
    python3 -m pip install --require-hashes --no-deps --only-binary :all: --target signer-lib \
      -r scripts/signing-requirements.txt
    openssl pkey -in nox-release-recovery.key.enc | \
      python3 -I -S scripts/sign_release.py --key-stdin --lib signer-lib --tag vX.Y.Z \
-       --commit "$(git rev-parse 'vX.Y.Z^{commit}')" --out signed/ nox-ui-vX.Y.Z.tar.gz install-linux.sh \
-       nox-app-vX.Y.Z.zip Nox-Setup-X.Y.Z.exe
-   gh release upload vX.Y.Z signed/release-manifest.json signed/release-manifest.json.sig
+       --commit "$(git rev-parse 'vX.Y.Z^{commit}')" --out signed/ assets/nox-ui-vX.Y.Z.tar.gz \
+       assets/install-linux.sh assets/nox-app-vX.Y.Z.zip assets/Nox-Setup-X.Y.Z.exe
+   gh release upload vX.Y.Z assets/* signed/release-manifest.json signed/release-manifest.json.sig
    ```
 4. **Set the new CI key** as the secret (step 5).
 5. **Tell users:** a GitHub security advisory naming the leaked key id and the time window, the

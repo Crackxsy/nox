@@ -252,6 +252,11 @@ root helper. `os/tools/check-image.sh` and `os/tools/qemu-smoke.sh` check it.
 3. The phone joins the hotspot, the portal opens by itself, the phone goes back to the home network
    and **claims** the device at `https://nox.local:47843/claim/`.
 
+The portal's form also offers the **time zone**: the one somebody already chose (setup card) stays
+selected, otherwise a phone set to German is offered `Europe/Berlin`. With the right claim code
+root sets it (and restarts a running Nox), and a German phone turns the image's default locale into
+`de_DE`.
+
 `systemd-firstboot.service` is masked: it would ask for locale, keymap, time zone and a root
 password on a console a headless Pi does not have (and failed there in the first images). Its answers come from
 the image (pi-gen's defaults) and the provisioning file; root stays locked.

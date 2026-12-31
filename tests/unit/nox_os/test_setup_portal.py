@@ -41,7 +41,15 @@ def state(tmp_path: Path) -> Any:
     (setup / "status.json").write_text(json.dumps({"state": "idle"}), "utf-8")
     (setup / "claim-code").write_text(CODE + "\n", "ascii")
     (setup / "ca_fingerprint").write_text(FINGERPRINT + "\n", "ascii")
+    (tmp_path / "zone1970.tab").write_text(
+        "# tzdata\nDE,DK\t+5230+01322\tEurope/Berlin\tmost of Germany\n"
+        "GB\t+513030-0000731\tEurope/London\nAT\t+4813+01620\tEurope/Vienna\n",
+        "utf-8",
+    )
+    (tmp_path / "timezone").write_text("Europe/London\n", "utf-8")  # what the image starts with
     return portal_mod.State(
+        zones=tmp_path / "zone1970.tab",
+        timezone=tmp_path / "timezone",
         setup_mode=tmp_path / "setup-mode",
         console=setup / "console.json",
         claim_code=setup / "claim-code",
@@ -300,3 +308,35 @@ def test_both_languages_have_every_text() -> None:
     assert portal_mod.pick_language({}, "fr-FR,de;q=0.8") == "de"
     assert portal_mod.pick_language({"lang": ["en"]}, "de") == "en"
     assert portal_mod.pick_language({}, "") == "en"
+
+
+# ---- time zone and language ----------------------------------------------------------------
+
+
+def selected_zone(page: str) -> str:
+    return page.split('<select id="timezone"', 1)[1].split(" selected>", 1)[0].rsplit('"', 2)[1]
+
+
+def test_a_german_phone_is_offered_the_german_time_zone(portal: Any) -> None:
+    _, _, page = request(portal, "GET", "/", headers={"Accept-Language": "de-DE,de"})
+    assert '<label for="timezone">' in page
+    assert selected_zone(page) == "Europe/Berlin"
+    _, _, page = request(portal, "GET", "/", headers={"Accept-Language": "en-GB"})
+    assert selected_zone(page) == "Europe/London"
+
+
+def test_a_time_zone_the_card_set_stays_selected(portal: Any, state: Any) -> None:
+    state.timezone.write_text("Europe/Vienna\n", "utf-8")
+    _, _, page = request(portal, "GET", "/", headers={"Accept-Language": "de-DE,de"})
+    assert selected_zone(page) == "Europe/Vienna"
+
+
+def test_zone_and_language_go_to_root_only_when_known(portal: Any, state: Any) -> None:
+    status, _, _ = post(portal, {**GOOD, "lang": "de", "timezone": "Europe/Berlin"})
+    assert status == 200
+    written = json.loads(state.request.read_text("utf-8"))
+    assert written["timezone"] == "Europe/Berlin" and written["language"] == "de"
+    status, _, _ = post(portal, {**GOOD, "timezone": "../../etc/shadow"})
+    assert status == 200
+    written = json.loads(state.request.read_text("utf-8"))
+    assert "timezone" not in written and "language" not in written

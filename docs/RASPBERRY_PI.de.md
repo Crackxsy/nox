@@ -38,14 +38,40 @@ curl -fsSL https://github.com/Crackxsy/nox/releases/latest/download/install-linu
 > Hinweisseite. Der Installer hat keine Option, es auf dem Pi zu bauen; einen einfacheren Weg als
 > ein Release gibt es nicht.
 
-Lieber erst lesen? `curl -fsSLO <dieselbe Adresse>`, dann `less install-linux.sh` und
-`sudo bash install-linux.sh`. Jedes mit dem Release-Workflow erstellte Release enthält dazu `install-linux.sh.sha256`, das nur einen
-beschädigten Download erkennt, und – sobald der Release-Schlüssel des Projekts eingerichtet ist –
-ein signiertes `release-manifest.json`, das alle Dateien des Release aufführt. Damit lehnen der
-Installer und `nox update` ein verändertes oder nicht mit dem Release-Schlüssel signiertes Release
-ab, ebenso ein älteres, das als Update angeboten wird; [Signierte Releases](RELEASES.md) (englisch)
-zeigt, wie man das Skript vor dem Start selbst prüft. Bis der Schlüssel eingerichtet ist, sagt der
-Installer das und prüft nur Prüfsummen.
+### Geprüft installieren (empfohlen)
+
+Der kurze Befehl oben führt aus, was auch immer er herunterlädt. Dieser hier prüft zuerst, ob der
+Download wirklich mit dem Release-Schlüssel des Projekts signiert ist, und startet den Installer
+nur dann. Als Ganzes einfügen:
+
+<!-- checked-install -->
+```bash
+(
+  set -eu
+  cd "$(mktemp -d)"
+  base=https://github.com/Crackxsy/nox/releases/latest/download
+  curl -fsSLO "$base/install-linux.sh" -O "$base/release-manifest.json" -O "$base/release-manifest.json.sig"
+  printf -- '-----BEGIN PUBLIC KEY-----\n%s\n-----END PUBLIC KEY-----\n' 'MCowBQYDK2VwAyEAU+qRJ6vGP2JUXp8PFHXGKDjtD1yDmPAZj1Y7n7xth+o=' > nox.pub
+  python3 -I -c 'import base64,json; open("sig.bin","wb").write(base64.b64decode(json.load(open("release-manifest.json.sig"))["signature"]))'
+  openssl pkeyutl -verify -pubin -inkey nox.pub -rawin -in release-manifest.json -sigfile sig.bin
+  python3 -I -c 'import hashlib,json; a={x["name"]:x["sha256"] for x in json.load(open("release-manifest.json"))["assets"]}; a.get("install-linux.sh")==hashlib.sha256(open("install-linux.sh","rb").read()).hexdigest() or exit("STOP: install-linux.sh is not the file the release key signed")'
+  sudo bash install-linux.sh
+)
+```
+
+Er zeigt `Signature Verified Successfully` und startet danach den Installer. Bricht er vorher ab,
+wurde nichts installiert: die heruntergeladene Datei dann nicht ausführen. Der Schlüssel im Befehl
+ist der Release-Schlüssel `306d7c114db7e216`. Er steht hier und in
+[`trusted_keys.py`](../src/nox/release/trusted_keys.py) und stammt nicht aus dem Release, deshalb
+reicht es nicht, nur die Release-Dateien auszutauschen. Gegen jemanden, der Repository und Release
+zugleich ändern kann, hilft das nicht; im Zweifel den Schlüssel mit einer älteren Kopie dieser
+Seite vergleichen. Wer das Skript vorher lesen will, ersetzt die letzte Zeile durch
+`less "$PWD/install-linux.sh"`.
+
+Die Datei `install-linux.sh.sha256` neben dem Skript erkennt nur einen beschädigten Download. Nach
+der Installation prüfen Installer und `nox update` das signierte `release-manifest.json` selbst und
+lehnen ein verändertes oder nicht signiertes Release ab, ebenso ein älteres, das als Update
+angeboten wird ([Signierte Releases](RELEASES.md), englisch).
 
 Das Skript zeigt jeden Schritt an und endet mit **„Nox läuft“**, sobald der Dienst antwortet. Ab
 dann startet Nox nach jedem Neustart von selbst. Installiert wird die neueste Version, die unter
@@ -245,6 +271,28 @@ Der Pi ist das gemeinsame Gehirn; Gerätespezifisches bleibt auf dem Gerät, zu 
 | Twitch, OBS, Rocket-League-Coach | – (gehören auf den Stream-PC) | ✓ |
 
 ## Deinstallieren
+
+Ein Befehl; die Daten bleiben:
+
+```bash
+sudo bash /opt/nox/current/scripts/install-linux.sh --uninstall
+```
+
+Er entfernt den Dienst, das Programm in `/opt/nox` und den Befehl `nox`; eine neue Installation
+findet deine Daten wieder. Sollen auch die Daten weg (Gedächtnis, Vault, Zugangsdaten,
+Update-Schnappschüsse und der Dienstbenutzer), `--delete-data` anhängen:
+
+```bash
+sudo bash /opt/nox/current/scripts/install-linux.sh --uninstall --delete-data
+```
+
+Schon ohne entfernt? Das Skript in `/opt/nox` ist dann weg, dafür bleibt eine Kopie liegen:
+
+```bash
+sudo bash /var/backups/nox/uninstall.sh --uninstall --delete-data
+```
+
+Eine Version, deren Skript `--uninstall` noch nicht kennt, wird von Hand entfernt:
 
 ```bash
 sudo systemctl disable --now nox

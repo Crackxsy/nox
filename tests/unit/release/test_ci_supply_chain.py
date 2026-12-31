@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).parents[3]
 WORKFLOWS = sorted((ROOT / ".github" / "workflows").glob("*.y*ml"))
@@ -71,3 +72,16 @@ def test_the_installer_readme_names_the_trusted_release_keys() -> None:
     for key in TRUSTED_KEYS:
         assert key.key_id in readme
     assert "src/nox/release/trusted_keys.py" in readme
+
+
+def test_dependabot_updates_the_python_lock_it_installs_from() -> None:
+    """The `pip` ecosystem raises floors in pyproject.toml and leaves uv.lock as it was."""
+    config = yaml.safe_load((ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8"))
+    at_root = [
+        entry["package-ecosystem"]
+        for entry in config["updates"]
+        if entry["directory"] == "/" and entry["package-ecosystem"] in {"pip", "uv"}
+    ]
+
+    assert (ROOT / "uv.lock").is_file()
+    assert at_root == ["uv"]
