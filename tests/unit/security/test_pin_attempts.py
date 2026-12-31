@@ -126,3 +126,53 @@ def test_a_restart_with_the_clock_set_forward_does_not_end_a_lockout(tmp_path: P
     run[0] = 15 * 60
     assert manager().verify_pin("246810").ok
     db.close()
+
+
+def test_an_ended_lockout_does_not_come_back_after_a_restart(tmp_path: Path) -> None:
+    db = Database(tmp_path / "nox.db")
+    now = [datetime(2026, 10, 19, 12, 0, tzinfo=UTC)]
+    run = [1800.0]
+    secrets = InMemorySecretStore()
+
+    def manager() -> PinManager:
+        return PinManager(
+            secrets,
+            attempts=SqlitePinAttemptStore(db.connection, lock=db.lock),
+            clock=lambda: now[0],
+            monotonic_clock=lambda: run[0],
+        )
+
+    pin = manager()
+    pin.set_pin("246810")
+    for _ in range(5):
+        pin.verify_pin("000000")
+
+    # A day later the computer starts again; Nox starts with it, nobody enters a PIN yet.
+    run[0], now[0] = 20.0, now[0] + timedelta(days=1)
+    later = manager()
+
+    # Its running time has passed the point the lockout was set at in the earlier run.
+    run[0] = 2000.0
+    assert later.verify_pin("246810").ok
+    db.close()
+
+
+def test_a_look_after_a_restart_keeps_the_lockout_counting_from_that_start(
+    tmp_path: Path,
+) -> None:
+    db = Database(tmp_path / "nox.db")
+    now = [datetime(2026, 10, 19, 12, 0, tzinfo=UTC)]
+    run = [30.0]
+    store = SqlitePinAttemptStore(db.connection, lock=db.lock)
+    pin = PinManager(
+        InMemorySecretStore(),
+        attempts=store,
+        clock=lambda: now[0],
+        monotonic_clock=lambda: run[0],
+    )
+    # Written by the run before this start of the computer.
+    store.save(PinAttemptState(5, now[0] + timedelta(minutes=15), locked_mono=1800.0))
+
+    assert pin.is_locked()
+    assert store.load().locked_mono == 0.0
+    db.close()
