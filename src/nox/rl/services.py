@@ -15,7 +15,8 @@ from typing import Any, Protocol
 
 from nox.core.events import E, Event, EventBus
 from nox.core.logging import get_logger
-from nox.core.modes import ModeGuard, ModeSwitchError, close_after_failed_switch
+from nox.core.modes import ModeGuard, ModeSwitchError, close_after_failed_switch, unseals
+from nox.core.state import Mode
 from nox.data.rl_repos import (
     RlEventRepository,
     RlMatchRepository,
@@ -83,13 +84,16 @@ class RlModeBridge:
         if current != "rocket_league":
             self._previous_mode = current
         reason = self._enter_game_profile()
-        await self._state.update("assistant.mode", "rocket_league", reason="game.detected")
+        # The mode "work" stays: it is what brings the work profile back after a restart.
+        entered = current if current == Mode.WORK.value else "rocket_league"
+        if entered == "rocket_league":
+            await self._state.update("assistant.mode", entered, reason="game.detected")
         await self._bus.publish(
             Event(
                 name=E.SYSTEM_MODE_CHANGED,
                 payload={
                     "previous": self._previous_mode,
-                    "current": "rocket_league",
+                    "current": entered,
                     "reason": reason,
                     "game_running": True,
                 },
@@ -150,6 +154,8 @@ class RlModeBridge:
         implying that the new mode's permissions are in force.
         """
         before = self._security.active_profile()
+        if unseals(self._security, self._guard, profile_id):
+            return f"{trigger}; security profile unchanged"
         try:
             self._security.set_profile(profile_id, by="rl")
         except Exception as exc:  # noqa: BLE001 - reported on the event, never swallowed

@@ -61,6 +61,7 @@ async def test_a_satellite_preset_runs_its_steps_as_the_satellite_agent_through_
 
     calls: list[tuple[str, str, str]] = []
     switched: list[str] = []
+    asked_by_person: list[bool] = []
 
     class Executor:
         async def call(self, *, agent: str, name: str, arguments: dict[str, Any], mode: str) -> Any:
@@ -68,9 +69,10 @@ async def test_a_satellite_preset_runs_its_steps_as_the_satellite_agent_through_
             return SimpleNamespace(ok=True, data={}, error=None)
 
     async def switch_mode(
-        _state: Any, _engine: Any, _bus: Any, mode: Any, *, by: str, guard: Any
+        _state: Any, _engine: Any, _bus: Any, mode: Any, *, by: str, guard: Any, by_person: bool
     ) -> None:
         switched.append(str(mode.value))
+        asked_by_person.append(by_person)
 
     monkeypatch.setattr(presets_install, "switch_mode", switch_mode)
     core = _preset_core(Executor())
@@ -87,6 +89,11 @@ async def test_a_satellite_preset_runs_its_steps_as_the_satellite_agent_through_
         await gate.handle("kuschelabend", "de", "chat#1")
         assert calls[-1] == ("presets", "home.scene", "")
         assert switched == ["stream"]
+        # Only the person's own phrase or button counts as asking: a schedule, a program start
+        # and the model do not, so their mode step can never reopen a closed cloud.
+        for trigger in ("manual", "schedule", "process", "model"):
+            await runtime.runner.activate("cosy", trigger=trigger)
+        assert asked_by_person == [True, True, False, False, False]
     finally:
         await runtime.stop()
 

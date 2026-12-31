@@ -258,6 +258,10 @@ opens both again; what was said in work mode is not there to be sent anywhere. T
 profile closes the cloud for the conversation in the same way. Without a local model Nox can only
 answer its built-in commands in work mode.
 
+A cloud answer under way when `work` or `offline` takes over is interrupted, as in private mode.
+Only you lift the two: by voice, in the dashboard or with your own preset's phrase or button. A
+starting game or stream, a scheduled preset or a model running a preset changes nothing about them.
+
 ## Chat mood
 
 With `stream.twitch.chat_mood` (off unless you turn it on) the Twitch plugin checks whether several

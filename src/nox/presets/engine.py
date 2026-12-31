@@ -20,6 +20,7 @@ import re
 import time
 import unicodedata
 from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -50,6 +51,11 @@ __all__ = [
     "match_phrase",
     "normalise",
 ]
+
+#: How the preset now running was started (`activate`), for steps that may only do some things
+#: when the person asked: "phrase" and "manual" are theirs.
+TRIGGER: ContextVar[str] = ContextVar("nox_preset_trigger", default="")
+PERSON_TRIGGERS = frozenset({"phrase", "manual"})
 
 #: Everything that is not a letter, a digit or a space is dropped before matching, so
 #: "Gaming-Mode!" and "gaming mode" are the same phrase.
@@ -278,10 +284,14 @@ class PresetRunner:
         lock = self._locks.setdefault(preset.id, asyncio.Lock())
         async with lock:
             started = time.perf_counter()
-            results = [
-                await self._run_step(index, step, announce)
-                for index, step in enumerate(preset.steps, start=1)
-            ]
+            mark = TRIGGER.set(trigger)
+            try:
+                results = [
+                    await self._run_step(index, step, announce)
+                    for index, step in enumerate(preset.steps, start=1)
+                ]
+            finally:
+                TRIGGER.reset(mark)
             run = PresetRun(
                 preset_id=preset.id,
                 name=preset.name,

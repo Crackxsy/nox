@@ -642,7 +642,13 @@ class NoxCore:
         assert self.state is not None and self.security is not None and self.bus is not None
         guard = guard_for(self.security, self.config)
         return await switch_mode(
-            self.state, self.security.engine, self.bus, mode, by="voice", guard=guard
+            self.state,
+            self.security.engine,
+            self.bus,
+            mode,
+            by="voice",
+            guard=guard,
+            by_person=True,  # only the mode gate calls this: the person's own words
         )
 
     def _stream_plugin_statuses(self) -> list[PluginStatus]:

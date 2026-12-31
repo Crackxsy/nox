@@ -428,6 +428,7 @@ class CoreHandlers:
                 by=ctx.role,
                 guard=guard,
                 authorised=pin_verified,
+                by_person=True,
             )
         except ModeSwitchError as exc:
             language = core.config.identity.ui_language

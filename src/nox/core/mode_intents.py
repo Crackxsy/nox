@@ -46,8 +46,10 @@ _WORK = r"(arbeits ?modus|work ?mode)"
 _START_WORK = [
     # The bare name, or an instruction: "Der Arbeitsmodus gefällt mir" is talk.
     re.compile(rf"^(bitte )?{_WORK}( an| ein| on| bitte)*$"),
-    re.compile(rf"\b(starte|start|aktiviere|wechsle|wechsel|geh|gehe|schalte|mach|enable|switch)"
-               rf"\b.*\b{_WORK}\b"),
+    re.compile(
+        rf"\b(starte|start|aktiviere|wechsle|wechsel|geh|gehe|schalte|mach|enable|switch)"
+        rf"\b.*\b{_WORK}\b"
+    ),
     re.compile(rf"\b{_WORK} (starten|aktivieren|einschalten)\b"),
 ]
 _END_WORK = [

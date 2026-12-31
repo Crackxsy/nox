@@ -29,6 +29,7 @@ from typing import Any, Protocol
 from nox.core.events import E, Event
 from nox.core.logging import get_logger
 from nox.core.state import Mode
+from nox.security.model import SEALING_PROFILES
 
 log = get_logger(__name__)
 
@@ -37,6 +38,7 @@ __all__ = [
     "PROFILE_FOR_MODE",
     "ModeGuard",
     "ModePinRequiredError",
+    "ModeSealedError",
     "ModeSwitchError",
     "close_after_failed_switch",
     "guard_for",
@@ -44,6 +46,7 @@ __all__ = [
     "refusal_sentence",
     "resume_profile",
     "switch_mode",
+    "unseals",
 ]
 
 #: The profile each mode runs under. A mode not listed here runs under `DEFAULT_PROFILE`.
@@ -107,6 +110,10 @@ class ModeSwitchError(ValueError):
 
 class ModePinRequiredError(ModeSwitchError):
     """The switch would loosen a restriction and needs the security PIN."""
+
+
+class ModeSealedError(ModeSwitchError):
+    """A switch the person did not ask for would reopen the cloud or the memory."""
 
 
 class _Rule(Protocol):
@@ -345,6 +352,25 @@ def close_after_failed_switch(
     )
 
 
+def unseals(engine: _Engine, guard: ModeGuard, profile_id: str) -> bool:
+    """Whether `profile_id` would reopen the cloud or the memory the profile in force has closed
+    (`SEALING_PROFILES`). Only the person does that, never a switch Nox makes by itself. A
+    profile that cannot be loaded counts as reopening."""
+    active = engine.active_profile()
+    if active.id not in SEALING_PROFILES:
+        return False
+    try:
+        target = guard.profile(profile_id)
+    except Exception as exc:  # noqa: BLE001 - when in doubt it does
+        log.warning("security.profile_not_comparable", profile=profile_id, error=type(exc).__name__)
+        return True
+    if target.id not in SEALING_PROFILES:
+        return True
+    return (target.cloud_allowed and not active.cloud_allowed) or (
+        target.memory_writes_allowed and not active.memory_writes_allowed
+    )
+
+
 def resume_profile(engine: _Engine, mode: str) -> None:
     """At the start of a core: a restored mode "work" gets its profile back, else the strictest.
 
@@ -416,6 +442,7 @@ async def switch_mode(
     by: str,
     guard: ModeGuard,
     authorised: bool = False,
+    by_person: bool = False,
 ) -> str:
     """Set the mode and its profile, then announce it; returns the profile actually in force.
 
@@ -428,9 +455,15 @@ async def switch_mode(
     allows nothing it did not before (`close_after_failed_switch`) - and `ModePinRequiredError`,
     with nothing changed, when `guard` asks for the PIN and the caller has not verified it
     (`authorised`).
+
+    `by_person`: the person asked for exactly this, by voice or click. Without it a switch that
+    would reopen the cloud or the memory (`unseals`) raises `ModeSealedError`, changing nothing.
     """
     profile = profile_for(mode)
     before: _Profile = engine.active_profile()
+    if not by_person and unseals(engine, guard, profile):
+        log.info("security.mode_switch_kept_closed", mode=mode.value, by=by)
+        raise ModeSealedError(f"only you can leave the {before.id} profile")
     try:
         if not authorised and guard.needs_pin(engine, profile):
             log.warning("security.mode_switch_needs_pin", mode=mode.value, by=by)
