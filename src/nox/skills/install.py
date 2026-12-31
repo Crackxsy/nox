@@ -179,11 +179,15 @@ def install(core: Any) -> SkillsRuntime | None:
     async def forget(ctx: RequestContext, p: SkillRef) -> dict[str, Any]:
         return await service.forget(p.id, by=ctx.role)
 
+    async def restore(ctx: RequestContext, p: SkillRef) -> dict[str, Any]:
+        return await service.restore(p.id, by=ctx.role)
+
     if core.registry is not None:
         core.registry.register("skills.list", EmptyPayload, list_skills, roles=LOCAL_UI_ROLES)
         core.registry.register("skills.activate", SkillActivate, activate, roles=LOCAL_UI_ROLES)
         core.registry.register("skills.deactivate", SkillRef, deactivate, roles=LOCAL_UI_ROLES)
         core.registry.register("skills.forget", SkillRef, forget, roles=LOCAL_UI_ROLES)
+        core.registry.register("skills.restore", SkillRef, restore, roles=LOCAL_UI_ROLES)
     runtime = SkillsRuntime(service)
     runtime.watch(core)
     log.info("skills.installed", available=service.builder.unavailable() is None)
