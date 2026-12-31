@@ -8,6 +8,17 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 
 ## [Unreleased]
 
+### Added (work mode)
+
+- A work mode, chosen in the dashboard or by voice: only the local model, nothing is stored.
+- Off by default: cheering in the stream chat saves a clip from the replay buffer.
+
+### Fixed (work and offline mode)
+
+- Work and offline mode also hold for the conversation and are never lifted automatically.
+- MCP sandbox hint and the node check after the audit clean-up.
+- The unused speaking style field is gone.
+
 ### Changed (network access, tokens and start)
 
 - Network access now runs only in a confirmed home network. After updating, open the Devices page
