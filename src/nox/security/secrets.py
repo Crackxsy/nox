@@ -502,7 +502,8 @@ class PinManager:
         elapsed = self._monotonic() - state.locked_mono
         return max(self._lockout.total_seconds() - elapsed, 0.0)
 
-    def set_pin(self, pin: str, *, by: str = "user") -> None:
+    def check_new_pin(self, pin: str) -> None:
+        """Raise what `set_pin` would refuse `pin` with, without setting it."""
         if len(pin) < self._min_length:
             raise ValueError(f"PIN must have at least {self._min_length} characters")
         if _is_trivial(pin):
@@ -510,6 +511,9 @@ class PinManager:
                 "this PIN is too easy to guess: no single repeated character or group, no run "
                 "like 123456, nothing from the well-known lists"
             )
+
+    def set_pin(self, pin: str, *, by: str = "user") -> None:
+        self.check_new_pin(pin)
         with self._lock:
             hashed = self._hash(pin)
             with self._record_lock:

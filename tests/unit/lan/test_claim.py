@@ -271,6 +271,24 @@ def test_without_a_pin_in_the_claim_there_is_no_claim(
     assert not pin.is_set() and [d for d in devices.devices() if not d.revoked] == []
 
 
+@pytest.mark.parametrize("simple", ["123456", "000000", "121212"])
+def test_an_easily_guessed_pin_is_refused_before_anything_is_paired(
+    client: TestClient, devices: LanDevices, pin: PinManager, simple: str
+) -> None:
+    answer = claim(client, pin=simple)
+    assert (answer.status_code, answer.json()) == (400, {"error": "pin_simple"})
+    assert devices.devices() == [] and not pin.is_set()
+    # Nobody is shut out: the same code and a better PIN claim the device.
+    assert claim(client).status_code == 201
+    assert pin.verify_pin("135790").ok
+
+
+def test_a_pin_that_is_already_set_is_not_judged_again(client: TestClient, pin: PinManager) -> None:
+    pin.set_pin("135790", by="test")
+    assert claim(client, pin="123456").status_code == 201
+    assert pin.verify_pin("135790").ok
+
+
 def test_the_claim_page_has_its_own_strict_policy(client: TestClient) -> None:
     for path in ("/claim/", "/claim/claim.js", "/claim/claim.css"):
         headers = client.get(path).headers
@@ -373,6 +391,13 @@ def test_the_claim_page_texts_exist_in_both_languages() -> None:
     for field in ("code", "name", "pin", "pin2", "passphrase", "passphrase2"):
         assert f'<label for="{field}"' in text, field
     assert 'role="alert"' in text and 'aria-live="polite"' in text
+
+
+def test_a_refused_pin_is_said_at_its_field_in_both_languages() -> None:
+    script = asset("claim.js")
+    assert script is not None
+    assert "code === 'pin_required' || code === 'pin_simple' ? 'pin'" in script[0].decode()
+    assert STRINGS["de"]["err_pin_simple"] and STRINGS["en"]["err_pin_simple"]
 
 
 def test_claim_codes_normalize_like_the_root_side() -> None:

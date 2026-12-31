@@ -127,7 +127,7 @@
       }
       $('submit').disabled = false;
       var code = String(data.error || 'unavailable');
-      var field = code === 'wrong_code' ? 'code' : code === 'pin_required' ? 'pin'
+      var field = code === 'wrong_code' ? 'code' : code === 'pin_required' || code === 'pin_simple' ? 'pin'
         : code === 'passphrase_required' || code === 'passphrase_short' ? 'passphrase' : '';
       errors([[field, T.en['err_' + code] ? code : 'unavailable']]);
       state('');
