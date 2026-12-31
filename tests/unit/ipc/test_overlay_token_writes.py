@@ -10,6 +10,7 @@ import pytest
 
 from nox.ipc import overlay_tokens
 from nox.ipc.overlay_tokens import OverlayTokenStore
+from nox.stream.overlay import OverlayService
 
 
 def _fail(*_: object) -> None:
@@ -102,8 +103,39 @@ def test_an_unused_credential_runs_out(tmp_path: Path) -> None:
     now[0] += overlay_tokens.MAX_IDLE + timedelta(seconds=1)
 
     assert store.verify(token) is None
-    assert store.credentials() == []  # shown as not set up, so it can be set up again
+    assert store.usable() == []  # shown as not set up, so it can be set up again
+    assert [c.label for c in store.credentials()] == ["obs"]  # still there to close and revoke
     assert _clocked(store.path, now).verify(token) is None
+
+
+def test_the_status_shows_an_expired_overlay_as_not_set_up(tmp_path: Path) -> None:
+    now = [datetime(2026, 1, 1, tzinfo=UTC)]
+    store = _clocked(tmp_path / "overlay_tokens.json", now)
+    store.issue("obs")
+    service = OverlayService(
+        store,
+        None,  # type: ignore[arg-type]  # status asks no tool
+        http_port=lambda: 1,
+        variant=lambda: "",
+        mode=lambda: "",
+    )
+    assert service.status()["configured"]
+
+    now[0] += overlay_tokens.MAX_IDLE + timedelta(seconds=1)
+
+    assert not service.status()["configured"]
+
+
+def test_a_credential_noted_as_in_use_stays_good(tmp_path: Path) -> None:
+    now = [datetime(2026, 1, 1, tzinfo=UTC)]
+    store = _clocked(tmp_path / "overlay_tokens.json", now)
+    credential, token = store.issue("obs")
+
+    for _ in range(6):
+        now[0] += overlay_tokens.MAX_IDLE - timedelta(days=2)
+        store.note_in_use([credential.credential_id])
+
+    assert _clocked(store.path, now).verify(token) is not None
 
 
 def test_a_credential_in_use_does_not_run_out(tmp_path: Path) -> None:

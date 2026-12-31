@@ -11,8 +11,10 @@ SHA-256 is stored - the token itself is 256 random bits, so a fast hash is enoug
 owner-only file next to the rest of Nox's data. The plaintext exists once, in the URL handed to
 OBS; showing the URL again means issuing a new credential, which replaces the old one.
 
-A credential nobody has used for `MAX_IDLE` runs out: it is refused and no longer listed, and
-setting the overlay up again issues a new one.
+A credential nobody has used for `MAX_IDLE` runs out: it is refused and no longer shown, and
+setting the overlay up again issues a new one. An open connection counts as use (`note_in_use`),
+so an overlay that runs for months is not cut off. What closes and revokes works on every stored
+credential (`credentials`), what is shown on the good ones (`usable`).
 """
 
 from __future__ import annotations
@@ -24,7 +26,7 @@ import os
 import shutil
 import threading
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -275,6 +277,28 @@ class OverlayTokenStore:
         log.info("overlay_credentials_revoked", label=label, count=len(doomed))
         return doomed
 
+    def note_in_use(self, credential_ids: Iterable[str]) -> None:
+        """These credentials have a connection open right now."""
+        wanted = set(credential_ids)
+        with self._lock:
+            now = self._clock()
+            entries = [
+                replace(e, last_used=now)
+                if e.credential.credential_id in wanted and now - e.last_used >= _NOTE_USE_EVERY
+                else e
+                for e in self._entries
+            ]
+            if entries != self._entries:
+                self._entries = entries
+                self._try_save(entries)
+
     def credentials(self) -> list[OverlayCredential]:
+        """Every stored credential, run-out ones too: nothing that must be closed or revoked may
+        hide behind its age."""
+        with self._lock:
+            return [e.credential for e in self._entries]
+
+    def usable(self) -> list[OverlayCredential]:
+        """The credentials that still authenticate."""
         with self._lock:
             return [e.credential for e in self._entries if not self._expired(e)]
