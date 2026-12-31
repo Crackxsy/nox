@@ -52,7 +52,8 @@ export const deFirst = {
   first_mem_facts: 'Aus euren Gesprächen kann sich Nox kurze Sätze über dich merken, zum Beispiel Namen, Vorlieben oder Termine. Sie bleiben, bis du sie löschst.',
   first_mem_facts_where: 'Ansehen und löschen: Einstellungen › Über dich › „Was Nox über dich weiß“ › „Vergessen“.',
   first_mem_cloud: 'Antwortet ein Dienst im Internet (zum Beispiel Claude), bekommt er das Gespräch und diese Sätze mit.',
-  first_mem_backup: 'In Sicherungskopien kann Gelöschtes noch bis zu 14 Tage stehen.',
+  first_mem_backup:
+    'Sicherungskopien können Gelöschtes noch enthalten: meist bis zu 14 Tage, die letzte vollständige Sicherung manchmal länger.',
   first_mem_switch_desc: 'Aus: Nox merkt sich von selbst nichts Neues über dich. Sagst du „merk dir …“, speichert er es trotzdem. Schon Gemerktes bleibt.',
   first_mem_unknown: 'Ob Nox gerade lernt, ist nicht abrufbar. Den Schalter findest du unter Einstellungen › Über dich.',
   first_pin_title: 'Sicherheits-PIN (freiwillig)',

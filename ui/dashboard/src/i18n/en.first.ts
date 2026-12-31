@@ -54,7 +54,8 @@ export const enFirst: Record<FirstKey, string> = {
   first_mem_facts: 'From your conversations Nox can remember short sentences about you, such as names, likes or dates. They stay until you delete them.',
   first_mem_facts_where: 'See and delete them: Settings › About you › "What Nox knows about you" › "Forget".',
   first_mem_cloud: 'If an internet service answers (Claude, for example), it receives the conversation and these sentences.',
-  first_mem_backup: 'Backup copies can still hold deleted things for up to 14 days.',
+  first_mem_backup:
+    'Backup copies can still hold deleted things: usually for up to 14 days, the last complete backup sometimes longer.',
   first_mem_switch_desc: 'Off: Nox remembers nothing new about you on its own. If you say "remember this …", it still saves it. What it already knows stays.',
   first_mem_unknown: 'Whether Nox is learning cannot be read right now. The switch is under Settings › About you.',
   first_pin_title: 'Security PIN (optional)',
