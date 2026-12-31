@@ -8,6 +8,15 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 
 ## [Unreleased]
 
+### Fixed (first steps)
+
+- A failed start says why; setup offers to start Nox and says where its icon is.
+- The first start is retried if the browser did not open.
+- Without an AI model Nox says where to set one up.
+- The privacy statement describes hands-free listening correctly, also for nodes without a screen.
+- The dashboard shows every setting's explanation, can repeat the setup, links to new versions and
+  explains a missing sign-in in plain words.
+
 ### Changed (network access, tokens and start)
 
 - Network access now runs only in a confirmed home network. After updating, open the Devices page
