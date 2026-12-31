@@ -220,6 +220,9 @@ what is and is not covered.
     StreamElements, ...) are ignored by Nox; add more under `stream.twitch.ignored_chatters`.
     Funken today: earnings only, spending comes later - `!funken` shows the balance and tier, and
     there is nothing to spend Funken on yet.
+  - **Chat mood** (off; `stream.twitch.chat_mood`): when at least four viewers cheer within half a
+    minute and they are at least half of those writing, the `clips` plugin (off by default) marks a
+    highlight. At most once a minute.
   - **When Nox answers in chat:** when his name or `@` login is used, when a viewer replies to one
     of his messages, or with `!nox <question>`. He never answers another bot's command (`!lurk`,
     `!discord`, ...), and his own commands get their one plain answer, not a second one from the

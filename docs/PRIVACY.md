@@ -258,6 +258,12 @@ opens both again; what was said in work mode is not there to be sent anywhere. T
 profile closes the cloud for the conversation in the same way. Without a local model Nox can only
 answer its built-in commands in work mode.
 
+## Chat mood
+
+With `stream.twitch.chat_mood` (off unless you turn it on) the Twitch plugin checks whether several
+viewers are cheering. For that it holds, in memory and for half a minute, who wrote and whether it
+was cheering. What it passes on is the word "hype": no name, no text, nothing is stored.
+
 ## Private mode
 
 Private mode is a switch you turn on for one conversation. While it is on, Nox uses **local

@@ -155,6 +155,11 @@ class StreamTwitchConfig(StrictSection):
         ]
     )
 
+    #: Whether Nox notices that the chat is cheering (`twitch.chat_mood_changed`, which the clips
+    #: plugin turns into a highlight). Off unless asked for. Only the mood is passed on; nothing
+    #: about a viewer is stored for it.
+    chat_mood: bool = False
+
     @field_validator("schedule_text")
     @classmethod
     def _schedule_is_one_line(cls, value: str) -> str:
