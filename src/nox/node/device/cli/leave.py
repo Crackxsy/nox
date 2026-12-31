@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import platform
+from typing import NamedTuple
 
 from websockets.asyncio.client import connect
 from websockets.exceptions import WebSocketException
@@ -26,6 +27,14 @@ from nox.security.model import SecretStore
 
 #: A person (or the uninstaller) is waiting: longer than this and the core counts as away.
 LEAVE_TIMEOUT_S = 10.0
+#: `nox node unpair` ends with this when this device is clean but still listed at home.
+EXIT_STILL_LISTED = 3
+
+
+class Unpaired(NamedTuple):
+    message: str
+    #: False: the core did not take the sign-off, so it still lists this device.
+    home_told: bool
 
 
 def _hello() -> str:
@@ -86,11 +95,11 @@ async def _sign_off(home: NodeHome, keystore: NodeKeyStore, identity: NodeIdenti
         return False
 
 
-def unpair(home: NodeHome, *, secrets: SecretStore | None) -> str:
+def unpair(home: NodeHome, *, secrets: SecretStore | None) -> Unpaired:
     """Remove this device's pairing; returns what to tell the person."""
     identity = home.load_identity()
     if identity is None:
-        return t("status_unpaired")
+        return Unpaired(t("status_unpaired"), home_told=True)
     refuse_during_session(home)
     keystore = NodeKeyStore(home.key_file, secrets)
     told = asyncio.run(_sign_off(home, keystore, identity))
@@ -104,4 +113,4 @@ def unpair(home: NodeHome, *, secrets: SecretStore | None) -> str:
         decision="allow",
         result="core_told" if told else "core_unreachable",
     )
-    return t("unpair_done" if told else "unpair_local_only")
+    return Unpaired(t("unpair_done" if told else "unpair_local_only"), home_told=told)

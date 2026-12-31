@@ -64,7 +64,7 @@ async def test_unpair_signs_off_and_drops_the_key(
 ) -> None:
     node = await pair_node(pairing, tmp_path)
     home = _paired_home(tmp_path, tls, node, listener.port)
-    said = await asyncio.to_thread(unpair, home, secrets=None)
+    said = (await asyncio.to_thread(unpair, home, secrets=None)).message
     device = pairing.get(node.node_id)
     assert device is not None and device.revoked
     assert not home.key_file.exists() and not home.identity_file.exists()
@@ -77,16 +77,41 @@ async def test_without_the_home_pc_the_key_goes_and_the_rest_is_said(
     monkeypatch.setenv("NOX_LANG", "en")
     node = await pair_node(pairing, tmp_path)
     home = _paired_home(tmp_path, tls, node, 1)  # nothing listens there
-    said = await asyncio.to_thread(unpair, home, secrets=None)
+    said = (await asyncio.to_thread(unpair, home, secrets=None)).message
     assert not home.key_file.exists() and not home.identity_file.exists()
     assert "Devices" in said
+
+
+@pytest.mark.parametrize(("reachable", "code"), [(True, 0), (False, 3)])
+async def test_the_command_tells_the_uninstaller_when_the_device_stays_listed(
+    listener: NodeListener,
+    pairing: NodePairing,
+    tls: TlsMaterial,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    reachable: bool,
+    code: int,
+) -> None:
+    from typer.testing import CliRunner
+
+    from nox import cli
+    from nox.node.device.cli import runtime
+
+    monkeypatch.setenv("NOX_LANG", "en")
+    node = await pair_node(pairing, tmp_path)
+    home = _paired_home(tmp_path, tls, node, listener.port if reachable else 1)
+    monkeypatch.setattr(cli, "_node_home", lambda: home)
+    monkeypatch.setattr(runtime, "secret_store", lambda: None)
+    result = await asyncio.to_thread(CliRunner().invoke, cli.app, ["node", "unpair"])
+    assert result.exit_code == code, result.output
+    assert not home.key_file.exists()
 
 
 def test_unpair_of_a_device_that_is_not_paired_says_so(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("NOX_LANG", "en")
-    assert unpair(NodeHome(tmp_path / "empty"), secrets=None) == "Not paired."
+    assert unpair(NodeHome(tmp_path / "empty"), secrets=None).message == "Not paired."
 
 
 def test_uninstalling_a_node_offers_to_sign_off() -> None:
@@ -97,5 +122,7 @@ def test_uninstalling_a_node_offers_to_sign_off() -> None:
     assert "RunNox('nox.cli node unpair'" in procedure
     uninstall = script.split("procedure CurUninstallStepChanged", 1)[1]
     assert "OfferNodeUnpair();" in uninstall
-    for language in ("english", "german"):
+    for language, listed in (("english", "stays in the list"), ("german", "bleibt dort")):
         assert f"{language}.NodeUnpairAsk=" in script
+        failed = script.split(f"{language}.NodeUnpairFailed=", 1)[1].split("\n", 1)[0]
+        assert listed in failed  # any code but 0: what is left to do is said

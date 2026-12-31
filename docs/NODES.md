@@ -590,7 +590,7 @@ off is refused when it comes back. To pair such a device again, see
 
 On the device itself, `nox-node unpair` signs it off at Nox (which removes it as above) and
 deletes its key, certificate and pairing; the log stays. When Nox cannot be reached the key goes
-all the same, and you remove the device in Nox. Uninstalling a node on Windows asks whether to do
+all the same, the command ends with exit code 3 and you remove the device in Nox. Uninstalling a node on Windows asks whether to do
 this; a silent or elevated uninstall leaves the pairing.
 
 `--uninstall` (Linux, macOS) removes the program and the autostart: run `nox-node unpair` first, or

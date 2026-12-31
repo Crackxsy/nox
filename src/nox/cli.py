@@ -645,14 +645,17 @@ def node_tray() -> None:
 @node_app.command("unpair")
 def node_unpair() -> None:
     """Sign this device off at Nox and delete its key and pairing (the log stays)."""
-    from nox.node.device.cli.leave import unpair  # noqa: PLC0415
+    from nox.node.device.cli.leave import EXIT_STILL_LISTED, unpair  # noqa: PLC0415
     from nox.node.device.cli.runtime import NodeCliError, secret_store  # noqa: PLC0415
 
     try:
-        typer.echo(unpair(_node_home(), secrets=secret_store()))
+        left = unpair(_node_home(), secrets=secret_store())
     except NodeCliError as exc:
         typer.echo(str(exc), err=True)
         raise typer.Exit(1) from exc
+    typer.echo(left.message)
+    if not left.home_told:
+        raise typer.Exit(EXIT_STILL_LISTED)
 
 
 @node_app.command("status")

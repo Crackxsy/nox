@@ -595,7 +595,7 @@ Gerät neu koppelt, steht unter
 
 Am Gerät selbst meldet `nox-node unpair` es bei Nox ab (Nox entfernt es wie oben) und löscht
 Schlüssel, Zertifikat und Kopplung; das Protokoll bleibt. Ist Nox nicht erreichbar, wird der
-Schlüssel trotzdem gelöscht und du entfernst das Gerät in Nox. Die Deinstallation eines Nodes
+Schlüssel trotzdem gelöscht, der Befehl endet mit Code 3 und du entfernst das Gerät in Nox. Die Deinstallation eines Nodes
 unter Windows fragt danach; eine stille oder erhöhte Deinstallation lässt die Kopplung.
 
 `--uninstall` (Linux, macOS) entfernt Programm und Autostart: vorher `nox-node unpair` ausführen
