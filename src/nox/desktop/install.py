@@ -167,6 +167,10 @@ def _install_computer_use(core: CoreLike) -> ComputerUse:
         end("kill switch")
 
     core.security.killswitch.register_stop_hook("desktop.computer_use", on_kill)
+    orchestrator = getattr(core, "orchestrator", None)
+    if orchestrator is not None:
+        # "Stopp" ends the session and takes its grant back, not only the turn that runs.
+        orchestrator.add_user_stop_hook("desktop.computer_use", lambda: end("stop"))
     return computer
 
 

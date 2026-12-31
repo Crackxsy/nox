@@ -177,8 +177,11 @@ def build_world(
             result=what[:64],
         )
 
+    def entry_of(device_id: str) -> NodeEntry | None:
+        return next((e for e in registry.known() if e.device_id == device_id), None)
+
     def linked(device_id: str) -> str | None:
-        entry = next((e for e in registry.known() if e.device_id == device_id), None)
+        entry = entry_of(device_id)
         return entry.linked_device_id if entry is not None else None
 
     def label_of(device_id: str) -> str:
@@ -210,6 +213,7 @@ def build_world(
             linked=linked,
             addresses=addresses,
             own_addresses=all_local_addresses,
+            entry=entry_of,
         ),
         NodeActions(end_on_node=end_on_node, on_violation=violation, audit=audit_control),
         stop_hotkey=config.desktop.computer_use.stop_hotkey,

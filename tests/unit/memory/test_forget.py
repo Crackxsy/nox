@@ -398,3 +398,28 @@ async def test_an_unsurely_heard_command_ends_the_question(db: Database, sentenc
 
     assert texts(db) == set(ONE_MATCH)
     await orch.stop()
+
+
+@pytest.mark.parametrize(
+    ("sentence", "said"),
+    [
+        ("Vergiss alles über Lena", "am Computer"),
+        ("forget everything about Lena", "at the computer"),
+    ],
+)
+async def test_over_remote_access_nothing_is_read_out_or_forgotten(
+    db: Database, sentence: str, said: str
+) -> None:
+    orch, _, router, *_ = make_orchestrator()
+    gate, *_ = await setup(db, TWO)
+    orch.command_gates.append(gate)
+    await orch.start()
+    language = "de" if said == "am Computer" else "en"
+
+    turn = await orch.handle_text(sentence, language=language, channel="remote:phone")
+    await orch.handle_text("alle", language=language, channel="remote:phone")
+
+    assert said in turn.response and "Lena" not in turn.response
+    assert texts(db) == set(TWO)
+    assert len(router.requests) == 1  # only "alle": the forget sentence never reached the model
+    await orch.stop()

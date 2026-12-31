@@ -254,6 +254,8 @@ _STARTS_STREAM = frozenset({"StartStream", "ToggleStream", "StartOutput", "Toggl
 
 #: Stands for a stop whose words did not reach the core.
 STOP_WORD = "stopp"
+#: The channel of the phone over remote access (`nox.remote.install`).
+REMOTE_CHANNEL_PREFIX = "remote:"
 #: What a typed stop is answered with. Nothing is said aloud: silence is what was asked for.
 STOPPED_REPLY = {"de": "Gestoppt.", "en": "Stopped."}
 
@@ -511,12 +513,28 @@ class Orchestrator:
     _fact_sources: NamedHooks[Callable[[], str]] = field(
         default_factory=lambda: NamedHooks("fact source")
     )
+    #: What a stop ends besides the turn (`add_user_stop_hook`).
+    _user_stop_hooks: NamedHooks[Callable[[], None]] = field(
+        default_factory=lambda: NamedHooks("user stop hook")
+    )
 
     def add_fact_source(self, name: str, source: Callable[[], str]) -> None:
         """Add a line source to the turn context, after `facts` and the sources registered before
         it (an empty answer adds nothing). A name registers once: a second registration under it
         raises `DuplicateHookError` instead of showing the same line twice."""
         self._fact_sources.add(name, source)
+
+    def add_user_stop_hook(self, name: str, hook: Callable[[], None]) -> None:
+        """Run `hook` when the user says stop: for what outlives a turn, like a computer-use
+        session. A name registers once."""
+        self._user_stop_hooks.add(name, hook)
+
+    def _user_stopped(self) -> None:
+        for hook in self._user_stop_hooks:
+            try:
+                hook()
+            except Exception as exc:  # noqa: BLE001 - one failure never keeps the rest running
+                log.error("orchestrator.stop_hook_failed", error=type(exc).__name__)
 
     async def start(self) -> None:
         self._stopping = False
@@ -578,7 +596,8 @@ class Orchestrator:
         somebody else. It switches nothing, may only use tools that read, and is not counted as
         the user's words.
         `untrusted`: the words may not be the user's own, so the conversation they land in counts
-        as holding content Nox cannot read.
+        as holding content Nox cannot read, and they take no shortcut (a routine, a mode, a
+        setting, music, a memory or home command).
         `unsure`: the recogniser hardly trusts the words, so they switch and write nothing.
 
         A bare stop phrase ("Nox, stopp") is not a turn: it ends the one that runs, whether it is
@@ -654,6 +673,7 @@ class Orchestrator:
         """Answer a stop phrase: cancel what runs and what is about to take the slot. A turn that
         may not barge in (a node's satellite) stops nothing."""
         if barge_in:
+            self._user_stopped()
             running = self._active is not None and not self._active.done()
             self._barge_ticket += 1  # a barge-in still waiting for the slot steps aside
             await self.cancel(reason="user_stop")
@@ -861,6 +881,7 @@ class Orchestrator:
         typing. In a task of its own, like a barge-in (`_on_tts_interrupted`)."""
         # No transcript follows: an open question ("vergiss ...") ends here.
         self._heard_in(STOP_WORD, VOICE_CHANNEL)
+        self._user_stopped()
         turn = self._active
         if turn is None or turn.done() or self._active_request_id != self._voice_request_id:
             return
@@ -1043,7 +1064,7 @@ class Orchestrator:
         self._heard(text, turn.conversation)
 
         before = self.feedback.mark() if self.feedback is not None else None
-        if self.preset_gate is not None:
+        if self.preset_gate is not None and not untrusted:
             if satellite or follow_up:
                 # Only presets the owner released for words that may not be theirs.
                 from_satellite = getattr(self.preset_gate, "handle_from_satellite", None)
@@ -1079,7 +1100,7 @@ class Orchestrator:
                 turn, reply, language, speak=speak_enabled, on_chunk=on_chunk, started=started
             )
 
-        if self.mode_gate is not None and not satellite and not follow_up:
+        if self.mode_gate is not None and not (satellite or follow_up or untrusted):
             spoken = await self.mode_gate.handle(text, language)
             if spoken is not None:
                 turn.fast_path = "mode"
@@ -1092,7 +1113,7 @@ class Orchestrator:
                     started=started,
                 )
 
-        if self.settings_gate is not None and not satellite and not follow_up:
+        if self.settings_gate is not None and not (satellite or follow_up or untrusted):
             spoken = await self.settings_gate.handle(text, language)
             if spoken is not None:
                 turn.fast_path = "setting"
@@ -1107,7 +1128,15 @@ class Orchestrator:
 
         if not (satellite or follow_up or untrusted):
             for gate in self.command_gates:
-                spoken = await gate.handle(text, language, turn.conversation, on_air=turn.on_stream)
+                # Over remote access a gate may only say where its command is carried out.
+                remote = channel.startswith(REMOTE_CHANNEL_PREFIX)
+                away = getattr(gate, "handle_remote", None) if remote else None
+                if away is not None:
+                    spoken = away(text, language)
+                else:
+                    spoken = await gate.handle(
+                        text, language, turn.conversation, on_air=turn.on_stream
+                    )
                 if spoken is None:
                     continue
                 turn.fast_path = "command"
@@ -1122,7 +1151,7 @@ class Orchestrator:
                     started=started,
                 )
 
-        if self.music_gate is not None and not satellite and not follow_up:
+        if self.music_gate is not None and not (satellite or follow_up or untrusted):
             spoken = await self.music_gate.handle(text, language, turn.conversation)
             if spoken is not None:
                 turn.fast_path = "music"

@@ -190,6 +190,9 @@ The [release notes](docs/releases/v0.6.0.md) list what else to check.
   repair attempt, and a repair that succeeds is reported as finished instead of failed.
 - **Self-extension:** a cancelled proposal ends its test run.
 ### Security
+- Words that may not be yours (for example while Nox controls a PC) start no routine and switch no
+  mode, setting or music. Saying stop also ends a computer-use session. Over remote access,
+  "Vergiss …" reads nothing out and deletes nothing; it says that this works at the computer.
 - While Nox controls input, only requests named in one list stay usable.
 - Restarting the computer with the date set forward no longer ends a PIN lockout.
 - Nox no longer accepts a package's licence terms for you.

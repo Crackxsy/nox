@@ -78,6 +78,7 @@ _TEXTS = {
         "kept": "Gut, ich behalte es.",
         "withheld": "ein vertraulicher Eintrag",
         "on_air": "Während du live bist, lese und lösche ich keine Erinnerungen.",
+        "remote": "Vergessen geht nur am Computer. Sag oder schreib es mir dort.",
     },
     "en": {
         "none": "I have nothing stored about that. Vault notes are not changed by this.",
@@ -89,6 +90,7 @@ _TEXTS = {
         "kept": "Fine, I will keep it.",
         "withheld": "a confidential entry",
         "on_air": "I do not read or delete memories while you are live.",
+        "remote": "Forgetting works only at the computer. Say or type it to me there.",
     },
 }
 
@@ -183,6 +185,13 @@ class ForgetGate:
             question.declined = True
         elif not self.claims(text, conversation) or _subject(text):
             del self._questions[conversation]
+
+    def handle_remote(self, text: str, language: str) -> str | None:
+        """Over remote access nothing is read out or deleted: a "forget" sentence is answered
+        with where it works."""
+        if not _subject(text):
+            return None
+        return Unrecorded(_TEXTS.get(language[:2], _TEXTS["en"])["remote"])
 
     async def handle(
         self, text: str, language: str, conversation: str, *, on_air: bool

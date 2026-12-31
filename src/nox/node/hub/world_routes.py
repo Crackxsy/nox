@@ -216,6 +216,10 @@ def _no_violation(_device_id: str, _why: str) -> None:
     return None
 
 
+def _no_entry(_device_id: str) -> NodeEntry | None:
+    return None
+
+
 @dataclass(frozen=True)
 class NodeLookups:
     """What the control reads about the nodes: their latest reports, names, links and addresses."""
@@ -230,6 +234,8 @@ class NodeLookups:
     addresses: Callable[[], Mapping[str, tuple[str, Iterable[str]]]] = dict
     #: This core's own addresses (a node on one of them is this machine).
     own_addresses: Callable[[], Iterable[str]] = tuple
+    #: The registry's entry of a node, to ask it to end a session.
+    entry: Callable[[str], NodeEntry | None] = _no_entry
 
 
 @dataclass(frozen=True)
@@ -322,6 +328,8 @@ class _Device:
     #: The session this core started on the current connection (the answer to its own
     #: `computer.session_start` named it): the only session that can hold the lock.
     started: str = ""
+    #: The user said stop: no grant for this node until this core starts a session again.
+    stopped: bool = False
 
 
 class NodeControl:
@@ -351,6 +359,7 @@ class NodeControl:
         self._audit = actions.audit
         self._addresses = lookups.addresses
         self._own_addresses = lookups.own_addresses
+        self._entry = lookups.entry
         #: Where each node the lock holds for is on the network, kept while the lock holds (also
         #: while it is disconnected): the connection addresses this core saw (at most
         #: `MAX_OBSERVED_ADDRESSES`) and the private addresses it reported, oldest first (at most
@@ -431,7 +440,7 @@ class NodeControl:
         """This core sends `computer.session_start` to the node now: the lock holds from here
         (`_Attempt`), and only the outcome of this start can name a session that holds it."""
         device = self._device(device_id, label)
-        device.attempt = _Attempt(self._clock(), device.gen)
+        device.attempt, device.stopped = _Attempt(self._clock(), device.gen), False
         self._sync(device_id, device)
 
     def answered(self, device_id: str, raw: Any) -> None:
@@ -492,6 +501,19 @@ class NodeControl:
             device.active, device.attempt = False, None
             self._sync(device_id, device, reason=reason)
         return released
+
+    def stop_sessions(self) -> None:
+        """The user said stop: each session's grant goes at once and its node is asked to end
+        it. The lock stays until the node reports it over."""
+        self.pull()
+        for device_id, device in list(self.devices.items()):
+            if not self._locked(device):
+                continue
+            device.stopped = True
+            self._sync(device_id, device)
+            entry = self._entry(device_id)
+            if entry is not None:
+                self._background_end(entry)
 
     def status(self) -> list[dict[str, Any]]:
         """What the dashboard shows right now (on connect): one entry per locked device."""
@@ -676,13 +698,15 @@ class NodeControl:
     def _sync(self, device_id: str, device: _Device, *, reason: str = "") -> None:
         """Grant and notice follow the derived state, never an event."""
         is_open = self._open(device)
-        if device.grant_id and (not is_open or device.grant_session != device.session_id):
+        if device.grant_id and (
+            not is_open or device.stopped or device.grant_session != device.session_id
+        ):
             # Over, or a new session back to back: the old grant goes (a new one follows).
             if self._engine is not None:
                 with contextlib.suppress(Exception):
                     self._engine.revoke(device.grant_id)
             device.grant_id = ""
-        if is_open and not device.grant_id and self._engine is not None:
+        if is_open and not device.stopped and not device.grant_id and self._engine is not None:
             device.grant_session = device.session_id
             device.grant_id = f"computer-{uuid.uuid4().hex[:12]}"
             remaining = MAX_SESSION_MINUTES * 60.0 - (self._clock() - device.active_seen)
@@ -732,8 +756,8 @@ class NodeControl:
             outcome_of_attempt=True,
             own_start=True,
         )
-        if device.attempt is not None:
-            # No readable report in the answer: end it there to be sure.
+        if device.attempt is not None or device.stopped:
+            # No readable report in the answer, or a stop said meanwhile: end it there.
             await self._confirm_end(entry)
         return answer
 
