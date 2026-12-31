@@ -27,6 +27,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -36,6 +37,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
+from nox.ai.billing import login_refusal, without_paid_env
+from nox.ai.cloudlog import CloudRecorder, recorded
 from nox.ai.providers.claude_session import kill_tree
 from nox.core.logging import get_logger
 
@@ -181,7 +184,11 @@ class ClaudeCodeSkillBuilder:
         timeout_s: float,
         model: str = "",
         env: dict[str, str] | None = None,
+        allow_paid_usage: bool = False,
+        recorder: CloudRecorder | None = None,
     ) -> None:
+        self._allow_paid = allow_paid_usage
+        self._recorder = recorder
         self._command = command
         self._allows_cloud = allows_cloud
         self._max_turns = max_turns
@@ -192,6 +199,10 @@ class ClaudeCodeSkillBuilder:
 
     def _executable(self) -> str | None:
         return shutil.which(self._command)
+
+    def _argv(self) -> list[str]:
+        found = self._executable()
+        return [found] if found else []
 
     def unavailable(self) -> str | None:
         if not self._allows_cloud():
@@ -210,40 +221,57 @@ class ClaudeCodeSkillBuilder:
         reason = self.unavailable()
         if reason is not None:
             return BuildOutcome(False, reason)
-        executable = self._executable()
-        assert executable is not None
+        argv = self._argv()
+        env = dict(self._env if self._env is not None else os.environ)
+        if not self._allow_paid:
+            env = without_paid_env(env)
+        cost, refusal = await login_refusal(argv, env=env, allow_paid=self._allow_paid)
+        if refusal:
+            return BuildOutcome(False, f"learning needs Claude Code; {refusal}")
         request.work_dir.mkdir(parents=True, exist_ok=True)
         kwargs: dict[str, Any] = {}
         if sys.platform == "win32":
             kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
         self._process = await asyncio.create_subprocess_exec(
-            executable,
+            *argv,
             *skill_builder_args(request.work_dir, max_turns=self._max_turns, model=self._model),
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             cwd=str(request.work_dir),
-            env=self._env,
+            env=env,
             **kwargs,
         )
-        try:
-            out, err = await asyncio.wait_for(
-                self._process.communicate(build_prompt(request).encode("utf-8")), self._timeout_s
-            )
-        except TimeoutError:
-            with contextlib.suppress(TimeoutError):
-                await self.cancel()
-            return BuildOutcome(False, f"the build took longer than {self._timeout_s:g} s")
-        finally:
-            process = self._process
-            code = process.returncode if process else None
-            if process is not None and code is None:  # cancelled or failed: nothing keeps running
-                kill_tree(process.pid)
-            self._process = None
-        if code != 0:
-            tail = (err or b"").decode("utf-8", errors="replace")[-300:]
-            return BuildOutcome(False, f"Claude Code ended with code {code}: {tail}".strip())
-        return BuildOutcome(True, _summary(out))
+        prompt = build_prompt(request)
+        with recorded(
+            self._recorder,
+            reason="skill_build",
+            model=self._model or "default",
+            cost=cost,
+            chars_in=len(prompt),
+        ) as call:
+            try:
+                out, err = await asyncio.wait_for(
+                    self._process.communicate(prompt.encode("utf-8")), self._timeout_s
+                )
+            except TimeoutError:
+                call.outcome = "timeout"
+                with contextlib.suppress(TimeoutError):
+                    await self.cancel()
+                return BuildOutcome(False, f"the build took longer than {self._timeout_s:g} s")
+            finally:
+                process = self._process
+                code = process.returncode if process else None
+                if process is not None and code is None:  # cancelled or failed: nothing runs on
+                    kill_tree(process.pid)
+                self._process = None
+            if code != 0:
+                call.outcome = "error"
+                tail = (err or b"").decode("utf-8", errors="replace")[-300:]
+                return BuildOutcome(False, f"Claude Code ended with code {code}: {tail}".strip())
+            call.input_units, call.output_units = _usage(out)
+            call.chars_out, call.outcome = len(out), "ok"
+            return BuildOutcome(True, _summary(out))
 
     async def cancel(self) -> None:
         """Kill switch: end a running session and everything it started at once. Raises
@@ -252,6 +280,14 @@ class ClaudeCodeSkillBuilder:
         if process is not None and process.returncode is None:
             kill_tree(process.pid)
             await asyncio.wait_for(process.wait(), CANCEL_WAIT_S)
+
+
+def _usage(out: bytes) -> tuple[int | None, int | None]:
+    try:
+        usage = json.loads(out.decode("utf-8", errors="replace")).get("usage") or {}
+        return usage.get("input_tokens"), usage.get("output_tokens")
+    except (ValueError, AttributeError):
+        return None, None
 
 
 def _summary(out: bytes) -> str:

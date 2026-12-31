@@ -131,6 +131,7 @@ class CodingPlugin:
                         "reason": "security.kill_switch engaged",
                         "repair_attempts": record.repair_attempts,
                         "detail": "session terminated by the kill switch",
+                        **_sizes(record),
                     },
                 )
             except Exception as exc:  # noqa: BLE001 - kill switch reporting must never raise
@@ -203,6 +204,7 @@ class CodingPlugin:
                 "outcome": record.outcome.value,
                 "summary": data.reason,
                 "repair_attempts": record.repair_attempts,
+                **_sizes(record),
             },
         )
         return {"found": True, **_snapshot(record)}
@@ -221,6 +223,7 @@ class CodingPlugin:
                     "outcome": record.outcome.value,
                     "summary": record.last_error,
                     "repair_attempts": record.repair_attempts,
+                    **_sizes(record),
                 },
             )
         except Exception as exc:  # noqa: BLE001 - the cancellation must still go up
@@ -237,6 +240,7 @@ class CodingPlugin:
                     "outcome": record.outcome.value,
                     "summary": record.last_result_text[:500],
                     "repair_attempts": record.repair_attempts,
+                    **_sizes(record),
                 },
             )
         elif record.outcome is SessionOutcome.FAILED:
@@ -248,8 +252,20 @@ class CodingPlugin:
                     "reason": record.last_error,
                     "repair_attempts": record.repair_attempts,
                     "detail": review.as_text(),
+                    **_sizes(record),
                 },
             )
+
+
+def _sizes(record: SessionRecord) -> dict[str, Any]:
+    """How much went to the cloud and came back, for the core's cloud record."""
+    return {
+        "model": record.model,
+        "chars_in": record.chars_in,
+        "chars_out": record.chars_out,
+        "input_units": record.input_units,
+        "output_units": record.output_units,
+    }
 
 
 def _snapshot(record: SessionRecord) -> dict[str, Any]:

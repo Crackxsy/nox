@@ -1363,9 +1363,7 @@ class Orchestrator:
     ) -> None:
         """One sentence of Nox's own after the model's answer."""
         before = turn.response
-        await self._deliver_plain(
-            turn, text.strip(), language, speak=speak, on_chunk=None
-        )
+        await self._deliver_plain(turn, text.strip(), language, speak=speak, on_chunk=None)
         turn.response = before + text
         if on_chunk is not None:
             result = on_chunk(text)

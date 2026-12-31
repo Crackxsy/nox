@@ -13,6 +13,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from nox.ai.cloudlog import audit_recorder
 from nox.capabilities.gaps import CURATED_GAPS
 from nox.capabilities.model import Gap
 from nox.core.events import E, Event
@@ -140,6 +141,8 @@ def install(core: Any) -> SkillsRuntime | None:
         plugins_root=nox_home() / "plugins",
         builder=ClaudeCodeSkillBuilder(
             command=core.config.ai.providers.claude_code.command,
+            allow_paid_usage=core.config.ai.providers.claude_code.allow_paid_usage,
+            recorder=audit_recorder(core.security.audit),
             allows_cloud=core.security.privacy.allows_cloud,
             max_turns=cfg.max_turns,
             timeout_s=cfg.build_timeout_s,

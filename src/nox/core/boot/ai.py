@@ -20,6 +20,8 @@ from typing import Any
 import httpx
 
 from nox.ai.base import AiProvider, ProviderInfo
+from nox.ai.billing import CostKind
+from nox.ai.cloudlog import CloudCall, CloudRecorder, record_call
 from nox.ai.config import AiConfig
 from nox.ai.providers.claude_code import ClaudeCodeProvider
 from nox.ai.providers.ollama import OllamaProvider
@@ -37,6 +39,7 @@ __all__ = [
     "build_providers",
     "build_router",
     "free_gpu_for_games",
+    "record_coding_sessions",
 ]
 
 #: Budget for the live provider probe behind `ai.providers`, chosen well below the UI clients'
@@ -54,6 +57,7 @@ def build_providers(
     egress: EgressGuard,
     status_source: Callable[[], Mapping[str, Any]],
     claude_workdir: Path | None = None,
+    recorder: CloudRecorder | None = None,
 ) -> list[AiProvider]:
     """The provider chain, in fallback order, each with its network access already guarded."""
     return [
@@ -62,7 +66,9 @@ def build_providers(
             ai_config.providers.ollama,
             client_factory=lambda: egress.client(timeout=_HTTP_TIMEOUT),
         ),
-        ClaudeCodeProvider(ai_config.providers.claude_code, workdir=claude_workdir),
+        ClaudeCodeProvider(
+            ai_config.providers.claude_code, workdir=claude_workdir, recorder=recorder
+        ),
     ]
 
 
@@ -90,6 +96,44 @@ def free_gpu_for_games(bus: EventBus, providers: list[AiProvider]) -> None:
 
     bus.subscribe(E.SENSOR_PROCESS_STARTED, started)
     bus.subscribe(E.SENSOR_PROCESS_ENDED, ended)
+
+
+def record_coding_sessions(bus: EventBus, recorder: CloudRecorder) -> None:
+    """Coding sessions run in the plugin's own process, which cannot write the audit log: their
+    start and end events are the cloud record (the plugin allows the subscription only)."""
+    open_sessions: set[str] = set()
+
+    async def started(event: Event) -> None:
+        open_sessions.add(str(event.payload.get("session_id", "")))
+        record_call(
+            recorder,
+            CloudCall("coding_session_start", "coding", CostKind.SUBSCRIPTION, outcome="ok"),
+        )
+
+    async def ended(event: Event) -> None:
+        data = event.payload
+        session_id = str(data.get("session_id", ""))
+        if session_id not in open_sessions:
+            return
+        open_sessions.discard(session_id)
+        outcome = str(data.get("outcome", "error"))
+        record_call(
+            recorder,
+            CloudCall(
+                "coding_session",
+                str(data.get("model", "") or "coding"),
+                CostKind.SUBSCRIPTION,
+                chars_in=int(data.get("chars_in", 0) or 0),
+                chars_out=int(data.get("chars_out", 0) or 0),
+                input_units=data.get("input_units"),
+                output_units=data.get("output_units"),
+                outcome={"ended": "ok", "cancelled": "cancelled"}.get(outcome, "error"),
+            ),
+        )
+
+    bus.subscribe(E.CODING_SESSION_STARTED, started)
+    bus.subscribe(E.CODING_SESSION_ENDED, ended)
+    bus.subscribe(E.CODING_SESSION_FAILED, ended)
 
 
 class ProviderCard:

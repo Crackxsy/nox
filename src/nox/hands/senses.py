@@ -46,6 +46,8 @@ from typing import Any, Literal, Protocol
 import httpx
 from pydantic import BaseModel, Field
 
+from nox.ai.billing import CostKind
+from nox.ai.cloudlog import CloudRecorder, recorded
 from nox.core.logging import get_logger
 from nox.core.state import PrivacyMode
 from nox.hands.capture_files import (
@@ -359,6 +361,10 @@ class OllamaVision:
         return str((response.json().get("message") or {}).get("content", "")).strip()
 
 
+class CloudRefusedError(RuntimeError):
+    """Claude may not be asked, because it could cost money; the message says why."""
+
+
 class ClaudeVision:
     """Claude, through the same CLI the conversation uses, for one image and one question.
 
@@ -372,13 +378,22 @@ class ClaudeVision:
         *,
         env: dict[str, str] | None = None,
         timeout_s: float = 120.0,
+        refusal: Callable[[], Awaitable[str]] | None = None,
+        recorder: CloudRecorder | None = None,
+        cost: Callable[[], CostKind] = lambda: CostKind.UNKNOWN,
     ) -> None:
         self._command = command
         self._env = env
         self._timeout = timeout_s
+        self._refusal = refusal
+        self._recorder = recorder
+        self._cost = cost
 
     async def describe(self, png: bytes, prompt: str) -> str:
+        if self._refusal is not None and (why := await self._refusal()):
+            raise CloudRefusedError(why)
         args = [*self._command(), "--input-format", "stream-json"]
+        data = base64.b64encode(png).decode("ascii")
         message = {
             "type": "user",
             "message": {
@@ -386,11 +401,7 @@ class ClaudeVision:
                 "content": [
                     {
                         "type": "image",
-                        "source": {
-                            "type": "base64",
-                            "media_type": "image/png",
-                            "data": base64.b64encode(png).decode("ascii"),
-                        },
+                        "source": {"type": "base64", "media_type": "image/png", "data": data},
                     },
                     {"type": "text", "text": prompt},
                 ],
@@ -406,20 +417,35 @@ class ClaudeVision:
             limit=8 * 1024 * 1024,
             creationflags=flags,
         )
-        try:
-            out, _err = await asyncio.wait_for(
-                proc.communicate((json.dumps(message) + "\n").encode("utf-8")), self._timeout
-            )
-        finally:
-            await end_process(proc)
-        for raw in reversed(out.decode("utf-8", "replace").splitlines()):
-            with contextlib.suppress(ValueError):
-                item = json.loads(raw)
-                if isinstance(item, dict) and item.get("type") == "result":
-                    if item.get("is_error"):
-                        raise RuntimeError("the cloud model reported an error")
-                    return str(item.get("result", "")).strip()
-        raise RuntimeError("the cloud model gave no answer")
+        with recorded(
+            self._recorder,
+            reason="image_without_local_model",
+            model="claude",
+            cost=self._cost(),
+            chars_in=len(prompt) + len(data),
+        ) as call:
+            try:
+                out, _err = await asyncio.wait_for(
+                    proc.communicate((json.dumps(message) + "\n").encode("utf-8")), self._timeout
+                )
+            except TimeoutError:
+                call.outcome = "timeout"
+                raise
+            finally:
+                await end_process(proc)
+            for raw in reversed(out.decode("utf-8", "replace").splitlines()):
+                with contextlib.suppress(ValueError):
+                    item = json.loads(raw)
+                    if isinstance(item, dict) and item.get("type") == "result":
+                        if item.get("is_error"):
+                            raise RuntimeError("the cloud model reported an error")
+                        answer = str(item.get("result", "")).strip()
+                        usage = item.get("usage") or {}
+                        call.input_units = usage.get("input_tokens")
+                        call.output_units = usage.get("output_tokens")
+                        call.chars_out, call.outcome = len(answer), "ok"
+                        return answer
+            raise RuntimeError("the cloud model gave no answer")
 
 
 # ---- the senses ----------------------------------------------------------------------------------
@@ -619,6 +645,8 @@ class Senses:
         log.info("vision.cloud_describe", kind=kind)
         try:
             text = await self.cloud_vision(png, prompt)
+        except CloudRefusedError as exc:
+            return {"ok": False, "error": "vision.unavailable", "detail": str(exc)}
         except (OSError, RuntimeError, TimeoutError) as exc:
             return {"ok": False, "error": "vision.failed", "detail": type(exc).__name__}
         return {

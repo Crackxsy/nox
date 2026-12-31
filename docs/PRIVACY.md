@@ -181,7 +181,10 @@ and treat the data folder like your documents.
 
 - **Nothing, unless you chose a cloud AI provider** (e.g. Claude Code). In that case, the portion
   of a conversation/request relevant to answering it is sent to that provider under its own terms
-  — Nox does not add a second destination.
+  — Nox does not add a second destination. A local model is asked first; the cloud gets the hard
+  turns, what you ask it for by name, and what no local model answers.
+- **Every cloud call is recorded** in the audit log: time, reason, model, size and kind of cost.
+  No prompt, no answer, no picture. It is kept like other network records.
 - **Cloud vision** (if/when a vision feature is enabled) only sends a screenshot to a cloud
   provider in **FULL** privacy mode, and never while a privacy zone is active for that window.
 - **Local-only providers** (Ollama) never leave the machine, in any privacy mode.

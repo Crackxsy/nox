@@ -1,8 +1,7 @@
-"""Everyday turns go to the local model; Claude gets the hard ones and the ones asked for by name."""
+"""Everyday turns go to the local model; Claude gets the hard ones and those asked for by name."""
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -152,9 +151,7 @@ def test_the_greeting_says_that_claude_stands_in_for_the_local_model() -> None:
 def test_the_greeting_says_that_a_paid_login_is_not_used() -> None:
     health = {
         "ai.ollama": _health(HealthStatus.UNAVAILABLE, "ai.ollama", "unreachable"),
-        "ai.claude_code": _health(
-            HealthStatus.UNAVAILABLE, "ai.claude_code", "paid_login_blocked"
-        ),
+        "ai.claude_code": _health(HealthStatus.UNAVAILABLE, "ai.claude_code", "paid_login_blocked"),
         "ai.rules": _health(HealthStatus.AVAILABLE, "ai.rules", "ok"),
     }
     text = greeting_text("de", health, ["ollama", "claude_code", "rules"])

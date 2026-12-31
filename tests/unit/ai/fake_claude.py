@@ -10,7 +10,8 @@ FAKE_SLOW_EXIT    seconds to wait after stdin closes before exiting
 A user message containing "LIMITNOW" is refused by a used-up plan limit before any text,
 "LIMITLATE" after the first words (`FAKE_RESET`: when the limit resets, Unix seconds).
 A user message containing "TOOL" is answered with text, a tool_use block, then more text;
-"SEARCH" makes seven WebSearch calls; "SLOW" keeps writing until interrupted.
+"SEARCH" makes seven WebSearch calls; "SLOW" keeps writing until interrupted; "OVERAGE" reports
+billed extra usage and then does not react to anything.
 Without `--input-format` it behaves like a one-shot `claude -p` and answers "Einmal."
 """
 
@@ -127,6 +128,9 @@ def main() -> None:
     # The real CLI speaks UTF-8 on its pipes whatever the console code page is.
     sys.stdin.reconfigure(encoding="utf-8")  # type: ignore[union-attr]
     sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[union-attr]
+    if "auth" in sys.argv:
+        print(json.dumps({"loggedIn": True, "authMethod": "claude.ai"}))
+        return
     if "--input-format" not in sys.argv:
         one_shot()
         return
@@ -171,6 +175,16 @@ def main() -> None:
         assert isinstance(body, dict)
         content = str(body["content"])
         out({"type": "system", "subtype": "init", "model": model, "session_id": "s"})
+        if "OVERAGE" in content:
+            # The plan is used up and the CLI carries on as billed extra usage; it ignores the
+            # interrupt, so only ending the process stops the cost.
+            out(
+                {
+                    "type": "rate_limit_event",
+                    "rate_limit_info": {"status": "allowed", "isUsingOverage": True},
+                }
+            )
+            time.sleep(600)
         if "LIMITNOW" in content:
             refuse_by_limit()
             continue

@@ -227,7 +227,10 @@ async def _report_providers(config: NoxConfig, report: Reporter) -> None:
     providers: list[AiProvider] = [
         RulesProvider(),
         OllamaProvider(ai_config.providers.ollama, client_factory=guard.client),
-        ClaudeCodeProvider(ai_config.providers.claude_code),
+        # No model round-trip here: a command without a core has nowhere to record it.
+        ClaudeCodeProvider(
+            ai_config.providers.claude_code.model_copy(update={"health_roundtrip": False})
+        ),
     ]
     for provider in providers:
         info = await provider.health()

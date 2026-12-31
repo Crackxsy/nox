@@ -34,6 +34,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
+from nox.ai.billing import login_refusal, without_paid_env
 from nox.ai.providers.claude_code import ClaudeStreamParser, StreamItem
 from nox.ai.providers.claude_session import kill_tree
 from nox.core.jobobject import JobObject
@@ -125,6 +126,12 @@ class SessionRecord:
     last_result_text: str = ""
     #: Tail of the run's stderr, kept so a failed session can say what the CLI complained about.
     stderr_tail: str = ""
+    #: What went to the cloud and came back, over all attempts. Sizes only.
+    model: str = ""
+    chars_in: int = 0
+    chars_out: int = 0
+    input_units: int = 0
+    output_units: int = 0
     process: asyncio.subprocess.Process | None = None
     #: Holds the CLI and everything it starts (Windows); closing it ends all of them.
     job: JobObject | None = None
@@ -277,6 +284,7 @@ class SessionRunner:
     ) -> SessionRecord:
         session_id = uuid.uuid4().hex
         record = SessionRecord(session_id=session_id, workspace=workspace)
+        await self._require_subscription()
         self.sessions[session_id] = record
         if on_started is not None:
             await maybe_await(on_started(record))
@@ -484,6 +492,7 @@ class SessionRunner:
         parser = ClaudeStreamParser()
         result: StreamItem | None = None
         try:
+            record.chars_in += len(prompt) + len(system_prompt)
             proc.stdin.write(prompt.encode("utf-8"))
             await proc.stdin.drain()
             proc.stdin.close()
@@ -502,8 +511,12 @@ class SessionRunner:
                     continue
                 if item.session_id:
                     record.cli_session_id = item.session_id
+                record.model = parser.model or record.model
                 if item.kind == "result":
                     result = item
+                    record.chars_out += len(item.text)
+                    record.input_units += item.tokens_in or 0
+                    record.output_units += item.tokens_out or 0
                     break
             await asyncio.wait_for(proc.wait(), timeout=10.0)
         except TimeoutError:
@@ -537,9 +550,20 @@ class SessionRunner:
             record.last_error = ""
             record.stage = SessionStage.REVIEW
 
+    async def _require_subscription(self) -> None:
+        """A session runs long and unattended: never on a login that is billed per request."""
+        _, refusal = await login_refusal(
+            self.executable(), env=self._environment(), allow_paid=False
+        )
+        if refusal:
+            raise SessionUnavailableError(refusal)
+
+    def _environment(self) -> dict[str, str]:
+        return without_paid_env(self._env if self._env is not None else os.environ)
+
     async def _spawn(self, args: list[str], *, cwd: str) -> asyncio.subprocess.Process:
         # The setting alone does not keep a project's auto-memory out of the prompt.
-        env = dict(self._env if self._env is not None else os.environ)
+        env = self._environment()
         env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1"
         try:
             return await asyncio.create_subprocess_exec(

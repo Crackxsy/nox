@@ -83,6 +83,10 @@ async def test_a_session_starts_with_auto_memory_off(
         seen.update(kwargs["env"])
         raise FileNotFoundError
 
+    async def logged_in(*_args: Any, **_kwargs: Any) -> tuple[str, str]:
+        return "subscription", ""
+
+    monkeypatch.setattr("nox_plugin_coding.session.login_refusal", logged_in)
     monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
     runner = SessionRunner(command_override=["claude"], env={"KEPT": "yes"})
 

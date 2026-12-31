@@ -31,6 +31,10 @@ args = sys.argv[1:]
 if "--version" in args:
     print("9.9.9 (fake)")
     sys.exit(0)
+if args[:2] == ["auth", "status"]:
+    method = os.environ.get("FAKE_CLI_AUTH_METHOD", "claude.ai")
+    print(json.dumps({"loggedIn": True, "authMethod": method}))
+    sys.exit(0)
 
 mode = os.environ.get("FAKE_CLI_MODE", "ok")
 session_id = os.environ.get("FAKE_CLI_SESSION_ID", "fake-session-1")

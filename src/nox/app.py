@@ -35,6 +35,7 @@ from typing import Any
 import nox
 from nox import buildinfo
 from nox.ai.base import AiProvider
+from nox.ai.cloudlog import audit_recorder
 from nox.ai.config import AiConfig
 from nox.ai.prompting import DECIDED_PERSONALITY_BLOCK, build_system_prompt, format_facts
 from nox.ai.router import DefaultRouter
@@ -44,6 +45,7 @@ from nox.core.boot.ai import (
     build_providers,
     build_router,
     free_gpu_for_games,
+    record_coding_sessions,
 )
 from nox.core.boot.extensions import DEFAULT_EXTENSIONS, install_extensions, stop_extensions
 from nox.core.boot.greeting import GREETING, greeting_text
@@ -502,7 +504,9 @@ class NoxCore:
             status_source=self._health_state,
             # An empty folder of its own: no CLAUDE.md or project settings can reach the session.
             claude_workdir=Path(self.config.paths.runtime_dir) / "claude",
+            recorder=audit_recorder(self.security.audit),
         )
+        record_coding_sessions(self.bus, audit_recorder(self.security.audit))
         free_gpu_for_games(self.bus, self.ai_providers)
         self.router = build_router(
             self.ai_providers,

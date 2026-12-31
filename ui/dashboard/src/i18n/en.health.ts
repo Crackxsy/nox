@@ -47,6 +47,7 @@ export const enHealth: Record<HealthKey, string> = {
   health_reason_usage_limit: 'The usage limit is reached. Nox tries again later',
   health_reason_login_required: 'The sign-in has expired or is missing',
   health_reason_login_unverified: 'The sign-in could not be verified',
+  health_reason_paid_login_blocked: 'Paid account or API key, not used',
   health_reason_not_installed: 'The program is not installed',
   health_reason_model_not_pulled: 'The model is not downloaded',
   health_reason_unreachable: 'Cannot be reached',

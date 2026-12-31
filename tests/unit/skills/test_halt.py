@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 
+from nox.ai.billing import CostKind
 from nox.skills import builder as builder_module
 from nox.skills.builder import BuildOutcome, BuildRequest, ClaudeCodeSkillBuilder
 from nox.skills.testing import SandboxTestRunner
@@ -111,6 +112,10 @@ async def test_a_cancelled_build_takes_its_process_tree_with_it(
     async def spawn(*_args: Any, **_kwargs: Any) -> Process:
         return Process()
 
+    async def subscription(*_args: Any, **_kwargs: Any) -> tuple[CostKind, str]:
+        return CostKind.SUBSCRIPTION, ""
+
+    monkeypatch.setattr(builder_module, "login_refusal", subscription)
     monkeypatch.setattr(builder_module.asyncio, "create_subprocess_exec", spawn)
     monkeypatch.setattr(builder_module, "kill_tree", killed.append)
     builder = ClaudeCodeSkillBuilder(
