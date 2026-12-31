@@ -52,9 +52,23 @@ _START_WORK = [
     ),
     re.compile(rf"\b{_WORK} (starten|aktivieren|einschalten)\b"),
 ]
+#: Leaving work reopens the cloud, so the short words "aus", "ab" and "weg" count only close
+#: behind the mode and at the end: not in "ab jetzt an" or "an und das Licht aus".
 _END_WORK = [
-    re.compile(rf"\b{_WORK}\b.*\b(aus|off|beenden|beende|ende|verlassen|vorbei|schluss)\b"),
-    re.compile(rf"\b(beende|verlasse|stoppe|stopp|end|stop|leave|exit)\b.*\b{_WORK}\b"),
+    re.compile(
+        rf"\b{_WORK}( (?!(an|ein|on)\b)\w+){{0,2}}? (aus|ab|off|weg)"
+        rf"( bitte| wieder| jetzt| mal)*$"
+    ),
+    re.compile(
+        rf"\b{_WORK}\b.*\b(beenden|beende|ende|verlassen|vorbei|schluss|ausschalten|abschalten"
+        rf"|ausmachen|deaktivieren|stoppen|stopp|stop)\b"
+    ),
+    re.compile(
+        rf"\b(beende|verlasse|deaktiviere|deaktivier|stoppe|stopp|end|stop|leave|exit|quit"
+        rf"|disable|deactivate)\b.*\b{_WORK}\b"
+    ),
+    re.compile(rf"\b(switch|turn|shut) off( the)? {_WORK}\b"),
+    re.compile(rf"\b(raus aus|out of|(geh|gehe) aus)( dem| the)? {_WORK}\b"),
 ]
 _START = [
     re.compile(r"\b(lass|lasst)( uns)?\b.*\b(streamen|stream|live)\b"),

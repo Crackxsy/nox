@@ -158,3 +158,41 @@ def test_a_restored_work_mode_brings_its_profile_back(
     engine = _Engine(refused=refused)
     resume_profile(engine, mode)
     assert engine.active == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Schalte den Arbeitsmodus ab",
+        "Schalte den Arbeitsmodus ausschalten",
+        "Arbeitsmodus ausschalten",
+        "Arbeitsmodus abschalten",
+        "Arbeitsmodus deaktivieren",
+        "Deaktiviere den Arbeitsmodus",
+        "Mach den Arbeitsmodus weg",
+        "Arbeitsmodus bitte wieder aus",
+        "Geh aus dem Arbeitsmodus",
+        "Raus aus dem Arbeitsmodus",
+        "Switch off work mode",
+        "Turn off the work mode",
+        "Disable work mode",
+        "Get out of work mode",
+    ],
+)
+def test_an_off_phrase_never_switches_work_on(text: str) -> None:
+    assert match_mode_intent(text) is Mode.COMPANION
+
+
+@pytest.mark.parametrize(
+    "text", ["Mach den Arbeitsmodus ab jetzt an", "Schalte ab jetzt den Arbeitsmodus ein"]
+)
+def test_from_now_on_still_starts_the_work_mode(text: str) -> None:
+    assert match_mode_intent(text) is Mode.WORK
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["Mach den Arbeitsmodus an und das Licht aus", "Arbeitsmodus an, Musik ab"],
+)
+def test_switching_something_else_off_does_not_leave_work(text: str) -> None:
+    assert match_mode_intent(text) is not Mode.COMPANION
