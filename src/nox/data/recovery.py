@@ -75,6 +75,8 @@ __all__ = [
     "read_notice",
     "record_history_cleared",
     "remember_deletions",
+    "set_aside_files",
+    "staging_files",
     "restore_backup",
     "revoke_restored_trust",
     "save_notice",
@@ -203,23 +205,35 @@ def purge_set_aside(db_path: Path) -> int:
     `replaced/`; anything else there stays, and a link is never followed.
     """
     removed = 0
-    for name in (DAMAGED_DIR, _REPLACED_DIR):
-        base = db_path.parent / name
-        if not base.is_dir() or _is_link(base):
-            continue
+    for file in set_aside_files(db_path):
+        file.unlink()
+        removed += 1
+    for base in _set_aside_bases(db_path):
         for folder in list(base.iterdir()):
-            if not folder.is_dir() or _is_link(folder):
-                continue
-            for suffix in ("", *SIDE_FILES):
-                file = folder / (db_path.name + suffix)
-                if file.is_file():
-                    file.unlink()
-                    removed += 1
-            with contextlib.suppress(OSError):  # not empty: something of the user's is in it
-                folder.rmdir()
+            if folder.is_dir() and not _is_link(folder):
+                with contextlib.suppress(OSError):  # not empty: something of the user's is in it
+                    folder.rmdir()
         with contextlib.suppress(OSError):
             base.rmdir()
     return removed
+
+
+def _set_aside_bases(db_path: Path) -> list[Path]:
+    bases = (db_path.parent / name for name in (DAMAGED_DIR, _REPLACED_DIR))
+    return [base for base in bases if base.is_dir() and not _is_link(base)]
+
+
+def set_aside_files(db_path: Path) -> list[Path]:
+    """The files of the databases Nox moved out of the way: regular files with the database's own
+    names, one folder below `damaged/` and `replaced/`, reached without passing a link."""
+    return [
+        file
+        for base in _set_aside_bases(db_path)
+        for folder in base.iterdir()
+        if folder.is_dir() and not _is_link(folder)
+        for file in (folder / (db_path.name + suffix) for suffix in ("", *SIDE_FILES))
+        if file.is_file() and not _is_link(file)
+    ]
 
 
 def notice_text(notice: RecoveryNotice, language: str) -> str:
@@ -609,12 +623,17 @@ def revoke_restored_trust(path: Path, *, now: datetime | None = None) -> None:
         conn.execute("COMMIT")
 
 
+def staging_files(db_path: Path) -> list[Path]:
+    """Where the copy a restore prepares lives, its side files included."""
+    staged = db_path.with_name(db_path.name + _STAGING_SUFFIX)
+    return [staged.with_name(staged.name + suffix) for suffix in ("", *SIDE_FILES)]
+
+
 def discard_staging(db_path: Path) -> None:
     """Remove the half-finished copy of a restore, if one is lying around."""
-    staged = db_path.with_name(db_path.name + _STAGING_SUFFIX)
-    for suffix in ("", *SIDE_FILES):
+    for file in staging_files(db_path):
         with contextlib.suppress(OSError):
-            staged.with_name(staged.name + suffix).unlink(missing_ok=True)
+            file.unlink(missing_ok=True)
 
 
 def _stage(db_path: Path, backup: Path, now: datetime, deletions: _Deletions) -> Path:

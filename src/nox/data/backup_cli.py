@@ -27,10 +27,10 @@ from nox.data.backup import (
     BackupError,
     BackupInfo,
     archive_of,
+    backup_files,
     database_in_use,
     is_valid_backup,
     list_archives,
-    list_backups,
     purge_backups,
 )
 from nox.data.backup_files import extract_files, is_complete, read_summary, sources_for
@@ -43,8 +43,11 @@ from nox.data.recovery import (
     discard_staging,
     purge_set_aside,
     restore_backup,
+    set_aside_files,
+    staging_files,
 )
 from nox.paths import nox_home, resolve_config_paths
+from nox.security.secrets import KEYRING_SERVICE
 
 __all__ = [
     "SET_ASIDE_FOLDERS",
@@ -344,12 +347,27 @@ class CredentialStore(Protocol):
     def delete(self, target: str) -> None: ...
 
 
-def _is_noxs(target: str, user: str) -> bool:
-    """An entry `KeyringSecretStore` wrote: service "nox", name `nox/...` (the keyring calls the
-    second and later ones `<name>@nox`)."""
-    if not user.startswith("nox/"):
-        return False
-    return target == "nox" or target == f"{user}@nox"
+def _saved_entries() -> dict[str, tuple[str, ...]]:
+    """Service -> the name prefixes Nox saves under it. The node's entries only while its folder
+    goes too: a node kept elsewhere (`NOX_NODE_HOME`) keeps its key."""
+    from nox.node.device.cli.runtime import KEYRING_SERVICE as NODE_SERVICE  # noqa: PLC0415
+    from nox.node.device.home import HOME_ENV  # noqa: PLC0415
+    from nox.node.device.obs import OBS_SECRET  # noqa: PLC0415
+
+    services: dict[str, tuple[str, ...]] = {KEYRING_SERVICE: (f"{KEYRING_SERVICE}/",)}
+    if not os.environ.get(HOME_ENV, "").strip():
+        obs = OBS_SECRET.split("/", 1)[0] + "/"
+        services[NODE_SERVICE] = (f"{KEYRING_SERVICE}/", obs)
+    return services
+
+
+def _is_noxs(target: str, user: str, services: dict[str, tuple[str, ...]]) -> bool:
+    """An entry `KeyringSecretStore` wrote: the target is the service, or `<name>@<service>` for
+    the second and later names of one service."""
+    return any(
+        user.startswith(prefixes) and target in (service, f"{user}@{service}")
+        for service, prefixes in services.items()
+    )
 
 
 class _WindowsCredentials:
@@ -473,11 +491,9 @@ def _targets(
     files = [base / name for base in bases for name in _OWN_FILES]
     files += [database / name for name in _DATABASE_FILES]
     files += database.glob(f"{NOTICE_FILE}.unreadable-*")
-    files += [info.path for info in list_backups(backups_dir)]
-    files += list_archives(backups_dir)
-    files += backups_dir.glob("nox-*.partial")
-    for aside in SET_ASIDE_FOLDERS:
-        files += (database / aside).glob("*/nox.db*")
+    files += backup_files(backups_dir)
+    files += staging_files(database / "nox.db")
+    files += set_aside_files(database / "nox.db")
     if local_dir is not None:
         files.append(local_dir / "startup-error.log")
 
@@ -546,15 +562,18 @@ def remove_data(
             _unlink(file)
         except OSError as exc:
             failed.append(f"{file}: {type(exc).__name__}")
-    for folder in (*targets.folders, *(database.parent / name for name in SET_ASIDE_FOLDERS)):
+    for folder in targets.folders:
         _remove_empty(folder)
+    with contextlib.suppress(OSError):
+        purge_set_aside(database)  # the set-aside folders that are empty now
     for folder in targets.emptied:
         with contextlib.suppress(OSError):  # something is still in it
             folder.rmdir()
     if credentials is not None:
         try:
+            services = _saved_entries()
             for target, user in credentials.entries():
-                if _is_noxs(target, user):
+                if _is_noxs(target, user, services):
                     credentials.delete(target)
         except OSError as exc:
             failed.append(f"password store: {exc}")

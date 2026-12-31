@@ -243,3 +243,82 @@ def test_settings_that_cannot_be_read_stop_the_removal(
 
     assert log.is_file()
     assert credentials.deleted == []
+
+
+def test_half_written_copies_go_too(tmp_path: Path) -> None:
+    machine = Machine(tmp_path)
+    machine.fill()
+    stamp = "20300102T000000000000Z"
+    backups = Path(machine.config.paths.backups_dir)
+    database = Path(machine.config.paths.database_dir)
+    left = [
+        put(backups / f"nox-{stamp}-auto.db{suffix}")
+        for suffix in (".partial", ".partial.raw", ".partial-journal", ".partial.raw-wal")
+    ]
+    left.append(put(backups / f"nox-{stamp}-auto.files.zip.partial"))
+    left += [put(database / f"nox.db.restoring{s}") for s in ("", "-wal", "-shm", "-journal")]
+
+    assert machine.remove() == 0, machine.lines
+
+    assert [str(p) for p in left if p.exists()] == []
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="junctions")
+def test_a_linked_set_aside_folder_is_left_alone(tmp_path: Path) -> None:
+    machine = Machine(tmp_path)
+    machine.fill()
+    database = Path(machine.config.paths.database_dir)
+    theirs = [
+        put(tmp_path / "archive" / "20300101" / "nox.db"),
+        put(tmp_path / "single" / "nox.db"),
+    ]
+    links = [
+        (database / "replaced", tmp_path / "archive"),
+        (database / "damaged" / "linked", tmp_path / "single"),
+    ]
+    for link, target in links:
+        subprocess.run(
+            ["cmd", "/c", "mklink", "/J", str(link), str(target)], check=True, capture_output=True
+        )
+    foreign = put(database / "damaged" / "20300101T000000000000Z" / "nox.db.my-copy")
+
+    assert machine.remove() == 0, machine.lines
+
+    assert [str(p) for p in (*theirs, foreign) if not p.exists()] == []
+
+
+def _node_entries(credentials: FakeCredentials) -> set[str]:
+    mine = {
+        ("nox-node", "nox/node/manifest_key"),
+        ("nox/node/key_passphrase@nox-node", "nox/node/key_passphrase"),
+        ("obs/websocket_password@nox-node", "obs/websocket_password"),
+    }
+    others = {("nox-node", "somebody"), ("obs", "obs/websocket_password")}
+    credentials.stored |= mine | others
+    return {target for target, _ in mine}
+
+
+def test_the_nodes_saved_entries_go_with_its_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("NOX_NODE_HOME", raising=False)
+    machine = Machine(tmp_path)
+    machine.fill()
+    node = _node_entries(machine.credentials)
+
+    assert machine.remove() == 0
+
+    assert set(machine.credentials.deleted) == node | {"nox", "nox/remote/token@nox"}
+
+
+def test_a_node_kept_elsewhere_keeps_its_saved_entries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("NOX_NODE_HOME", str(tmp_path / "node elsewhere"))
+    machine = Machine(tmp_path)
+    machine.fill()
+    _node_entries(machine.credentials)
+
+    assert machine.remove() == 0
+
+    assert sorted(machine.credentials.deleted) == ["nox", "nox/remote/token@nox"]

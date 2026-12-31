@@ -43,6 +43,7 @@ __all__ = [
     "ARCHIVE_NAME",
     "BACKUP_NAME",
     "SIDE_FILES",
+    "backup_files",
     "BackupError",
     "BackupInfo",
     "BackupKind",
@@ -499,15 +500,21 @@ def prune_backups(
     return removed
 
 
+def backup_files(backups_dir: Path) -> list[Path]:
+    """Every file in `backups_dir` that Nox named: copies, their zips and half-written ones."""
+    files = [info.path for info in list_backups(backups_dir)]
+    files.extend(_partials(backups_dir))
+    files.extend(archive for archive, _ in _archives(backups_dir))
+    return files
+
+
 def purge_backups(backups_dir: Path) -> int:
     """Delete every backup, half-written ones included. Returns how many files went.
 
     A file that cannot be deleted (in use, no permission) does not keep the others: every one is
     tried, then the first failure is raised.
     """
-    files = [info.path for info in list_backups(backups_dir)]
-    files.extend(_partials(backups_dir))
-    files.extend(archive for archive, _ in _archives(backups_dir))
+    files = backup_files(backups_dir)
     failure: OSError | None = None
     for file in files:
         try:
