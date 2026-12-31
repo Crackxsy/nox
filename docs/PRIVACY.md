@@ -274,9 +274,15 @@ or base64, does not see what a script or style builds on a page, and does not re
 pages a source loads. It does not look at pictures or sound: what your screen, camera and microphone
 send to OBS is not touched, and a text you put into OBS yourself, or one set before the stream
 began, stays as it is. Steps of a preset you wrote are run as they are. The Twitch plugin's own
-second check knows only the names in your configuration and only a stream that OBS reports; for
-what Nox writes through its model, the full check also knows Twitch and the stream mode. A reminder
-or notice of Nox's own is said on air unless it holds one of the things above.
+second check knows only the names in your configuration. A reminder or notice of Nox's own is said
+on air unless it holds one of the things above.
+
+**How Nox knows that you are live.** The Twitch plugin asks the core for every chat line and takes
+no answer for yes. After a start the Twitch channel counts as live until Twitch has answered, for
+about twenty seconds at most; if Twitch cannot be asked by then, only OBS and the stream mode
+count until it answers. A stream that OBS starts while Nox is not running is known once the OBS
+plugin is connected. A stream that ends while Nox is not running can leave its session open: Nox
+then counts as live until the next stream ends.
 
 ## Privacy modes
 

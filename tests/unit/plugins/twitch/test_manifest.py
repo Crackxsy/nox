@@ -55,7 +55,7 @@ def test_twitch_manifest_events_match_events_py() -> None:
         "stream.minigame_started",
         "stream.minigame_ended",
     }
-    assert manifest.events.listens == ["stream.started", "stream.ended"]
+    assert manifest.events.listens == []
 
 
 def test_twitch_manifest_secrets_are_declared() -> None:

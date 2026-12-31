@@ -102,7 +102,10 @@ _EMBEDDED = re.compile(
     r"|@import(?![ \t]{0,8}(?:url\([ \t]{0,8})?['\"]?https://fonts\.googleapis\.com/)",
     re.IGNORECASE,
 )
-_CSS_ESCAPE = re.compile(r"\\(?:([0-9a-fA-F]{1,6})[ \t]?|([^\r\n0-9a-fA-F]))")
+#: A hex escape takes one white space with it, a backslash in front of a line break is nothing.
+_CSS_ESCAPE = re.compile(
+    r"\\(?:([0-9a-fA-F]{1,6})(?:\r\n|[ \t\r\n\f])?|(\r\n|[\r\n\f])|([^\r\n\f0-9a-fA-F]))"
+)
 _MARKUP = re.compile(r"[<{]|url\(", re.IGNORECASE)
 #: What a browser ignores in front of an address, and anywhere inside it.
 _LEADING = "".join(map(chr, range(33)))
@@ -197,7 +200,7 @@ def _css_plain(text: str) -> str:
 
     def _char(match: re.Match[str]) -> str:
         if match.group(1) is None:
-            return match.group(2)
+            return match.group(3) or ""
         code = int(match.group(1), 16)
         return chr(code) if code < 0x110000 and not 0xD800 <= code <= 0xDFFF else ""
 
@@ -222,7 +225,9 @@ def _readings(keys: tuple[str, ...], text: str) -> Iterator[str]:
         yield text
         # A backslash in CSS or markup can spell any letter: read what it spells as well.
         if "\\" in text and (name == "css" or _MARKUP.search(text)):
-            spelled = _css_plain(cleaned)
+            # From the text as written: a line break ends an escape, so it is read before any
+            # of them is taken out.
+            spelled = _css_plain(text).translate(_IGNORED)
             if _EMBEDDED.search(spelled):
                 raise _UnshowableError("script_url")
             yield spelled

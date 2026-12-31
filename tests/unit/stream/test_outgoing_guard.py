@@ -436,3 +436,27 @@ def test_ordinary_calls_with_numbers_and_files_still_pass(arguments: dict[str, A
 def test_an_address_with_tabs_or_line_breaks_is_refused(settings: dict[str, Any]) -> None:
     # The browser drops them before it loads the address, so the text would not be what is read.
     assert Setup().guard.tool_refusal("obs.request", _set_settings(settings))
+
+
+@pytest.mark.parametrize(
+    "css",
+    [
+        # CSS swallows one white space behind an escape, a line break after a backslash is nothing
+        "p::after { content: '\\45\nrika \\4d\r\nustermann'; }",
+        "p::after { content: '\\45\frika \\4d\tustermann'; }",
+        "p::after { content: 'erika\\40\nexample\\2e\norg'; }",
+        "p::after { content: 'Erika Muster\\\nmann'; }",
+        "p::after { content: 'Erika Muster\\\r\nmann'; }",
+        "@\\69\nmport url(https://example.org/x.css);",
+        "p::after { content: 'Eri\\6b\ta Mustermann'; }",
+        "p::after { content: 'erika\\40\r\nexample\\2e\forg'; }",
+    ],
+)
+def test_css_is_read_the_way_a_browser_reads_it(css: str) -> None:
+    assert Setup().guard.tool_refusal("obs.request", _set_settings({"css": css}))
+
+
+def test_ordinary_multi_line_css_with_escapes_passes() -> None:
+    css = 'h1::before {\n  content: "\\201C";\n}\n.i::after {\r\n  content: "\\f005\n";\r\n}\n'
+
+    assert Setup().guard.tool_refusal("obs.request", _set_settings({"css": css})) is None

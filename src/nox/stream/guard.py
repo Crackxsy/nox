@@ -37,6 +37,7 @@ from nox.core.redact import account_names, mask_personal, mask_secrets
 log = get_logger(__name__)
 
 __all__ = [
+    "ON_AIR_PATH",
     "MAX_CHARS",
     "Screened",
     "StreamGuard",
@@ -46,6 +47,8 @@ __all__ = [
 ]
 
 #: Longer than anything said, captioned or written to a chat in one piece: held back unread.
+#: What a plugin asks the core (`state.get`) before it relaxes: may others be watching?
+ON_AIR_PATH = "stream.on_air"
 MAX_CHARS = 8000
 #: How much of what went out last is read together with the next piece, and for how long.
 TAIL_CHARS = 200
