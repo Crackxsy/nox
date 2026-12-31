@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict
@@ -48,7 +48,13 @@ def _strict(model: type[BaseModel]) -> type[BaseModel]:
 MAX_CAPTURE_BYTES = 8 * 1024 * 1024
 
 
-def _adapt(spec: ToolSpec, group: str, *, windows_only: World | None = None) -> NodeTool:
+def _adapt(
+    spec: ToolSpec,
+    group: str,
+    *,
+    windows_only: World | None = None,
+    bind: Callable[[BaseModel], BaseModel] | None = None,
+) -> NodeTool:
     model = _strict(spec.input_model)
 
     async def handler(args: BaseModel) -> dict[str, Any]:
@@ -65,6 +71,7 @@ def _adapt(spec: ToolSpec, group: str, *, windows_only: World | None = None) -> 
         model,
         handler,
         path_safe=True,  # opens no path the core names
+        bind=bind,
     )
 
 
@@ -142,12 +149,20 @@ def _browser(world: World) -> list[NodeTool]:
         )
         world.browser = BrowserSession(lambda: settings, NetGuard())
     scratch = ToolRegistry()
-    register_browser_tools(scratch, world.browser)
+    session = world.browser
+    register_browser_tools(scratch, session)
+
+    def bind(args: BaseModel) -> BaseModel:
+        """An element number stands for what it means now, as the core's `prepare` does."""
+        mark = session.mark(str(getattr(args, "selector", "")))
+        return args if mark is None else args.model_copy(update={"selector": mark[0]})
+
     out = []
     for name in NODE_BROWSER_TOOLS:
         spec = scratch.get(name)
         assert spec is not None
-        out.append(_adapt(spec, "browser"))
+        # Only the actions take a number; `browser.read` takes a CSS selector.
+        out.append(_adapt(spec, "browser", bind=bind if spec.side_effects else None))
     return out
 
 

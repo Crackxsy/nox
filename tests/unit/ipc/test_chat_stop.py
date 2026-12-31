@@ -24,7 +24,9 @@ def _handlers(orchestrator: object) -> CoreHandlers:
 
 
 def _context() -> Any:
-    return SimpleNamespace(client_id="dashboard:1", client=None, stream=_no_stream)
+    return SimpleNamespace(
+        client_id="dashboard:1", role="dashboard", client=None, stream=_no_stream
+    )
 
 
 async def test_a_stopped_answer_is_still_answered_to_the_page_that_waits() -> None:

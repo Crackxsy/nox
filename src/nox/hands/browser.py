@@ -591,7 +591,9 @@ class BrowserSession:
                 }
             self.blocked.clear()
             if _is_numbered(selector):
-                mark = self.mark(selector)
+                # A bare number is bound when the person is asked (`bind_number`), never here:
+                # by now the page may have been listed again.
+                mark = self.mark(selector) if _MARK.fullmatch(selector) else None
                 if mark is None:
                     return _stale(selector)
                 target = self._marks[int(mark[0].rsplit(":", 1)[1]) - 1][0]

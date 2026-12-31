@@ -164,13 +164,15 @@ class CallRunner(AgentBase):
         if not decision.allowed or decision.tool is None or decision.args is None:
             await self._refused(ws, msg_id, name, decision.reason)
             return
+        bind = decision.tool.bind
+        bound = bind(decision.args) if bind is not None else decision.args
         if decision.needs_local_confirmation:
             refusal = await self._confirm_here(ws, decision.tool, decision.args, meta)
             if refusal is not None:
                 await self._refused(ws, msg_id, name, refusal)
                 return
         try:
-            work = decision.tool.handler(decision.args)
+            work = decision.tool.handler(bound)
             if decision.tool.risk != "read":
                 result = await self._under_dead_man(work)
             else:
