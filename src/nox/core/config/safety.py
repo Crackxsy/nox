@@ -20,11 +20,10 @@ every fallback value validates.
 from __future__ import annotations
 
 import copy
-import re
 from collections.abc import Callable, Mapping
 from typing import Any
 
-from nox.core.config.features import UNREADABLE_ENTITIES
+from nox.core.config.features import ENTITY_ID, UNREADABLE_ENTITIES
 from nox.core.config.security import feed_host
 from nox.core.netloc import NetlocError, split_netloc
 from nox.security.hardlist import HARD_PROHIBITIONS
@@ -109,9 +108,6 @@ def _areas(_below: Any, user: Any) -> Any:
     return _valid_items(user, _text) or ["(setting unreadable: no room)"]
 
 
-_ENTITY_ID = re.compile(r"[a-z_]+\.[a-z0-9_]+")
-
-
 def _marked_entities(below: Any, user: Any) -> Any:
     """A deny list of entity ids. A single text is one entry. What was written and cannot be kept
     leaves `UNREADABLE_ENTITIES` on the list, so that nothing marked is ever taken for unmarked."""
@@ -122,7 +118,7 @@ def _marked_entities(below: Any, user: Any) -> Any:
     valid = [
         item
         for item in items
-        if isinstance(item, str) and _ENTITY_ID.fullmatch(item.strip().lower())
+        if isinstance(item, str) and ENTITY_ID.fullmatch(item.strip().lower())
     ]
     merged.extend(item for item in valid if item not in merged)
     if len(valid) != len(items) and UNREADABLE_ENTITIES not in merged:

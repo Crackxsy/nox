@@ -74,3 +74,22 @@ def test_a_broken_date_accepts_no_weak_sandbox(tmp_path: Path) -> None:
     assert "hands.accept_weak_sandbox_until" in [
         w.key for w in config.warnings if w.kind == "strict_value"
     ]
+
+
+@pytest.mark.parametrize("key", ["never_bulk", "relays"])
+@pytest.mark.parametrize(
+    "entry", ["switch.vorrat, switch.kaffee", "Vorrat", "switch.", "", "switch.a switch.b"]
+)
+def test_an_entry_that_is_no_entity_id_makes_the_home_strict(
+    tmp_path: Path, key: str, entry: str
+) -> None:
+    config = _load(tmp_path, {"home": {key: ["light.decke", entry]}})
+    assert getattr(config.home, key) == ["light.decke", STRICT]
+    assert f"home.{key}" in [w.key for w in config.warnings if w.kind == "strict_value"]
+
+
+@pytest.mark.parametrize("key", ["never_bulk", "relays"])
+def test_ids_typed_with_capitals_or_spaces_are_still_ids(tmp_path: Path, key: str) -> None:
+    config = _load(tmp_path, {"home": {key: [" Switch.Vorrat "]}})
+    assert getattr(config.home, key) == ["switch.vorrat"]
+    assert config.warnings == []

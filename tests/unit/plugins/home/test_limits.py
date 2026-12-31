@@ -336,11 +336,16 @@ async def test_a_release_without_a_room_needs_readable_rooms(
 
 
 @pytest.mark.parametrize("key", ["never_bulk", "relays"])
+@pytest.mark.parametrize("value", [5, ["switch.kaffee, switch.kuehlschrank"]])
 async def test_an_unreadable_list_stops_lights_and_commands_for_many(
-    ha_server: FakeHomeAssistant, fake_client: FakeClient, home_config: Path, key: str
+    ha_server: FakeHomeAssistant,
+    fake_client: FakeClient,
+    home_config: Path,
+    key: str,
+    value: object,
 ) -> None:
     _house(ha_server, FRIDGE, ("scene.gruppe", "wz", {"entity_id": ["light.wz_decke"]}))
-    api, plugin = await _plugin(ha_server, fake_client, home_config, **{key: 5})
+    api, plugin = await _plugin(ha_server, fake_client, home_config, **{key: value})
     try:
         for tool, arguments in (
             ("home.light", {"entity_ids": ["light.wz_decke"], "on": False}),

@@ -26,6 +26,7 @@ __all__ = [
     "CLIP_ROOTS",
     "DEFAULT_CLIPS_ROOT",
     "DEFAULT_CREATIVE_APP_PATTERNS",
+    "ENTITY_ID",
     "AppPattern",
     "ClipsConfig",
     "CreativeConfig",
@@ -400,6 +401,8 @@ class ClipsConfig(StrictSection):
 #: Stands in `home.never_bulk` or `home.relays` for entries that could not be read
 #: (`nox.core.config.safety`): nobody knows what was marked, so the home is strict with all of it.
 UNREADABLE_ENTITIES = "(setting unreadable: all)"
+#: One Home Assistant entity id, as it is compared (lower case).
+ENTITY_ID = re.compile(r"[a-z_]+\.[a-z0-9_]+")
 
 
 class HomeConfig(StrictSection):
@@ -452,6 +455,17 @@ class HomeConfig(StrictSection):
     @model_validator(mode="after")
     def _backoff_ordered(self) -> HomeConfig:
         return require_ordered(self, "min_backoff_s", "max_backoff_s")
+
+    @field_validator("never_bulk", "relays")
+    @classmethod
+    def _every_mark_counts(cls, value: list[str]) -> list[str]:
+        """A mark that names no entity would protect nothing, so it is refused; the loader then
+        makes the home strict (`nox.core.config.safety`)."""
+        for item in value:
+            entry = item.strip().lower()
+            if entry != UNREADABLE_ENTITIES and not ENTITY_ID.fullmatch(entry):
+                raise ValueError("every entry must be one entity id, such as switch.freezer")
+        return value
 
     @field_validator("blind_covers", "never_bulk", "relays", "roomless_allowed")
     @classmethod
