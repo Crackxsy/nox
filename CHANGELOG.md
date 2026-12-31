@@ -8,6 +8,11 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 
 ## [Unreleased]
 
+### Added (spoken setup)
+
+- Nox can be set up by talking to it at this computer.
+- Questions before an action are read aloud; a spoken no declines, a spoken yes permits nothing.
+
 ### Security (hardening)
 
 - On Windows a secrets file another account owns or may change is refused; one it may only read is
