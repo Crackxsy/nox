@@ -195,7 +195,7 @@ def test_onboard_cli_skip_everything_writes_only_confirmed_defaults(
     written = load_existing_user_layer(default_user_config_path(tmp_path / "AppData" / "Roaming"))
     assert written["identity"]["name"] == "Nox"
     assert written["identity"]["ui_language"] == "de"
-    assert written["privacy"]["capture"] == {"microphone": True, "camera": False}
+    assert written["privacy"]["capture"] == {"microphone": False, "camera": False}
     assert "ai" not in written  # the probe was declined, so the defaults layer's choice applies
     assert "Zugangsdaten    : keine" in output
 
@@ -256,7 +256,7 @@ def test_onboard_cli_full_flow_stores_secrets_and_chosen_backend(
         "\n"  # twitch client id (skipped)
         "n\n"  # obs
         "n\n"  # telegram
-        "\n"  # microphone (default yes)
+        "y\n"  # microphone: only a yes opens it
         "y\n"  # camera enabled
         "y\n"  # probe the AI backends
         "ollama\n"  # explicit backend choice
@@ -292,6 +292,27 @@ def test_onboard_cli_is_re_runnable_and_merges(
     written = load_existing_user_layer(default_user_config_path(tmp_path / "AppData" / "Roaming"))
     assert written["identity"]["name"] == "Kumo"  # kept from the first run
     assert written["identity"]["ui_language"] == "en"  # updated by the second run
+
+
+@pytest.mark.parametrize(
+    ("before", "kept"),
+    [
+        ("privacy:\n  capture:\n    microphone: true\n", True),  # answered yes before
+        ("privacy:\n  capture:\n    microphone: false\n", False),
+        ("identity:\n  name: Kumo\n", True),  # set up before: what is in force stays
+    ],
+)
+def test_onboard_cli_enter_keeps_the_microphone_of_an_earlier_setup(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, before: str, kept: bool
+) -> None:
+    path = default_user_config_path(tmp_path / "AppData" / "Roaming")
+    path.parent.mkdir(parents=True)
+    path.write_text(before, encoding="utf-8")
+
+    exit_code, output = _run_onboard(monkeypatch, tmp_path, SKIP_EVERYTHING)
+
+    assert exit_code == 0, output
+    assert load_existing_user_layer(path)["privacy"]["capture"]["microphone"] is kept
 
 
 def test_onboard_cli_local_model_step_is_skipped_by_default(
