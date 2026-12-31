@@ -1,20 +1,19 @@
 """A new installation keeps the microphone closed until its owner has said yes.
 
 The shipped configuration allows the microphone, and installations that have run for a while rely
-on that. So the rule is applied once, at the very first start: the microphone is switched off and
-kept that way (`privacy.json`) until the first start in the dashboard, the Settings page or
-`nox onboard` is answered with yes. An installation that has run before is never touched.
+on that. So the question is opened once, before the very first session is written down: it is held
+in `privacy.json` (`awaiting_microphone`) until the first start in the dashboard, the Settings page
+or `nox onboard` answers it. An installation that has run before is never touched.
 """
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
 from nox.core.logging import get_logger
-from nox.security.privacy import PRIVACY_STATE_FILE
+from nox.security.privacy import PRIVACY_STATE_FILE, PrivacyNotSavedError
 from nox.settings.layers import (
     UserConfigError,
     load_existing_user_layer,
@@ -41,9 +40,7 @@ def _never_asked(core: Any) -> bool:
     """True only for an installation with nothing to show from earlier: anything that hints at
     one leaves the microphone as it is."""
     sessions = getattr(core, "sessions", None)
-    if sessions is None:
-        return False
-    if any(row.id != core.session_id for row in sessions.list_recent(2)):
+    if sessions is None or sessions.list_recent(1):
         return False
     backups = getattr(core, "backups", None)
     if backups is not None and backups.held():  # an empty stand-in database after a recovery
@@ -55,13 +52,18 @@ def _never_asked(core: Any) -> bool:
     return not _answered_in_user_config()
 
 
-def keep_microphone_closed_until_asked(core: Any) -> asyncio.Task[Any] | None:
-    """Switch the microphone off on a new installation; returns the task doing it."""
-    if not _never_asked(core):
-        return None
-    log.info("settings.microphone_waits_for_a_yes")
-    core.config.privacy.capture.microphone = False
-    # "system": this is not the owner choosing.
-    return asyncio.get_running_loop().create_task(
-        core.security.privacy.set_capture(microphone=False, by="system")
-    )
+async def keep_microphone_closed_until_asked(core: Any) -> None:
+    """To be awaited before this start's session is written and before anything can listen."""
+    privacy = core.security.privacy
+    if _never_asked(core):
+        log.info("settings.microphone_waits_for_a_yes")
+        try:
+            await privacy.await_microphone_answer()
+        except PrivacyNotSavedError:  # closed for this run; the next start reads the strictest
+            log.error("settings.microphone_question_not_saved")
+    if not privacy.awaiting_microphone:
+        return
+    if _answered_in_user_config():
+        await privacy.microphone_answered(core.config.privacy.capture.microphone)
+    else:  # what the dashboard and the Settings page read
+        core.config.privacy.capture.microphone = False

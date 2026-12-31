@@ -3,6 +3,7 @@ profile/privacy gated), `vault.read` (read, zones enforced), `vault.append_inbox
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -103,12 +104,18 @@ class MemoryWriteInput(BaseModel):
     explicit: bool | None = None
 
 
-def make_memory_write_tool(memory: MemoryService) -> ToolSpec:
+def make_memory_write_tool(
+    memory: MemoryService, *, learning: Callable[[], bool] = lambda: True
+) -> ToolSpec:
+    """`learning` is the learning switch; off, only what the person asks to keep is written."""
+
     async def handler(arguments: dict[str, Any]) -> dict[str, Any]:
         parsed = MemoryWriteInput.model_validate(arguments)
         text = sanitise_fact(parsed.text)
         if not text:
             return {"ok": False, "reason": "not one short plain sentence"}
+        if not learning() and not asked_to_remember():
+            return {"ok": False, "reason": "learning is off: only when asked to remember"}
         kind = next((t for t in PROFILE_TYPES if t.value == parsed.type), MemoryType.USER)
         source = _tool_source()
         try:
@@ -269,9 +276,10 @@ def register_memory_tools(
     vault_dir: Path,
     zones: ZoneMatcher,
     indexer: VaultIndexer | None = None,
+    learning: Callable[[], bool] = lambda: True,
 ) -> None:
     registry.register(make_memory_search_tool(retrieval))
-    registry.register(make_memory_write_tool(memory))
+    registry.register(make_memory_write_tool(memory, learning=learning))
     registry.register(make_vault_read_tool(vault_dir, zones))
     registry.register(make_vault_append_inbox_tool(writer, indexer))
 
