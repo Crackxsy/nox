@@ -307,7 +307,7 @@ class OllamaProviderConfig(StrictSection):
     # configuration does not import the AI package, and a test holds the three to each other.
     model: str = "qwen3:4b-instruct"
     gpu_allowed_modes: list[str] = Field(
-        default_factory=lambda: ["companion", "coding", "research", "idle"]
+        default_factory=lambda: ["companion", "coding", "research", "work", "idle"]
     )
     timeout_s: float = Field(default=60.0, gt=0.0)
 

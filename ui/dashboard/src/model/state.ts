@@ -120,6 +120,7 @@ export type PrivacyMode = (typeof PRIVACY_MODES)[number];
 /** `nox.core.state.Mode`, in the order the select offers them. */
 export const MODES = [
   'companion', 'coding', 'project', 'stream', 'rocket_league', 'creative', 'research', 'focus', 'idle',
+  'work',
 ] as const;
 
 /** Keep the live audit list bounded; the core owns the complete append-only log. */

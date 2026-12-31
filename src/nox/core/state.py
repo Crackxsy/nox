@@ -29,6 +29,7 @@ class Mode(StrEnum):
     RESEARCH = "research"
     FOCUS = "focus"
     IDLE = "idle"
+    WORK = "work"
 
 
 class SleepTier(StrEnum):

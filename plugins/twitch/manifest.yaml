@@ -21,7 +21,7 @@ permissions:
     risk: read
 events:
   emits: [twitch.connected, twitch.disconnected, twitch.chat_message, twitch.command_invoked,
-          stream.funken_awarded, stream.minigame_started, stream.minigame_ended]
+          twitch.chat_mood_changed, stream.funken_awarded, stream.minigame_started, stream.minigame_ended]
   listens: []
 # Secret *names* only - the values live in the OS keyring. They are filled in by the dashboard's
 # Twitch login (OAuth device code, `nox.settings.twitch_auth`), by `nox onboard`, or by hand via

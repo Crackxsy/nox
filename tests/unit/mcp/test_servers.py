@@ -13,7 +13,8 @@ import pytest
 
 from nox.core.config.hands import McpConfig, McpServerConfig
 from nox.core.state import PrivacyMode
-from nox.ipc.dispatch import RequestRegistry
+from nox.ipc.dispatch import RequestContext, RequestRegistry
+from nox.ipc.protocol import Envelope, Kind, Source
 from nox.mcp.client import HttpTransport, McpClient, RemoteTool
 from nox.mcp.client_ipc import ServerAdd, register_mcp_client_ipc
 from nox.mcp.launch import ProcessLauncher, RefusingLauncher, ServerLauncher
@@ -607,3 +608,25 @@ async def test_the_dashboard_request_takes_the_hosts(
     )
 
     assert model.hosts == ["api.example.org"]
+
+
+@pytest.mark.parametrize(
+    ("launcher", "unsandboxed"),
+    [(RefusingLauncher("no sandbox here"), False), (ProcessLauncher(None), True)],
+)
+async def test_the_list_says_whether_programs_run_without_a_sandbox(
+    tmp_path: Path, registry: ToolRegistry, launcher: ServerLauncher, unsandboxed: bool
+) -> None:
+    mgr = manager(tmp_path, registry, Holder([]), launcher=launcher)
+    requests = RequestRegistry()
+    register_mcp_client_ipc(requests, mgr)
+    request = Envelope(
+        kind=Kind.REQUEST,
+        name="mcp.servers.list",
+        src=Source(role="dashboard", id="ui"),
+        payload={},
+    )
+    ctx = RequestContext(client_id="ui", role="dashboard", request=request)
+    reply = await requests.dispatch(ctx, request)
+    assert reply.payload["sandboxed"] is False
+    assert reply.payload["unsandboxed"] is unsandboxed

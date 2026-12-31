@@ -22,6 +22,7 @@ const MODES = [
   'research',
   'focus',
   'idle',
+  'work',
 ];
 
 export interface StepRowProps {

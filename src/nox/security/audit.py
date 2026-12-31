@@ -762,6 +762,15 @@ class SqliteAuditLog:
             ).fetchone()
         return None if row is None or row[0] == KILL_RELEASED_ACTION else str(row[0])
 
+    def tail(self, limit: int) -> list[AuditEntry]:
+        """The newest `limit` entries, oldest first. By position, not by `count()`: a purged log
+        has fewer rows than its highest `seq`."""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT seq FROM audit_log ORDER BY seq DESC LIMIT 1 OFFSET ?", (limit,)
+            ).fetchone()
+            return self.entries(since_seq=int(row[0]) if row else 0, limit=limit)
+
     def entries(self, *, since_seq: int = 0, limit: int = 100) -> list[AuditEntry]:
         with self._lock:
             rows = self._conn.execute(

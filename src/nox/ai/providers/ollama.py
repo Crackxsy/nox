@@ -202,6 +202,10 @@ class OllamaProvider:
 
     # -- giving the graphics memory to games -----------------------------------------------------
 
+    @property
+    def game_running(self) -> bool:
+        return bool(self._games)
+
     def game_started(self, process: str) -> None:
         """A watched game runs: free the graphics memory without holding up the caller."""
         self._games.add(process.lower())

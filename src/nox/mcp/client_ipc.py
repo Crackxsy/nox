@@ -67,7 +67,11 @@ def register_mcp_client_ipc(registry: RequestRegistry, manager: McpServerManager
             raise IpcError(ERR_PERMISSION, exc.reason) from exc
 
     async def list_servers(_ctx: RequestContext, _payload: EmptyPayload) -> dict[str, Any]:
-        return {"sandboxed": manager.sandboxed, "servers": manager.status()}
+        return {
+            "sandboxed": manager.sandboxed,
+            "unsandboxed": manager.unsandboxed,
+            "servers": manager.status(),
+        }
 
     async def add(ctx: RequestContext, payload: ServerAdd) -> dict[str, Any]:
         await require_pin(ctx, payload.pin, "mcp.servers.add")

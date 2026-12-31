@@ -365,6 +365,12 @@ class McpServerManager:
     def sandboxed(self) -> bool:
         return bool(getattr(self._launcher, "sandboxed", False))
 
+    @property
+    def unsandboxed(self) -> bool:
+        """Local programs are started without a sandbox (`mcp.allow_unsandboxed`); False also
+        when there is none and they are refused."""
+        return not self.sandboxed and not str(getattr(self._launcher, "refusal", "") or "")
+
     def server_ids(self) -> list[str]:
         return sorted(self._servers)
 

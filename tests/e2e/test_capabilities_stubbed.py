@@ -89,7 +89,9 @@ class StubCore:
         if name == "secrets.set":
             return {"ok": True}
         if name == "mcp.servers.list":
-            return {"sandboxed": False, "servers": self.servers}
+            # No sandbox, and user.yaml allows programs anyway: they really run unisolated. Without
+            # `unsandboxed` the core refuses them instead, and the page says that.
+            return {"sandboxed": False, "unsandboxed": True, "servers": self.servers}
         if name == "mcp.servers.add":
             self.servers.append(
                 {

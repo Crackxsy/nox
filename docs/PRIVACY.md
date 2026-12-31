@@ -258,6 +258,29 @@ speaks it at the start when voice is ready. A choice that cannot
 be written still applies, you are told, and the next start takes the strictest state. Panic switches
 to offline; that too stays, also after Resume and a restart, until you choose another level.
 
+## Work mode
+
+The mode **Work** (dashboard, or said to this computer: "Arbeitsmodus" / "work mode") puts the
+`work` profile in force. While it is, the cloud is closed for the conversation as well as for
+tools: only the local model answers, and neither the conversation nor facts from it are stored.
+Because nothing is stored, a follow-up question does not know the answer before it. The mode and
+its profile survive a restart. Leaving it ("Arbeitsmodus aus" said on its own, or another mode in the dashboard)
+opens both again; what was said in work mode is not there to be sent anywhere. The `offline`
+profile closes the cloud for the conversation in the same way. Without a local model Nox can only
+answer its built-in commands in work mode.
+
+A cloud answer under way when `work` or `offline` takes over is interrupted, as in private mode.
+Only you lift the two: by voice, in the dashboard or with your own preset's phrase or button. A
+starting game or stream, a scheduled preset or a model running a preset changes nothing about them.
+The same goes for words that may not be yours, such as chat while Nox controls a paired PC. While a
+game runs, the local model stays off the graphics card, in work mode too.
+
+## Chat mood
+
+With `stream.twitch.chat_mood` (off unless you turn it on) the Twitch plugin checks whether several
+viewers are cheering. For that it holds, in memory and for half a minute, who wrote and whether it
+was cheering. What it passes on is the word "hype": no name, no text, nothing is stored.
+
 ## Private mode
 
 Private mode is a switch you turn on for one conversation. While it is on, Nox uses **local

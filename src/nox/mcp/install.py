@@ -73,6 +73,8 @@ class McpRuntime:
         self.prewarm_task: asyncio.Task[None] | None = None
         self._cloud_allowed = cloud_allowed
         self._tool_loop = tool_loop
+        #: As of the last change seen: a change while already closed must not end a local turn.
+        self._cloud_was_allowed = True
         self._unsubs: list[Callable[[], None]] = []
 
     def watch(self, core: Any) -> None:
@@ -80,14 +82,26 @@ class McpRuntime:
             core.security.killswitch.register_stop_hook("mcp.session", self._on_kill),
             core.bus.subscribe(E.SYSTEM_STARTED, self._on_started),
             core.bus.subscribe(E.PRIVACY_MODE_CHANGED, self._on_privacy),
+            # A security profile closes the cloud too ("work", "offline"): no privacy mode
+            # changes then, only the assistant mode and the capture state.
+            core.bus.subscribe(E.SYSTEM_MODE_CHANGED, self._on_profile),
+            core.bus.subscribe(E.PRIVACY_CAPTURE_CHANGED, self._on_profile),
         ]
+
+    async def _on_profile(self, event: Event) -> None:
+        if self._cloud_allowed():
+            self._cloud_was_allowed = True
+        elif self._cloud_was_allowed:
+            await self._on_privacy(event)
 
     async def _on_privacy(self, _event: Event) -> None:
         """Private or offline from now on: a cloud model must stop mid-turn, not at the next one.
         Open turns end (their tokens die, running calls are cancelled) and the answer in progress
         is interrupted; the gate refuses any call that still arrives."""
         if self._cloud_allowed():
+            self._cloud_was_allowed = True
             return
+        self._cloud_was_allowed = False
         loop = self._tool_loop()
         try:
             if loop is not None:

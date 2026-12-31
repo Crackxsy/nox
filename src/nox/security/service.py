@@ -63,6 +63,16 @@ def _revoke_command_grants_on_change(
         bus.subscribe(E.PRIVACY_MODE_CHANGED, on_privacy)
 
 
+def _announce_profile_changes(privacy: PrivacyService, bus: EventBus | None) -> None:
+    """A mode switch can close or reopen the cloud, so the indicators are told."""
+
+    async def on_mode(_event: Event) -> None:
+        await privacy.announce_profile()
+
+    if bus is not None:
+        bus.subscribe(E.SYSTEM_MODE_CHANGED, on_mode)
+
+
 class SecurityContext:
     """Every security service of one running core, plus the wiring between them."""
 
@@ -170,6 +180,8 @@ class SecurityContext:
             initial_profile=security.profile,
             session_id=session_id,
         )
+        privacy.bind_profile(engine.active_profile)
+        _announce_profile_changes(privacy, bus)
         _revoke_command_grants_on_change(engine, killswitch, bus)
         # An explicit argument narrows the list further; otherwise the global one from the
         # configuration applies. Without this the configured list was never wired at all.
