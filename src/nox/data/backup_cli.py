@@ -7,7 +7,6 @@ console.
 
 from __future__ import annotations
 
-import shutil
 from collections.abc import Callable
 from pathlib import Path
 
@@ -21,8 +20,15 @@ from nox.data.backup import (
     purge_backups,
 )
 from nox.data.backup_files import extract_files, is_complete, read_summary, sources_for
-from nox.data.backup_service import BackupManager
-from nox.data.recovery import DAMAGED_DIR, acknowledge, discard_staging, restore_backup
+from nox.data.backup_service import MIN_KEPT, BackupManager
+from nox.data.recovery import (
+    DAMAGED_DIR,
+    NOTICE_FILE,
+    acknowledge,
+    discard_staging,
+    purge_set_aside,
+    restore_backup,
+)
 
 __all__ = [
     "SET_ASIDE_FOLDERS",
@@ -132,13 +138,21 @@ def _set_aside(manager: BackupManager) -> list[Path]:
     return found
 
 
+def _expiry(manager: BackupManager) -> str:
+    """Which copies stay past the age limit, in words."""
+    policy = manager.policy
+    if not policy.enabled:
+        return "the newest one too"
+    return f"the newest {min(MIN_KEPT, policy.keep_count)} automatic ones stay"
+
+
 def show_status(manager: BackupManager, say: Say) -> int:
     policy = manager.policy
     say(f"Backup folder: {manager.backups_dir}")
     say(
         f"Automatic: {'on' if policy.enabled else 'off'}, every {policy.interval_hours} h, "
         f"at most {policy.keep_count} kept, deleted after {policy.max_age_days} days "
-        "(the newest one stays)"
+        f"({_expiry(manager)})"
     )
     backups = manager.backups()
     say(f"Backups: {len(backups)}" + (f", newest {_line(backups[0])}" if backups else ""))
@@ -147,6 +161,11 @@ def show_status(manager: BackupManager, say: Say) -> int:
         say(
             f"Kept past {policy.max_age_days} days: {expired.name} - the last complete notes and "
             "settings, until a newer zip holds the vault again"
+        )
+    if manager.unreadable():
+        say(
+            f"{NOTICE_FILE} cannot be read: no backups and no rotation until "
+            "nox backup acknowledge (the file is kept aside)"
         )
     notice = manager.notice()
     if notice is not None:
@@ -165,7 +184,11 @@ def show_status(manager: BackupManager, say: Say) -> int:
 
 
 def acknowledge_notice(manager: BackupManager, say: Say) -> int:
-    done = acknowledge(manager.db_path.parent)
+    try:
+        done = acknowledge(manager.db_path.parent)
+    except OSError as exc:
+        say(f"Not acknowledged: {type(exc).__name__}: {exc}")
+        return 1
     say("Acknowledged." if done else "There is no unread notice.")
     return 0
 
@@ -235,10 +258,7 @@ def purge(
         removed = purge_backups(manager.backups_dir)
         discard_staging(manager.db_path)  # a copy an interrupted restore left behind
         if damaged:
-            for name in SET_ASIDE_FOLDERS:
-                folder = manager.db_path.parent / name
-                if folder.is_dir():
-                    shutil.rmtree(folder)
+            purge_set_aside(manager.db_path)
     except OSError as exc:
         say(f"Not everything was deleted: {type(exc).__name__}: {exc}")
         return 1

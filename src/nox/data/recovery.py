@@ -14,7 +14,8 @@ damaged one.
 
 Whatever happened is written to `recovery.json` next to the database, before any file moves, so an
 interrupted recovery is finished at the next start and the notice survives restarts until the user
-acknowledges it.
+acknowledges it. A notice that is there but cannot be read counts as unread: backups and rotation
+rest until the user acknowledges it, which keeps the file aside (`nox backup acknowledge`).
 
 A restored database is older than the one it replaces. Trust that was withdrawn in between must not
 come back with it, so every paired device, node certificate, open pairing code, recording consent
@@ -53,11 +54,15 @@ __all__ = [
     "DAMAGED_DIR",
     "NOTICE_FILE",
     "DatabaseUnavailableError",
+    "NoticeUnreadableError",
     "RecoveryNotice",
     "acknowledge",
     "load_notice",
     "notice_text",
+    "notice_unreadable",
     "prepare_database",
+    "purge_set_aside",
+    "read_notice",
     "restore_backup",
     "revoke_restored_trust",
     "save_notice",
@@ -112,7 +117,12 @@ class RecoveryNotice(BaseModel):
         return self.restricted and self.pending
 
 
-def load_notice(database_dir: Path) -> RecoveryNotice | None:
+class NoticeUnreadableError(RuntimeError):
+    """`recovery.json` is there and cannot be read: what it said is unknown."""
+
+
+def read_notice(database_dir: Path) -> RecoveryNotice | None:
+    """The notice on record, None when there is none. Raises `NoticeUnreadableError`."""
     path = database_dir / NOTICE_FILE
     try:
         return RecoveryNotice.model_validate_json(path.read_text(encoding="utf-8"))
@@ -120,26 +130,84 @@ def load_notice(database_dir: Path) -> RecoveryNotice | None:
         return None
     except (OSError, ValueError, ValidationError) as exc:
         log.error("db.recovery_notice_unreadable", error=type(exc).__name__)
+        raise NoticeUnreadableError(type(exc).__name__) from exc
+
+
+def load_notice(database_dir: Path) -> RecoveryNotice | None:
+    """`read_notice`, with an unreadable notice as none; see `notice_unreadable`."""
+    try:
+        return read_notice(database_dir)
+    except NoticeUnreadableError:
         return None
 
 
-def save_notice(database_dir: Path, notice: RecoveryNotice) -> None:
-    database_dir.mkdir(parents=True, exist_ok=True)
-    path = database_dir / NOTICE_FILE
+def notice_unreadable(database_dir: Path) -> bool:
+    try:
+        read_notice(database_dir)
+    except NoticeUnreadableError:
+        return True
+    return False
+
+
+def _write_atomically(path: Path, text: str) -> None:
+    """All or nothing, also when the process or the power goes in the middle of it."""
+    path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(path.name + ".tmp")
-    temporary.write_text(notice.model_dump_json(indent=2), encoding="utf-8")
+    with temporary.open("w", encoding="utf-8") as handle:
+        handle.write(text)
+        handle.flush()
+        os.fsync(handle.fileno())
     os.replace(temporary, path)
+
+
+def save_notice(database_dir: Path, notice: RecoveryNotice) -> None:
+    _write_atomically(database_dir / NOTICE_FILE, notice.model_dump_json(indent=2))
 
 
 def acknowledge(database_dir: Path, *, now: datetime | None = None) -> bool:
     """The user has seen the notice. False when there was nothing to acknowledge."""
-    notice = load_notice(database_dir)
+    moment = now or datetime.now(UTC)
+    try:
+        notice = read_notice(database_dir)
+    except NoticeUnreadableError:
+        # Kept, not deleted: it may be the only record of where the damaged files are.
+        path = database_dir / NOTICE_FILE
+        os.replace(path, path.with_name(f"{path.name}.unreadable-{moment:%Y%m%dT%H%M%S%fZ}"))
+        return True
     if notice is None or not notice.pending:
         return False
-    save_notice(
-        database_dir, notice.model_copy(update={"acknowledged_at": now or datetime.now(UTC)})
-    )
+    save_notice(database_dir, notice.model_copy(update={"acknowledged_at": moment}))
     return True
+
+
+def _is_link(path: Path) -> bool:
+    return path.is_symlink() or path.is_junction()
+
+
+def purge_set_aside(db_path: Path) -> int:
+    """Delete the databases Nox moved out of the way. Returns how many files went.
+
+    Only files with the database's own names, inside the folders below `damaged/` and
+    `replaced/`; anything else there stays, and a link is never followed.
+    """
+    removed = 0
+    for name in (DAMAGED_DIR, _REPLACED_DIR):
+        base = db_path.parent / name
+        if not base.is_dir() or _is_link(base):
+            continue
+        for folder in list(base.iterdir()):
+            if not folder.is_dir() or _is_link(folder):
+                continue
+            for suffix in ("", *SIDE_FILES):
+                file = folder / (db_path.name + suffix)
+                if file.is_file():
+                    file.unlink()
+                    removed += 1
+            with contextlib.suppress(OSError):  # not empty: something of the user's is in it
+                folder.rmdir()
+        with contextlib.suppress(OSError):
+            base.rmdir()
+    return removed
 
 
 def notice_text(notice: RecoveryNotice, language: str) -> str:

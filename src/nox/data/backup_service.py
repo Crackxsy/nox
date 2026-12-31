@@ -4,9 +4,11 @@
 a timer whether a backup is due; the copy itself runs in a worker thread, so the event loop - and
 the heartbeat on it - never waits for it.
 
-Rotation is also the retention promise: a backup older than `backup.max_age_days` is deleted
-(the newest one always stays), so something you deleted is gone from the backups after that many
-days at the latest, as long as Nox runs with automatic backups on.
+Rotation is also the retention promise: a backup older than `backup.max_age_days` is deleted, so
+something you deleted leaves the backups after that many days of Nox running. With automatic
+backups on, the newest one and the newest `MIN_KEPT` Nox made by itself stay however old they are -
+after a long pause there is more than one state to go back to - and make way as new ones follow.
+With automatic backups off nothing follows, so every copy expires, the newest too.
 """
 
 from __future__ import annotations
@@ -34,6 +36,7 @@ from nox.data.backup import (
     list_archives,
     list_backups,
     prune_backups,
+    purge_backups,
 )
 from nox.data.backup_files import (
     FileSources,
@@ -41,13 +44,21 @@ from nox.data.backup_files import (
     is_complete,
     read_summary,
 )
-from nox.data.recovery import RecoveryNotice, load_notice
+from nox.data.recovery import (
+    RecoveryNotice,
+    discard_staging,
+    load_notice,
+    notice_unreadable,
+    purge_set_aside,
+)
 
-__all__ = ["BACKUP_COMPONENT", "BackupManager", "BackupScheduler"]
+__all__ = ["BACKUP_COMPONENT", "MIN_KEPT", "BackupManager", "BackupScheduler"]
 
 log = get_logger(__name__)
 
 BACKUP_COMPONENT = "data.backup"
+#: Automatic copies that stay past their age while automatic backups are on (at most `keep_count`).
+MIN_KEPT = 3
 #: The first look after a start: late enough that it does not compete with the boot.
 INITIAL_DELAY_S = 60.0
 #: How often the scheduler looks. Short against the interval, so a PC that slept catches up soon.
@@ -100,6 +111,11 @@ class BackupManager:
         notice = self.notice()
         return notice is not None and notice.holds_backups
 
+    def unreadable(self) -> bool:
+        """The notice cannot be read, so whether the database is a stand-in is unknown: no
+        backup and no rotation - only the extra copy before an update, which displaces nothing."""
+        return notice_unreadable(self.db_path.parent)
+
     def create(self, kind: BackupKind) -> BackupInfo:
         """Make a verified backup, then rotate. Rotation only ever follows a good new copy."""
         with self._lock:
@@ -107,6 +123,11 @@ class BackupManager:
                 raise BackupError(
                     "the database is an empty stand-in after a recovery; restore a backup "
                     "(nox backup restore latest) or acknowledge the notice first"
+                )
+            if kind != "pre-migration" and self.unreadable():
+                raise BackupError(
+                    "recovery.json cannot be read, so backups rest; see nox backup status, then "
+                    "nox backup acknowledge"
                 )
             try:
                 info = create_backup(self.db_path, self.backups_dir, kind, now=self._clock())
@@ -143,8 +164,24 @@ class BackupManager:
         with self._lock:
             return self._rotate()
 
+    def purge(self) -> int:
+        """Delete every backup and every database set aside, on the user's request. Returns how
+        many files went. Refused while the copies are held: they are then the only good ones."""
+        with self._lock:
+            if self.held() or self.unreadable():
+                raise BackupError("the backups are held until the recovery notice is read")
+            try:
+                removed = purge_backups(self.backups_dir)
+                removed += purge_set_aside(self.db_path)
+                discard_staging(self.db_path)  # a copy an interrupted restore left behind
+            except OSError as exc:
+                log.error("backup.purge_failed", error=f"{type(exc).__name__}: {exc}")
+                raise BackupError(f"not every backup was deleted: {type(exc).__name__}") from exc
+            log.info("backup.purged", files=removed)
+            return removed
+
     def _rotate(self) -> list[Path]:
-        if self.held():
+        if self.held() or self.unreadable():
             return []
         complete: Path | None = None
         keep_expired = False
@@ -163,6 +200,8 @@ class BackupManager:
                 protect=self._protected(),
                 keep_archive=complete,
                 keep_expired=keep_expired,
+                min_keep=MIN_KEPT,
+                expire_newest=not self.policy.enabled,
             )
         except OSError as exc:
             self.last_error = f"rotation failed: {type(exc).__name__}"
@@ -173,8 +212,9 @@ class BackupManager:
         return removed
 
     def _last_complete_archive(self) -> Path | None:
-        """The newest zip with nothing left out."""
-        if not self._includes_files():
+        """The newest zip with nothing left out. With automatic backups off none is kept back:
+        every copy then expires."""
+        if not self._includes_files() or not self.policy.enabled:
             return None
         return next((zip_ for zip_ in list_archives(self.backups_dir) if is_complete(zip_)), None)
 
@@ -211,7 +251,9 @@ class BackupManager:
         return {before[0].path} if before else set()
 
     def due(self) -> bool:
-        if not self.policy.enabled or not self.db_path.is_file() or self.held():
+        if not self.policy.enabled or not self.db_path.is_file():
+            return False
+        if self.held() or self.unreadable():
             return False
         backups = self.backups()
         if not backups:
@@ -231,6 +273,9 @@ class BackupManager:
     def status(self) -> tuple[HealthStatus, str]:
         """For the health page, which needs no authentication: a fixed code
         (`nox.core.health_reasons`); what lies behind it goes to the local log, never a path."""
+        if self.unreadable():
+            detail = "recovery.json cannot be read: nox backup acknowledge"
+            return HealthStatus.LIMITED, note_detail(BACKUP_COMPONENT, "backup_failed", detail)
         notice = self.notice()
         if notice is not None and notice.pending:
             code = "db_started_empty" if notice.restricted else "db_restored"
