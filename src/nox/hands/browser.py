@@ -48,6 +48,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import re
 import ipaddress
 import os
 import shutil
@@ -65,6 +66,7 @@ from nox.core.logging import get_logger
 from nox.hands.capture_files import CaptureFolderError, capture_files, protected_folder
 from nox.sandbox.netguard import BlockedAddress, NetGuard, resolve_all
 from nox.sandbox.proxy import EgressProxy, Resolver, StreamPair
+from nox.security.reserved import untrusted_text
 from nox.security.model import Risk
 from nox.tools.registry import ToolRegistry, ToolSpec
 
@@ -115,6 +117,9 @@ _ELEMENT_IS_MASKED_JS = """
 _ACT_JS = (
     """
 (el, [action, origin, text, secretOnly]) => {
+  if (!el.isConnected) {
+    throw new Error('nox-element-gone');
+  }
   if (window.location.origin !== origin) {
     throw new Error('nox-origin-mismatch:' + window.location.origin);
   }
@@ -149,6 +154,40 @@ _ACT_JS = (
 }
 """
 )
+
+
+#: What `browser.read` numbers, so that nobody has to guess a CSS selector.
+_ELEMENTS = (
+    "input:not([type=hidden]), textarea, select, button, summary, "
+    "[role=button], [contenteditable=true]"
+)
+#: Looked at, and listed, at most.
+_MAX_LOOKED_AT = 200
+_MAX_ELEMENTS = 60
+_MAX_LABEL = 80
+
+#: What an element is called, never what was typed into it.
+_DESCRIBE_JS = """
+(el) => {
+  const tag = el.tagName.toLowerCase();
+  const type = (el.getAttribute('type') || (tag === 'input' ? 'text' : '')).toLowerCase();
+  const pressed = tag === 'input' && ['submit', 'button', 'reset'].includes(type);
+  const kind = tag === 'button' || pressed || el.getAttribute('role') === 'button' ? 'button'
+    : tag === 'input' ? type : tag;
+  const named = el.labels && el.labels.length ? el.labels[0].innerText : '';
+  const label = el.getAttribute('aria-label') || named || el.getAttribute('placeholder')
+    || (pressed ? el.value : '') || (kind === 'button' || tag === 'summary' ? el.innerText : '')
+    || el.getAttribute('title') || el.getAttribute('name') || el.id || '';
+  return {kind, label: label.trim()};
+}
+"""
+#: A selector that stands for an element of one listing: `element:<listing>:<number>`.
+_MARK = re.compile(r"element:(\d+):(\d+)")
+
+
+def _is_numbered(selector: str) -> bool:
+    """A number from `browser.read` (no CSS selector starts with a digit) or its bound form."""
+    return selector.strip().isdecimal() or _MARK.fullmatch(selector) is not None
 
 
 @dataclass(frozen=True, slots=True)
@@ -254,6 +293,9 @@ class BrowserSession:
         self._pw: Any = None
         self._context: Any = None
         self._page: Any = None
+        #: The elements the last `read` numbered, and which listing that was.
+        self._marks: list[tuple[Any, str]] = []
+        self._listing = 0
         self._proxy: EgressProxy | None = None
         #: Requests the guards refused since the last navigation began (url, reason).
         self.blocked: list[tuple[str, str]] = []
@@ -413,6 +455,7 @@ class BrowserSession:
         async with self._lock:
             page = await self._ensure()
             self.blocked.clear()
+            self._forget()  # the numbers belong to the page that goes away
             try:
                 response = await page.goto(url, wait_until="domcontentloaded")
             except Exception as exc:  # noqa: BLE001 - Playwright raises its own Error types
@@ -427,6 +470,41 @@ class BrowserSession:
                 "title": await page.title(),
             }
 
+    async def _number(self, page: Any) -> list[dict[str, Any]]:
+        """Number the visible fields and buttons; the numbers hold until the next listing."""
+        self._forget()
+        listed: list[dict[str, Any]] = []
+        for element in (await page.query_selector_all(_ELEMENTS))[:_MAX_LOOKED_AT]:
+            if len(self._marks) >= _MAX_ELEMENTS:
+                break
+            if not await element.is_visible():
+                continue
+            found = await element.evaluate(_DESCRIBE_JS)
+            label = untrusted_text(found["label"], _MAX_LABEL)
+            self._marks.append((element, label))
+            listed.append(
+                {"n": len(self._marks), "kind": str(found["kind"])[:20], "label": label}
+            )
+        return listed
+
+    def _forget(self) -> None:
+        self._marks = []
+        self._listing += 1
+
+    def mark(self, selector: str) -> tuple[str, str] | None:
+        """The selector and name of the element a number, or an `element:` selector, stands for
+        in the current listing."""
+        wanted = selector.strip()
+        if wanted.isdecimal():
+            wanted = f"element:{self._listing}:{int(wanted)}"
+        found = _MARK.fullmatch(wanted)
+        if found is None or int(found[1]) != self._listing:
+            return None
+        number = int(found[2])
+        if not 0 < number <= len(self._marks):
+            return None
+        return wanted, self._marks[number - 1][1]
+
     async def read(self, selector: str | None, max_chars: int) -> dict[str, Any]:
         async with self._lock:
             if self._page is None:
@@ -439,6 +517,7 @@ class BrowserSession:
                     "a[href]",
                     "els => els.slice(0, 40).map(a => [a.innerText.trim().slice(0, 80), a.href])",
                 )
+                elements = await self._number(page)
             except Exception as exc:  # noqa: BLE001
                 return {"ok": False, "error": "browser.read_failed", "detail": type(exc).__name__}
             return {
@@ -448,6 +527,7 @@ class BrowserSession:
                 "text": text[:limit],
                 "truncated": len(text) > limit,
                 "links": [{"text": t, "url": h} for t, h in links if page_origin(h)],
+                "elements": elements,
             }
 
     async def screenshot(self, full_page: bool) -> dict[str, Any]:
@@ -476,10 +556,15 @@ class BrowserSession:
         if self._page is None:
             return False
         try:
-            found = self._page.locator(selector)
-            if not await found.count():
-                return False
-            judged = found.first.evaluate(_ELEMENT_IS_MASKED_JS)
+            mark = self.mark(selector)
+            if mark is not None:
+                element = self._marks[int(mark[0].rsplit(":", 1)[1]) - 1][0]
+            else:
+                found = self._page.locator(selector)
+                if not await found.count():
+                    return False
+                element = found.first
+            judged = element.evaluate(_ELEMENT_IS_MASKED_JS)
             return await asyncio.wait_for(judged, timeout=2.0) is True
         except Exception:  # noqa: BLE001 - a bad selector or a page on its way out
             return False
@@ -501,7 +586,13 @@ class BrowserSession:
                     "detail": f"the page is on {actual or 'no web origin'}, not {expected}",
                 }
             self.blocked.clear()
-            target = page.locator(selector).first
+            if _is_numbered(selector):
+                mark = self.mark(selector)
+                if mark is None:
+                    return _stale(selector)
+                target = self._marks[int(mark[0].rsplit(":", 1)[1]) - 1][0]
+            else:
+                target = page.locator(selector).first
             # The check above is for a clear message; the authority is the in-page assertion in
             # `_ACT_JS`, atomic with the action. A submit navigates; a click may: wait for it.
             wait_ms = {"submit": 15_000, "click": 2_000}.get(action, 0)
@@ -516,6 +607,9 @@ class BrowserSession:
                     acted = True
             except Exception as exc:  # noqa: BLE001 - Playwright raises its own Error types
                 if not acted:
+                    gone = ("nox-element-gone", "context was destroyed", "not attached")
+                    if any(sign in str(exc) for sign in gone):
+                        return {"ok": False, "error": "browser.page_changed"}
                     if "nox-field-changed" in str(exc):
                         # The text was hidden because the field took a secret; it no longer does.
                         return {"ok": False, "error": "browser.page_changed"}
@@ -574,6 +668,15 @@ class BrowserSession:
 
 class BrowserUnavailable(RuntimeError):  # noqa: N818 - a state, like SandboxUnavailable
     """Playwright or its Chromium is not installed (or cannot start) on this machine."""
+
+
+def _stale(selector: str) -> dict[str, Any]:
+    """A number the current listing does not have, or one of an earlier listing."""
+    if selector.strip().isdecimal():
+        detail = "no element has that number; read the page again"
+        return {"ok": False, "error": "browser.no_element", "detail": detail}
+    detail = "the page was listed again since; read it and ask again"
+    return {"ok": False, "error": "browser.page_changed", "detail": detail}
 
 
 def _no_capture(detail: str) -> dict[str, Any]:
@@ -727,6 +830,11 @@ def register_browser_tools(registry: ToolRegistry, session: BrowserSession) -> N
         if session.current_url:
             payload["page_url"] = session.current_url
         payload.pop("secret_field", None)  # only the element itself may say so
+        selector = str(payload.get("selector", ""))
+        mark = session.mark(selector) if _is_numbered(selector) else None
+        if mark is not None:
+            # Bound to this listing, and named for the person who is asked.
+            payload["selector"], payload["element"] = mark
         if payload.get("text"):
             selector = str(payload.get("selector", ""))
             payload["secret_field"] = await session.is_secret_field(selector)
@@ -741,7 +849,7 @@ def register_browser_tools(registry: ToolRegistry, session: BrowserSession) -> N
         ),
         (
             "browser.read",
-            "Text and links of the page open in Nox's browser.",
+            "Text, links and numbered fields of the open page.",
             ReadInput,
             read,
             lambda _p: session.current_url,
@@ -768,8 +876,8 @@ def register_browser_tools(registry: ToolRegistry, session: BrowserSession) -> N
             )
         )
     actions: list[tuple[str, type[BaseModel], str]] = [
-        ("click", ClickInput, "Click an element (CSS selector) on the open page."),
-        ("type", TypeInput, "Fill a text field (CSS selector) on the open page."),
+        ("click", ClickInput, "Click an element, by its number from browser.read."),
+        ("type", TypeInput, "Fill a field, by its number from browser.read."),
         (
             "submit",
             ClickInput,

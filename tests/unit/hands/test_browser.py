@@ -131,6 +131,11 @@ class FakeWeb:
                     '<input id=otp autocomplete="section-a one-time-code">'
                     "<input id=password-search type=text>",
                     "/img-lan": '<title>Img</title><img src="http://10.0.0.7/pixel.png">',
+                    "/search": "<title>Suche</title><form method=post action=/send>"
+                    "<label for=a>Suchbegriff</label><input id=a name=q>"
+                    "<input type=password name=p placeholder=Kennwort value=versteckt>"
+                    "<input type=hidden name=h><input name=s style=display:none>"
+                    "<button>Suchen</button></form>",
                     "/script-lan": "<title>Script</title><script>"
                     "fetch('http://lan.test/steal').catch(() => {});</script>",
                 }
@@ -684,3 +689,116 @@ async def test_tools_report_unavailable_honestly(monkeypatch: pytest.MonkeyPatch
     assert result["error"] == "browser.unavailable" and "playwright install" in result["detail"]
     with contextlib.suppress(Exception):
         await session.close()
+
+
+# ---- numbered elements ---------------------------------------------------------------------------
+
+
+def _tool(session: BrowserSession, name: str) -> Any:
+    registry = ToolRegistry()
+    register_browser_tools(registry, session)
+    spec = registry.get(name)
+    assert spec is not None
+
+    async def call(**arguments: Any) -> tuple[dict[str, Any], dict[str, Any]]:
+        payload = spec.input_model.model_validate(arguments).model_dump()
+        if spec.prepare is not None:
+            await spec.prepare(payload)
+        shown = spec.preview(payload) if spec.preview is not None else payload
+        return await spec.handler(payload), shown
+
+    return call
+
+
+@pytestmark_browser
+async def test_read_numbers_the_visible_fields_and_buttons(session: BrowserSession) -> None:
+    await session.open("http://public.test/search")
+
+    read = await session.read(None, 1000)
+
+    assert read["elements"] == [
+        {"n": 1, "kind": "text", "label": "Suchbegriff"},
+        {"n": 2, "kind": "password", "label": "Kennwort"},
+        {"n": 3, "kind": "button", "label": "Suchen"},
+    ]
+    assert "versteckt" not in str(read)
+
+
+@pytestmark_browser
+async def test_an_element_is_used_by_its_number_and_named_in_the_question(
+    session: BrowserSession, fake_web: FakeWeb
+) -> None:
+    await session.open("http://public.test/search")
+    await session.read(None, 1000)
+    origin = "http://public.test"
+
+    typed, shown = await _tool(session, "browser.type")(origin=origin, selector="1", text="hallo")
+    sent, button = await _tool(session, "browser.click")(origin=origin, selector="3")
+
+    assert typed["ok"], typed
+    assert shown["element"] == "Suchbegriff" and shown["text"] == "hallo"
+    assert sent["ok"] and sent["title"] == "Danke"
+    assert button["element"] == "Suchen"
+    assert ("POST", "public.test", "/send", "q=hallo&p=versteckt&h=&s=") in fake_web.requests
+
+
+@pytestmark_browser
+async def test_the_text_for_a_numbered_secret_field_is_not_shown(session: BrowserSession) -> None:
+    await session.open("http://public.test/search")
+    await session.read(None, 1000)
+
+    _, shown = await _tool(session, "browser.type")(
+        origin="http://public.test", selector="2", text="geheim"
+    )
+
+    assert "geheim" not in str(shown)
+
+
+@pytestmark_browser
+async def test_a_number_is_only_good_for_the_listing_it_came_from(
+    session: BrowserSession, fake_web: FakeWeb
+) -> None:
+    """Between the question and the action the page may be listed again: the same number may
+    then mean something else."""
+    await session.open("http://public.test/search")
+    await session.read(None, 1000)
+    registry = ToolRegistry()
+    register_browser_tools(registry, session)
+    spec = registry.get("browser.click")
+    assert spec is not None and spec.prepare is not None
+    payload = {"origin": "http://public.test", "selector": "3"}
+    await spec.prepare(payload)
+
+    await session.read(None, 1000)
+    answer = await spec.handler(payload)
+
+    assert answer["error"] == "browser.page_changed"
+    assert not [r for r in fake_web.requests if r[0] == "POST"]
+
+
+@pytestmark_browser
+@pytest.mark.parametrize("change", ["el => el.remove()", None])
+async def test_a_gone_element_or_page_is_not_acted_on(
+    session: BrowserSession, change: str | None
+) -> None:
+    await session.open("http://public.test/search")
+    await session.read(None, 1000)
+    click = _tool(session, "browser.click")
+    if change is None:
+        await session.open("http://public.test/form")
+    else:
+        await session._page.eval_on_selector("button", change)
+
+    answer, _ = await click(origin="http://public.test", selector="3")
+
+    assert not answer["ok"] and answer["error"] in ("browser.page_changed", "browser.no_element")
+
+
+@pytestmark_browser
+async def test_an_unknown_number_is_told(session: BrowserSession) -> None:
+    await session.open("http://public.test/search")
+    await session.read(None, 1000)
+
+    answer, _ = await _tool(session, "browser.click")(origin="http://public.test", selector="99")
+
+    assert answer["error"] == "browser.no_element"

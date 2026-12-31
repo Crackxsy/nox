@@ -277,6 +277,8 @@ what is and is not covered.
   included, and a web address opens in your own browser. Nox asks first and names what will open;
   a name that fits several programs starts none. Uninstallers are left out, and no program gets
   arguments.
+- **Web pages in Nox's own browser**: reading a page lists its fields and buttons with numbers;
+  Nox clicks and fills them by number, and the question names the element, not the number.
 - **Windows and programs**: Nox can tell you what is running and what is open, bring a window to
   the front, minimise it, or ask a program to close the way its X button does. Closing and ending a
   program ask you first. Windows' own session processes, Nox itself and a running game are out of
