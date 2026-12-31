@@ -78,8 +78,14 @@ class HandsRuntime:
     senses: Senses | None = None
     #: The age limit on stored pictures, where the senses are not there to enforce it.
     retention: CaptureRetention | None = None
+    #: Keeps the Home Assistant addresses current, beside the event loop.
+    lookups: asyncio.Task[None] | None = None
 
     async def stop(self) -> None:
+        if self.lookups is not None:
+            self.lookups.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self.lookups
         if self.senses is not None:
             self.senses.close()
         if self.retention is not None:
@@ -108,7 +114,8 @@ class _HomeAssistantAddresses(Set[str]):
 
     The host may get another address while Nox runs (DHCP, a changed DNS record), so it is looked
     up again once the last answer is older than `HA_LOOKUP_TTL_S`. Earlier addresses stay refused,
-    and a failed look-up forgets nothing.
+    and a failed look-up forgets nothing. On a running event loop `keep_current` does the looking,
+    so that nothing there waits for a name server; without it, whoever asks does.
     """
 
     def __init__(self, host: str, port: int) -> None:
@@ -116,13 +123,28 @@ class _HomeAssistantAddresses(Set[str]):
         self._port = port
         self._seen: set[str] = set()
         self._looked_at: float | None = None
+        self._kept = False
+
+    def _look_up(self) -> set[str]:
+        with contextlib.suppress(OSError, ValueError):
+            return {str(ip) for ip in resolve_all(self._host, self._port)}
+        return set()
+
+    async def keep_current(self) -> None:
+        self._kept = True
+        try:
+            while True:
+                await asyncio.sleep(HA_LOOKUP_TTL_S)
+                self._seen |= await asyncio.to_thread(self._look_up)
+        finally:
+            self._kept = False
 
     def _current(self) -> set[str]:
-        now = time.monotonic()
-        if self._looked_at is None or now - self._looked_at >= HA_LOOKUP_TTL_S:
-            self._looked_at = now
-            with contextlib.suppress(OSError, ValueError):
-                self._seen |= {str(ip) for ip in resolve_all(self._host, self._port)}
+        if not self._kept:
+            now = time.monotonic()
+            if self._looked_at is None or now - self._looked_at >= HA_LOOKUP_TTL_S:
+                self._looked_at = now
+                self._seen |= self._look_up()
         return self._seen
 
     def __contains__(self, address: object) -> bool:
@@ -261,6 +283,12 @@ def install(core: CoreLike) -> ExtensionRuntime:
     else:
         runtime.retention = CaptureRetention(captures, data)
         runtime.retention.start()
+
+    # Without a loop there is nothing to hold up: the addresses are looked up where they are asked.
+    with contextlib.suppress(RuntimeError):
+        loop = asyncio.get_running_loop()
+        addresses = cast(_HomeAssistantAddresses, guard.home_assistant_ips)
+        runtime.lookups = loop.create_task(addresses.keep_current(), name="nox-ha-addresses")
 
     _report_weak_sandbox(core)
     log.info(

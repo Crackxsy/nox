@@ -3,7 +3,9 @@ after it moves to another address, and the weaker sandbox is accepted only until
 
 from __future__ import annotations
 
+import asyncio
 import ipaddress
+import threading
 from datetime import date, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -15,6 +17,7 @@ from nox.core.config import HomeConfig
 from nox.core.config.hands import HandsConfig
 from nox.hands import install as hands
 from nox.sandbox.netguard import BlockedAddress
+from tests.unit.fakes import wait_until
 
 TODAY = date(2031, 3, 10)
 # Literals only: nothing here connects or looks anything up.
@@ -64,6 +67,17 @@ def test_a_new_home_assistant_address_is_refused_too(
     assert _refused(guard, SECOND), "a failed lookup forgets nothing"
 
 
+class _NoRetention:
+    def __init__(self, *_args: Any) -> None:
+        pass
+
+    def start(self) -> None:
+        pass
+
+    def close(self) -> None:
+        pass
+
+
 def _factory(monkeypatch: pytest.MonkeyPatch, config: Any) -> tuple[Any, list[dict[str, Any]], Any]:
     built: list[dict[str, Any]] = []
     captured: list[Any] = []
@@ -73,18 +87,11 @@ def _factory(monkeypatch: pytest.MonkeyPatch, config: Any) -> tuple[Any, list[di
         built.append(kwargs)
         return object()
 
-    class Retention:
-        def __init__(self, *_args: Any) -> None:
-            pass
-
-        def start(self) -> None:
-            pass
-
     monkeypatch.setattr(hands, "make_sandbox", make)
     monkeypatch.setattr(
         hands, "register_shell_tools", lambda _r, factory, _s: captured.append(factory)
     )
-    monkeypatch.setattr(hands, "CaptureRetention", Retention)
+    monkeypatch.setattr(hands, "CaptureRetention", _NoRetention)
     monkeypatch.setattr(hands, "trusted_folder", lambda _p: Path("."))
     config.paths = SimpleNamespace(runtime_dir=".")
     core = SimpleNamespace(
@@ -152,3 +159,39 @@ def test_a_date_that_is_none_is_rejected() -> None:
 
 def test_without_the_weak_sandbox_nothing_is_said() -> None:
     assert HandsConfig().weak_sandbox_notice() == ""
+
+
+async def test_the_address_is_looked_up_beside_the_event_loop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A name server that is slow to answer must not hold up everything else Nox does."""
+    looked_up_on: list[int] = []
+    current = [FIRST]
+
+    def resolve(_host: str, _port: int) -> list[Any]:
+        looked_up_on.append(threading.get_ident())
+        return [ipaddress.ip_address(current[0])]
+
+    monkeypatch.setattr(hands, "resolve_all", resolve)
+    monkeypatch.setattr(hands, "HA_LOOKUP_TTL_S", 0.01)
+    monkeypatch.setattr(hands, "CaptureRetention", _NoRetention)
+    monkeypatch.setattr(hands, "trusted_folder", lambda _p: Path("."))
+    monkeypatch.setattr(hands, "make_sandbox", lambda **_k: object())
+    seen: list[Any] = []
+    monkeypatch.setattr(hands, "register_shell_tools", lambda _r, factory, _s: seen.append(factory))
+    config = _config()
+    config.paths = SimpleNamespace(runtime_dir=".")
+    core = SimpleNamespace(config=config, tool_registry=object(), security=None, db=None)
+    runtime = hands.install(core)
+    try:
+        at_start = len(looked_up_on)
+        current[0] = SECOND
+        await wait_until(lambda: len(looked_up_on) > at_start, what="the next look-up")
+        await asyncio.sleep(0.05)
+        seen[0]()  # asks for the addresses, on the loop
+        assert threading.get_ident() not in looked_up_on[at_start:]
+    finally:
+        await runtime.stop()
+    after = len(looked_up_on)
+    await asyncio.sleep(0.05)
+    assert len(looked_up_on) == after, "stopped with the extension"
