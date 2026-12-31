@@ -167,7 +167,7 @@ _MAX_ELEMENTS = 60
 _MAX_LABEL = 80
 
 #: What an element is called, never what was typed into it.
-_DESCRIBE_JS = """
+_DESCRIBE_JS = r"""
 (el) => {
   const tag = el.tagName.toLowerCase();
   const type = (el.getAttribute('type') || (tag === 'input' ? 'text' : '')).toLowerCase();
@@ -175,10 +175,11 @@ _DESCRIBE_JS = """
   const kind = tag === 'button' || pressed || el.getAttribute('role') === 'button' ? 'button'
     : tag === 'input' ? type : tag;
   const named = el.labels && el.labels.length ? el.labels[0].innerText : '';
-  const label = el.getAttribute('aria-label') || named || el.getAttribute('placeholder')
-    || (pressed ? el.value : '') || (kind === 'button' || tag === 'summary' ? el.innerText : '')
-    || el.getAttribute('title') || el.getAttribute('name') || el.id || '';
-  return {kind, label: label.trim()};
+  const face = pressed ? el.value : kind === 'button' || tag === 'summary' ? el.innerText : '';
+  const seen = (face || named || el.getAttribute('placeholder') || '').replace(/\s+/g, ' ').trim();
+  const aria = (el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+  const label = seen || aria || el.getAttribute('title') || el.getAttribute('name') || el.id || '';
+  return {kind, label: label.trim(), aria};
 }
 """
 #: A selector that stands for an element of one listing: `element:<listing>:<number>`.
@@ -481,6 +482,11 @@ class BrowserSession:
                 continue
             found = await element.evaluate(_DESCRIBE_JS)
             label = untrusted_text(found["label"], _MAX_LABEL)
+            # What the page calls it for screen readers is page text too: both are named, so
+            # that neither can stand in for the other in the question.
+            aria = untrusted_text(found["aria"], _MAX_LABEL)
+            if aria and aria.casefold() != label.casefold():
+                label = f"{label} (aria-label: {aria})"
             self._marks.append((element, label))
             listed.append({"n": len(self._marks), "kind": str(found["kind"])[:20], "label": label})
         return listed

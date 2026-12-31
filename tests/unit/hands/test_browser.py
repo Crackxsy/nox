@@ -136,6 +136,12 @@ class FakeWeb:
                     "<input type=password name=p placeholder=Kennwort value=versteckt>"
                     "<input type=hidden name=h><input name=s style=display:none>"
                     "<button>Suchen</button></form>",
+                    "/aria": "<title>Shop</title>"
+                    '<button aria-label="Seite schliessen">Jetzt\n kaufen</button>'
+                    '<input type=submit value=Bestellen aria-label="Abbrechen">'
+                    '<label for=m>Nachricht</label><input id=m aria-label="Suche">'
+                    '<button aria-label="Menue"></button>'
+                    '<button aria-label="Weiter">Weiter</button>',
                     "/script-lan": "<title>Script</title><script>"
                     "fetch('http://lan.test/steal').catch(() => {});</script>",
                 }
@@ -802,3 +808,24 @@ async def test_an_unknown_number_is_told(session: BrowserSession) -> None:
     answer, _ = await _tool(session, "browser.click")(origin="http://public.test", selector="99")
 
     assert answer["error"] == "browser.no_element"
+
+
+@pytestmark_browser
+async def test_an_element_is_named_by_what_is_seen_and_by_its_other_name(
+    session: BrowserSession,
+) -> None:
+    """A page can call a button one thing for the eye and another for the listing: the question
+    must not show only the second."""
+    await session.open("http://public.test/aria")
+
+    read = await session.read(None, 1000)
+    _, shown = await _tool(session, "browser.click")(origin="http://public.test", selector="1")
+
+    assert [element["label"] for element in read["elements"]] == [
+        "Jetzt kaufen (aria-label: Seite schliessen)",
+        "Bestellen (aria-label: Abbrechen)",
+        "Nachricht (aria-label: Suche)",
+        "Menue",
+        "Weiter",
+    ]
+    assert shown["element"] == "Jetzt kaufen (aria-label: Seite schliessen)"
