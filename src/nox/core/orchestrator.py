@@ -101,6 +101,12 @@ class MarkingGate(Protocol):
     async def handle(self, text: str, language: str, conversation: str) -> str | None: ...
 
 
+class HomeCommands(Protocol):
+    """Carries out a short home command; `None`: not one, the sentence goes on."""
+
+    async def handle(self, text: str, language: str, conversation: str) -> str | None: ...
+
+
 class RecordedTurn(NamedTuple):
     """One turn of the history, with whether it was said while cloud models were not allowed."""
 
@@ -386,6 +392,9 @@ class Orchestrator:
     #: Set by `nox.media.install`: spoken playback commands (`nox.media.intent`). Asked after
     #: the settings gate.
     music_gate: MarkingGate | None = None
+    #: Set by `nox.home.install`: short home commands without a model (`nox.home.gate`). Asked
+    #: after the music gate, and only for words that are the owner's.
+    home_gate: HomeCommands | None = None
     #: Set by `NoxCore`: tones, movements and the silent receipt (`nox.core.feedback`).
     feedback: Feedback | None = None
     #: Set by `nox.capabilities.install` so that everything reachable from the dashboard is
@@ -1003,6 +1012,19 @@ class Orchestrator:
             spoken = await self.music_gate.handle(text, language, turn.conversation)
             if spoken is not None:
                 turn.fast_path = "music"
+                return await self._deliver_fast_path(
+                    turn,
+                    spoken,
+                    language,
+                    speak=speak_enabled,
+                    on_chunk=on_chunk,
+                    started=started,
+                )
+
+        if self.home_gate is not None and not (satellite or follow_up or untrusted):
+            spoken = await self.home_gate.handle(text, language, turn.conversation)
+            if spoken is not None:
+                turn.fast_path = "home"
                 return await self._deliver_fast_path(
                     turn,
                     spoken,

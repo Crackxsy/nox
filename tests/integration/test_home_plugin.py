@@ -281,6 +281,21 @@ async def test_a_light_toggle_from_the_dashboard_reaches_home_assistant(
     assert ha_server.service_calls[-1]["service"] == "turn_on"
 
 
+async def test_a_spoken_sentence_switches_without_a_model(
+    core: NoxCore, ha_server: FakeHomeAssistant
+) -> None:
+    await _wait_state(core, PluginState.RUNNING)
+    await _wait_connected(core)
+    async with asyncio.timeout(10):
+        turn = await core.orchestrator.handle_text(
+            "Licht in der Küche aus", language="de", channel="voice", speak=False
+        )
+    assert turn.fast_path == "home" and turn.response == "Licht aus."
+    call = ha_server.service_calls[-1]
+    assert (call["domain"], call["service"]) == ("light", "turn_off")
+    assert call["target"] == {"entity_id": ["light.kueche"]}
+
+
 @pytest.mark.network
 async def test_real_home_assistant_connection() -> None:
     """Skipped until the maintainer points Nox at a real instance and passes a real token in

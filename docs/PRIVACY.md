@@ -434,7 +434,9 @@ not listed either. This is deliberately too strict ("Store" contains "tor"). Wit
 registry or without any name, such a device is not listed at all. It is enforced in `src/nox/home/boundary.py` and in the plugin that uses it, not by
 an instruction in a prompt: a control a text field can talk its way past is not a control.
 
-**Short commands.** A sentence that is matched without a model (`home.command`) moves lights, media
+**Short commands.** A sentence that is matched without a model (`home.command`, and what you say
+or type to Nox yourself - never a satellite, a follow-up without the name or a turn Nox treats as
+untrusted) moves lights, media
 players and thermostats, a switch only if it reports the device class `outlet`, and a cover only if
 it reports `awning`, `blind`, `curtain`, `shade` or `shutter` and its name says so too ("Rollo",
 "Markise"). Every other switch, cover or scene is left to the normal way through the chat, where the
