@@ -24,7 +24,9 @@ from dataclasses import dataclass
 
 __all__ = [
     "CORNER_MARGIN_PX",
+    "DEFAULT_SIZE",
     "MIN_VISIBLE_FRACTION",
+    "SIZES",
     "Monitor",
     "Rect",
     "corrected_rect",
@@ -37,6 +39,9 @@ __all__ = [
 MIN_VISIBLE_FRACTION = 0.5
 #: Gap between the window and the monitor's edge when Nox picks the position.
 CORNER_MARGIN_PX = 24
+#: The figure's size steps: how much the window and the page in it are scaled.
+SIZES: dict[str, float] = {"small": 0.8, "medium": 1.0, "large": 1.4}
+DEFAULT_SIZE = "medium"
 
 
 @dataclass(frozen=True, slots=True)

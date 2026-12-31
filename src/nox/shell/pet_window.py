@@ -19,6 +19,10 @@ where GPU compositing under a transparent, click-through, always-on-top window m
 `QTWEBENGINE_CHROMIUM_FLAGS` when the `QApplication` is constructed, so `nox.shell.app.run` sets it
 before that call; this module only documents and consumes the resulting behaviour.
 
+Size: three steps (`pet_layout.SIZES`), applied by scaling the window and the page's zoom together,
+so the figure, its chips and the caption grow as one, without a reload. A right click asks the
+shell for its size menu instead of the browser's.
+
 Placement and quiet: the window opens on `pet.default_monitor` unless its saved position is still
 on a screen, is pulled back whenever it ends up off the screens that exist (a monitor unplugged, a
 smaller resolution, a drag too far), and can be told that a game is running so the page draws at
@@ -40,7 +44,15 @@ from PySide6.QtWidgets import QWidget
 
 from nox.shell import win32
 from nox.shell.logutil import get_logger
-from nox.shell.pet_layout import Monitor, Rect, corrected_rect, initial_rect, without_monitor
+from nox.shell.pet_layout import (
+    DEFAULT_SIZE,
+    SIZES,
+    Monitor,
+    Rect,
+    corrected_rect,
+    initial_rect,
+    without_monitor,
+)
 from nox.shell.runtime import ShellState
 
 log = get_logger(__name__)
@@ -97,9 +109,13 @@ class PetWindow(QWidget):
         on_moved: Callable[[int, int], None] | None = None,
         default_monitor: str = "left",
         monitors: Callable[[], list[Monitor]] = qt_monitors,
+        on_menu: Callable[[QPoint], None] | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
+        self._on_menu = on_menu
+        self._base_size = (state.width, state.height)
+        self._zoom = SIZES.get(state.size, SIZES[DEFAULT_SIZE])
         self._on_moved = on_moved
         self._default_monitor = default_monitor
         self._monitors = monitors
@@ -117,9 +133,10 @@ class PetWindow(QWidget):
         # user went back to.
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
         self.setWindowTitle("Nox")
-        self.resize(state.width, state.height)
+        width, height = self._scaled()
+        self.resize(width, height)
         saved = (state.x, state.y) if state.x is not None and state.y is not None else None
-        placed = initial_rect(saved, (state.width, state.height), default_monitor, monitors())
+        placed = initial_rect(saved, (width, height), default_monitor, monitors())
         if placed is not None:
             self.move(placed.x, placed.y)
 
@@ -128,7 +145,10 @@ class PetWindow(QWidget):
         self.view.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.view.page().setBackgroundColor(Qt.GlobalColor.transparent)
         self.view.settings().setAttribute(QWebEngineSettings.WebAttribute.ShowScrollBars, False)
-        self.view.setGeometry(0, 0, state.width, state.height)
+        self.view.setGeometry(0, 0, width, height)
+        self.view.setZoomFactor(self._zoom)
+        self.view.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.view.customContextMenuRequested.connect(self._ask_for_menu)
         self.view.loadFinished.connect(self._on_load_finished)
         self._watch_screens()
 
@@ -147,11 +167,36 @@ class PetWindow(QWidget):
     def _on_load_finished(self, ok: bool) -> None:
         self._install_filter(ok)
         if ok:
+            self.view.setZoomFactor(self._zoom)  # Chromium keeps a zoom per page origin
             self._push_frames()  # a reloaded page starts from its defaults again
 
     def resizeEvent(self, event: object) -> None:  # noqa: N802 - Qt API
         self.view.setGeometry(0, 0, self.width(), self.height())
         super().resizeEvent(event)  # type: ignore[arg-type]
+
+    # -- size ------------------------------------------------------------------------------------
+
+    def _scaled(self) -> tuple[int, int]:
+        width, height = self._base_size
+        return round(width * self._zoom), round(height * self._zoom)
+
+    def set_size(self, name: str) -> None:
+        """Change the size step: the figure keeps standing where it stood (bottom middle)."""
+        self._zoom = SIZES.get(name, SIZES[DEFAULT_SIZE])
+        width, height = self._scaled()
+        x = self.x() + (self.width() - width) // 2
+        y = self.y() + self.height() - height
+        self.resize(width, height)
+        self.view.setGeometry(0, 0, width, height)  # a hidden window gets no resize event
+        self.view.setZoomFactor(self._zoom)
+        self.move(x, y)
+        self.keep_visible(notify=False)
+        if self._on_moved is not None:
+            self._on_moved(self.x(), self.y())
+
+    def _ask_for_menu(self, at: QPoint) -> None:
+        if self._on_menu is not None:
+            self._on_menu(self.view.mapToGlobal(at))
 
     # -- placement -------------------------------------------------------------------------------
 
