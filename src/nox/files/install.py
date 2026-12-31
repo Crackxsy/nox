@@ -23,7 +23,7 @@ from nox.core.extension import ExtensionRuntime
 from nox.core.logging import get_logger
 from nox.files.recycle import available as recycle_available
 from nox.files.roots import Protection, default_protection
-from nox.files.tools import register_file_tools
+from nox.files.tools import Show, register_file_tools
 from nox.tools.registry import ToolRegistry
 
 log = get_logger(__name__)
@@ -68,7 +68,9 @@ def install(core: CoreLike) -> ExtensionRuntime:
         return None
 
     settings: Any = lambda: core.config.files  # noqa: E731 - read per call, so a live apply lands
-    show = os.startfile if sys.platform == "win32" else None
+    show: Show | None = None
+    if sys.platform == "win32":  # an `if`: mypy narrows it on every platform, a ternary it does not
+        show = os.startfile
     register_file_tools(core.tool_registry, settings, lambda: _protection(core), show=show)
     log.info(
         "files.installed",
