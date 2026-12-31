@@ -337,7 +337,7 @@ class OutgoingGuard:
 
     def speech(self, request: TtsRequest) -> TtsRequest | None:
         text = self.spoken(request.text, request.language)
-        if text is None:
+        if text is None or (request.text.strip() and not text.strip()):
             return None
         if text == request.text:
             return request

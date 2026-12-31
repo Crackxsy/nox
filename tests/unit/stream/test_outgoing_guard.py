@@ -496,3 +496,9 @@ def test_harmless_markup_is_still_said_and_sent() -> None:
 
     assert guard.spoken("Das ist **wirklich** gut.", "de") == "Das ist wirklich gut."
     assert guard.tool_refusal("twitch.twitch.chat.send", {"text": "**GG** an alle!"}) is None
+
+
+def test_a_sentence_of_nothing_but_markup_is_not_sent_to_the_voice() -> None:
+    request = TtsRequest(utterance_id="u1", text="***", language="de")
+
+    assert Setup().guard.speech(request) is None
