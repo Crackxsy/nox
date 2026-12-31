@@ -8,6 +8,11 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 
 ## [Unreleased]
 
+### Added (removing a second PC)
+
+- `nox-node unpair` signs a PC off at the Nox at home and deletes its key; uninstalling a node
+  asks whether to do that. A Nox that cannot be reached is named, to remove the device there.
+
 ### Fixed (release checks)
 
 - A release manifest dated after the last day of the key that signed it is refused, also when
