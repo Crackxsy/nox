@@ -933,7 +933,7 @@ def register_browser_data_tools(registry: ToolRegistry, session: BrowserSession)
     registry.register(
         ToolSpec(
             name="browserdata.size",
-            description="How much Nox's own browser keeps on disk (cookies, cache, site storage).",
+            description="Size of Nox's browser data. Cookies, cache and site storage.",
             input_model=NoInput,
             risk=Risk.READ,
             handler=size,
@@ -944,8 +944,8 @@ def register_browser_data_tools(registry: ToolRegistry, session: BrowserSession)
     registry.register(
         ToolSpec(
             name="browserdata.delete",
-            description="Delete what Nox's own browser keeps: cookies, cache and site storage. "
-            "Signs Nox out of every website. The user's own browser is not touched.",
+            description="Delete Nox's browser data. Cookies, cache and site storage go and Nox is "
+            "signed out of every website. The user's own browser is not touched.",
             input_model=NoInput,
             risk=Risk.MEDIUM,
             handler=delete,

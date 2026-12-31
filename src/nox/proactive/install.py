@@ -170,8 +170,8 @@ def _register_tools(core: _Core, service: ProactiveService) -> None:
         ToolSpec(
             name="proactive.notification.dismiss",
             description=(
-                "Dismiss a notification by id so it stops showing as active/unread. Security "
-                "and data-loss notices are only dismissed by the person."
+                "Dismiss a notification by id. It stops showing as unread; security and "
+                "data-loss notices are only dismissed by the person."
             ),
             input_model=NotificationDismissRequest,
             risk=Risk.LOW,
