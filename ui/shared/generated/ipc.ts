@@ -410,6 +410,7 @@ export interface CaptureChanged {
 export interface KillSwitch {
   by: string;
   reason?: string;
+  panic?: boolean;
 }
 
 export interface PermissionRequested {

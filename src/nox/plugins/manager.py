@@ -457,6 +457,8 @@ class PluginRecord:
     restarts: int = 0
     restart_times: list[float] = field(default_factory=list)
     stopping: bool = False
+    #: What this worker answered about a panic before it was stopped (`plugin.stop`).
+    panic_outcome: str = ""
     monitor: asyncio.Task[None] | None = None
     registered: asyncio.Event = field(default_factory=asyncio.Event)
 
@@ -1003,6 +1005,7 @@ class PluginManager:
         env["NOX_PLUGINS_DIR"] = str(rec.path.parent)
         command = [*self._worker_command, "--plugin", rec.plugin_id]
         rec.stopping = False
+        rec.panic_outcome = ""
         rec.registered = asyncio.Event()
         if rec.origin == ORIGIN_SELF_BUILT:
             # Code a model wrote: only ever inside the sandbox, never as a user-rights process.
@@ -1152,12 +1155,13 @@ class PluginManager:
         timeout = ack_timeout_s or self.settings.stop_ack_timeout_s
         if rec.client_id is not None:
             try:
-                await asyncio.wait_for(
+                answer = await asyncio.wait_for(
                     self._hub.request(
                         rec.client_id, WORKER_STOP_REQUEST, {"reason": reason}, timeout=timeout
                     ),
                     timeout=timeout,
                 )
+                rec.panic_outcome = str(answer.get("panic") or "") or rec.panic_outcome
             except (TimeoutError, IpcError, asyncio.CancelledError, OSError) as exc:
                 log.warning("plugin.stop_not_acked", plugin=rec.plugin_id, error=type(exc).__name__)
         await self._terminate(rec)

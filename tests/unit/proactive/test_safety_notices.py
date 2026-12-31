@@ -108,13 +108,13 @@ async def test_a_missing_privacy_scene_is_told_once_and_shown(language: str, wor
     assert relay.speaker.calls == []  # Nox's voice may be on stream
 
 
-async def test_a_panic_with_a_known_missing_scene_is_reported() -> None:
-    """The stop ends the OBS plugin before the panic event: the core says it from what it knows."""
+async def test_a_panic_is_answered_once_from_what_became_of_the_switch() -> None:
     relay = Relay()
     await relay.send(E.OBS_PRIVACY_SCENE_CHECKED, **_missing())
+    await relay.send(E.OBS_PRIVACY_SCENE_CHECKED, **_missing(missing=False, panic=True))
     await relay.send(E.SECURITY_PANIC, by="hotkey", reason="t")
 
-    assert len(relay.texts) == 2 and "OBS" in relay.texts[1]
+    assert len(relay.texts) == 2 and "NICHT" in relay.texts[1].upper()
 
 
 async def test_a_panic_says_nothing_about_obs_once_the_scene_is_there() -> None:

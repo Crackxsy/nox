@@ -7,7 +7,8 @@ the hooks run, so a hook that fails cannot cost us the record that the kill happ
 results are appended in a second entry. `engage()` never raises.
 
 `panic()` is `engage()` plus privacy offline, the panic flag and `security.panic`, which hides the
-pet.
+pet. The stop hooks end what listens for `security.panic`, so the kill event and
+`stopping_for_panic` already say that it is a panic.
 
 `resume()` needs `pin_ok=True` after a security-path kill - tamper, a broken audit chain, panic.
 After a user-initiated kill (tray, hotkey, UI, dashboard, voice) the explicit request is enough.
@@ -96,6 +97,8 @@ class KillSwitchService:
         self._reason = ""
         self._security_path = False
         self._panic = False
+        #: The stop asked for last is a panic (`stopping_for_panic`).
+        self._for_panic = False
         #: Engaged by what was read at construction, not by anything that happened since.
         self._restored = False
         #: How often `engage` ran, so a resume can tell that a stop arrived while it waited.
@@ -146,6 +149,11 @@ class KillSwitchService:
         return self._stops
 
     @property
+    def stopping_for_panic(self) -> bool:
+        """For a stop hook: whether the stop it runs for is a panic."""
+        return self._for_panic
+
+    @property
     def engaged_at(self) -> datetime | None:
         return self._engaged_at
 
@@ -174,6 +182,7 @@ class KillSwitchService:
         # Sticky while engaged: a user kill on top of a security-path kill must not clear the flag.
         self._security_path = by_security_path or (already and self._security_path)
         self._panic = panic or (already and self._panic)
+        self._for_panic = panic
         self._engaged = True
         self._engaged_at = self._clock()
         self._origin = origin
@@ -203,9 +212,8 @@ class KillSwitchService:
         # The event goes out first: the permission engine, the UI and the workers all react to it,
         # and every millisecond here is a millisecond in which something may still act.
         try:
-            await publish(
-                self._bus, E.SECURITY_KILL_SWITCH, KillSwitchPayload(by=origin, reason=reason)
-            )
+            payload = _kill_event(origin, reason, panic=self._for_panic)
+            await publish(self._bus, E.SECURITY_KILL_SWITCH, payload)
         except Exception as exc:  # noqa: BLE001 - the kill switch must never raise
             failure = f"{failure}; {type(exc).__name__}: {exc}".lstrip("; ")
             log.exception("security.kill_switch_publish_error")
@@ -282,11 +290,13 @@ class KillSwitchService:
 
     async def _reassert_now(self) -> None:
         self._keep()
+        # A panic read from disk was acted on when it was pressed: nobody has to do that again.
+        self._for_panic = self._panic and not self._restored
         try:
             await publish(
                 self._bus,
                 E.SECURITY_KILL_SWITCH,
-                KillSwitchPayload(by=self._origin, reason=self._reason),
+                _kill_event(self._origin, self._reason, panic=self._for_panic),
             )
             if self._panic:
                 await publish(
@@ -455,6 +465,12 @@ class KillSwitchService:
             task.result()
         except Exception:  # noqa: BLE001
             log.exception("security.panic_error")
+
+
+def _kill_event(by: str, reason: str, *, panic: bool) -> dict[str, Any]:
+    """The payload of `security.kill_switch`; `panic` is named only when it is one."""
+    event = KillSwitchPayload(by=by, reason=reason, panic=panic)
+    return event.model_dump(mode="json", exclude=None if panic else {"panic"})
 
 
 def _parsed(stamp: str) -> datetime | None:
