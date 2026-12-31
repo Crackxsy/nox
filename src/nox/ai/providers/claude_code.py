@@ -440,8 +440,8 @@ class ClaudeCodeProvider:
             async with contextlib.aclosing(chunks) as inner:
                 async for chunk in inner:
                     yield chunk
-        except ProviderLimitedError:
-            raise  # already noted by whoever recognised it
+        except (ProviderLimitedError, CloudWithheldError):
+            raise  # already noted by whoever recognised it, or nothing is wrong with Claude
         except ProviderError as exc:
             self._note_failure(exc)
             raise

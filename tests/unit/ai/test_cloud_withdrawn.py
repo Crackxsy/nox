@@ -11,11 +11,15 @@ from pathlib import Path
 import psutil
 import pytest
 
+from nox.ai import router as router_module
 from nox.ai.base import AiChunk, AiRequest, AiResponse, AiRole
+from nox.ai.cloudlog import CloudCall
 from nox.ai.config import AiConfig, ClaudeCodeConfig
 from nox.ai.errors import NoProviderAvailableError
 from nox.ai.providers.claude_code import ClaudeCodeProvider
+from nox.ai.providers.claude_session import ClaudeSession
 from nox.ai.router import DefaultRouter
+from nox.mcp.install import McpRuntime
 
 from .conftest import FakeBus, FakeProvider, make_request
 
@@ -189,3 +193,74 @@ async def test_nothing_left_to_answer_says_it_is_the_privacy_mode() -> None:
         async with asyncio.timeout(3):
             await asyncio.gather(_switch_off(cloud, switch), router.complete(_asked()))
     assert cloud.ended
+
+
+SESSION_CLI = Path(__file__).with_name("fake_claude.py")
+
+
+@pytest.mark.parametrize("ending", ["", " FEHLER"], ids=["result", "error-result"])
+@pytest.mark.parametrize("word", ["THINK", "PAUSE"], ids=["before-first-word", "after-first-word"])
+async def test_a_halted_session_turn_is_no_normal_end(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, word: str, ending: str
+) -> None:
+    """Going private interrupts the warm session (`McpRuntime`), whose result line arrives before
+    the router's own check is due."""
+    monkeypatch.setattr(router_module, "CLOUD_RECHECK_S", 3600.0)  # only the halt ends the turn
+    sent, spoke = asyncio.Event(), asyncio.Event()
+    real_send = ClaudeSession.send
+
+    async def send(session: ClaudeSession, message: str) -> None:
+        await real_send(session, message)
+        sent.set()
+
+    monkeypatch.setattr(ClaudeSession, "send", send)
+    calls: list[CloudCall] = []
+    claude = ClaudeCodeProvider(
+        ClaudeCodeConfig(),
+        command_override=[sys.executable, str(SESSION_CLI)],
+        workdir=tmp_path,
+        recorder=calls.append,
+    )
+    switch = Switch()
+    local = FakeProvider("ollama", text="lokal")
+    router = DefaultRouter([claude, local], FakeBus(), AiConfig().router, cloud_allowed=switch)
+    runtime = McpRuntime(None, claude, cloud_allowed=switch)  # type: ignore[arg-type]
+    chunks: list[AiChunk] = []
+
+    def asked(text: str) -> AiRequest:
+        metadata = {"language": "de", "session_id": "talk"}
+        return make_request(text, role=AiRole.REASON, timeout_s=30.0, metadata=metadata)
+
+    async def collect(text: str) -> None:
+        async for chunk in router.stream(asked(text)):
+            chunks.append(chunk)
+            if chunk.delta:
+                spoke.set()
+
+    try:
+        async with asyncio.timeout(20):
+            turn = asyncio.create_task(collect(word + ending))
+            await (spoke if word == "PAUSE" else sent).wait()
+            await asyncio.sleep(0.2)  # the router waits for the next line
+            switch.cloud = False
+            await runtime._on_privacy(None)  # type: ignore[arg-type]
+            await turn
+
+        text = "".join(chunk.delta for chunk in chunks)
+        if word == "THINK":
+            assert text == "lokal"
+        else:
+            assert text.startswith("Halb") and "nicht mehr erlaubt" in text
+            assert local.stream_calls == 0
+        assert chunks[-1].done
+        # Nothing went wrong with Claude: no session failure, no health complaint.
+        assert claude.conversation.failures == 0 and claude._failure == ""
+        assert [call.outcome for call in calls] == ["cancelled"]
+
+        pid, switch.cloud = claude.conversation.pid, True
+        chunks.clear()
+        await collect("Neu")
+        assert "".join(chunk.delta for chunk in chunks) == "Hallo Welt."
+        assert claude.conversation.pid == pid
+    finally:
+        await claude.conversation.close()

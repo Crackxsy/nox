@@ -15,7 +15,7 @@ from typing import Protocol
 
 from nox.ai._log import get_logger
 from nox.ai.billing import CostKind
-from nox.ai.errors import ProviderLimitedError, ProviderTimeoutError
+from nox.ai.errors import CloudWithheldError, ProviderLimitedError, ProviderTimeoutError
 
 __all__ = ["CloudCall", "CloudRecorder", "audit_recorder", "record_call", "recorded"]
 
@@ -73,6 +73,8 @@ def recorded(
     call = CloudCall(reason=reason, model=model, cost=cost, chars_in=chars_in)
     try:
         yield call
+    except CloudWithheldError:
+        raise  # given up for the privacy settings: stays "cancelled", nothing failed
     except ProviderLimitedError:
         call.outcome = "limited"
         raise

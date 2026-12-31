@@ -676,6 +676,12 @@ class PersistentClaude:
                         # The answer is complete (also after a halt): nothing is left to drain.
                         self._dirty = False
                         limit = self._limit_of(item, refusal)
+                        call.model = parser.model or call.model
+                        call.input_units = item.tokens_in
+                        call.output_units = item.tokens_out
+                        # A halt (privacy switch) ends the turn with a result line too, ahead of
+                        # the router's own check: no answer, and no failure of the session.
+                        self._refuse_withheld(request)
                         if api_error is not None and limit is None and not parts:
                             # The CLI's sentence about a failed request: an error, not an answer.
                             raise self._error_for(api_error.error or api_error.text)
@@ -692,9 +698,6 @@ class PersistentClaude:
                             raise ProviderLimitedError(
                                 PROVIDER_ID, told or item.error or "usage limit reached", limit
                             )
-                        call.model = parser.model or call.model
-                        call.input_units = item.tokens_in
-                        call.output_units = item.tokens_out
                         self._finish(session, request, item, parts, started, first_token_ms)
                         call.outcome = "limited" if limit is not None else "ok"
                         break
@@ -702,7 +705,7 @@ class PersistentClaude:
             self._abandon(session)
             raise
         except CloudWithheldError:
-            finished = True  # nothing was sent: there is no answer to stop
+            finished = True  # nothing was sent, or the result is in: there is no answer to stop
             raise
         except ProviderLimitedError:
             raise  # the session is fine: the plan is used up, not the process broken
