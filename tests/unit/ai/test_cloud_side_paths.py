@@ -131,6 +131,12 @@ async def test_coding_sessions_are_recorded_when_they_start_and_end() -> None:
     await bus.publish(Event(name=E.CODING_SESSION_ENDED, payload=ended))
     await bus.publish(Event(name=E.CODING_SESSION_ENDED, payload=ended))  # said twice, once kept
 
+    await bus.publish(Event(name=E.CODING_SESSION_STARTED, payload={"session_id": "b"}))
+    billed = {"session_id": "b", "reason": "stopped", "cost": "extra_usage"}
+    await bus.publish(Event(name=E.CODING_SESSION_FAILED, payload=billed))
+    assert calls.pop().cost is CostKind.EXTRA_USAGE  # what it really cost, not what was meant
+    calls.pop()
+
     assert [(c.reason, c.chars_in, c.outcome) for c in calls] == [
         ("coding_session_start", 0, "ok"),
         ("coding_session", 20, "ok"),

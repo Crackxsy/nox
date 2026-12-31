@@ -38,13 +38,14 @@ from nox.ai.billing import (
     PAID_BLOCKED,
     UNVERIFIED,
     CostKind,
+    billed_by,
     cost_kind,
-    is_paid_key_source,
     without_paid_env,
 )
 from nox.ai.cloudlog import CloudRecorder, recorded
 from nox.ai.config import ClaudeCodeConfig
 from nox.ai.errors import (
+    CloudWithheldError,
     ProviderError,
     ProviderLimitedError,
     ProviderTimeoutError,
@@ -132,6 +133,8 @@ class ClaudeCodeProvider:
         self._checked_at = self._now()
         #: One login check at a time; a second request waits for the first one's.
         self._checking = asyncio.Lock()
+        self._cloud_gate: Callable[[AiRequest], str] = lambda _request: ""
+        self._limit_listener: Callable[[ProviderLimit], None] | None = None
         #: What a request on this login costs, as last checked.
         self._cost = CostKind.UNKNOWN
         #: What `claude auth status` said: signed in, signed out, or `None` for "could not tell".
@@ -170,6 +173,39 @@ class ClaudeCodeProvider:
         """The CLI's environment: without the variables that cost money, unless allowed."""
         base = self._env if self._env is not None else os.environ
         return dict(base) if self._cfg.allow_paid_usage else without_paid_env(base)
+
+    @property
+    def allow_paid_usage(self) -> bool:
+        return self._cfg.allow_paid_usage
+
+    def spend_refusal(self) -> str:
+        """`nox.ai.billing.SpendGuard`: no way to Claude starts while the plan limit holds."""
+        limit = self.active_limit()
+        return "" if limit is None else describe_limit(limit)
+
+    def note_billed(self, cost: CostKind, resets_at: float | None) -> None:
+        """`nox.ai.billing.SpendGuard`: a call outside the chat path was ended for its cost."""
+        if cost is not CostKind.EXTRA_USAGE:
+            self._note_paid_key()
+            return
+        limit = overage_limit(resets_at, self._now())
+        self._note_limit(limit)
+        if self._limit_listener is not None:
+            self._limit_listener(limit)
+
+    def set_limit_listener(self, listener: Callable[[ProviderLimit], None]) -> None:
+        """Told of a limit met outside the chat path, which the router would not see."""
+        self._limit_listener = listener
+
+    def set_cloud_gate(self, gate: Callable[[AiRequest], str]) -> None:
+        """`gate` says why a request may not go to the cloud right now ("" when it may). Asked
+        right before starting and sending: the checks before that take time."""
+        self._cloud_gate = gate
+        self.conversation.gate = gate
+
+    def _refuse_withheld(self, request: AiRequest) -> None:
+        if reason := self._cloud_gate(request):
+            raise CloudWithheldError(PROVIDER_ID, reason)
 
     async def billing_refusal(self) -> str:
         """Why no request may be sent because it could cost money, "" when one may. Checks the
@@ -482,6 +518,7 @@ class ClaudeCodeProvider:
             raise ProviderError(PROVIDER_ID, "empty prompt", retryable=False)
         exe = self.executable()
         await self._refuse_paid()
+        self._refuse_withheld(request)
         use_model = model or request.metadata.get("model")
         args = [*exe, *self.build_args(system_prompt, model=use_model)]
         timeout_s = min(request.timeout_s, self._cfg.timeout_s)
@@ -498,6 +535,11 @@ class ClaudeCodeProvider:
 
         proc = await self._spawn(args)
         assert proc.stdout is not None and proc.stdin is not None and proc.stderr is not None
+        try:
+            self._refuse_withheld(request)
+        except CloudWithheldError:
+            await _kill(proc)
+            raise
         stderr_task = asyncio.ensure_future(proc.stderr.read(STDERR_CAPTURE_BYTES))
         with recorded(
             self.recorder,
@@ -526,9 +568,10 @@ class ClaudeCodeProvider:
                     if item is None:
                         continue
                     call.model = parser.model or call.model
+                    billed = billed_by(item, allow_paid=self._cfg.allow_paid_usage)
                     if item.overage:
                         call.cost = CostKind.EXTRA_USAGE
-                        if not self._cfg.allow_paid_usage:
+                        if billed is CostKind.EXTRA_USAGE:
                             limit = overage_limit(item.limit_resets_at, self._now())
                             self._note_limit(limit)
                             if not parts:
@@ -541,11 +584,7 @@ class ClaudeCodeProvider:
                             yield AiChunk(request_id=request.request_id, delta=notice)
                             cut = True
                             break
-                    if (
-                        item.kind == "init"
-                        and not self._cfg.allow_paid_usage
-                        and is_paid_key_source(item.api_key_source)
-                    ):
+                    if billed is CostKind.API:
                         self._note_paid_key()
                         call.cost = CostKind.API
                         raise ProviderUnavailableError(PROVIDER_ID, PAID_BLOCKED)

@@ -15,6 +15,8 @@ data, no real session content). Selected by the `FAKE_CLI_MODE` env var:
 - "hang"        - init, one Edit tool_use, then sleeps; writes its own pid to `FAKE_CLI_PIDFILE` so
                    a test can assert the process is actually gone after cancel/kill-switch.
 - "fail_then_hang" - "always_fail" on the first attempt, "hang" when resumed for a repair.
+- "overage"     - init, a rate limit event saying billed extra usage is in use, then sleeps.
+- "paid_key"    - init (the key source from `FAKE_CLI_KEY_SOURCE`), then sleeps.
 - "child"       - "hang", with a process of its own first (its pid in `FAKE_CLI_CHILD_PIDFILE`),
                    as the real CLI has when it searches the workspace.
 
@@ -57,11 +59,24 @@ emit(
         "type": "system",
         "subtype": "init",
         "model": "fake-model",
+        "apiKeySource": os.environ.get("FAKE_CLI_KEY_SOURCE", "none"),
         "session_id": session_id,
         "permissionMode": "acceptEdits",
         "tools": ["Read", "Edit", "Write", "Glob", "Grep"],
     }
 )
+
+if mode in ("overage", "paid_key"):
+    # What is billed on top: the run goes on until the process is ended.
+    if mode == "overage":
+        emit(
+            {
+                "type": "rate_limit_event",
+                "rate_limit_info": {"status": "allowed", "isUsingOverage": True},
+            }
+        )
+    time.sleep(30)
+    sys.exit(0)
 
 if mode == "child":
     child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])

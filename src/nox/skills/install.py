@@ -43,6 +43,12 @@ CORE_NAMESPACES = frozenset(
 )  # fmt: skip
 
 
+def _claude_of(core: Any) -> Any:
+    """The chat provider: it holds the plan limit every way to Claude shares."""
+    providers = getattr(core, "ai_providers", None) or []
+    return next((p for p in providers if p.info.id == "claude_code"), None)
+
+
 class SkillRef(BaseModel):
     id: str = Field(min_length=2, max_length=40)
 
@@ -143,6 +149,7 @@ def install(core: Any) -> SkillsRuntime | None:
             command=core.config.ai.providers.claude_code.command,
             allow_paid_usage=core.config.ai.providers.claude_code.allow_paid_usage,
             recorder=audit_recorder(core.security.audit),
+            guard=_claude_of(core),
             allows_cloud=core.security.privacy.allows_cloud,
             max_turns=cfg.max_turns,
             timeout_s=cfg.build_timeout_s,

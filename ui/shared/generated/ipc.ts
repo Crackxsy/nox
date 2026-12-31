@@ -822,6 +822,8 @@ export interface CodingSessionEnded {
   chars_out?: number;
   input_units?: number;
   output_units?: number;
+  cost?: string;
+  limit_resets_at?: number;
 }
 
 export interface CodingSessionFailed {
@@ -834,6 +836,8 @@ export interface CodingSessionFailed {
   chars_out?: number;
   input_units?: number;
   output_units?: number;
+  cost?: string;
+  limit_resets_at?: number;
 }
 
 export interface ProactiveNotification {

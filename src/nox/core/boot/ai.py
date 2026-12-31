@@ -98,9 +98,15 @@ def free_gpu_for_games(bus: EventBus, providers: list[AiProvider]) -> None:
     bus.subscribe(E.SENSOR_PROCESS_ENDED, ended)
 
 
-def record_coding_sessions(bus: EventBus, recorder: CloudRecorder) -> None:
+def record_coding_sessions(
+    bus: EventBus,
+    recorder: CloudRecorder,
+    *,
+    on_billed: Callable[[CostKind, float | None], None] | None = None,
+) -> None:
     """Coding sessions run in the plugin's own process, which cannot write the audit log: their
-    start and end events are the cloud record (the plugin allows the subscription only)."""
+    start and end events are the cloud record. `on_billed` hears of a session the plugin ended for
+    its cost, so that no other way to Claude starts either."""
     open_sessions: set[str] = set()
 
     async def started(event: Event) -> None:
@@ -117,12 +123,18 @@ def record_coding_sessions(bus: EventBus, recorder: CloudRecorder) -> None:
             return
         open_sessions.discard(session_id)
         outcome = str(data.get("outcome", "error"))
+        try:
+            cost = CostKind(data.get("cost") or CostKind.SUBSCRIPTION)
+        except ValueError:
+            cost = CostKind.UNKNOWN
+        if on_billed is not None and cost in (CostKind.EXTRA_USAGE, CostKind.API):
+            on_billed(cost, data.get("limit_resets_at") or None)
         record_call(
             recorder,
             CloudCall(
                 "coding_session",
                 str(data.get("model", "") or "coding"),
-                CostKind.SUBSCRIPTION,
+                cost,
                 chars_in=int(data.get("chars_in", 0) or 0),
                 chars_out=int(data.get("chars_out", 0) or 0),
                 input_units=data.get("input_units"),

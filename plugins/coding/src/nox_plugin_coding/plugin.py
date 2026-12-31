@@ -15,11 +15,13 @@ Coding).
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, Field
 
+from nox.core.state import PrivacyMode
 from nox.plugins.api import PluginApi
 
 from .review import format_review
@@ -95,6 +97,7 @@ class CodingPlugin:
         self.roots: list[str] = [str(r) for r in api.config.get("filesystem_roots", [])]
         self.runner = SessionRunner(
             command=str(api.config.get("command", "claude")),
+            gate=self._privacy_refusal,
             default_model=api.config.get("model", "sonnet") or None,
             permission_mode=str(api.config.get("permission_mode", DEFAULT_PERMISSION_MODE)),
             allowed_tools=tuple(api.config.get("allowed_tools", DEFAULT_ALLOWED_TOOLS)),
@@ -103,34 +106,74 @@ class CodingPlugin:
             session_timeout_s=float(api.config.get("session_timeout_s", SESSION_TIMEOUT_S)),
         )
         self._unsub_kill_switch: Any = None
+        self._unsubs: list[Any] = []
 
     # -- lifecycle ---------------------------------------------------------------------------
 
     async def start(self) -> None:
         self._unsub_kill_switch = self.api.events.on("security.kill_switch", self._on_kill_switch)
+        self._unsubs = [
+            self.api.events.on("privacy.mode_changed", self._on_privacy_mode),
+            self.api.events.on("security.panic", self._on_privacy_mode),
+            self.api.events.on("ai.provider_limited", self._on_provider_limited),
+        ]
 
     async def stop(self) -> None:
         if self._unsub_kill_switch is not None:
             self._unsub_kill_switch()
             self._unsub_kill_switch = None
+        for unsubscribe in self._unsubs:
+            unsubscribe()
+        self._unsubs = []
         await self.runner.terminate_all(reason="plugin_stop")
 
     # -- security.kill_switch --------------------------------------------------------------------
 
     async def _on_kill_switch(self, _name: str, _payload: dict[str, Any]) -> None:
-        """Terminate every active session's subprocess immediately; report each one as failed so
-        nothing is left silently dangling. Must never raise into the event
-        bus - a failing report here must not block the kill switch itself."""
-        terminated = await self.runner.terminate_all(reason="kill_switch")
+        """Terminate every active session's subprocess immediately."""
+        await self._terminate(
+            "kill_switch",
+            "security.kill_switch engaged",
+            "session terminated by the kill switch",
+        )
+
+    async def _on_privacy_mode(self, _name: str, _payload: dict[str, Any]) -> None:
+        """A switch to private or offline (panic forces offline) ends what is running: it sends
+        the workspace to the cloud for as long as it lives."""
+        if why := self._privacy_refusal():
+            await self._terminate(why, why, "session terminated by the privacy mode")
+
+    async def _on_provider_limited(self, _name: str, payload: dict[str, Any]) -> None:
+        if payload.get("provider") != "claude_code":
+            return
+        try:
+            until = datetime.fromisoformat(str(payload.get("until", "")))
+        except ValueError:
+            return
+        self.runner.block_until(until if until.tzinfo else until.replace(tzinfo=UTC))
+        if payload.get("kind") == "overage":  # what runs now runs on billed extra usage
+            why = "the plan is used up: going on would be billed as extra usage"
+            await self._terminate(why, why, "session terminated by the plan limit")
+
+    def _privacy_refusal(self) -> str:
+        mode = self.api.privacy.mode
+        if mode not in (PrivacyMode.PRIVATE, PrivacyMode.OFFLINE):
+            return ""
+        return f"privacy mode {mode.value} does not allow the cloud"
+
+    async def _terminate(self, reason: str, why: str, detail: str) -> None:
+        """End every active session and report each one, so nothing is left silently dangling.
+        Must never raise into the event bus."""
+        terminated = await self.runner.terminate_all(reason=reason)
         for record in terminated:
             try:
                 await self.api.events.emit(
                     EV_FAILED,
                     {
                         "session_id": record.session_id,
-                        "reason": "security.kill_switch engaged",
+                        "reason": why,
                         "repair_attempts": record.repair_attempts,
-                        "detail": "session terminated by the kill switch",
+                        "detail": detail,
                         **_sizes(record),
                     },
                 )
@@ -265,6 +308,8 @@ def _sizes(record: SessionRecord) -> dict[str, Any]:
         "chars_out": record.chars_out,
         "input_units": record.input_units,
         "output_units": record.output_units,
+        "cost": record.cost,
+        "limit_resets_at": record.limit_resets_at,
     }
 
 

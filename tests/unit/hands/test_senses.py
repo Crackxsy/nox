@@ -74,7 +74,7 @@ class FakeModel:
         self.images: list[bytes] = []
         self.prompts: list[str] = []
 
-    async def describe(self, png: bytes, prompt: str) -> str:
+    async def describe(self, png: bytes, prompt: str, still_allowed: object = None) -> str:
         self.images.append(png)
         self.prompts.append(prompt)
         return f"described by {self.name}"

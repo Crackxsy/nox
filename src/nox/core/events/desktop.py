@@ -174,6 +174,9 @@ class CodingSessionEnded(BaseModel):
     chars_out: int = 0
     input_units: int = 0
     output_units: int = 0
+    #: What it was billed as, and when the plan resets (0: not said).
+    cost: str = "subscription"
+    limit_resets_at: float = 0.0
 
 
 class CodingSessionFailed(BaseModel):
@@ -190,6 +193,9 @@ class CodingSessionFailed(BaseModel):
     chars_out: int = 0
     input_units: int = 0
     output_units: int = 0
+    #: What it was billed as, and when the plan resets (0: not said).
+    cost: str = "subscription"
+    limit_resets_at: float = 0.0
 
 
 class ProactiveNotification(BaseModel):

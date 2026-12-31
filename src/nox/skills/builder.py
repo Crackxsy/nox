@@ -37,10 +37,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
-from nox.ai.billing import login_refusal, without_paid_env
+from nox.ai.billing import BilledError, SpendGuard, login_refusal, without_paid_env
+from nox.ai.cliwatch import read_result
 from nox.ai.cloudlog import CloudRecorder, recorded
 from nox.ai.providers.claude_session import kill_tree
 from nox.core.logging import get_logger
+from nox.util.proc import end_process
 
 log = get_logger(__name__)
 
@@ -101,7 +103,8 @@ def skill_builder_args(work_dir: Path, *, max_turns: int, model: str = "") -> li
     args = [
         "-p",
         "--output-format",
-        "json",
+        "stream-json",
+        "--verbose",
         "--permission-mode",
         "dontAsk",
         "--settings",
@@ -186,7 +189,9 @@ class ClaudeCodeSkillBuilder:
         env: dict[str, str] | None = None,
         allow_paid_usage: bool = False,
         recorder: CloudRecorder | None = None,
+        guard: SpendGuard | None = None,
     ) -> None:
+        self._guard = guard
         self._allow_paid = allow_paid_usage
         self._recorder = recorder
         self._command = command
@@ -218,7 +223,7 @@ class ClaudeCodeSkillBuilder:
         return None
 
     async def build(self, request: BuildRequest) -> BuildOutcome:
-        reason = self.unavailable()
+        reason = self.unavailable() or self._spent()
         if reason is not None:
             return BuildOutcome(False, reason)
         argv = self._argv()
@@ -228,6 +233,9 @@ class ClaudeCodeSkillBuilder:
         cost, refusal = await login_refusal(argv, env=env, allow_paid=self._allow_paid)
         if refusal:
             return BuildOutcome(False, f"learning needs Claude Code; {refusal}")
+        # The login check took time: a privacy switch that came on meanwhile counts.
+        if (reason := self.unavailable() or self._spent()) is not None:
+            return BuildOutcome(False, reason)
         request.work_dir.mkdir(parents=True, exist_ok=True)
         kwargs: dict[str, Any] = {}
         if sys.platform == "win32":
@@ -242,6 +250,10 @@ class ClaudeCodeSkillBuilder:
             env=env,
             **kwargs,
         )
+        if (reason := self.unavailable() or self._spent()) is not None:  # before handing over
+            await end_process(self._process)
+            self._process = None
+            return BuildOutcome(False, reason)
         prompt = build_prompt(request)
         with recorded(
             self._recorder,
@@ -251,14 +263,20 @@ class ClaudeCodeSkillBuilder:
             chars_in=len(prompt),
         ) as call:
             try:
-                out, err = await asyncio.wait_for(
-                    self._process.communicate(prompt.encode("utf-8")), self._timeout_s
+                run = await asyncio.wait_for(
+                    read_result(self._process, prompt.encode("utf-8"), allow_paid=self._allow_paid),
+                    self._timeout_s,
                 )
             except TimeoutError:
                 call.outcome = "timeout"
                 with contextlib.suppress(TimeoutError):
                     await self.cancel()
                 return BuildOutcome(False, f"the build took longer than {self._timeout_s:g} s")
+            except BilledError as exc:
+                call.cost, call.outcome = exc.cost, "limited"
+                if self._guard is not None:
+                    self._guard.note_billed(exc.cost, exc.resets_at)
+                return BuildOutcome(False, f"learning needs Claude Code; {exc}")
             finally:
                 process = self._process
                 code = process.returncode if process else None
@@ -267,11 +285,19 @@ class ClaudeCodeSkillBuilder:
                 self._process = None
             if code != 0:
                 call.outcome = "error"
-                tail = (err or b"").decode("utf-8", errors="replace")[-300:]
+                tail = run.stderr_tail
                 return BuildOutcome(False, f"Claude Code ended with code {code}: {tail}".strip())
-            call.input_units, call.output_units = _usage(out)
-            call.chars_out, call.outcome = len(out), "ok"
-            return BuildOutcome(True, _summary(out))
+            item = run.result
+            summary = item.text if item is not None else ""
+            if item is not None:
+                call.input_units, call.output_units = item.tokens_in, item.tokens_out
+            call.chars_out, call.outcome = len(summary), "ok"
+            return BuildOutcome(True, summary[:500])
+
+    def _spent(self) -> str | None:
+        """Why the plan does not allow a build now (`nox.ai.billing.SpendGuard`), or None."""
+        why = self._guard.spend_refusal() if self._guard is not None else ""
+        return f"learning needs Claude Code; {why}" if why else None
 
     async def cancel(self) -> None:
         """Kill switch: end a running session and everything it started at once. Raises
@@ -280,20 +306,3 @@ class ClaudeCodeSkillBuilder:
         if process is not None and process.returncode is None:
             kill_tree(process.pid)
             await asyncio.wait_for(process.wait(), CANCEL_WAIT_S)
-
-
-def _usage(out: bytes) -> tuple[int | None, int | None]:
-    try:
-        usage = json.loads(out.decode("utf-8", errors="replace")).get("usage") or {}
-        return usage.get("input_tokens"), usage.get("output_tokens")
-    except (ValueError, AttributeError):
-        return None, None
-
-
-def _summary(out: bytes) -> str:
-    try:
-        data = json.loads(out.decode("utf-8", errors="replace"))
-    except ValueError:
-        return ""
-    result = data.get("result") if isinstance(data, dict) else None
-    return str(result or "")[:500]

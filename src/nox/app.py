@@ -38,6 +38,7 @@ from nox.ai.base import AiProvider
 from nox.ai.cloudlog import audit_recorder
 from nox.ai.config import AiConfig
 from nox.ai.prompting import DECIDED_PERSONALITY_BLOCK, build_system_prompt, format_facts
+from nox.ai.providers.claude_code import ClaudeCodeProvider
 from nox.ai.router import DefaultRouter
 from nox.core.boot import transcripts
 from nox.core.boot.ai import (
@@ -506,7 +507,14 @@ class NoxCore:
             claude_workdir=Path(self.config.paths.runtime_dir) / "claude",
             recorder=audit_recorder(self.security.audit),
         )
-        record_coding_sessions(self.bus, audit_recorder(self.security.audit))
+        record_coding_sessions(
+            self.bus,
+            audit_recorder(self.security.audit),
+            on_billed=next(
+                (p.note_billed for p in self.ai_providers if isinstance(p, ClaudeCodeProvider)),
+                None,
+            ),
+        )
         free_gpu_for_games(self.bus, self.ai_providers)
         self.router = build_router(
             self.ai_providers,

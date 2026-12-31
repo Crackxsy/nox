@@ -45,10 +45,11 @@ from typing import Protocol
 
 from nox.ai._log import get_logger
 from nox.ai.base import AiChunk, AiRequest, AiResponse, AiRole, Message
-from nox.ai.billing import PAID_BLOCKED, CostKind, is_paid_key_source, without_paid_env
+from nox.ai.billing import PAID_BLOCKED, CostKind, billed_by, without_paid_env
 from nox.ai.cloudlog import CloudRecorder, recorded
 from nox.ai.config import ClaudeCodeConfig
 from nox.ai.errors import (
+    CloudWithheldError,
     ProviderError,
     ProviderLimitedError,
     ProviderTimeoutError,
@@ -208,6 +209,9 @@ class PersistentClaude:
         on_paid_key: Callable[[], None] | None = None,
     ) -> None:
         self._cfg = config
+        #: Why this request may not go to the cloud right now, "" when it may (set through the
+        #: provider by the router). Asked right before anything is started or sent.
+        self.gate: Callable[[AiRequest], str] = lambda _request: ""
         #: Told of every turn sent (`nox.ai.cloudlog`), with what `cost` says it is billed as.
         self.recorder = recorder
         self.cost = cost
@@ -523,6 +527,7 @@ class PersistentClaude:
             raise ProviderError(PROVIDER_ID, "empty prompt", retryable=False)
         conversation = request.metadata.get("session_id", "")
         offer = [tool.name for tool in request.tools]
+        self._refuse_withheld(request)
         session = await self._ensure(
             system,
             request.privacy_mode,
@@ -573,6 +578,8 @@ class PersistentClaude:
         try:
             model = self._model_for(request)
             await session.set_model(model)
+            # Before `_compose`, which notes what the session has seen.
+            self._refuse_withheld(request)
             message = self._compose(session, request, turns)
             await session.send(message)
             with recorded(
@@ -589,11 +596,8 @@ class PersistentClaude:
                     item = parser.feed(line)
                     if item is None:
                         continue
-                    if (
-                        item.kind == "init"
-                        and not self._cfg.allow_paid_usage
-                        and is_paid_key_source(item.api_key_source)
-                    ):
+                    billed = billed_by(item, allow_paid=self._cfg.allow_paid_usage)
+                    if billed is CostKind.API:
                         await session.kill_and_wait()
                         if self._on_paid_key is not None:
                             self._on_paid_key()
@@ -601,7 +605,7 @@ class PersistentClaude:
                         raise ProviderUnavailableError(PROVIDER_ID, PAID_BLOCKED)
                     if item.overage:
                         call.cost = CostKind.EXTRA_USAGE
-                        if not self._cfg.allow_paid_usage:
+                        if billed is CostKind.EXTRA_USAGE:
                             # An interrupt is only a request: what runs on is billed.
                             await session.kill_and_wait()
                             paused = overage_limit(item.limit_resets_at, self._now())
@@ -697,6 +701,9 @@ class PersistentClaude:
         except ProviderTimeoutError:
             self._abandon(session)
             raise
+        except CloudWithheldError:
+            finished = True  # nothing was sent: there is no answer to stop
+            raise
         except ProviderLimitedError:
             raise  # the session is fine: the plan is used up, not the process broken
         except ProviderError as exc:
@@ -711,6 +718,10 @@ class PersistentClaude:
                 # left (or replaces the process if it does not wind down).
                 self._abandon(session)
         yield AiChunk(request_id=request.request_id, delta="", done=True)
+
+    def _refuse_withheld(self, request: AiRequest) -> None:
+        if reason := self.gate(request):
+            raise CloudWithheldError(PROVIDER_ID, reason)
 
     def _limit_of(self, result: StreamItem, refusal: StreamItem | None) -> ProviderLimit | None:
         """The plan limit that ended this turn, told to the provider; `None` for any other end."""

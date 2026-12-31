@@ -340,6 +340,8 @@ def _build_senses(core: CoreLike, captures: Path, within: Path, privacy: Any) ->
             refusal=claude.billing_refusal,
             recorder=claude.recorder,
             cost=lambda: claude.cost_kind,
+            guard=claude,
+            allow_paid=claude.allow_paid_usage,
         ).describe
 
     bus = getattr(core, "bus", None)

@@ -289,14 +289,18 @@ logged in, `nox doctor` says so and Nox uses the local model and the fixed rules
 
 **The local model comes first.** Everyday turns go to Ollama. Claude answers when you ask for it
 ("frag Claude", "ask Claude"), say "denk nach" / "think hard", ask a long question nothing in memory
-grounds, or when the local model is missing or does not answer. A chain you set yourself
-(`ai.router.fallback_chain`) is kept.
+grounds, or when the local model is missing or does not answer. Say no to Claude ("ohne Claude",
+"don't ask Claude") and that turn stays local, whatever else it says. A chain you set yourself
+(`ai.router.fallback_chain`) is kept; the Claude-first order an earlier `nox onboard` wrote is read
+as local first.
 
 **No extra cost.** Nox uses Claude only on your subscription: it hands the CLI no API key or paid
 backend from the environment, does not use a Console, API-key or Bedrock/Vertex login, and stops
 using Claude when the plan is used up and going on would be billed as extra usage.
 `ai.providers.claude_code.allow_paid_usage: true` switches that on, if you want it (the coding agent
-stays on the subscription either way).
+stays on the subscription either way). Running calls are ended the same way, whichever it is:
+chat, a picture, a skill build or a coding session. A coding session also ends when you switch to
+private or offline.
 
 **Cloud record.** Every call to Claude is written to the audit log: time, why, model, size and kind
 of cost, never the content. It is kept like other network records

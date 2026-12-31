@@ -13,8 +13,9 @@ from typing import Any
 
 import pytest
 
+from nox.core.state import PrivacyMode
 from nox.ipc.protocol import Envelope, Kind, Source
-from nox.plugins.api import PluginApi
+from nox.plugins.api import PluginApi, PrivacyView
 from nox.plugins.manifest import parse_manifest
 
 # The plugin worker inserts `plugins/coding/src` into `sys.path` itself at spawn time
@@ -44,7 +45,12 @@ CODING_MANIFEST: dict[str, Any] = {
             "coding.session_ended",
             "coding.session_failed",
         ],
-        "listens": ["security.kill_switch"],
+        "listens": [
+            "security.kill_switch",
+            "security.panic",
+            "privacy.mode_changed",
+            "ai.provider_limited",
+        ],
     },
     "secrets": [],
     "network": {"egress": []},
@@ -108,7 +114,7 @@ def make_manifest(**overrides: Any):
 
 def make_api(client: FakeClient, **config_overrides: Any) -> PluginApi:
     manifest = make_manifest(config=config_overrides)
-    return PluginApi(manifest=manifest, client=client)
+    return PluginApi(manifest=manifest, client=client, privacy=PrivacyView(PrivacyMode.BALANCED))
 
 
 @pytest.fixture

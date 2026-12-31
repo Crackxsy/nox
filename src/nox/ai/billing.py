@@ -13,14 +13,22 @@ import json
 import sys
 from collections.abc import Mapping, Sequence
 from enum import StrEnum
+from typing import TYPE_CHECKING, Protocol
 
 from nox.util.proc import kill_with_children
 
+if TYPE_CHECKING:
+    from nox.ai.providers.claude_stream import StreamItem
+
 __all__ = [
+    "BILLED",
     "PAID_BLOCKED",
     "PAID_ENV",
     "UNVERIFIED",
+    "BilledError",
     "CostKind",
+    "SpendGuard",
+    "billed_by",
     "check_login",
     "cost_kind",
     "is_paid_key_source",
@@ -67,6 +75,45 @@ class CostKind(StrEnum):
     API = "api"
     EXTRA_USAGE = "extra_usage"
     UNKNOWN = "unknown"
+
+
+#: Why a running call was ended.
+BILLED = {
+    CostKind.EXTRA_USAGE: (
+        "stopped: the plan is used up and going on would be billed as extra usage"
+    ),
+    CostKind.API: "stopped: an API key is in use, the run would be billed",
+}
+
+
+class BilledError(RuntimeError):
+    """A call was ended because going on would have been billed."""
+
+    def __init__(self, cost: CostKind, resets_at: float | None = None) -> None:
+        super().__init__(BILLED[cost])
+        self.cost = cost
+        self.resets_at = resets_at
+
+
+class SpendGuard(Protocol):
+    """What all ways to Claude share: whether a call may be started now, and who is told when one
+    ran into billing. The chat provider is it, as it holds the plan limit."""
+
+    def spend_refusal(self) -> str: ...
+
+    def note_billed(self, cost: CostKind, resets_at: float | None) -> None: ...
+
+
+def billed_by(item: StreamItem, *, allow_paid: bool) -> CostKind | None:
+    """The one rule for a line of the CLI's stream: what it would be billed as, or None while the
+    call is free of extra cost (or paid use is switched on)."""
+    if allow_paid:
+        return None
+    if item.overage:
+        return CostKind.EXTRA_USAGE
+    if item.kind == "init" and is_paid_key_source(item.api_key_source):
+        return CostKind.API
+    return None
 
 
 def without_paid_env(env: Mapping[str, str]) -> dict[str, str]:
