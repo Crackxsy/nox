@@ -60,6 +60,7 @@ REFUSED_ON_AIR = (
     "turn.on_air: a stream is live, so notes, memory and files stay closed because viewers could "
     "see them; tell the user to ask again after the stream"
 )
+REFUSED_UNCHECKED = "stream_guard: the call could not be checked, so it did not run."
 
 
 class ToolOutcome(Protocol):
@@ -129,6 +130,9 @@ class ActiveTurn:
     tasks: set[asyncio.Task[Any]] = field(default_factory=set)
     #: Whether others may be watching right now (`Orchestrator.on_air`).
     on_air: Callable[[], bool] | None = None
+    #: Why a call may not run because of what it would show others, or None
+    #: (`nox.stream.outgoing.OutgoingGuard.tool_refusal`).
+    refuse: Callable[[str, Mapping[str, Any]], str | None] | None = None
 
     def definitions(self) -> list[ToolDefinition]:
         return [
@@ -208,6 +212,7 @@ class ToolLoop:
         user_text: str = "",
         follow_up: bool = False,
         on_air: Callable[[], bool] | None = None,
+        refuse: Callable[[str, Mapping[str, Any]], str | None] | None = None,
         unsure: bool = False,
     ) -> ActiveTurn:
         """Open a turn. `conversation` keys the taint; a new turn never clears it. `user_text` is
@@ -222,6 +227,7 @@ class ToolLoop:
             conversation=conversation or f"turn:{turn_id}",
             follow_up=follow_up,
             on_air=on_air,
+            refuse=refuse,
             unsure=unsure,
         )
         self._turns[turn.token] = turn
@@ -301,6 +307,15 @@ class ToolLoop:
         if turn.offered[name].private_content and turn.on_air is not None and turn.on_air():
             log.info("toolloop.on_air_refused", tool=name)
             return ToolRun(name, ok=False, error=REFUSED_ON_AIR, refused=True)
+        if turn.refuse is not None:
+            try:
+                held = turn.refuse(name, arguments)
+            except Exception as exc:  # noqa: BLE001 - unchecked words do not leave
+                log.warning("toolloop.screen_failed", tool=name, error=type(exc).__name__)
+                held = REFUSED_UNCHECKED
+            if held is not None:
+                log.info("toolloop.screen_refused", tool=name)
+                return ToolRun(name, ok=False, error=held, refused=True)
         refusal = turn.budget.admit(name, arguments)
         if refusal is not None:
             log.info("toolloop.budget_refused", tool=name, calls=turn.budget.calls)

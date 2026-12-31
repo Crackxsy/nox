@@ -182,6 +182,11 @@ def install(core: Any) -> StreamControlRuntime:
         if core.orchestrator is not None:
             core.orchestrator.set_live_source("twitch", live)
 
+    def twitch_unsettled(pending: bool) -> None:
+        # Not asked yet: counted as live, so nothing private slips out after a restart.
+        if core.orchestrator is not None:
+            core.orchestrator.set_live_source("twitch.pending", pending)
+
     watcher = TwitchLiveWatcher(
         channel=lambda: str(config.stream.twitch.channel),
         credentials=credentials,
@@ -189,6 +194,7 @@ def install(core: Any) -> StreamControlRuntime:
         current_mode=mode,
         on_live=twitch_live,
         on_state=twitch_state,
+        on_unsettled=twitch_unsettled,
         interval_s=float(auto_cfg.twitch_live_poll_s),
     )
     if "twitch" in config.plugins.enabled:

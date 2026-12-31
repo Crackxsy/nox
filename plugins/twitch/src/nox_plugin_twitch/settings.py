@@ -27,6 +27,7 @@ from pydantic import ValidationError
 
 from nox.core.config import StreamTwitchConfig
 from nox.plugins.api import PluginApi
+from nox.stream.guard import full_names
 
 #: Manifest keys that moved into `stream.twitch.*`. Deprecated since, honoured for one
 #: release. `channel` is deliberately not in here: it has been in both places all along, and an
@@ -88,3 +89,18 @@ def resolve_settings(api: PluginApi) -> StreamTwitchConfig:
         except ValidationError:
             api.log.warning("twitch.manifest_channel_invalid")
             return settings
+
+
+def private_names(api: PluginApi) -> tuple[str, ...]:
+    """The names no chat line may hold: `stream.guard.private_names` and a full display name. The
+    names in Nox's memory are not readable here; the core screens a model's line for those."""
+    try:
+        from nox.settings.layers import load_merged_config
+
+        config = load_merged_config()
+    except Exception as exc:  # noqa: BLE001 - the pattern checks still run
+        api.log.warning("twitch.config_unavailable", error=type(exc).__name__)
+        return ()
+    listed = [name.strip() for name in config.stream.guard.private_names]
+    found = [name for name in listed if len(name) >= 3]
+    return tuple(dict.fromkeys([*found, *full_names((config.identity.user_display_name,))]))

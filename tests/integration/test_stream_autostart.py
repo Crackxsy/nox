@@ -90,7 +90,7 @@ def _profiles_dir(tmp_path: Path, *ports: int) -> Path:
     return directory
 
 
-def _config(tmp_path: Path, plugins_dir: Path) -> Any:
+def _config(tmp_path: Path, plugins_dir: Path, poll_s: float = 0.0) -> Any:
     base = free_port_base()
     (tmp_path / "vault").mkdir()
     overrides = {
@@ -117,7 +117,7 @@ def _config(tmp_path: Path, plugins_dir: Path) -> Any:
         "stream": {
             "relevance": {"mention_cooldown_s": 0.0, "channel_cooldown_s": 0.0},
             "twitch": {"channel": "testchannel"},
-            "auto_session": {"twitch_live_poll_s": 0.0},
+            "auto_session": {"twitch_live_poll_s": poll_s},
         },
     }
     return load_config(DEFAULTS_PATH, None, None, overrides)
@@ -153,7 +153,15 @@ def shipped() -> bool:
 
 
 @pytest.fixture
-async def core(tmp_path: Path, servers: Any, shipped: bool, monkeypatch: pytest.MonkeyPatch) -> Any:
+def poll_s() -> float:
+    """How often the core asks Twitch whether the channel is live; 0 = never."""
+    return 0.0
+
+
+@pytest.fixture
+async def core(
+    tmp_path: Path, servers: Any, shipped: bool, poll_s: float, monkeypatch: pytest.MonkeyPatch
+) -> Any:
     obs, irc = servers
     monkeypatch.setattr(
         security_service,
@@ -166,7 +174,9 @@ async def core(tmp_path: Path, servers: Any, shipped: bool, monkeypatch: pytest.
         # Core knows a tool by name (effects, per-call risk) only in the shipped plugin folder; the
         # copies here differ from it in ports alone.
         monkeypatch.setattr(plugin_manager, "PLUGINS_DIR", plugins)
-    core = NoxCore(_config(tmp_path, plugins), voice=False, profiles_dir=profiles, extensions=False)
+    core = NoxCore(
+        _config(tmp_path, plugins, poll_s), voice=False, profiles_dir=profiles, extensions=False
+    )
     await asyncio.wait_for(core.start(), timeout=90)
     # Only what this flow needs: no settings extension, so no Twitch token check reaches out.
     core.extensions = await install_extensions(core, ["proactive", "stream"])
@@ -288,3 +298,12 @@ async def test_an_obs_plugin_from_another_folder_asks_before_a_read(
     # The manifest's one action and risk, not the core's per-request classification.
     assert [(a["action"], a["risk"]) for a in asked] == [("request", "high")]
     assert "GetRecordDirectory" not in [t for t, _ in obs.requests]
+
+
+@pytest.mark.parametrize("poll_s", [60.0])
+async def test_after_a_start_the_channel_counts_as_live_until_twitch_was_asked(
+    core: NoxCore,
+) -> None:
+    assert _mode(core) == "companion"
+    assert core.orchestrator is not None
+    assert core.orchestrator.on_air()

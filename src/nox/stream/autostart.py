@@ -116,6 +116,8 @@ class AutoStreamSession:
 
 ClientFactory = Callable[..., httpx.AsyncClient]
 Credentials = Callable[[], tuple[str, str] | None]
+#: Pauses between the first looks after a start: the stored login and the network may need a moment.
+_SETTLE_PAUSES_S = (1.0, 5.0, 15.0)
 
 
 class TwitchLiveWatcher:
@@ -125,7 +127,8 @@ class TwitchLiveWatcher:
     egress guard, so privacy mode PRIVATE/OFFLINE or a profile without `api.twitch.tv` simply
     stops it. One request per interval, nothing without a login. `on_state` hears every answer
     Twitch gave (a failed request says nothing); `on_live` only the start of a stream while Nox
-    is not in stream mode.
+    is not in stream mode. After a start the first look is taken at once, and `on_unsettled` says
+    from then until an answer (or a few looks in vain) that the channel may well be live.
     """
 
     def __init__(
@@ -138,6 +141,7 @@ class TwitchLiveWatcher:
         on_live: Callable[[], Awaitable[Any]],
         interval_s: float,
         on_state: Callable[[bool], None] | None = None,
+        on_unsettled: Callable[[bool], None] | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
         self._channel = channel
@@ -146,6 +150,7 @@ class TwitchLiveWatcher:
         self._current_mode = current_mode
         self._on_live = on_live
         self._on_state = on_state
+        self._on_unsettled = on_unsettled
         self._interval_s = interval_s
         self._sleep = sleep
         self._task: asyncio.Task[None] | None = None
@@ -153,7 +158,25 @@ class TwitchLiveWatcher:
 
     def start(self) -> None:
         if self._interval_s > 0 and self._task is None:
+            if self._channel().strip():
+                self._unsettled(True)
             self._task = asyncio.create_task(self._run(), name="twitch-live-watch")
+
+    def _unsettled(self, pending: bool) -> None:
+        if self._on_unsettled is not None:
+            self._on_unsettled(pending)
+
+    async def _settle(self) -> None:
+        """The first looks: a core restarted during a stream must not take it for over. Only the
+        state is reported; a stream is announced by the next regular look."""
+        if not self._channel().strip():
+            return
+        for pause in (0.0, *_SETTLE_PAUSES_S):
+            if pause:
+                await self._sleep(pause)
+            if await self.check_once(announce=False) is not None:
+                break
+        self._unsettled(False)
 
     async def stop(self) -> None:
         task, self._task = self._task, None
@@ -163,11 +186,12 @@ class TwitchLiveWatcher:
                 await task
 
     async def _run(self) -> None:
+        await self._settle()
         while True:
             await self._sleep(self._interval_s)
             await self.check_once()
 
-    async def check_once(self) -> bool | None:
+    async def check_once(self, *, announce: bool = True) -> bool | None:
         """One look. True/False: live or not; None: not asked (no channel or no login) or
         Twitch could not be reached."""
         channel = self._channel().strip().lstrip("#").lower()
@@ -196,6 +220,8 @@ class TwitchLiveWatcher:
         live = any(str(item.get("type", "")) == "live" for item in data if isinstance(item, dict))
         if self._on_state is not None:
             self._on_state(live)
+        if not announce:
+            return live
         if self._current_mode() == Mode.STREAM.value:
             self._was_live = False
             return live

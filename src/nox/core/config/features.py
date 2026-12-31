@@ -244,6 +244,14 @@ class StreamAiVoiceDisclosureConfig(StrictSection):
         return value
 
 
+class StreamGuardConfig(StrictSection):
+    """The stream guard (`nox.stream.guard`): what is held back while a stream is live."""
+
+    #: Names that must never be said or shown on stream, besides the full names Nox already
+    #: knows (the display name, names in memory).
+    private_names: list[str] = Field(default_factory=list, max_length=100)
+
+
 class StreamConfig(StrictSection):
     funken: FunkenConfig = Field(default_factory=FunkenConfig)
     chat: StreamChatConfig = Field(default_factory=StreamChatConfig)
@@ -253,6 +261,7 @@ class StreamConfig(StrictSection):
     ai_voice_disclosure: StreamAiVoiceDisclosureConfig = Field(
         default_factory=StreamAiVoiceDisclosureConfig
     )
+    guard: StreamGuardConfig = Field(default_factory=StreamGuardConfig)
 
 
 # ---- Rocket League ------------------------------------------------------------------------------

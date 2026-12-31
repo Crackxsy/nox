@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+import pytest
 
 from nox.core.events import E, Event, HealthStatus
 from nox.core.state import Mode
@@ -424,3 +425,83 @@ async def test_no_capture_warning_without_the_desktop_pet() -> None:
         mode=lambda: "stream",
     )
     assert await warning.check() is False and executor.calls == []
+
+
+# -- the first look after a start -----------------------------------------------------------------
+
+
+def _settling(
+    answers: list[Any], creds: list[Any], channel: str = "chan"
+) -> tuple[TwitchLiveWatcher, list[tuple[str, Any]]]:
+    """A watcher whose clock stops after the settling; `answers`/`creds` are used up in turn."""
+    seen: list[tuple[str, Any]] = []
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        answer = answers.pop(0) if answers else None
+        if answer is None:
+            return httpx.Response(503)
+        return httpx.Response(200, json={"data": [{"type": "live"}] if answer else []})
+
+    async def sleep(seconds: float) -> None:
+        if seconds >= 60.0:
+            await asyncio.Event().wait()
+        seen.append(("sleep", seconds))
+
+    async def on_live() -> None:
+        seen.append(("announced", True))
+
+    watcher = TwitchLiveWatcher(
+        channel=lambda: channel,
+        credentials=lambda: creds.pop(0) if len(creds) > 1 else creds[0],
+        client_factory=lambda **kw: httpx.AsyncClient(transport=httpx.MockTransport(respond), **kw),
+        current_mode=lambda: "companion",
+        on_live=on_live,
+        on_state=lambda live: seen.append(("live", live)),
+        on_unsettled=lambda pending: seen.append(("unsettled", pending)),
+        interval_s=60.0,
+        sleep=sleep,
+    )
+    return watcher, seen
+
+
+async def _run_until_idle(watcher: TwitchLiveWatcher) -> None:
+    watcher.start()
+    for _ in range(200):
+        await asyncio.sleep(0)
+    await watcher.stop()
+
+
+@pytest.mark.parametrize("live", [True, False])
+async def test_the_channel_counts_as_possibly_live_until_twitch_has_answered(live: bool) -> None:
+    watcher, seen = _settling([live], [("cid", "tok")])
+    watcher.start()
+    assert seen == [("unsettled", True)]  # at once, before the first request
+    for _ in range(200):
+        await asyncio.sleep(0)
+    await watcher.stop()
+
+    assert seen == [("unsettled", True), ("live", live), ("unsettled", False)]
+
+
+async def test_the_login_that_is_read_a_moment_later_is_still_asked() -> None:
+    watcher, seen = _settling([True], [None, ("cid", "tok")])
+    await _run_until_idle(watcher)
+
+    assert ("live", True) in seen
+    assert seen.index(("live", True)) < seen.index(("unsettled", False))
+
+
+async def test_without_an_answer_the_wait_is_bounded() -> None:
+    watcher, seen = _settling([], [("cid", "tok")])
+    await _run_until_idle(watcher)
+
+    waited = sum(value for kind, value in seen if kind == "sleep")
+    assert seen[-1] == ("unsettled", False)
+    assert 5.0 <= waited <= 60.0
+
+
+async def test_without_a_channel_nothing_is_uncertain() -> None:
+    watcher, seen = _settling([True], [("cid", "tok")], channel="")
+    await _run_until_idle(watcher)
+
+    assert seen == []
