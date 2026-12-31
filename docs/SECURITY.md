@@ -450,6 +450,10 @@ PIN field), emptied after each attempt, and never stored or logged by the dashbo
 Commands, self-built skills and foreign MCP servers run in `nox.sandbox`; on Linux and the
 Raspberry Pi that is bubblewrap (`bwrap`):
 
+On Linux and Windows a run is ended when its work folder grows past `Limits.disk_bytes`; this is
+measured from outside, so deleted files still held open and alternate data streams are not
+counted, and only a quota of the kernel would close that.
+
 - **Filesystem:** the system read-only, the work directory the only writable place, a private
   `/tmp`, `/dev` and `/proc`, no home directory and nothing of Nox's own folder.
 - **Network:** every run gets its own network namespace with only its own loopback - no route

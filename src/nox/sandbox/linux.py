@@ -73,7 +73,7 @@ from nox.sandbox.model import (
     SandboxMode,
     SandboxUnavailable,
 )
-from nox.sandbox.process import DiskWatch, ProcessIo, folder_bytes
+from nox.sandbox.process import DiskWatch, FolderSize, ProcessIo, measure_folder
 
 log = get_logger(__name__)
 
@@ -583,7 +583,7 @@ def _kill_tree(launch: _Launch, proc: asyncio.subprocess.Process) -> None:
 
 
 def _watch_disk(
-    launch: _Launch, proc: asyncio.subprocess.Process, before: int, limits: Limits
+    launch: _Launch, proc: asyncio.subprocess.Process, before: FolderSize, limits: Limits
 ) -> DiskWatch:
     """End the tree when its work directory grows past the limit (the watcher is a thread)."""
     loop = asyncio.get_running_loop()
@@ -878,7 +878,7 @@ class LinuxSandbox:
             proxy_auth=proxy_auth,
             proxy_socket=proxy_socket,
         )
-        before = await asyncio.to_thread(folder_bytes, launch.work)
+        before = await asyncio.to_thread(measure_folder, launch.work)
         proc = await self._spawn(launch, stdin=asyncio.subprocess.PIPE)
         stdin, stdout, stderr = proc.stdin, proc.stdout, proc.stderr
         if stdin is None or stdout is None or stderr is None:
@@ -904,8 +904,10 @@ class LinuxSandbox:
 
         async def cleanup() -> None:
             close_in()
-            await asyncio.to_thread(disk.close)
-            await asyncio.to_thread(launch.finish)
+            try:
+                await asyncio.to_thread(disk.close)
+            finally:
+                await asyncio.to_thread(launch.finish)
 
         return ProcessIo(
             pid=proc.pid,
@@ -939,9 +941,9 @@ class LinuxSandbox:
             proxy_auth=proxy_auth,
             proxy_socket=proxy_socket,
         )
-        before = await asyncio.to_thread(folder_bytes, launch.work)
+        before = await asyncio.to_thread(measure_folder, launch.work)
         proc = await self._spawn(launch, stdin=asyncio.subprocess.DEVNULL)
-        timed_out = False
+        timed_out = disk_exceeded = False
         disk = _watch_disk(launch, proc, before, limits)
         try:
             out, err = await asyncio.wait_for(proc.communicate(), timeout=limits.timeout_s)
@@ -954,11 +956,11 @@ class LinuxSandbox:
             # tree goes with the call, it does not run on until its timeout.
             _kill_tree(launch, proc)
             raise
-        else:
-            disk_exceeded = await asyncio.to_thread(disk.finish)
         finally:
-            await asyncio.to_thread(disk.close)
-            await asyncio.to_thread(launch.finish)
+            try:
+                disk_exceeded = await asyncio.to_thread(disk.finish)
+            finally:
+                await asyncio.to_thread(launch.finish)
         cap = limits.max_output_bytes
         return Result(
             exit_code=None if timed_out else proc.returncode,

@@ -85,7 +85,7 @@ from nox.sandbox.model import (
     SandboxMode,
     SandboxUnavailable,
 )
-from nox.sandbox.process import DiskWatch, ProcessIo, folder_bytes
+from nox.sandbox.process import DiskWatch, ProcessIo, measure_folder
 from nox.sandbox.wfp import FORWARDER_PORTS, ports_by_sid
 
 if TYPE_CHECKING:
@@ -1098,7 +1098,7 @@ class WindowsSandbox:
                     work, proxy_socket, limits, sid
                 )
             env = self._child_env(work, port, extra_env, proxy_auth)
-            before = await asyncio.to_thread(folder_bytes, work)
+            before = await asyncio.to_thread(measure_folder, work)
             try:
                 spawned = self._w.spawn(
                     argv,
@@ -1125,10 +1125,12 @@ class WindowsSandbox:
             finally:
                 if watch is not None:
                     watch.close()
-                if disk is not None:
-                    disk.close()  # before the handles it would use are closed
-                spawned.close()
-                _close_fds(spawned)
+                try:
+                    if disk is not None:  # before the handles it would use are closed
+                        await asyncio.to_thread(disk.close)
+                finally:
+                    spawned.close()
+                    _close_fds(spawned)
         finally:
             if forwarder is not None:
                 _release_forwarder(forwarder, identity)
@@ -1188,7 +1190,7 @@ class WindowsSandbox:
                     work, proxy_socket, limits, sid
                 )
             env = self._child_env(work, port, extra_env, proxy_auth)
-            before = await asyncio.to_thread(folder_bytes, work)
+            before = await asyncio.to_thread(measure_folder, work)
             spawned = self._w.spawn(
                 argv,
                 cwd=str(work),
@@ -1244,14 +1246,16 @@ class WindowsSandbox:
 
         async def cleanup() -> None:
             close_in()
-            disk.close()  # before the handles it would use are closed
-            for fd in (spawned.stdout_fd, spawned.stderr_fd):
-                with contextlib.suppress(OSError):
-                    os.close(fd)
-            spawned.close()
-            drop_forwarder()
-            for lane in (*lanes.values(), waiter):
-                lane.close()
+            try:
+                await asyncio.to_thread(disk.close)  # before the handles it would use are closed
+            finally:
+                for fd in (spawned.stdout_fd, spawned.stderr_fd):
+                    with contextlib.suppress(OSError):
+                        os.close(fd)
+                spawned.close()
+                drop_forwarder()
+                for lane in (*lanes.values(), waiter):
+                    lane.close()
             if created:
                 await asyncio.to_thread(_best_effort_rmtree, work)
 
