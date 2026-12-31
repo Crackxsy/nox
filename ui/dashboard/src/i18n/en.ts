@@ -59,6 +59,9 @@ export const en: Record<CoreKey, string> = {
   setting_pet_subtitles_private: 'Captions for headphone answers too',
   setting_pet_subtitles_private_hint:
     'Also shows what only your headphones play. The figure is visible in screen shares and recordings. Only works together with “Captions under the figure”.',
+  setting_memory_capture_enabled: 'Learn things about me from conversations',
+  setting_memory_capture_enabled_hint:
+    'Off: Nox remembers nothing new about you on its own. "Remember this …" still works.',
   setting_memory_full_scan_on_boot: 'Index all notes on start',
   setting_plugins_enabled: 'Enabled plugins',
   setting_remote_enabled: 'Remote access (Telegram) enabled',

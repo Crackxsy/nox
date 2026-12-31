@@ -9,7 +9,8 @@ Two pieces fix that:
   the user out of the recent exchanges - people, likes, games, projects, dated plans - and stores
   each one as a memory item, unless a near-duplicate is already known. It runs in the background
   and never delays an answer. It extracts nothing while the privacy mode forbids memory writes,
-  because the memory service refuses the write and the exchange is simply dropped.
+  because the memory service refuses the write and the exchange is simply dropped. The
+  `memory.capture_enabled` switch is read while Nox runs: off, nothing is noted, sent or stored.
 * :class:`UserProfile` renders those facts as a block for the system prompt, so the model knows
   them without having to search for them. Retrieval still exists for everything else; this is the
   part that should never depend on a similarity score.
@@ -341,6 +342,8 @@ class FactCapture:
     #: Checked right before the excerpt goes to a model, not only when the turn happened: the
     #: user may have gone private in between, and then the text would leave the machine for nothing.
     allowed: Callable[[], bool] = field(default=lambda: True)
+    #: The user's learning switch, asked every time rather than once at start.
+    enabled: Callable[[], bool] = field(default=lambda: True)
     settle_s: float = 45.0
     batch_turns: int = 4
     max_facts: int = 6
@@ -356,7 +359,7 @@ class FactCapture:
     def observe(self, user_text: str, assistant_text: str) -> None:
         """Called by the orchestrator after a model turn. Returns at once."""
         del assistant_text  # not a source of facts, see `_Exchange`
-        if not user_text.strip():
+        if not self.enabled() or not user_text.strip():
             return
         origin = _origin_of(user_text)
         self._pending.append(_Exchange(user_text.strip(), origin))
@@ -370,6 +373,11 @@ class FactCapture:
             await asyncio.gather(*tasks, return_exceptions=True)
         self._timer = None
         self._workers.clear()
+
+    async def discard(self) -> None:
+        """Forgets everything still waiting and stops an extraction under way."""
+        self._pending.clear()
+        await self.stop()
 
     async def flush(self) -> int:
         """Extract from everything pending now; returns how many facts were stored."""
@@ -399,6 +407,8 @@ class FactCapture:
 
     def _take_pending(self) -> list[_Exchange]:
         exchanges, self._pending = self._pending, []
+        if not self.enabled():
+            return []
         if exchanges and not self.allowed():
             log.info("memory.capture_skipped_private", exchanges=len(exchanges))
             return []
@@ -427,6 +437,8 @@ class FactCapture:
         return stored
 
     async def _capture_group(self, origin: str, exchanges: list[_Exchange]) -> int:
+        if not self.enabled():  # an earlier group took its time
+            return 0
         facts = await self._extract(exchanges)
         source = f"{_SOURCE}:{origin}"
         if origin not in TRUSTED_ORIGINS:
@@ -434,6 +446,8 @@ class FactCapture:
         stored = 0
         try:
             for fact in facts:
+                if not self.enabled():  # switched off while the model answered
+                    break
                 if await self._is_known(fact.text):
                     self.skipped_duplicates += 1
                     continue

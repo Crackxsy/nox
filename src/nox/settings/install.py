@@ -215,6 +215,16 @@ def build_appliers(core: _Core) -> dict[str, Applier]:
         # Read before every input event, so switching it off ends a running session at once.
         config.desktop.computer_use.enabled = _on(value)
 
+    async def set_learning(value: Any) -> None:
+        config.memory.capture_enabled = _on(value)
+        if config.memory.capture_enabled:
+            return
+        # What was said before the switch went off is not learned either.
+        memory = (getattr(core, "extensions", None) or {}).get("memory")
+        capture = getattr(memory, "capture", None)
+        if capture is not None:
+            await capture.discard()
+
     async def push_patience() -> None:
         """Hand the waiting time to the running voice worker; one that starts later reads it."""
         ask = voice_worker_request(core)
@@ -251,6 +261,7 @@ def build_appliers(core: _Core) -> dict[str, Applier]:
         "voice.feedback.waiting_after_s": feedback_applier("waiting_after_s"),
         "voice.feedback.silent_receipt": feedback_applier("silent_receipt"),
         "desktop.computer_use.enabled": set_computer_use,
+        "memory.capture_enabled": set_learning,
         "identity.name": set_identity_name,
         "identity.user_display_name": set_user_display_name,
         "identity.ui_language": set_ui_language,

@@ -50,6 +50,10 @@ from nox.settings.schema import (
 
 log = get_logger(__name__)
 
+#: Switches outside the security and privacy areas that widen what Nox keeps about the user:
+#: turning one on needs the PIN, when one is set. Off is always allowed.
+_PIN_TO_SWITCH_ON = ("memory.capture_enabled",)
+
 #: `path -> coroutine(value)`, run after a value validated and before the response is returned.
 Applier = Callable[[Any], Awaitable[None]]
 
@@ -220,7 +224,9 @@ class ConfigEditor:
             )
         if self._gate is None or not self._gate.is_required():
             return
-        if not security_paths(values) and not preset_paths(values):
+        # Fail closed: everything but a plain False needs the PIN. The type is only checked later.
+        widening = any(values.get(path, False) is not False for path in _PIN_TO_SWITCH_ON)
+        if not widening and not security_paths(values) and not preset_paths(values):
             return
         try:
             await self._gate.require(pin, action="config.set", by=by)
