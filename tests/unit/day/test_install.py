@@ -20,6 +20,7 @@ from nox.ipc.dispatch import RequestRegistry
 from nox.ipc.server import IpcHub
 from nox.proactive.models import AttentionDecision
 from nox.tools.registry import ToolRegistry
+from tests.unit.day.test_calendar import _FakeClient
 from tests.unit.fakes import record_health_details
 
 
@@ -109,6 +110,29 @@ async def test_a_due_reminder_is_spoken_through_proactive(core: Any) -> None:
         fired = await runtime.scheduler.tick()
         assert len(fired) == 1
         assert core.proactive.calls == [("urgent", "reminder", "Erinnerung: Zahnarzt anrufen")]
+    finally:
+        await runtime.stop()
+
+
+async def test_disconnecting_a_calendar_removes_its_appointments_at_once(core: Any) -> None:
+    today = datetime.now(UTC).strftime("%Y%m%d")
+    feed = (
+        "BEGIN:VCALENDAR\nVERSION:2.0\nPRODID:-//test//EN\nBEGIN:VEVENT\nUID:made-up\n"
+        f"DTSTART;VALUE=DATE:{today}\nSUMMARY:Erfundener Termin\nEND:VEVENT\nEND:VCALENDAR\n"
+    )
+    stored = {CALENDAR_SECRETS[0]: "https://calendar.example/a.ics"}
+    core.security = SimpleNamespace(
+        secrets=stored,
+        egress=SimpleNamespace(client=lambda **_kw: _FakeClient(feed)),
+    )
+    runtime = install(core)
+    assert runtime is not None
+    try:
+        await runtime.calendar.refresh()
+        assert [e.title for e in runtime.calendar.upcoming(2)] == ["Erfundener Termin"]
+        stored.clear()
+        await runtime.calendar.ensure_fresh()
+        assert runtime.calendar.upcoming(2) == [] and not runtime.calendar.configured
     finally:
         await runtime.stop()
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 from datetime import datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -432,3 +433,101 @@ async def test_a_slow_feed_keeps_loading_and_is_never_an_empty_day() -> None:
     await service.ensure_fresh(timeout_s=5.0)
     assert service.today() and service.status()[0].error == ""
     await service.aclose()
+
+
+# -- disconnecting -------------------------------------------------------------------------------
+
+
+def _with_store(urls: dict[str, str], **kwargs: Any) -> tuple[CalendarService, dict[str, str]]:
+    service = CalendarService(
+        [CalendarSource("google", "Google Kalender", "nox/calendar/google_ics_url")],
+        secret=urls.get,
+        client_factory=kwargs.pop("client_factory", lambda **_kw: _FakeClient(FEED)),
+        clock=lambda: datetime(2026, 10, 15, 8, 0, tzinfo=TZ),
+        verify_stored=True,
+    )
+    return service, urls
+
+
+async def test_a_disconnected_calendar_is_gone_with_the_next_question() -> None:
+    service, urls = _with_store({"nox/calendar/google_ics_url": "https://calendar.example/a.ics"})
+    await service.refresh()
+    assert service.today()
+
+    urls.clear()  # "disconnect" removes the address from the credential store
+    await service.ensure_fresh()
+
+    assert service.today() == [] and not service.configured
+    status = service.status()[0]
+    assert not status.configured and status.count == 0 and status.fetched_at is None
+
+
+async def test_another_address_does_not_show_the_old_calendar() -> None:
+    fetched: list[str] = []
+
+    class _Client(_FakeClient):
+        def stream(self, method: str, url: str, **_kw: Any) -> _FakeStream:
+            fetched.append(url)
+            body = FEED if url.endswith("/a.ics") else "BEGIN:VCALENDAR\nEND:VCALENDAR\n"
+            return _FakeStream(body, httpx.Request(method, url))
+
+    service, urls = _with_store(
+        {"nox/calendar/google_ics_url": "https://calendar.example/a.ics"},
+        client_factory=lambda **_kw: _Client(FEED),
+    )
+    await service.refresh()
+    urls["nox/calendar/google_ics_url"] = "https://calendar.example/b.ics"
+    await service.ensure_fresh()
+
+    assert service.today() == [] and service.configured
+    assert fetched[-1].endswith("/b.ics")
+
+
+async def test_a_fetch_that_ends_after_disconnecting_keeps_nothing() -> None:
+    urls = {"nox/calendar/google_ics_url": "https://calendar.example/a.ics"}
+    release = asyncio.Event()
+
+    class _Held(_FakeStream):
+        async def __aenter__(self) -> Any:
+            await release.wait()
+            return await super().__aenter__()
+
+    class _Client(_FakeClient):
+        def stream(self, method: str, url: str, **_kw: Any) -> _FakeStream:
+            return _Held(FEED, httpx.Request(method, url))
+
+    service, urls = _with_store(urls, client_factory=lambda **_kw: _Client(FEED))
+    running = asyncio.create_task(service.refresh())
+    while not service.status()[0].configured:
+        await asyncio.sleep(0.01)
+    urls.clear()
+    release.set()
+    await running
+
+    assert service.today() == [] and not service.configured
+
+
+async def test_an_unreadable_store_keeps_what_was_read_and_is_asked_off_the_loop() -> None:
+    loop_thread = threading.get_ident()
+    threads: list[int] = []
+    broken = {"now": False}
+
+    def secret(_name: str) -> str:
+        threads.append(threading.get_ident())
+        if broken["now"]:
+            raise OSError("locked")
+        return "https://calendar.example/a.ics"
+
+    service = CalendarService(
+        [CalendarSource("google", "Google Kalender", "nox/calendar/google_ics_url")],
+        secret=secret,
+        client_factory=lambda **_kw: _FakeClient(FEED),
+        clock=lambda: datetime(2026, 10, 15, 8, 0, tzinfo=TZ),
+        verify_stored=True,
+    )
+    await service.refresh()
+    broken["now"] = True
+    await service.ensure_fresh()
+
+    assert service.today()
+    assert len(threads) > 1 and loop_thread not in threads
