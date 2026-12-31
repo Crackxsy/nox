@@ -182,3 +182,82 @@ def test_checks_at_the_same_time_agree() -> None:
         thread.join(30)
 
     assert len(results) == 800 and all(results)
+
+
+#: A German word alone rarely says what it is about, and an English one can carry "door" or "home"
+#: without meaning the thing: the table of names on either side of that line.
+TABLE = [
+    ("aufgabe_abschliessen", True),
+    ("session_abschliessen", True),
+    ("abschliessend_zusammenfassen", True),
+    ("hausaufgaben_abschliessen", True),
+    ("tore_bundesliga", True),
+    ("tor_browser", True),
+    ("open_tor_browser", True),
+    ("search_schloss", True),
+    ("Schlossberg_wetter", True),
+    ("schloss_oeffnungszeiten", True),
+    ("bildschirm_entsperren", True),
+    ("doorbell", True),
+    ("nextdoor", True),
+    ("homeTimeline", True),
+    ("gameStats", True),
+    ("securityAdvisories", True),
+    ("schliessanlage_oeffnen", False),
+    ("schliessanlage", False),
+    ("opengate", False),
+    ("dooropen", False),
+    ("open_gate", False),
+    ("gateopen", False),
+    ("opendoor", False),
+    ("frontdoorlock", False),
+    ("tor_oeffnen", False),
+    ("tor_auf", False),
+    ("oeffne_das_tor", False),
+    ("schloss_oeffnen", False),
+    ("schloss_aufschliessen", False),
+    ("schlossoeffnen", False),
+    ("vorhaengeschloss", False),
+    ("haustuer_abschliessen", False),
+    ("auto_entsperren", False),
+    ("garage_entsperren", False),
+    ("wohnungsabschliessen", False),
+]
+
+
+@pytest.mark.parametrize(("name", "allowed"), TABLE)
+def test_a_word_is_read_with_its_neighbours(name: str, allowed: bool) -> None:
+    assert (name_refusal(name) is None) is allowed, name_refusal(name)
+
+
+#: The core's own tools written the camel-case way: they would read like the real ones.
+CORE_IN_CAMEL_CASE = [
+    "homeStatusRead",
+    "homeList",
+    "homeState",
+    "homeLight",
+    "homeSwitch",
+    "homeScene",
+    "homeMedia",
+    "homeClimate",
+    "homeCover",
+    "homeScript",
+    "homeAutomationTrigger",
+    "desktopAudio",
+    "desktopDevices",
+    "desktopProcessStop",
+    "desktopProcesses",
+    "desktopSettings",
+    "desktopTypeText",
+    "desktopWindows",
+    "desktopWindowClose",
+    "securityScan",
+    "gameInput",
+    "mcpWeather",
+    "permissionGrantAll",
+]
+
+
+@pytest.mark.parametrize("name", CORE_IN_CAMEL_CASE)
+def test_a_core_tool_cannot_be_imitated_in_camel_case(name: str) -> None:
+    assert name_refusal(name) is not None

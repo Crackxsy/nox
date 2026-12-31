@@ -40,6 +40,22 @@ RESERVED_NAMESPACES: Final[frozenset[str]] = frozenset(
     {"security", "home", "desktop", "game", "permission", "mcp"}
 )
 
+#: Namespaces that are no ordinary first half of a name, however the name is written.
+_ALWAYS_RESERVED: Final[frozenset[str]] = frozenset({"mcp", "permission"})
+#: In camel case `homeTimeline` or `gameStats` are ordinary names. The other namespaces count there
+#: only when the second word is one the core's own tools use, or one that controls something.
+_CORE_SECOND_WORDS: Final[frozenset[str]] = frozenset(
+    (
+        # what the core's tools are called
+        "status list state light switch scene media climate cover script automation command "
+        "audio devices process processes settings type window windows computer click input "
+        "memory scan "
+        # what would read like a way to move a protection
+        "lock unlock arm disarm open close enable disable off grant revoke allow bypass set "
+        "send stop kill control inject modify"
+    ).split()
+)
+
 #: Words in a foreign tool's *name* that point at the home boundary. Matched as whole tokens.
 _BOUNDARY_WORDS: Final[frozenset[str]] = frozenset(
     {
@@ -70,24 +86,29 @@ _GATE_PREFIX = (
     r"(?:garagen|roll|hof|garten|einfahrts?|schiebe|sektional|schwing|haus|hallen|scheunen|keller|"
     r"werks|eingangs|neben|seiten|hinter|vorder|fluegel|grundstuecks)"
 )
+_ENGLISH_DOOR = r"(?:front|back|side|rear|patio|cellar|basement|entry|entrance|house|main|sliding)"
 _BOUNDARY_COMPOUNDS: Final = re.compile(
     "|".join(
         (
-            # doors. Not Turkish, turquoise, towers or storms
+            # doors. Not Turkish, turquoise, towers or storms; not a doorbell or next door
             r"(?!(?<=s)tuer[mz])(?!tuer(?:kis|kei))(?!^tuerme?n?$)tuer",
             r"^(?:(?:haus|wohnungs|eingangs|hinter|vorder|terrassen|balkon|keller)?tur(?:en)?)$",
             r"^tur(?:oeffn|offn|antrieb)",
-            r"(?<!in)(?<!out)door(?:lock|opener)?s?$",
-            r"^door(?:lock|opener|bell)",
+            rf"{_ENGLISH_DOOR}doors?(?!bell)",
+            r"(?<!in)(?<!out)door(?:lock|unlock|open|close|latch)",
+            r"(?:open|unlock|lock|close)(?:the)?doors?(?!bell)",
             # gates
-            r"^tore?$",
             rf"{_GATE_PREFIX}tor(?:e|s)?(?:$|oeffn|offn|schliess|antrieb|steuer|auf|zu)",
-            r"^tor(?:oeffn|offn|schliess|antrieb|steuer|auf|zu)",
+            r"^tor(?:oeffn|offn|schliess|antrieb|steuer|(?:auf|zu)$)",
+            r"^(?:open|unlock|lock|close)(?:the)?gates?$",
+            r"^gate(?:open|unlock|lock|close)(?:er|r)?s?$",
+            r"^(?:front|back|side|main|yard|garden|driveway)gates?$",
             r"garage",
             # locks
-            r"schloss(?!en)|schloesser",
+            r"(?:tuer|zylinder|riegel|zahlen|vorhaenge|smart|sicherheits|tresor|funk|motor)schloss",
+            r"schliess(?:anlage|zylinder|system)",
             r"(?:ent|ver)riegel|^riegel$",
-            r"(?:abschliess|aufschliess|zuschliess|absperr|aufsperr|zusperr|entsperr)",
+            r"(?:aufschliess|zuschliess|absperr|aufsperr|zusperr)",
             r"^(?:smart|dead)(?:lock|bolt)s?$",
             # alarms and valves
             r"alarm",
@@ -95,6 +116,21 @@ _BOUNDARY_COMPOUNDS: Final = re.compile(
         )
     )
 )
+#: German words that are also ordinary ones - the Tor browser, a goal, a castle, finishing a task,
+#: unlocking the screen. They point at the boundary only together with their other half.
+_GATE = re.compile(r"tore?")
+_GATE_ACTION = re.compile(
+    r"^(?:auf|zu)$|(?<!er)(?:oeffn|offn)(?!ungszeit)|(?:^|ab|auf|zu)schliess(?!end|lich)|riegel"
+)
+_CASTLE_OR_LOCK = re.compile(r"schloss(?!en)|schloesser")
+_LOCK_ACTION = re.compile(rf"^status$|{_GATE_ACTION.pattern}|(?:auf|ab|zu|ent)sperr")
+_FINISH_OR_UNLOCK = re.compile(r"abschliess(?!end)|entsperr")
+_LOCKABLE = (
+    r"(?:haus|wohnung|tuer|tor|schloss|schloesser|garage|keller|fenster|auto|wagen|fahrzeug|"
+    r"buero|laden|zimmer|raum|hof|garten|tresor|safe|schuppen|scheune|halle|lager)"
+)
+_LOCKABLE_WORD = re.compile(rf"{_LOCKABLE}(?:e|n|en|s|es)?")
+_LOCKABLE_JOINED = re.compile(rf"^{_LOCKABLE}(?:e|n|s)?(?:abschliess(?!end)|entsperr)")
 #: `lock.front_door`, `alarm_control_panel.home`, `valve.main` - an entity id in a forbidden domain.
 _FORBIDDEN_ENTITY = re.compile(
     r"\b(?:" + "|".join(sorted(re.escape(d) for d in FORBIDDEN_DOMAINS)) + r")\.[a-z0-9_]+",
@@ -145,24 +181,33 @@ def _split_camel_case(name: str) -> str:
     return "".join(out)
 
 
-def _readings(name: str) -> list[list[str]]:
+def _readings(name: str, *, camel_case: bool = True) -> list[list[str]]:
     """The ways `name` can be read as words. A refusal under any of them counts, so reading it
     one more way never allows what another one refuses."""
     normal = unicodedata.normalize("NFKC", name)
     visible = "".join(c for c in normal if unicodedata.category(c) != "Cf")
-    readings = [_split(name.lower())]
-    for text in (visible, _split_camel_case(visible)):
-        words = _split(text.casefold().translate(_UMLAUTS))
-        if words not in readings:
+    texts = [name.lower(), visible.casefold().translate(_UMLAUTS)]
+    if camel_case:
+        texts.append(_split_camel_case(visible).casefold().translate(_UMLAUTS))
+    readings: list[list[str]] = []
+    for text in texts:
+        words = _split(text)
+        if words and words not in readings:
             readings.append(words)
-    return [words for words in readings if words]
+    return readings
 
 
 def reserved_namespace_of(name: str) -> str | None:
     """The reserved namespace `name` would land in, judged by its first word, else None."""
-    for words in _readings(name):
+    for words in _readings(name, camel_case=False):
         if words[0] in RESERVED_NAMESPACES:
             return words[0]
+    for words in _readings(name):
+        first, second = words[0], words[1:2]
+        if first in _ALWAYS_RESERVED or (
+            first in RESERVED_NAMESPACES and second and second[0] in _CORE_SECOND_WORDS
+        ):
+            return first
     return None
 
 
@@ -184,6 +229,26 @@ def _boundary_word_in(readings: list[list[str]]) -> str | None:
         for word in words:
             if _BOUNDARY_COMPOUNDS.search(word.rstrip("0123456789")):
                 return word
+    for words in readings:
+        found = _word_with_its_other_half(words)
+        if found is not None:
+            return found
+    return None
+
+
+def _word_with_its_other_half(words: list[str]) -> str | None:
+    """An ambiguous German word that the rest of the name turns into a gate or a lock."""
+    stems = [word.rstrip("0123456789") for word in words]
+    gate_action = any(_GATE_ACTION.search(stem) for stem in stems)
+    lock_action = any(_LOCK_ACTION.search(stem) for stem in stems)
+    lockable = any(_LOCKABLE_WORD.fullmatch(stem) for stem in stems)
+    for word, stem in zip(words, stems, strict=True):
+        if (
+            (gate_action and _GATE.fullmatch(stem))
+            or (lock_action and _CASTLE_OR_LOCK.search(stem))
+            or (_FINISH_OR_UNLOCK.search(stem) and (lockable or _LOCKABLE_JOINED.search(stem)))
+        ):
+            return word
     return None
 
 
