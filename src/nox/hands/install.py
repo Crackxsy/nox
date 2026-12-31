@@ -19,12 +19,18 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import sys
+import time
+from collections.abc import Iterator, Set
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Protocol, cast
 
 from nox.core.config import NoxConfig
+from nox.core.events import HealthStatus
 from nox.core.extension import ExtensionRuntime
+from nox.core.health import Check
+from nox.core.health_reasons import DETAIL_IN_LOG, note_detail
 from nox.core.logging import get_logger
 from nox.hands.browser import BrowserSession, BrowserSettings, register_browser_tools
 from nox.hands.capture_files import CaptureRetention, trusted_folder
@@ -50,6 +56,9 @@ log = get_logger(__name__)
 
 #: How long a removal or install asked to end may take to do so before Nox stops waiting.
 PACKAGE_END_WAIT_S = 10.0
+
+#: How long one look-up of the Home Assistant host is used before it is asked again.
+HA_LOOKUP_TTL_S = 10.0
 
 __all__ = ["install"]
 
@@ -90,12 +99,70 @@ def _shell_program() -> tuple[str, ...]:
     return ("/bin/bash", "-lc")
 
 
+def _today() -> date:
+    return date.today()
+
+
+class _HomeAssistantAddresses(Set[str]):
+    """Every address the Home Assistant host has had since the start.
+
+    The host may get another address while Nox runs (DHCP, a changed DNS record), so it is looked
+    up again once the last answer is older than `HA_LOOKUP_TTL_S`. Earlier addresses stay refused,
+    and a failed look-up forgets nothing.
+    """
+
+    def __init__(self, host: str, port: int) -> None:
+        self._host = host
+        self._port = port
+        self._seen: set[str] = set()
+        self._looked_at: float | None = None
+
+    def _current(self) -> set[str]:
+        now = time.monotonic()
+        if self._looked_at is None or now - self._looked_at >= HA_LOOKUP_TTL_S:
+            self._looked_at = now
+            with contextlib.suppress(OSError, ValueError):
+                self._seen |= {str(ip) for ip in resolve_all(self._host, self._port)}
+        return self._seen
+
+    def __contains__(self, address: object) -> bool:
+        return address in self._current()
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(tuple(self._current()))
+
+    def __len__(self) -> int:
+        return len(self._current())
+
+
 def _net_guard(config: NoxConfig) -> NetGuard:
     ha_host = config.home.host.strip().lower()
-    ha_ips: set[str] = set()
-    with contextlib.suppress(OSError, ValueError):
-        ha_ips = {str(ip) for ip in resolve_all(ha_host, config.home.port)}
-    return NetGuard(home_assistant_ips=frozenset(ha_ips), blocked_hosts=frozenset({ha_host}))
+    addresses = _HomeAssistantAddresses(ha_host, config.home.port)
+    len(addresses)  # looked up at the start, as long as the network is as the user set it up
+    # The guard only asks `in` and iterates, so the living set stands where a fixed one would.
+    return NetGuard(
+        home_assistant_ips=cast("frozenset[str]", addresses),
+        blocked_hosts=frozenset({ha_host}),
+    )
+
+
+def _report_weak_sandbox(core: CoreLike) -> None:
+    """Say in the log and on the health page that the weaker sandbox was asked for."""
+    hands = core.config.hands
+    notice = hands.weak_sandbox_notice(_today())
+    if not notice:
+        return
+    log.warning("hands.weak_sandbox", detail=notice)
+    health = getattr(core, "health", None)
+    if health is None:
+        return
+
+    async def probe() -> tuple[HealthStatus, str]:
+        detail = hands.weak_sandbox_notice(_today())
+        return HealthStatus.LIMITED, note_detail("sandbox", DETAIL_IN_LOG, detail)
+
+    with contextlib.suppress(ValueError):  # installed twice on the same core (tests)
+        health.add_check(Check("sandbox", probe))
 
 
 def install(core: CoreLike) -> ExtensionRuntime:
@@ -103,23 +170,27 @@ def install(core: CoreLike) -> ExtensionRuntime:
     registry = core.tool_registry
     guard = _net_guard(config)
 
-    sandbox_cache: list[Sandbox | None] = []
+    sandbox_cache: dict[tuple[frozenset[str], bool], Sandbox | None] = {}
 
     def sandbox_factory() -> Sandbox | None:
-        if not sandbox_cache:
+        # Built anew when the Home Assistant host has moved or the weak-sandbox date has passed:
+        # a sandbox keeps both for as long as it lives.
+        addresses = frozenset(guard.home_assistant_ips)
+        accept_weak = config.hands.weak_sandbox_accepted(_today())
+        key = (addresses, accept_weak)
+        if key not in sandbox_cache:
+            sandbox_cache.clear()
             try:
-                sandbox_cache.append(
-                    make_sandbox(
-                        home_assistant_ips=guard.home_assistant_ips,
-                        blocked_hosts=guard.blocked_hosts,
-                        prefer_appcontainer=config.hands.windows_appcontainer,
-                        accept_weak=config.hands.accept_weak_sandbox,
-                    )
+                sandbox_cache[key] = make_sandbox(
+                    home_assistant_ips=addresses,
+                    blocked_hosts=guard.blocked_hosts,
+                    prefer_appcontainer=config.hands.windows_appcontainer,
+                    accept_weak=accept_weak,
                 )
             except SandboxUnavailable as exc:
                 log.warning("hands.sandbox_unavailable", error=str(exc))
-                sandbox_cache.append(None)
-        return sandbox_cache[0]
+                sandbox_cache[key] = None
+        return sandbox_cache[key]
 
     register_shell_tools(
         registry,
@@ -191,6 +262,7 @@ def install(core: CoreLike) -> ExtensionRuntime:
         runtime.retention = CaptureRetention(captures, data)
         runtime.retention.start()
 
+    _report_weak_sandbox(core)
     log.info(
         "hands.installed",
         shell=config.hands.shell_enabled,
