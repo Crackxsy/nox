@@ -8,6 +8,14 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 
 ## [Unreleased]
 
+### Fixed (work mode follow-up)
+
+- While cloud or memory are closed, only a whole spoken order starts or ends the stream; talk that
+  merely mentions a stream no longer leaves work or offline mode.
+- After a game, work mode comes back only with a profile that keeps cloud and memory closed, and a
+  mode chosen during the game is the one restored.
+- "Arbeitsmodus" and a preset's work step apply the work profile when the mode was on without it.
+
 ### Added (work mode)
 
 - A work mode, chosen in the dashboard or by voice: only the local model, nothing is stored.

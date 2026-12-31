@@ -97,6 +97,35 @@ _NORMAL_ORDER = re.compile(
     rf"{_NORMAL_MODE}(?: (?:an|ein|on|zurück|bitte|jetzt|please|now))*"
 )
 
+#: While the cloud or the memory is closed, starting or ending a stream reopens it, so the loose
+#: patterns above are not enough: the whole sentence has to be one of these orders (`fullmatch`).
+_STREAM = r"stream(?:ing)?"
+_STREAM_MODE = rf"{_STREAM} ?(?:modus|mode)"
+_STREAM_ORDERS = [
+    re.compile(_LEAD + order + _TAIL)
+    for order in (
+        rf"(?:lass|lasst)(?: uns)?{_FILL} (?:streamen|live gehen|{_STREAM} starten)",
+        rf"(?:ich will|ich möchte|wir wollen){_FILL} (?:streamen|live gehen)",
+        rf"(?:wir gehen|ich gehe){_FILL} live",
+        rf"(?:starte|start|beginne){_FILL} {_STREAM}(?: an)?",
+        rf"(?:mach|mache|schalte|schalt){_FILL} {_STREAM}(?: ?(?:modus|mode))? (?:an|ein)",
+        rf"{_STREAM}(?: ?(?:modus|mode))? (?:an|ein|starten|einschalten|aktivieren)",
+        rf"{_STREAM_MODE}(?: on)?",
+        rf"(?:starte|start|aktiviere|wechsle|wechsel|geh|gehe|schalte|mach|enable|switch)"
+        rf"(?: (?:in|auf|zu|zum|to|into))?{_FILL} {_STREAM_MODE}(?: (?:an|ein|on))?",
+        r"(?:(?:lets|let us) )?(?:go live|start streaming)",
+        r"(?:lets|let us) stream",
+    )
+]
+_END_STREAM_ORDERS = [
+    re.compile(_LEAD + order + _TAIL)
+    for order in (
+        rf"{_STREAM}(?: ?(?:modus|mode))?{_FILL} (?:beenden|beende|aus|stoppen|stopp|ende|vorbei"
+        rf"|schluss|off)",
+        rf"(?:beende|stoppe|stopp|end|stop){_FILL} {_STREAM}(?: ?(?:modus|mode))?",
+    )
+]
+
 _APOSTROPHE = re.compile(r"['`´’]")
 _PUNCTUATION = re.compile(r"[!.…,;:\"-]+")
 _WHITESPACE = re.compile(r"\s+")
@@ -131,6 +160,15 @@ def _leaves(command: str) -> frozenset[Mode]:
     if any(pattern.search(command) for pattern in _END):
         return frozenset({Mode.STREAM})
     return frozenset()
+
+
+def _whole_order(command: str, target: Mode) -> bool:
+    """Whether `command` is nothing but the order that leads to `target` (stream or companion)."""
+    if target is Mode.STREAM:
+        orders = _STREAM_ORDERS
+    else:
+        orders = [_NORMAL_ORDER, *_END_WORK, *_END_STREAM_ORDERS]
+    return any(pattern.fullmatch(command) for pattern in orders)
 
 
 def match_mode_intent(text: str) -> Mode | None:
@@ -172,7 +210,8 @@ def _name(plugin_id: str) -> str:
 class ModeGate:
     """The orchestrator's mode gate: a spoken switch runs, and the reply says how it went.
 
-    `switch` changes the mode and its profile (`nox.core.modes.switch_mode`). `stream_plugins`
+    `switch` changes the mode and its profile (`nox.core.modes.switch_mode`). `sealed` says
+    whether the profile in force keeps the cloud or the memory closed. `stream_plugins`
     reports the plugins the stream profile runs; their workers need a moment after the switch, so
     the gate waits up to `settle_s` for each to be running or to have failed before it answers.
     """
@@ -180,9 +219,20 @@ class ModeGate:
     switch: SwitchMode
     current_mode: Callable[[], str]
     stream_plugins: StreamPlugins
+    sealed: Callable[[], bool]
     settle_s: float = 8.0
     poll_s: float = 0.25
     sleep: Callable[[float], Awaitable[None]] = field(default=asyncio.sleep)
+
+    def _target(self, text: str) -> Mode | None:
+        """The mode `text` asks this gate for. While work is on or a sealing profile is in force,
+        a stream or an end of one needs the whole sentence: anything else is talk."""
+        target = match_mode_intent(text)
+        if target not in (Mode.STREAM, Mode.COMPANION):
+            return target
+        if self.current_mode() != Mode.WORK.value and not self.sealed():
+            return target
+        return target if _whole_order(_command(text), target) else None
 
     def _leaving(self, text: str) -> bool:
         """Whether an end phrase names the mode that is on: otherwise it is talk, not a command,
@@ -190,13 +240,13 @@ class ModeGate:
         return self.current_mode() in {mode.value for mode in _leaves(_command(text))}
 
     def claims(self, text: str) -> bool:
-        target = match_mode_intent(text)
+        target = self._target(text)
         if target is Mode.COMPANION:
             return self._leaving(text)
         return target is not None
 
     async def handle(self, text: str, language: str) -> str | None:
-        target = match_mode_intent(text)
+        target = self._target(text)
         if target is None:
             return None
         german = not language.lower().startswith("en")
@@ -228,7 +278,8 @@ class ModeGate:
         return self._report(already=False, german=german)
 
     async def _enter_work(self, language: str, *, german: bool) -> str:
-        if self.current_mode() == Mode.WORK.value:
+        # "On" only with its profile: the mode alone closes nothing.
+        if self.current_mode() == Mode.WORK.value and self.sealed():
             return "Der Arbeitsmodus ist schon an." if german else "Work mode is already on."
         try:
             profile = await self.switch(Mode.WORK)
