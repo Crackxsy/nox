@@ -20,7 +20,9 @@ keyring and never makes a network or subprocess call.
 
 from __future__ import annotations
 
+import contextlib
 import shutil
+import sqlite3
 import sys
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -494,9 +496,11 @@ def _ask_twitch(t: dict[str, str], answers: OnboardingAnswers) -> None:
 def _microphone_default(capture: dict[str, Any], paths: dict[str, Any]) -> bool:
     """What Enter answers: never yes where the microphone is not already open."""
     if "microphone" in capture:
-        return bool(capture["microphone"])
+        return capture["microphone"] is True
     data_dir = expand_path(str(paths.get("data_dir") or nox_home()))
     kept, awaiting = kept_microphone(data_dir / PRIVACY_STATE_FILE)
+    if awaiting:
+        return False
     if kept is not None:
         return kept
     database = paths.get("database_dir")
@@ -504,7 +508,20 @@ def _microphone_default(capture: dict[str, Any], paths: dict[str, Any]) -> bool:
         expand_path(str(database)) if database else data_dir / DATA_SUBDIRECTORIES["database_dir"]
     )
     # An installation that has run listens as the shipped configuration says.
-    return not awaiting and (folder / "nox.db").exists()
+    return _has_run(folder / "nox.db")
+
+
+def _has_run(database: Path) -> bool:
+    """Whether a start got as far as its session; the database alone exists much earlier. Reads
+    only, and an unreadable database is a no."""
+    if not database.is_file():
+        return False
+    try:
+        uri = f"{database.resolve().as_uri()}?mode=ro"
+        with contextlib.closing(sqlite3.connect(uri, uri=True)) as connection:
+            return connection.execute("SELECT 1 FROM sessions LIMIT 1").fetchone() is not None
+    except sqlite3.Error:
+        return False
 
 
 def _prompt_answers() -> OnboardingAnswers:

@@ -665,6 +665,11 @@ class PrivacyService:
         return current
 
     @property
+    def microphone_choice(self) -> bool | None:
+        """What was chosen for the microphone while Nox ran; None when nothing was."""
+        return self._kept.capture.get("microphone")
+
+    @property
     def awaiting_microphone(self) -> bool:
         return self._kept.awaiting_microphone
 
@@ -677,7 +682,7 @@ class PrivacyService:
         await self.flush()
 
     async def microphone_answered(self, allowed: bool) -> None:
-        """`user.yaml` answers the open question; an off chosen in Nox itself stays."""
+        """`user.yaml` says yes to the open question; an off chosen in Nox itself stays."""
         self._kept.awaiting_microphone = False
         self._capture["microphone"] = allowed and self._kept.capture.get("microphone", True)
         self._keep()

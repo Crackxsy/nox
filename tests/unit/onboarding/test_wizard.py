@@ -14,6 +14,8 @@ from typer.testing import CliRunner
 
 import nox.onboarding.wizard as wizard
 from nox.core.events import HealthStatus
+from nox.data.db import Database
+from nox.data.repos import SessionRepository
 from nox.onboarding.wizard import (
     AiProbeResult,
     OnboardingAnswers,
@@ -298,6 +300,18 @@ _OFF = '{"capture": {"microphone": false}}'
 _ON = '{"capture": {"microphone": true}}'
 _WAITING = '{"awaiting_microphone": true}'
 _NAMED = "identity:\n  name: Kumo\n"
+_ODD = "privacy:\n  capture:\n    microphone: maybe\n"
+_WAITING_ON = '{"awaiting_microphone": true, "capture": {"microphone": true}}'
+
+
+def _database(folder: Path, *, session: bool) -> None:
+    """`nox.db` as a start leaves it: the session row comes after the database."""
+    folder.mkdir()
+    db = Database(folder / "nox.db")
+    db.migrate()
+    if session:
+        SessionRepository(db).create("companion", "balanced")
+    db.close()
 
 
 @pytest.mark.parametrize(
@@ -312,6 +326,10 @@ _NAMED = "identity:\n  name: Kumo\n"
         ("plugins:\n  enabled: []\n", None, False, False),  # written by the Linux installer
         (_NAMED, _WAITING, True, False),  # started, the question still open
         (_NAMED, "not json", True, False),
+        (_NAMED, None, "database only", False),  # interrupted before the first session
+        (_NAMED, "not a database", "broken", False),
+        (_NAMED, _WAITING_ON, True, False),
+        (_ODD, None, False, False),
     ],
 )
 def test_onboard_cli_enter_opens_the_microphone_only_if_it_is_open(
@@ -319,7 +337,7 @@ def test_onboard_cli_enter_opens_the_microphone_only_if_it_is_open(
     tmp_path: Path,
     user_yaml: str,
     privacy_json: str | None,
-    has_run: bool,
+    has_run: bool | str,
     kept: bool,
 ) -> None:
     path = default_user_config_path(tmp_path / "AppData" / "Roaming")
@@ -327,9 +345,11 @@ def test_onboard_cli_enter_opens_the_microphone_only_if_it_is_open(
     path.write_text(user_yaml, encoding="utf-8")
     if privacy_json is not None:
         (path.parent / "privacy.json").write_text(privacy_json, encoding="utf-8")
-    if has_run:
+    if has_run == "broken":
         (path.parent / "database").mkdir()
-        (path.parent / "database" / "nox.db").touch()
+        (path.parent / "database" / "nox.db").write_bytes(b"no longer a database" * 100)
+    elif has_run:
+        _database(path.parent / "database", session=has_run is True)
 
     exit_code, output = _run_onboard(monkeypatch, tmp_path, SKIP_EVERYTHING)
 

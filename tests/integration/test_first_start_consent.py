@@ -17,6 +17,7 @@ import pytest
 from nox.app import DEFAULTS_PATH, PROFILES_DIR, NoxCore
 from nox.core.config import load_config
 from nox.core.logging import set_private_logging
+from nox.core.state import PrivacyMode
 from nox.memory.capture import note_turn_text, turn_origin
 from nox.memory.install import install as install_memory
 from nox.private.install import install as install_private
@@ -229,10 +230,85 @@ async def test_an_answer_given_at_setup_is_not_asked_over(tmp_path: Path, _user_
         assert _microphone(core) is True
 
 
-async def test_a_person_with_a_name_is_past_the_first_start(tmp_path: Path) -> None:
+async def test_a_name_alone_is_no_yes(tmp_path: Path) -> None:
     named = {"identity": {"user_display_name": "Mila"}}
     async with _running(tmp_path, PRIVATE, extra=named) as core:
+        assert _microphone(core) is False
+
+
+async def test_an_installation_whose_database_was_lost_keeps_its_microphone(tmp_path: Path) -> None:
+    database = tmp_path / "database_dir"
+    await asyncio.to_thread(database.mkdir)
+    await asyncio.to_thread((database / "nox.db").write_bytes, b"no longer a database" * 100)
+    async with _running(tmp_path) as core:
         assert _microphone(core) is True
+
+
+async def test_the_question_is_on_disk_before_anyone_can_connect(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def taken(_core: NoxCore) -> None:
+        raise RuntimeError("port in use")
+
+    monkeypatch.setattr(NoxCore, "_build_ipc", taken)
+    core = NoxCore(_config(tmp_path), voice=False, profiles_dir=PROFILES_DIR, extensions=False)
+    with pytest.raises(RuntimeError):
+        await core.start()
+    await core.stop()
+
+    kept = await asyncio.to_thread((tmp_path / "data_dir" / "privacy.json").read_text, "utf-8")
+    assert '"awaiting_microphone":true' in kept
+
+
+@pytest.mark.parametrize("during", ["panic", "a privacy level"])
+async def test_a_choice_made_during_the_first_boot_does_not_answer_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, during: str
+) -> None:
+    real = NoxCore._build_health
+
+    async def health(core: NoxCore) -> None:  # the hub is up by now
+        await real(core)
+        assert core.security is not None
+        if during == "panic":
+            await core.security.killswitch.panic(by="user")
+        else:
+            await core.security.privacy.set_mode(PrivacyMode.PRIVATE, by="dashboard")
+        await core.security.privacy.flush()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(NoxCore, "_build_health", health)
+        async with _running(tmp_path):
+            pass
+    async with _running(tmp_path) as again:
+        assert _microphone(again) is False
+
+
+@pytest.mark.parametrize("answered_first", [False, True])
+async def test_a_no_at_setup_keeps_the_question_closed(
+    tmp_path: Path, _user_yaml: Path, answered_first: bool
+) -> None:
+    if not answered_first:
+        async with _running(tmp_path):
+            pass
+    await _say_at_setup(_user_yaml, False)
+    async with _running(tmp_path) as core:
+        assert _microphone(core) is False
+    await asyncio.to_thread(_user_yaml.unlink)
+    async with _running(tmp_path) as later:
+        assert _microphone(later) is False
+
+
+@pytest.mark.parametrize("value", ["null", "maybe", "'yes'", "1", "[]"])
+async def test_only_a_plain_yes_at_setup_opens_it(
+    tmp_path: Path, _user_yaml: Path, value: str
+) -> None:
+    said = f"privacy:\n  capture:\n    microphone: {value}\n"
+    await asyncio.to_thread(_user_yaml.write_text, said, "utf-8")
+    async with _running(tmp_path):
+        pass
+    await asyncio.to_thread(_user_yaml.unlink)
+    async with _running(tmp_path) as later:
+        assert _microphone(later) is False
 
 
 # ---- learning ------------------------------------------------------------------------------------

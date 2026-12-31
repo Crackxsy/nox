@@ -373,6 +373,8 @@ class NoxCore:
             kill_state_path=Path(self.config.paths.data_dir) / KILL_STATE_FILE,
             privacy_state_path=Path(self.config.paths.data_dir) / PRIVACY_STATE_FILE,
         )
+        # Before the hub is up (it could write a privacy choice) and before this start's session.
+        await keep_microphone_closed_until_asked(self)
         await self.security.killswitch.restore_privacy()
         verification = await asyncio.to_thread(self.security.verify_boot)
         await self.state.update("privacy.mode", self.security.privacy.mode.value, reason="boot")
@@ -569,8 +571,6 @@ class NoxCore:
             privacy_mode=self._privacy_mode,
         )
         self.sessions = SessionRepository(self.db)
-        # Before the session row, which is what marks an installation as one that has run.
-        await keep_microphone_closed_until_asked(self)
         await asyncio.to_thread(
             self.sessions.create,
             self._current_mode(),
