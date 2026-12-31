@@ -37,6 +37,8 @@ _ONLINE_KEEPS = ToolEffects(network=True, persists_content=True)
 _SCREEN = ToolEffects(captures="screen")
 
 TOOL_EFFECTS: Mapping[str, ToolEffects] = {
+    "app.open": _LOCAL,
+    "web.open": _ONLINE,  # the user's browser asks the site
     # The calendar feeds are fetched through the network policy; a call sends nothing of its own.
     **dict.fromkeys(("calendar.today", "calendar.upcoming"), _LOCAL),
     **dict.fromkeys(("capabilities.check", "capabilities.list"), _LOCAL),

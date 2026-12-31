@@ -150,9 +150,7 @@ def _register_tools(core: _Core, service: ProactiveService) -> None:
         ToolSpec(
             name="proactive.status.read",
             description=(
-                "Read the current proactivity/attention status: focus mode, quiet hours, "
-                "effective interruption ceiling and budget used this hour, and recent "
-                "notifications."
+                "Focus mode, quiet hours, interruption budget and recent notifications."
             ),
             input_model=EmptyPayload,
             risk=Risk.READ,

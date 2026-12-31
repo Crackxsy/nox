@@ -273,6 +273,10 @@ what is and is not covered.
   Never in a game, in your privacy zones, in a terminal or in Nox's own windows, and it does not
   press buttons that send, pay or delete. Buttons on web pages cannot be read, so watch what it
   does there. Details: [`SECURITY.md`](SECURITY.md).
+- **Opening things** (Windows): "open Spotify" starts an entry of your Start menu, Store apps
+  included, and a web address opens in your own browser. Nox asks first and names what will open;
+  a name that fits several programs starts none. Uninstallers are left out, and no program gets
+  arguments.
 - **Windows and programs**: Nox can tell you what is running and what is open, bring a window to
   the front, minimise it, or ask a program to close the way its X button does. Closing and ending a
   program ask you first. Windows' own session processes, Nox itself and a running game are out of

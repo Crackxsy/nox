@@ -147,7 +147,7 @@ def _build_list(report_of: ReportProvider) -> ToolSpec:
     return ToolSpec(
         name="capabilities.list",
         description=(
-            "What you can actually do right now: which of your tools are usable, which would ask "
+            "What you can do right now. Says which tools are usable, which would ask "
             "the user first, which are refused in this profile, and what you do not have at all. "
             "Use this before promising or refusing something."
         ),

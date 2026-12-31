@@ -8,6 +8,8 @@
  */
 
 const de: Record<string, string> = {
+  app_open: 'Nox startet dieses Programm. Rückgängig: ja, du kannst es wieder schließen.',
+  web_open: 'Nox öffnet diese Adresse in deinem Browser. Die Seite erfährt von dem Aufruf. Rückgängig: nein.',
   clip_tag: 'Nox merkt sich ein Schlagwort zu einem Clip. Rückgängig: ja.',
   clip_export: 'Nox speichert eine Kopie eines Clips als neue Datei, vorhandene Dateien bleiben. Rückgängig: ja. Die Kopie lässt sich löschen.',
   clip_trim: 'Nox schneidet einen Clip zu und speichert das Ergebnis als neue Datei, vorhandene Dateien bleiben. Rückgängig: ja. Die Datei lässt sich löschen.',
@@ -97,6 +99,8 @@ const de: Record<string, string> = {
 };
 
 const en: Record<string, string> = {
+  app_open: 'Nox starts this program. Can be undone: yes, you can close it again.',
+  web_open: 'Nox opens this address in your browser. The site learns of the visit. Can be undone: no.',
   clip_tag: 'Nox notes a tag on a clip. Can be undone: yes.',
   clip_export: 'Nox saves a copy of a clip as a new file, existing files stay. Can be undone: yes, delete the copy.',
   clip_trim: 'Nox cuts a clip and saves the result as a new file, existing files stay. Can be undone: yes, delete the file.',
