@@ -252,6 +252,8 @@ NEW_CONVERSATION_REPLY: dict[str, str] = {
 _STARTS_STREAM = frozenset({"StartStream", "ToggleStream", "StartOutput", "ToggleOutput"})
 
 
+#: Stands for a stop whose words did not reach the core.
+STOP_WORD = "stopp"
 #: What a typed stop is answered with. Nothing is said aloud: silence is what was asked for.
 STOPPED_REPLY = {"de": "Gestoppt.", "en": "Stopped."}
 
@@ -582,6 +584,8 @@ class Orchestrator:
         A bare stop phrase ("Nox, stopp") is not a turn: it ends the one that runs, whether it is
         still thinking, using a tool or speaking, and reaches no model.
         """
+        # Before every way out below (a stop, a refusal, being overtaken by newer input).
+        self._heard_in(text, channel)
         if self._safe_mode:
             raise RuntimeError("safe mode: AI requests are disabled until resume")
         language = language or self.config.default_language
@@ -855,6 +859,8 @@ class Orchestrator:
         """The worker heard a stop phrase that is no request of its own: end the voice turn that
         is still at work. Only a voice turn - a word from the room does not end what somebody is
         typing. In a task of its own, like a barge-in (`_on_tts_interrupted`)."""
+        # No transcript follows: an open question ("vergiss ...") ends here.
+        self._heard_in(STOP_WORD, VOICE_CHANNEL)
         turn = self._active
         if turn is None or turn.done() or self._active_request_id != self._voice_request_id:
             return
@@ -956,6 +962,8 @@ class Orchestrator:
 
     async def _on_kill(self, _: Event) -> None:
         self._safe_mode = True
+        for channel, _on_stream in list(self._conversations):
+            self._heard_in(STOP_WORD, channel)
         await self.cancel(reason="kill_switch", end_tools=True)
 
     async def _on_started(self, _: Event) -> None:
@@ -1266,6 +1274,14 @@ class Orchestrator:
     def _heard(self, text: str, conversation: str) -> None:
         for gate in self.command_gates:
             gate.heard(text, conversation)
+
+    def _heard_in(self, text: str, channel: str) -> None:
+        """`_heard` for whatever conversation `channel` has, on air or off; none is opened or
+        prolonged by it."""
+        for on_stream in (False, True):
+            live = self._conversations.get((channel, on_stream))
+            if live is not None:
+                self._heard(text, live.id)
 
     def _is_shortcut(self, text: str, channel: str) -> bool:
         """Whether `text` asks for a new conversation or is the command of a shortcut."""

@@ -10,8 +10,9 @@ from typing import Any
 
 import pytest
 
+from nox.core.events import E
 from nox.core.feedback import Unrecorded
-from nox.core.orchestrator import Orchestrator
+from nox.core.orchestrator import VOICE_CHANNEL, Orchestrator
 from nox.data.db import Database
 from nox.data.repos import MemoryItemRepository
 from nox.memory.forget import ForgetGate
@@ -339,4 +340,61 @@ async def test_an_old_or_foreign_question_claims_no_answer(db: Database) -> None
     late = await orch.handle_text("alle", unsure=True)
     assert late.fast_path != "unsure"
     assert texts(db) == set(TWO)
+    await orch.stop()
+
+
+# -- sentences that end before a turn -------------------------------------------------------------
+
+
+ONE_MATCH = ["Lena mag Tee.", "Tom wohnt in Musterstadt."]
+
+
+async def one_question(db: Database) -> tuple[Orchestrator, Any]:
+    orch, bus, *_ = make_orchestrator()
+    gate, *_ = await setup(db, ONE_MATCH)
+    orch.command_gates.append(gate)
+    await orch.start()
+    asked = await orch.handle_text("Vergiss, dass Lena Tee mag", channel=VOICE_CHANNEL)
+    assert "Nox, ja" in asked.response
+    return orch, bus
+
+
+async def yes(orch: Orchestrator) -> None:
+    await orch.handle_text("Nox, ja", channel=VOICE_CHANNEL)
+
+
+@pytest.mark.parametrize("stop", ["Nox, abbrechen", "cancel", "Stopp", "Nox, halt", "brich ab"])
+@pytest.mark.parametrize("barge_in", [True, False])
+async def test_a_stop_ends_the_open_question(db: Database, stop: str, barge_in: bool) -> None:
+    orch, _ = await one_question(db)
+    await orch.handle_text(stop, channel=VOICE_CHANNEL, barge_in=barge_in)
+    await yes(orch)
+    assert texts(db) == set(ONE_MATCH)
+    await orch.stop()
+
+
+@pytest.mark.parametrize("event", [E.VOICE_STOP_PHRASE, E.SECURITY_KILL_SWITCH])
+async def test_a_stop_heard_without_a_transcript_ends_the_question(
+    db: Database, event: str
+) -> None:
+    orch, bus = await one_question(db)
+
+    await bus.fire(event, {"language": "de"})
+    await bus.fire(E.SYSTEM_STARTED, {})  # resumed, should it have been the kill switch
+    await yes(orch)
+
+    assert texts(db) == set(ONE_MATCH)
+    await orch.stop()
+
+
+@pytest.mark.parametrize("sentence", ["neues Gespräch", "lass uns streamen"])
+async def test_an_unsurely_heard_command_ends_the_question(db: Database, sentence: str) -> None:
+    orch, _ = await one_question(db)
+    orch.mode_gate = Phrase("lass uns streamen")
+
+    turn = await orch.handle_text(sentence, channel=VOICE_CHANNEL, unsure=True)
+    assert turn.fast_path == "unsure"
+    await yes(orch)
+
+    assert texts(db) == set(ONE_MATCH)
     await orch.stop()
