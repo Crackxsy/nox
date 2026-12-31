@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +31,18 @@ class SlowSpawner(Spawner):
         return self.process
 
 
+class Unstoppable(SlowSpawner):
+    """A start that cannot be given up: it finishes whatever is asked of it."""
+
+    async def spawn(self, **kwargs: Any) -> FakeProcess:
+        self.calls += 1
+        self.entered.set()
+        while not self.gate.is_set():
+            with contextlib.suppress(asyncio.CancelledError):
+                await self.gate.wait()
+        return self.process
+
+
 class Stubborn(FakeProcess):
     stubborn = True
 
@@ -54,19 +67,74 @@ def dice(skills: Path, **overrides: Any) -> None:
 
 
 async def starting(
-    tmp_path: Path, plugins_dir: Path
+    tmp_path: Path, plugins_dir: Path, spawner: SlowSpawner | None = None
 ) -> tuple[Any, SlowSpawner, asyncio.Task[None]]:
-    spawner = SlowSpawner()
+    spawner = spawner or SlowSpawner()
     harness, _ = self_built(tmp_path, plugins_dir, spawner)
     task = asyncio.create_task(harness.manager.start())
     await spawner.entered.wait()
     return harness, spawner, task
 
 
+async def test_a_slow_start_is_given_up_and_the_stop_succeeds_within_budget(
+    tmp_path: Path, plugins_dir: Path
+) -> None:
+    """A stop that fails here would make the supervisor end the whole core."""
+    harness, spawner, task = await starting(tmp_path, plugins_dir)
+    began = asyncio.get_running_loop().time()
+
+    await asyncio.wait_for(harness.manager.stop_all("kill_switch", ack_timeout_s=1.5), 1.8)
+
+    assert asyncio.get_running_loop().time() - began < 0.5
+    await asyncio.wait_for(task, 5)  # the start itself ends quietly, nothing is raised
+    record = harness.manager.records()["dice"]
+    assert record.state is PluginState.STOPPED and record.process is None
+    await harness.manager.stop("test")
+
+
+async def test_cancelling_the_start_from_outside_still_cancels_it(
+    tmp_path: Path, plugins_dir: Path
+) -> None:
+    harness, _spawner, task = await starting(tmp_path, plugins_dir)
+
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    await harness.manager.stop("test")
+
+
+async def test_waiting_for_a_start_and_for_the_workers_does_not_add_up(
+    tmp_path: Path, plugins_dir: Path
+) -> None:
+    """A worker slow to stop and a start that will not end, together, stay inside the 2 s."""
+    write_manifest(plugins_dir, "demo")
+    spawner = Unstoppable()
+    harness, _ = self_built(tmp_path, plugins_dir, spawner)
+    task = asyncio.create_task(harness.manager.start())
+    await asyncio.wait_for(spawner.entered.wait(), 5)
+
+    async def slow_end(*_args: Any, **_kwargs: Any) -> None:
+        await asyncio.sleep(1.5)
+
+    harness.manager._end = slow_end  # type: ignore[method-assign]
+    demo = harness.manager.records()["demo"]
+    demo.state = PluginState.RUNNING
+
+    with pytest.raises(PluginStopError, match="dice"):
+        await asyncio.wait_for(harness.manager.stop_all("kill_switch"), 1.9)
+
+    del harness.manager._end  # type: ignore[attr-defined]
+    demo.state = PluginState.STOPPED
+    spawner.gate.set()
+    await asyncio.wait_for(task, 5)
+    await harness.manager.stop("test")
+
+
 async def test_a_start_still_under_way_fails_the_stop_and_is_ended(
     tmp_path: Path, plugins_dir: Path
 ) -> None:
-    harness, spawner, task = await starting(tmp_path, plugins_dir)
+    harness, spawner, task = await starting(tmp_path, plugins_dir, Unstoppable())
 
     with pytest.raises(PluginStopError, match="dice"):
         await asyncio.wait_for(harness.manager.stop_all("kill_switch"), 1.8)
@@ -81,7 +149,7 @@ async def test_a_start_still_under_way_fails_the_stop_and_is_ended(
 async def test_a_start_that_ends_during_the_stop_is_ended_with_it(
     tmp_path: Path, plugins_dir: Path
 ) -> None:
-    harness, spawner, task = await starting(tmp_path, plugins_dir)
+    harness, spawner, task = await starting(tmp_path, plugins_dir, Unstoppable())
 
     asyncio.get_running_loop().call_later(0.05, spawner.gate.set)
     await asyncio.wait_for(harness.manager.stop_all("kill_switch"), 1.8)
