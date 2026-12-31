@@ -20,6 +20,7 @@ from PySide6.QtWidgets import QMenu, QSystemTrayIcon
 
 from nox.core.state import PrivacyMode, SystemLevel
 from nox.shell.logic import TRAY_COLOURS, ShellModel, TrayTint, tray_tint, tray_tooltip
+from nox.shell.pet_layout import DEFAULT_SIZE
 
 #: Privacy modes as words, `(de, en)`. The menu used to show `mode.value.capitalize()`, i.e. the raw
 #: enum values "Full / Balanced / Private / Offline", while the dashboard said "Offline – keine
@@ -29,6 +30,14 @@ PRIVACY_LABELS: dict[PrivacyMode, tuple[str, str]] = {
     PrivacyMode.BALANCED: ("Standard", "Standard"),
     PrivacyMode.PRIVATE: ("Nur lokal", "Local only"),
     PrivacyMode.OFFLINE: ("Keine Cloud", "No cloud"),
+}
+
+
+#: The figure's size steps (`nox.shell.pet_layout.SIZES`), `(de, en)`.
+SIZE_LABELS: dict[str, tuple[str, str]] = {
+    "small": ("Klein", "Small"),
+    "medium": ("Mittel", "Medium"),
+    "large": ("Groß", "Large"),
 }
 
 
@@ -77,6 +86,7 @@ class TrayController:
         on_click_through: Callable[[bool], None],
         on_obs_overlay: Callable[[], None] | None = None,
         on_resume: Callable[[], None] | None = None,
+        on_size: Callable[[str], None] | None = None,
         language: str = "de",
     ) -> None:
         self._language = language
@@ -93,6 +103,22 @@ class TrayController:
         self.action_click_through.setCheckable(True)
         self.action_click_through.toggled.connect(on_click_through)
         self.menu.addAction(self.action_click_through)
+
+        # The figure's size; the same menu opens on a right click on the figure.
+        self.size_menu = QMenu("Größe der Figur" if de else "Figure size")
+        self._size_group = QActionGroup(self.size_menu)
+        self.size_actions: dict[str, QAction] = {}
+        for name, labels in SIZE_LABELS.items():
+            act = QAction(labels[0 if de else 1])
+            act.setCheckable(True)
+            act.setChecked(name == DEFAULT_SIZE)
+            if on_size is not None:
+                act.triggered.connect(lambda _checked=False, n=name: on_size(n))
+            self._size_group.addAction(act)
+            self.size_menu.addAction(act)
+            self.size_actions[name] = act
+        if on_size is not None:
+            self.menu.addMenu(self.size_menu)
 
         privacy_menu = self.menu.addMenu("Privatsphäre" if de else "Privacy")
         self._privacy_group = QActionGroup(self.menu)
@@ -179,6 +205,10 @@ class TrayController:
         self.action_click_through.blockSignals(False)
         self.action_dashboard.setEnabled(model.connected)
         return tint
+
+    def show_size(self, name: str) -> None:
+        """Tick the size step in force (an unknown one counts as the usual size)."""
+        self.size_actions.get(name, self.size_actions[DEFAULT_SIZE]).setChecked(True)
 
     def notify(self, title: str, text: str, critical: bool = False) -> None:
         icon = (
