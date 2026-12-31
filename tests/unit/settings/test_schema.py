@@ -130,3 +130,8 @@ def test_the_shipped_voice_is_supertonic_f3_with_five_steps(config: NoxConfig) -
     disclosure = config.stream.ai_voice_disclosure
     assert disclosure.enabled and disclosure.chat_text == ""
     assert disclosure.overlay_label == "KI-Stimme"
+
+
+def test_learning_is_a_switch_that_applies_while_nox_runs() -> None:
+    spec = describe("memory.capture_enabled")
+    assert (spec.type, spec.group, spec.restart_required) == ("bool", "memory", False)

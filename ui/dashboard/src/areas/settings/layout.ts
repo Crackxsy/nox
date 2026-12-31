@@ -98,7 +98,7 @@ export const SETTINGS_LAYOUT: readonly SettingsPageLayout[] = [
     id: 'you',
     title: 'ux_set_you',
     lede: 'ux_set_you_lede',
-    sections: [{ paths: ['identity.user_display_name'] }],
+    sections: [{ paths: ['identity.user_display_name', 'memory.capture_enabled'] }],
     more: [],
   },
   {

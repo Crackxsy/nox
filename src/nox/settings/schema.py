@@ -108,6 +108,7 @@ EDITABLE_PATHS: dict[str, str] = {
     # Network access for paired devices (`nox.lan`). Restart-only: the listener binds at start.
     # Turning it on is a security change, so it needs the PIN when one is set.
     "ipc.lan.enabled": "remote",
+    "memory.capture_enabled": "memory",
     "memory.full_scan_on_boot": "memory",
     "plugins.enabled": "plugins",
     # Mouse and key combinations (`nox.desktop.computer_use`). A security setting: the PIN gate
@@ -148,6 +149,8 @@ LIVE_APPLY_PATHS: frozenset[str] = frozenset(
         "voice.feedback.waiting_after_s",
         "voice.feedback.silent_receipt",
         "desktop.computer_use.enabled",
+        # Asked for every finished turn (`nox.memory.capture`).
+        "memory.capture_enabled",
         "presets.enabled",
         "presets.actions",
         "presets.items",
