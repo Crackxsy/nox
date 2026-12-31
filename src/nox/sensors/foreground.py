@@ -114,6 +114,10 @@ class ForegroundSensor:
         local_only = self._privacy.mode in (PrivacyMode.PRIVATE, PrivacyMode.OFFLINE)
         visible_title = "" if zoned or local_only else info.title
         await self._state.update("user.window_title", visible_title, reason="sensor.foreground")
+        if visible_title and self._privacy.mode in (PrivacyMode.PRIVATE, PrivacyMode.OFFLINE):
+            # Switched while the title was being written: it goes out with neither.
+            local_only, visible_title = True, ""
+            await self._state.update("user.window_title", "", reason="sensor.foreground")
         await self._bus.publish(
             Event(
                 name=E.SENSOR_FOREGROUND_CHANGED,

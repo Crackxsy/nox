@@ -297,7 +297,8 @@ Nox looks at the title of the window in front to recognise privacy zones. The da
 last 200 snapshots of Nox's state, and a snapshot holds that title and the program's name. The
 title is left empty while a zone is in front. In PRIVATE and OFFLINE (private mode and panic
 included) no title is kept: switching to them empties the current one and removes the titles from
-all older snapshots, overwriting them on disk. A stop (kill switch) empties the current title
+all older snapshots, overwriting them on disk (while another program is reading the database, the
+overwriting is tried again with a later write). A stop (kill switch) empties the current title
 within about a second; older snapshots keep theirs unless the mode is PRIVATE or OFFLINE.
 
 This covers what Nox records on its own. A title that became part of a conversation or of a tool's
