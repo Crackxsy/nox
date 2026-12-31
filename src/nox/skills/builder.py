@@ -49,6 +49,7 @@ log = get_logger(__name__)
 __all__ = [
     "BUILDER_SETTINGS",
     "BUILD_TOOLS",
+    "CLOUD_WITHDRAWN",
     "BuildOutcome",
     "BuildRequest",
     "ClaudeCodeSkillBuilder",
@@ -61,6 +62,11 @@ __all__ = [
 BUILD_TOOLS = ("Read", "Edit", "Write", "Glob", "Grep")
 #: How long a cancelled session has to be gone; a kill's stop hook has 2 s for everything.
 CANCEL_WAIT_S = 0.5
+#: Why a running build was ended by a privacy switch.
+CLOUD_WITHDRAWN = (
+    "the build was stopped because the privacy settings no longer allow Claude; "
+    "ask again in balanced or full"
+)
 
 #: The builder's whole permission set: its own folder (the working directory), nothing else.
 BUILDER_SETTINGS: dict[str, Any] = {
@@ -89,6 +95,8 @@ class BuildRequest:
 class BuildOutcome:
     ok: bool
     message: str = ""
+    #: No repair round may follow, whatever changes meanwhile.
+    final: bool = False
 
 
 class SkillBuilder(Protocol):
@@ -201,6 +209,8 @@ class ClaudeCodeSkillBuilder:
         self._model = model
         self._env = env
         self._process: asyncio.subprocess.Process | None = None
+        #: The running session was ended because the cloud stopped being allowed.
+        self._withdrawn = False
 
     def _executable(self) -> str | None:
         return shutil.which(self._command)
@@ -240,6 +250,7 @@ class ClaudeCodeSkillBuilder:
         kwargs: dict[str, Any] = {}
         if sys.platform == "win32":
             kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+        self._withdrawn = False
         self._process = await asyncio.create_subprocess_exec(
             *argv,
             *skill_builder_args(request.work_dir, max_turns=self._max_turns, model=self._model),
@@ -285,6 +296,8 @@ class ClaudeCodeSkillBuilder:
                 if process is not None and code is None:  # cancelled or failed: nothing runs on
                     kill_tree(process.pid)
                 self._process = None
+            if self._withdrawn:  # call.outcome stays "cancelled"
+                return BuildOutcome(False, CLOUD_WITHDRAWN, final=True)
             if code != 0:
                 call.outcome = "error"
                 tail = run.stderr_tail
@@ -300,6 +313,15 @@ class ClaudeCodeSkillBuilder:
         """Why the plan does not allow a build now (`nox.ai.billing.SpendGuard`), or None."""
         why = self._guard.spend_refusal() if self._guard is not None else ""
         return f"learning needs Claude Code; {why}" if why else None
+
+    async def withdraw(self) -> None:
+        """The privacy settings changed: a running session ends if the cloud is not allowed any
+        more. Raises like `cancel`."""
+        process = self._process
+        if self._allows_cloud() or process is None or process.returncode is not None:
+            return
+        self._withdrawn = True
+        await self.cancel()
 
     async def cancel(self) -> None:
         """Kill switch: end a running session and everything it started at once. Raises

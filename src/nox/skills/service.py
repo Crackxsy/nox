@@ -303,6 +303,8 @@ class SkillService:
                 record.rounds = round_no
                 self._save(record)
                 problems = await self._attempt(record, work, feedback, round_no)
+                if problems is None:
+                    return  # withdrawn: recorded and said there
                 if not problems:
                     return
                 record.problems = problems
@@ -311,7 +313,7 @@ class SkillService:
                 if self.builder.unavailable() is not None:
                     break
             record.state = SkillState.FAILED
-            record.message = "the skill did not pass the checks"
+            record.message = self.builder.unavailable() or "the skill did not pass the checks"
             self._save(record)
             self._record("skills", "skill.build", record.id, "deny", "failed")
             await self._tell(record, f"Ich konnte mir {record.id} nicht beibringen.")
@@ -329,7 +331,8 @@ class SkillService:
 
     async def _attempt(
         self, record: SkillRecord, work: Path, feedback: tuple[str, ...], round_no: int
-    ) -> list[str]:
+    ) -> list[str] | None:
+        """This round's problems; None when the build was withdrawn and nothing may follow."""
         cfg = self._config()
         self._go_on()
         outcome = await self.builder.build(
@@ -342,6 +345,9 @@ class SkillService:
             )
         )
         if not outcome.ok:
+            if outcome.final:
+                await self._withdrawn(record, outcome.message)
+                return None
             return [outcome.message or "the build did not finish"]
         report = await asyncio.to_thread(
             check_skill,
@@ -609,6 +615,27 @@ class SkillService:
 
     def resume(self) -> None:
         self._halted = False
+
+    async def withdraw_cloud(self) -> None:
+        """The privacy settings changed: a running build ends if Claude is not allowed any more."""
+        withdraw = getattr(self.builder, "withdraw", None)
+        if withdraw is None:
+            return
+        try:
+            await withdraw()
+        except TimeoutError:  # the tree was told to die; the build's own time limit is the rest
+            log.warning("skills.withdraw_incomplete")
+
+    async def _withdrawn(self, record: SkillRecord, reason: str) -> None:
+        record.state = SkillState.FAILED
+        record.message = reason
+        record.problems = [reason]
+        self._save(record)
+        self._record("skills", "skill.build", record.id, "deny", "cloud_withdrawn")
+        await self._tell(
+            record,
+            f"Ich habe aufgehört, {record.id} zu lernen: Claude ist jetzt nicht mehr erlaubt.",
+        )
 
     async def stop(self) -> None:
         try:

@@ -66,7 +66,12 @@ class SkillsRuntime:
         self._unsubs = [
             core.security.killswitch.register_stop_hook("skills.build", self._on_kill),
             core.bus.subscribe(E.SYSTEM_STARTED, self._on_started),
+            core.bus.subscribe(E.PRIVACY_MODE_CHANGED, self._on_privacy),
+            core.bus.subscribe(E.PRIVACY_CAPTURE_CHANGED, self._on_privacy),
         ]
+
+    async def _on_privacy(self, _event: Event) -> None:
+        await self.service.withdraw_cloud()
 
     async def _on_kill(self) -> None:
         await self.service.halt()
