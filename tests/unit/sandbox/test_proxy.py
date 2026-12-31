@@ -6,7 +6,10 @@ the LAN - both must be refused, and an audited decision recorded.
 
 from __future__ import annotations
 
+import asyncio
 import ipaddress
+
+import pytest
 
 from nox.sandbox.netguard import NetGuard
 from nox.sandbox.proxy import EgressProxy
@@ -50,8 +53,6 @@ def test_wrong_port_refused() -> None:
 
 
 async def _echo_upstream() -> tuple[object, int]:
-    import asyncio
-
     async def echo(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         while data := await reader.read(1024):
             writer.write(data)
@@ -65,8 +66,6 @@ async def _echo_upstream() -> tuple[object, int]:
 async def test_tunnel_stays_open_after_the_connect_reply() -> None:
     # The 200 reply used to go through the error path, which also closed the client connection:
     # every tunnel ended before a single byte crossed it, so declared egress never worked.
-    import asyncio
-
     server, echo_port = await _echo_upstream()
     proxy = EgressProxy(
         allow=("example.com:443",),
@@ -110,3 +109,29 @@ def test_a_star_declaration_means_any_public_host_and_never_the_lan() -> None:
     assert proxy.authorize("example.com", 8443).allowed
     for host in ("router.lan", "self.test", "meta.test", "ha.local", "10.0.0.1", "::1"):
         assert not proxy.authorize(host, 443).allowed, host
+
+
+@pytest.mark.parametrize("first", ["refused", "silent"])
+async def test_the_next_address_is_tried_when_the_first_is_dead(
+    monkeypatch: pytest.MonkeyPatch, first: str
+) -> None:
+    tried: list[str] = []
+    streams = (object(), object())
+
+    async def dial(host: str, _port: int) -> object:
+        tried.append(host)
+        if host.endswith(".34"):
+            if first == "silent":
+                await asyncio.sleep(3600)
+            raise OSError("refused")
+        return streams
+
+    monkeypatch.setattr(asyncio, "open_connection", dial)
+    monkeypatch.setattr("nox.sandbox.proxy.DIAL_TIMEOUT_S", 0.4)
+    addresses = [ipaddress.ip_address(a) for a in ("93.184.216.34", "93.184.216.35")]
+    proxy = EgressProxy(
+        allow=("example.com:443",), guard=NetGuard(), resolver=lambda h, p: addresses
+    )
+
+    assert await asyncio.wait_for(proxy._open_upstream("example.com", 443), 2) is streams
+    assert tried == ["93.184.216.34", "93.184.216.35"]

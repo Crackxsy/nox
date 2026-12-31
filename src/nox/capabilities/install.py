@@ -34,6 +34,7 @@ from nox.ipc.dispatch import RequestRegistry
 from nox.memory.capture import note_conversation_words
 from nox.plugins.manager import PluginState
 from nox.security.model import Decision, Risk
+from nox.security.secret_names import SecretStoreError, SecretStoreUnavailableError
 from nox.tools.executor import ToolExecutor
 from nox.tools.registry import ToolRegistry
 
@@ -42,6 +43,15 @@ log = get_logger(__name__)
 __all__ = ["install"]
 
 DEFAULT_MODE = "companion"
+_STORE_UNREACHABLE = (
+    "the secret store cannot be read right now - unlock the keyring or sign in to the desktop, "
+    "then try again; nox doctor names the store"
+)
+#: A file store that is there and will not be used. No path: paired devices see this line too.
+_STORE_REFUSED = (
+    "the secrets file is refused or damaged - `nox secrets check {name}` names the reason and "
+    "what to do"
+)
 
 #: Tool prefix -> (secret name, what to tell the user). The one place where "the tool is there and
 #: has no credential" is written down; the secret *name* is imported from the module that owns it,
@@ -83,12 +93,21 @@ def _mode(core: CoreLike) -> str:
     return str(value) if value else DEFAULT_MODE
 
 
-def _has_secret(core: CoreLike, name: str) -> bool:
-    try:
-        return core.security.secrets.get(name) is not None
-    except Exception as exc:  # noqa: BLE001 - an unavailable keyring is "no secret"
-        log.warning("capabilities.secret_read_failed", error=type(exc).__name__)
-        return False
+def _secret_gap(core: CoreLike, names: tuple[str, ...], missing: str) -> str:
+    """Why none of `names` can be used, or "". A store that cannot be read says so: the token may
+    well be in it, and entering it again would not help."""
+    failed = ""
+    for name in names:
+        try:
+            if core.security.secrets.get(name) is not None:
+                return ""
+        except Exception as exc:  # noqa: BLE001 - every store raises its own types
+            log.warning("capabilities.secret_read_failed", error=type(exc).__name__)
+            refused = isinstance(exc, SecretStoreError) and not isinstance(
+                exc, SecretStoreUnavailableError
+            )
+            failed = _STORE_REFUSED.format(name=name) if refused else _STORE_UNREACHABLE
+    return failed or missing
 
 
 def _plugin_status(core: CoreLike) -> list[Any]:
@@ -132,8 +151,8 @@ def install(core: CoreLike) -> ExtensionRuntime:
             # Not offered while off: the answer is the setting, not a dialog that cannot succeed.
             return CapabilityState.UNAVAILABLE, "off; the user can switch it on in the settings"
         for prefix, secrets, detail in _SECRET_PREREQUISITES:
-            if tool_name.startswith(prefix) and not any(_has_secret(core, s) for s in secrets):
-                return CapabilityState.UNAVAILABLE, detail
+            if tool_name.startswith(prefix) and (gap := _secret_gap(core, secrets, detail)):
+                return CapabilityState.UNAVAILABLE, gap
         return None
 
     def report(*, owner: bool = True) -> CapabilityReport:

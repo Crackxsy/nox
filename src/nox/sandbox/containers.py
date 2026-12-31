@@ -19,14 +19,17 @@ could still hold what the first one left). A full pool fails closed.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
 import struct
 import threading
+from collections.abc import Iterator
 from pathlib import Path
 
 from nox.sandbox.model import SandboxUnavailable
+from nox.util.filelock import locked_file
 
 __all__ = [
     "DEFAULT_WORKLOAD",
@@ -122,15 +125,28 @@ class ContainerSlots:
         tmp.write_text(json.dumps({"version": 1, "slots": table}, indent=2), encoding="utf-8")
         os.replace(tmp, self.path)
 
-    def assigned(self) -> dict[str, int]:
+    @contextlib.contextmanager
+    def _held(self) -> Iterator[None]:
+        """Alone with the table, also against other processes of this installation."""
         with self._lock:
+            try:
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+                with locked_file(self.path.with_suffix(".lock")):
+                    yield
+            except OSError as exc:
+                raise SandboxUnavailable(
+                    f"the sandbox container table is locked or unwritable: {exc}"
+                ) from exc
+
+    def assigned(self) -> dict[str, int]:
+        with self._held():
             return dict(self._load())
 
     def slot_for(self, workload: str) -> int:
         """The slot of `workload`, assigning the lowest free one on first use."""
         if workload in ("", DEFAULT_WORKLOAD):
             raise ValueError("shell commands have a container of their own, not a pool slot")
-        with self._lock:
+        with self._held():
             table = self._load()
             if workload in table:
                 return table[workload]

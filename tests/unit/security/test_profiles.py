@@ -115,8 +115,8 @@ def test_both_file_layouts_parse_and_ids_must_match(tmp_path: Path) -> None:
     dup = Profile(
         id="d",
         rules=[
-            ProfileRule(id="same", decision=Decision.ALLOW),
-            ProfileRule(id="same", decision=Decision.DENY),
+            ProfileRule(id="same", tool="web", decision=Decision.ALLOW),
+            ProfileRule(id="same", tool="web", decision=Decision.DENY),
         ],
     )
     with pytest.raises(ProfileError, match="duplicate"):
@@ -127,3 +127,22 @@ def test_unknown_profile_raises_key_error(profiles: YamlProfileProvider) -> None
     with pytest.raises(KeyError):
         profiles.get("does-not-exist")
     assert (PROFILES_DIR / "companion.yaml").is_file()
+
+
+@pytest.mark.parametrize(
+    ("tool", "risk"), [("*", "*"), ("*", "high"), ("?*", "critical"), ("*.*", "[hm]*")]
+)
+def test_an_allow_for_any_tool_never_covers_high_risk(tool: str, risk: str) -> None:
+    rule = ProfileRule(id="test.broad", tool=tool, risk=risk, decision=Decision.ALLOW)
+    with pytest.raises(ProfileError, match="test.broad"):
+        InMemoryProfileProvider([Profile(id="test", rules=[rule])])
+
+
+def test_narrow_or_strict_rules_for_any_tool_still_load() -> None:
+    rules = [
+        ProfileRule(id="test.reads", tool="*", risk="read", decision=Decision.ALLOW),
+        ProfileRule(id="test.ask", tool="*", risk="*", decision=Decision.CONFIRM),
+        ProfileRule(id="test.never", tool="*", risk="high", decision=Decision.DENY),
+        ProfileRule(id="test.named", tool="web*", action="search", decision=Decision.ALLOW),
+    ]
+    InMemoryProfileProvider([Profile(id="test", rules=rules)])

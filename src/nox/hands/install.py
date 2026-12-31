@@ -52,7 +52,7 @@ from nox.hands.web import (
     search_backend_client,
 )
 from nox.paths import nox_home
-from nox.sandbox import Sandbox, SandboxUnavailable, make_sandbox
+from nox.sandbox import Sandbox, SandboxUnavailable, leftovers, make_sandbox
 from nox.sandbox.netguard import NetGuard, resolve_all
 from nox.tools.registry import ToolRegistry
 from nox.util.proc import end_process
@@ -192,7 +192,25 @@ def _report_weak_sandbox(core: CoreLike) -> None:
         health.add_check(Check("sandbox", probe))
 
 
+def _watch_leftovers(core: CoreLike) -> None:
+    """Try sandbox work folders that stayed behind again, at start and with every health check."""
+    health = getattr(core, "health", None)
+    if health is None:
+        return
+
+    async def probe() -> tuple[HealthStatus, str]:
+        left = await asyncio.to_thread(leftovers.sweep)
+        if not left:
+            return HealthStatus.AVAILABLE, ""
+        detail = f"{left} sandbox work folders could not be removed from the temp folder"
+        return HealthStatus.LIMITED, note_detail("sandbox.leftovers", DETAIL_IN_LOG, detail)
+
+    with contextlib.suppress(ValueError):  # installed twice on the same core (tests)
+        health.add_check(Check("sandbox.leftovers", probe))
+
+
 def install(core: CoreLike) -> ExtensionRuntime:
+    _watch_leftovers(core)
     config = core.config
     registry = core.tool_registry
     guard = _net_guard(config)

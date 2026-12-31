@@ -19,6 +19,7 @@ from nox.capabilities.gaps import CURATED_GAPS, derived_gaps
 from nox.capabilities.install import install
 from nox.capabilities.model import CapabilityState, GapReason
 from nox.capabilities.tools import register_capability_tools
+from nox.core.config import NoxConfig
 from nox.ipc.dispatch import RequestRegistry
 from nox.security.model import (
     Decision,
@@ -28,6 +29,7 @@ from nox.security.model import (
     ProfileRule,
     Risk,
 )
+from nox.security.secret_names import SecretStoreError, SecretStoreUnavailableError
 from nox.tools.registry import ToolRegistry, ToolSpec
 
 
@@ -282,3 +284,47 @@ def test_only_a_local_tool_without_side_effects_is_offered_as_read_only(
     offered = {tool.name: tool for tool in orchestrator.tool_loop.current_offer()}
 
     assert offered[name].read_only is read_only
+
+
+class _Secrets:
+    def __init__(self, failure: Exception | None) -> None:
+        self.failure = failure
+
+    def get(self, _name: str) -> str | None:
+        if self.failure is not None:
+            raise self.failure
+        return None
+
+
+@pytest.mark.parametrize(
+    ("failure", "says"),
+    [
+        (None, "no Home Assistant token is stored"),
+        (SecretStoreUnavailableError("locked"), "unlock the keyring"),
+        (SecretStoreError("refusing it"), "nox secrets check"),
+    ],
+)
+def test_an_unreadable_secret_store_is_not_called_a_missing_token(
+    registry: ToolRegistry, failure: Exception | None, says: str
+) -> None:
+    core: Any = SimpleNamespace(
+        tool_registry=registry,
+        tool_executor=None,
+        security=SimpleNamespace(
+            engine=FakeEngine(profile()),
+            secrets=_Secrets(failure),
+            privacy=SimpleNamespace(mode=SimpleNamespace(value="balanced")),
+        ),
+        registry=RequestRegistry(),
+        orchestrator=None,
+        plugins=None,
+        state=SimpleNamespace(get=lambda _path: "companion"),
+        config=NoxConfig(),
+        extensions={},
+    )
+
+    home = install(core).report().find("home.light")
+
+    assert home is not None and not home.usable
+    assert says in home.reason
+    assert "keyring" not in home.reason or isinstance(failure, SecretStoreUnavailableError)
