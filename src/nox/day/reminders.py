@@ -173,10 +173,10 @@ class ReminderRepository:
         return None if row is None else ReminderRow(**dict(row))
 
     def snooze(self, reminder_id: str, due_at: datetime) -> bool:
-        """Open a reminder that went off again, for `due_at`."""
+        """Put a reminder that went off, or one already put off, to `due_at`."""
         cur = self._db.execute(
             "UPDATE reminders SET fired_at = NULL, due_at = ?, source = rtrim(source, ?) "
-            "WHERE id = ? AND fired_at IS NOT NULL AND cancelled_at IS NULL",
+            "WHERE id = ? AND cancelled_at IS NULL",
             (_utc_iso(due_at), _ATTEMPT_MARK, reminder_id),
         )
         return cur.rowcount == 1

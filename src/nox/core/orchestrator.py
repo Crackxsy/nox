@@ -96,7 +96,11 @@ class PresetGate(Protocol):
 class CommandGate(Protocol):
     """Sentences Nox carries out itself, without a model (forgetting, snoozing a reminder)."""
 
-    def claims(self, text: str) -> bool: ...
+    def claims(self, text: str, conversation: str = "") -> bool: ...
+
+    def heard(self, text: str, conversation: str) -> None:
+        """Called for every turn, before anything answers it: an open question ends with a
+        sentence that does not answer it."""
 
     async def handle(
         self, text: str, language: str, conversation: str, *, on_air: bool
@@ -994,6 +998,7 @@ class Orchestrator:
             if spoken is not None:
                 turn = Turn(request_id=request_id, text=text, fast_path="private_mode")
                 self._bind(turn, channel, untrusted=untrusted)
+                self._heard(text, turn.conversation)
                 turn.unrecordable = True  # the command itself is not kept either way
                 return await self._deliver_fast_path(
                     turn,
@@ -1003,7 +1008,7 @@ class Orchestrator:
                     on_chunk=on_chunk,
                     started=started,
                 )
-        if unsure and not satellite and self._is_shortcut(text):
+        if unsure and not satellite and self._is_shortcut(text, channel):
             turn = Turn(request_id=request_id, text=text, fast_path="unsure")
             self._bind(turn, channel, untrusted=untrusted)
             reply = UNSURE_REPLY.get(language[:2], UNSURE_REPLY["en"]).format(text=text)
@@ -1027,6 +1032,7 @@ class Orchestrator:
         # Before the first await: words said in private mode stay unrecordable even when the
         # mode is switched off while the turn is still being prepared.
         self._note_privacy(turn)
+        self._heard(text, turn.conversation)
 
         before = self.feedback.mark() if self.feedback is not None else None
         if self.preset_gate is not None:
@@ -1058,7 +1064,7 @@ class Orchestrator:
                     started=started,
                 )
 
-        if follow_up and self._is_shortcut(text):
+        if follow_up and self._is_shortcut(text, channel):
             turn.fast_path = "needs_name"
             reply = NEEDS_NAME_REPLY.get(language[:2], NEEDS_NAME_REPLY["en"])
             return await self._deliver_fast_path(
@@ -1257,18 +1263,26 @@ class Orchestrator:
             turn.tools_used = list(tools.used)
             await self.tool_loop.end(tools)
 
-    def _is_shortcut(self, text: str) -> bool:
+    def _heard(self, text: str, conversation: str) -> None:
+        for gate in self.command_gates:
+            gate.heard(text, conversation)
+
+    def _is_shortcut(self, text: str, channel: str) -> bool:
         """Whether `text` asks for a new conversation or is the command of a shortcut."""
         gates = (
             self.preset_gate,
             self.mode_gate,
             self.settings_gate,
             self.music_gate,
-            *self.command_gates,
         )
-        return is_new_conversation_request(text) or any(
-            gate is not None and gate.claims(text) for gate in gates
-        )
+        if is_new_conversation_request(text):
+            return True
+        if any(gate is not None and gate.claims(text) for gate in gates):
+            return True
+        if not self.command_gates:
+            return False
+        conversation = self.conversation_for(channel)
+        return any(gate.claims(text, conversation) for gate in self.command_gates)
 
     async def _history(self, conversation: str, *, follow_up: bool) -> list[RecordedTurn]:
         """What was said in this conversation: the stored turns, then private mode's. Only a

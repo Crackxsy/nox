@@ -234,3 +234,109 @@ async def test_words_that_may_not_be_the_users_delete_nothing(
     await orch.handle_text("ja", **how)
     assert texts(db) == set(FACTS)
     await orch.stop()
+
+
+# -- an open question is narrow -------------------------------------------------------------------
+
+TWO = ["Lena mag Tee.", "Lena wohnt in Musterstadt.", "Tom mag Tee."]
+
+
+class Phrase:
+    """A preset-like shortcut: it knows one sentence and answers it."""
+
+    def __init__(self, sentence: str) -> None:
+        self.sentence = sentence
+
+    def claims(self, text: str) -> bool:
+        return text == self.sentence
+
+    async def handle(self, text: str, language: str, conversation: str = "") -> str | None:
+        return "Erledigt." if text == self.sentence else None
+
+
+async def listing(db: Database) -> tuple[Orchestrator, ForgetGate, MonotonicClock]:
+    orch, *_ = make_orchestrator()
+    gate, _, clock, _ = await setup(db, TWO)
+    orch.command_gates.append(gate)
+    await orch.start()
+    asked = await orch.handle_text("Vergiss alles über Lena")
+    assert "1)" in asked.response and "2)" in asked.response
+    return orch, gate, clock
+
+
+@pytest.mark.parametrize("answer", ["Nummer 1", "zwei", "die zwei", "alle"])
+async def test_an_unsurely_heard_pick_is_asked_again_and_deletes_nothing(
+    db: Database, answer: str
+) -> None:
+    orch, _, _ = await listing(db)
+
+    turn = await orch.handle_text(answer, unsure=True)
+
+    assert turn.fast_path == "unsure" and answer in turn.response
+    assert texts(db) == set(TWO)
+    assert (await orch.handle_text(answer)).response == "Vergessen."  # said again, clearly
+    await orch.stop()
+
+
+async def test_a_pick_without_the_name_is_asked_again_and_stays_open(db: Database) -> None:
+    orch, _, _ = await listing(db)
+    turn = await orch.handle_text("zwei", follow_up=True)
+    assert turn.fast_path == "needs_name" and texts(db) == set(TWO)
+    assert (await orch.handle_text("zwei")).response == "Vergessen."
+    await orch.stop()
+
+
+@pytest.mark.parametrize("kind", ["preset_gate", "mode_gate", "settings_gate", "music_gate"])
+async def test_a_shortcut_said_in_between_ends_the_question(db: Database, kind: str) -> None:
+    orch, _, _ = await listing(db)
+    setattr(orch, kind, Phrase("Licht an"))
+
+    await orch.handle_text("Licht an")
+    await orch.handle_text("alle")
+
+    assert texts(db) == set(TWO)
+    await orch.stop()
+
+
+@pytest.mark.parametrize(
+    ("between", "how"),
+    [
+        ("Wie spät ist es?", {}),
+        ("Erzähl mir etwas über Delfine", {}),
+        ("Erzähl mir etwas über Delfine", {"follow_up": True}),
+        ("Nein", {"follow_up": True}),
+        ("Nein", {}),
+    ],
+)
+async def test_anything_else_said_in_between_ends_the_question(
+    db: Database, between: str, how: dict[str, Any]
+) -> None:
+    orch, _, _ = await listing(db)
+
+    await orch.handle_text(between, **how)
+    await orch.handle_text("alle")
+
+    assert texts(db) == set(TWO)
+    await orch.stop()
+
+
+async def test_a_new_forget_sentence_without_the_name_ends_the_old_question(db: Database) -> None:
+    orch, _, _ = await listing(db)
+    await orch.handle_text("Vergiss alles über Tom", follow_up=True)
+    await orch.handle_text("alle")
+    assert texts(db) == set(TWO)
+    await orch.stop()
+
+
+async def test_an_old_or_foreign_question_claims_no_answer(db: Database) -> None:
+    orch, gate, clock = await listing(db)
+
+    elsewhere = await orch.handle_text("alle", follow_up=True, channel="text")
+    assert elsewhere.fast_path != "needs_name"
+    assert gate.claims("alle", "another conversation") is False
+
+    clock.advance(61)
+    late = await orch.handle_text("alle", unsure=True)
+    assert late.fast_path != "unsure"
+    assert texts(db) == set(TWO)
+    await orch.stop()

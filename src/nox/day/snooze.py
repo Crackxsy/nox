@@ -1,6 +1,7 @@
 """ "In zehn Minuten nochmal": put off the reminder that just went off, without a model in between.
 
 The callout is not part of any conversation, so a model would not know what "nochmal" means.
+Saying it again moves the same reminder: an older one that was done does not come back.
 """
 
 from __future__ import annotations
@@ -97,12 +98,28 @@ class SnoozeGate:
     def __init__(self, repo: ReminderRepository, *, clock: Callable[[], datetime]) -> None:
         self._repo = repo
         self._clock = clock
+        #: The reminder put off last, and when (whole seconds, as stored).
+        self._snoozed: tuple[str, datetime] | None = None
 
-    def _last(self) -> ReminderRow | None:
-        return self._repo.last_fired(self._clock() - RECENT)
+    def _meant(self) -> ReminderRow | None:
+        """What went off last; after a snooze, the snoozed one until another has gone off."""
+        now = self._clock()
+        row = self._repo.last_fired(now - RECENT)
+        if self._snoozed is None:
+            return row
+        reminder_id, at = self._snoozed
+        if row is not None and row.fired_at is not None and row.fired_at > at:
+            return row
+        mine = self._repo.get(reminder_id)
+        # Only while it waits: once due it is being said, and a change now would be overwritten.
+        waiting = mine is not None and mine.open and mine.due_at > now
+        return mine if waiting and now - at <= RECENT else None
 
-    def claims(self, text: str) -> bool:
-        return _minutes(text) is not None and self._last() is not None
+    def claims(self, text: str, conversation: str = "") -> bool:
+        return _minutes(text) is not None and self._meant() is not None
+
+    def heard(self, text: str, conversation: str) -> None:
+        """Nothing is asked back, so there is nothing a sentence could end."""
 
     async def handle(
         self, text: str, language: str, conversation: str, *, on_air: bool
@@ -110,9 +127,11 @@ class SnoozeGate:
         minutes = _minutes(text)
         if minutes is None:
             return None
-        row = self._last()
-        if row is None or not self._repo.snooze(row.id, self._clock() + timedelta(minutes=minutes)):
+        row = self._meant()
+        now = self._clock()
+        if row is None or not self._repo.snooze(row.id, now + timedelta(minutes=minutes)):
             return None
+        self._snoozed = (row.id, now.replace(microsecond=0))
         sentence, one, many = _REPLY.get(language[:2], _REPLY["en"])
         reply = sentence.format(n=minutes, unit=one if minutes == 1 else many)
         return f"{reply}." if on_air else f"{reply}: {row.text}"

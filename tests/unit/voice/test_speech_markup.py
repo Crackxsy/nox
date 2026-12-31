@@ -137,3 +137,31 @@ async def test_a_code_block_streamed_line_by_line_is_announced_not_read() -> Non
     assert said.count("Code") == 1
     assert "So geht es." in said and "Danach ist es fertig." in said
     assert "print(x)" in turn.response  # the chat still shows it
+
+
+@pytest.mark.parametrize(
+    ("text", "language", "spoken"),
+    [
+        ("Nachts sind es < 5 Grad.", "de", "Nachts sind es kleiner als fünf Grad."),
+        ("> 100 Euro kostet das.", "de", "größer als einhundert Euro kostet das."),
+        ("Es gilt x >= 3 und y <= 4.", "de", "Es gilt x mindestens drei und y höchstens vier."),
+        ("Rechne 2*3*4 aus.", "de", "Rechne zwei mal drei mal vier aus."),
+        ("Das sind 2 ** 10 Byte.", "de", "Das sind zwei hoch zehn Byte."),
+        ("It is < 5 and x >= 3.", "en", "It is less than 5 and x at least 3."),
+        ("2*3*4", "en", "2 times 3 times 4"),
+    ],
+)
+def test_comparisons_and_sums_keep_their_meaning(text: str, language: str, spoken: str) -> None:
+    said = normalize_for_speech(text, language)
+    if language == "de":  # which form the number takes is the normaliser's business
+        assert said == normalize_for_speech(spoken, "de")
+    else:
+        assert said == spoken
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["Gib 10 **15 Minuten** dazu.", "Seite 5 *3 Zeilen* lang.", "Ab 8 **1 Stunde** frei."],
+)
+def test_emphasis_that_starts_with_a_number_is_no_sum(text: str) -> None:
+    assert normalize_for_speech(text, "de") == normalize_for_speech(text.replace("*", ""), "de")

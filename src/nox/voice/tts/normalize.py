@@ -454,7 +454,18 @@ _LINE_MARK = re.compile(
 _TABLE_ROW = re.compile(r"^[ \t]*\|(.*)\|[ \t]*$", re.MULTILINE)
 _STARS = re.compile(r"(\*{1,3}|~~)(?=\S)([^*~\n]*?[^\s*~])\1")
 _UNDERSCORES = re.compile(r"(?<!\w)(_{1,3})(?=\S)([^_\n]*[^\s_])\1(?!\w)")
-_STAR_BETWEEN_NUMBERS = re.compile(r"(?<=\d)[ \t]*\*[ \t]*(?=\d)")
+#: Spaces on both sides or on neither: "10 **15 Minuten**" is emphasis, not a sum.
+_STAR_BETWEEN_NUMBERS = re.compile(r"(?<=\d)(?:\*|[ \t]+\*[ \t]+)(?=\d)")
+_POWER_BETWEEN_NUMBERS = re.compile(r"(?<=\d)(?:\*\*|[ \t]+\*\*[ \t]+)(?=\d)")
+_POWER = {"de": "hoch", "en": "to the power of"}
+#: A comparison in front of a number is meant, not markup: also at the start of a line, where
+#: ">" would otherwise read as a quote. "->" and "=>" are arrows.
+_COMPARISON = re.compile(r"(?<![-=<>])(<=|>=|<|>|≤|≥)(?![=<>])[ \t]*(?=[-+−]?[€$£]?\d)")
+_COMPARED = {
+    "de": {"<": "kleiner als", ">": "größer als", "<=": "höchstens", ">=": "mindestens"},
+    "en": {"<": "less than", ">": "more than", "<=": "at most", ">=": "at least"},
+}
+_SAME_SIGN = {"≤": "<=", "≥": ">="}
 _LEFTOVER = re.compile(r"\*+|~~|`+|(?<!\w)_+|_+(?!\w)")
 _ARROW = re.compile(r"(?:→|⇒|->|=>)")
 _EMOJI = re.compile(
@@ -462,7 +473,7 @@ _EMOJI = re.compile(
 )
 #: Anything the steps below would touch; text without it is handed through as it is.
 _MARKUP = re.compile(
-    r"[*_`~|\[<>•→⇒]|->|=>|://|www\.|^[ \t]*(?:#{1,6}|[-+])[ \t]|^[ \t]*-{3,}|" + _EMOJI.pattern,
+    r"[*_`~|\[<>•→⇒≤≥]|->|=>|://|www\.|^[ \t]*(?:#{1,6}|[-+])[ \t]|^[ \t]*-{3,}|" + _EMOJI.pattern,
     re.MULTILINE,
 )
 
@@ -489,12 +500,15 @@ def strip_markup(text: str, language: str = "de") -> str:
     text = _FENCED.sub(f" {CODE_NOTICE[lang]} ", text)
     text = _MARKDOWN_LINK.sub(r"\1", text)
     text = _URL.sub(lambda m: _link(m, _SPOKEN_LINK[lang]), text)
+    # Before the steps that take these signs for quotes, emphasis or rules.
+    text = _COMPARISON.sub(lambda m: f" {_COMPARED[lang][_SAME_SIGN.get(m[1], m[1])]} ", text)
+    text = _POWER_BETWEEN_NUMBERS.sub(f" {_POWER[lang]} ", text)
+    text = _STAR_BETWEEN_NUMBERS.sub(f" {_TIMES[lang]} ", text)
     text = "\n".join("" if _is_rule(line) else line for line in text.split("\n"))
     text = _TABLE_ROW.sub(lambda m: ", ".join(c.strip() for c in m[1].split("|")), text)
     text = _LINE_MARK.sub("", text)
     text = _STARS.sub(r"\2", text)
     text = _UNDERSCORES.sub(r"\2", text)
-    text = _STAR_BETWEEN_NUMBERS.sub(f" {_TIMES[lang]} ", text)
     text = _LEFTOVER.sub("", text)
     text = _ARROW.sub(", ", text)
     text = _EMOJI.sub("", text)

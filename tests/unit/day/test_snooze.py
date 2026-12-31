@@ -126,3 +126,61 @@ async def test_on_air_the_text_is_not_said(db: Database) -> None:
     await day.fired("Arzt anrufen")
     answer = await day.say("Schlummern", on_air=True)
     assert answer is not None and "Arzt" not in answer
+
+
+def waiting(day: Day) -> list[tuple[str, int]]:
+    """Open reminders with the minutes until they are due."""
+    return [
+        (r.text, round((r.due_at - day.clock()).total_seconds() / 60)) for r in day.repo.list_open()
+    ]
+
+
+async def two_went_off(db: Database) -> Day:
+    day = Day(db)
+    await day.fired("alt")
+    day.clock.advance(120)
+    await day.fired("neu")
+    return day
+
+
+async def test_snoozing_twice_moves_the_same_one_and_no_older_one_returns(db: Database) -> None:
+    day = await two_went_off(db)
+    await day.say("Schlummern")
+    day.clock.advance(5)
+    assert day.gate.claims("Schlummern") is True
+
+    answer = await day.say("Schlummern für 20 Minuten")
+
+    assert answer is not None and "neu" in answer
+    assert waiting(day) == [("neu", 20)]
+
+
+async def test_after_it_went_off_again_it_can_be_put_off_again(db: Database) -> None:
+    day = await two_went_off(db)
+    await day.say("Schlummern")
+    day.clock.advance(600)
+    await day.scheduler.tick()
+    await day.say("Schlummern")
+    assert waiting(day) == [("neu", 10)]
+
+
+async def test_a_callout_after_the_snooze_is_the_one_meant(db: Database) -> None:
+    day = await two_went_off(db)
+    await day.say("Schlummern")
+    day.clock.advance(60)
+    await day.fired("dazwischen")
+
+    await day.say("Schlummern für 30 Minuten")
+
+    assert waiting(day) == [("neu", 9), ("dazwischen", 30)]
+
+
+async def test_a_cancelled_snooze_does_not_fall_back_to_an_older_one(db: Database) -> None:
+    day = await two_went_off(db)
+    await day.say("Schlummern")
+    [row] = day.repo.list_open()
+    assert day.repo.cancel(row.id)
+
+    assert day.gate.claims("Schlummern") is False
+    assert await day.say("Schlummern") is None
+    assert day.repo.list_open() == []

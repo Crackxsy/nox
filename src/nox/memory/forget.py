@@ -1,7 +1,8 @@
 """ "Vergiss, dass ...": forgetting by voice or chat, without a model in between.
 
 The sentence is matched by rule, the matching entries are read back, and nothing is deleted until
-the user says which in the next minute. What is deleted stays forgotten (`MemoryService.delete`).
+the user says which: in the next sentence of that conversation, within a minute. What is deleted
+stays forgotten (`MemoryService.delete`).
 Vault notes are the user's own files and are not touched.
 """
 
@@ -100,6 +101,8 @@ class AuditSink(Protocol):
 class _Question:
     ids: list[int]
     asked_at: float
+    #: A "no" was heard: nothing can be deleted any more, only the reply to it is outstanding.
+    declined: bool = False
 
 
 def _plain(text: str) -> str:
@@ -126,6 +129,20 @@ def _subject(text: str) -> str:
     return ""
 
 
+def _picked(plain: str, ids: list[int]) -> list[int]:
+    """The entries the answer `plain` says to delete; empty when it says none."""
+    if _ALL.fullmatch(plain) or (len(ids) == 1 and _YES.fullmatch(plain)):
+        return list(ids)
+    number = _NUMBER.fullmatch(plain)
+    if number is None:
+        return []
+    word = number["n"]
+    if word.startswith(("erste", "zweite", "dritte", "vierte", "fünfte")):
+        word = word.rstrip("nrs")
+    index = int(word) if word.isdigit() else _NUMBER_WORDS.get(word, 0)
+    return [ids[index - 1]] if 1 <= index <= len(ids) else []
+
+
 class ForgetGate:
     def __init__(
         self,
@@ -139,45 +156,59 @@ class ForgetGate:
         self._audit = audit
         self._questions: dict[str, _Question] = {}
 
-    def claims(self, text: str) -> bool:
+    def _open(self, conversation: str) -> _Question | None:
+        question = self._questions.get(conversation)
+        if question is not None and self._clock() - question.asked_at > ANSWER_WITHIN_S:
+            del self._questions[conversation]
+            return None
+        return question
+
+    def claims(self, text: str, conversation: str = "") -> bool:
+        """A "forget" sentence, or an answer that would delete or choose in `conversation`."""
         if _subject(text):
             return True
+        question = self._open(conversation)
+        if question is None or question.declined:
+            return False
         plain = _plain(text)
-        return bool(self._questions) and bool(_YES.fullmatch(plain) or _ALL.fullmatch(plain))
+        return bool(_YES.fullmatch(plain) or _picked(plain, question.ids))
+
+    def heard(self, text: str, conversation: str) -> None:
+        """Every sentence of a conversation passes here, whoever answers it: the question stays
+        open only for an answer to it."""
+        question = self._open(conversation)
+        if question is None:
+            return
+        if _NO.fullmatch(_plain(text)):
+            question.declined = True
+        elif not self.claims(text, conversation) or _subject(text):
+            del self._questions[conversation]
 
     async def handle(
         self, text: str, language: str, conversation: str, *, on_air: bool
     ) -> str | None:
         texts = _TEXTS.get(language[:2], _TEXTS["en"])
-        # Whatever comes next in this conversation ends the question, answered or not.
-        question = self._questions.pop(conversation, None)
+        # Taken before the first await: the question is answered at most once.
+        question = self._open(conversation)
+        self._questions.pop(conversation, None)
         subject = _subject(text)
         if subject:
             if on_air:
                 return Unrecorded(texts["on_air"])
             return Unrecorded(self._ask(subject, conversation, texts))
-        if question is None or self._clock() - question.asked_at > ANSWER_WITHIN_S or on_air:
+        if question is None or on_air:
             return None
         plain = _plain(text)
-        if _ALL.fullmatch(plain):
-            return await self._forget(question.ids, texts)
-        if _YES.fullmatch(plain):
-            if len(question.ids) == 1:
-                return await self._forget(question.ids, texts)
-            self._questions[conversation] = question
-            return Unrecorded(texts["which"])
         if _NO.fullmatch(plain):
             return Unrecorded(texts["kept"])
-        number = _NUMBER.fullmatch(plain)
-        if number is not None:
-            word = (
-                number["n"].rstrip("nrs")
-                if number["n"].startswith(("erste", "zweite", "dritte", "vierte", "fünfte"))
-                else number["n"]
-            )
-            index = int(word) if word.isdigit() else _NUMBER_WORDS.get(word, 0)
-            if 1 <= index <= len(question.ids):
-                return await self._forget([question.ids[index - 1]], texts)
+        if question.declined:
+            return None
+        picked = _picked(plain, question.ids)
+        if picked:
+            return await self._forget(picked, texts)
+        if _YES.fullmatch(plain):  # several entries: a yes does not say which
+            self._questions[conversation] = question
+            return Unrecorded(texts["which"])
         return None
 
     def _ask(self, subject: str, conversation: str, texts: dict[str, str]) -> str:
