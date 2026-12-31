@@ -10,6 +10,8 @@ import sys
 import time
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, cast
 
 import psutil
 import pytest
@@ -450,3 +452,79 @@ async def test_a_hung_core_is_stopped_on_disk_and_the_supervisor_never_releases(
     assert record is not None and record.engaged and record.origin == "hotkey"
     assert await sup.resume(by="tray") is True
     assert store.load() == record
+
+
+class _Log:
+    def __init__(self) -> None:
+        self.entries: list[tuple[str, str, dict[str, object]]] = []
+
+    def __getattr__(self, level: str) -> Callable[..., None]:
+        return lambda event, **fields: self.entries.append((level, event, fields))
+
+    def named(self, event: str) -> list[tuple[str, str, dict[str, object]]]:
+        return [entry for entry in self.entries if entry[1] == event]
+
+
+async def test_giving_up_on_the_shell_is_logged_once_and_shown_in_the_status(
+    sup_factory: Callable[..., Supervisor], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sup = sup_factory(shell_command=["shell"], restart_limit=1)
+    log = _Log()
+    gone = SimpleNamespace(alive=lambda: False, proc=SimpleNamespace(returncode=1), pid=0)
+    spawned: list[bool] = []
+
+    def spawn_shell(*, safe_mode: bool) -> None:
+        spawned.append(safe_mode)
+        sup._shell = cast("Any", gone)
+
+    monkeypatch.setattr(sup, "_log", log)
+    monkeypatch.setattr(sup, "_spawn_shell", spawn_shell)
+    sup._shell = cast("Any", gone)
+    sup._state = SupervisorState.SAFE_MODE
+    for _ in range(4):
+        await sup._tick()
+
+    assert len(spawned) == 1
+    assert [level for level, _, _ in log.named("supervisor.shell_gave_up")] == ["error"]
+    assert sup.status().shell_gave_up is True
+
+
+async def test_safe_mode_says_its_cause_and_the_way_out(
+    sup_factory: Callable[..., Supervisor],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    sup = sup_factory()
+    log = _Log()
+    monkeypatch.setattr(sup, "_log", log)
+    sup._enter_safe_mode("restart limit exceeded (core exited)")
+
+    ((_, _, fields),) = log.named("supervisor.safe_mode")
+    assert "nox resume" in str(fields["how"])
+    said = capsys.readouterr().err
+    assert "restart limit exceeded" in said and "nox resume" in said
+
+
+async def test_resume_gives_the_shell_its_restarts_back(
+    sup_factory: Callable[..., Supervisor], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sup = sup_factory(shell_command=["shell"], restart_limit=1)
+    gone = SimpleNamespace(alive=lambda: False, proc=SimpleNamespace(returncode=1), pid=0)
+    spawned: list[str] = []
+
+    def spawn(name: str, _command: list[str], **_kwargs: object) -> object:
+        spawned.append(name)
+        return gone
+
+    monkeypatch.setattr(sup, "_spawn", spawn)
+    sup._shell = cast("Any", gone)
+    sup._state = SupervisorState.SAFE_MODE
+    for _ in range(3):
+        await sup._tick()
+    assert sup.status().shell_gave_up is True
+
+    assert await sup.resume(by="shell")
+    assert sup.status().shell_gave_up is False
+    spawned.clear()
+    await sup._tick()  # the shell of the resume is gone at once: it is started again
+    assert spawned.count("shell") == 1

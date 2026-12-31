@@ -174,6 +174,7 @@ class SupervisorStatus(BaseModel):
     missed_heartbeats: int = 0
     restarts_in_window: int = 0
     safe_mode_reason: str = ""
+    shell_gave_up: bool = False
     kill_switch_engaged: bool = False
 
 
@@ -244,6 +245,8 @@ class Supervisor:
         self._graceful_requested = False
         self._restarts: deque[float] = deque()
         self._shell_restarts: deque[float] = deque()
+        #: The shell ended too often and is not started again until the window has passed.
+        self._shell_gave_up = False
         self._state = SupervisorState.STARTING
         self._safe_mode_reason = ""
         self._kill_engaged = False
@@ -283,6 +286,7 @@ class Supervisor:
             restarts_in_window=len(self._restarts),
             safe_mode_reason=self._safe_mode_reason,
             kill_switch_engaged=self._kill_engaged,
+            shell_gave_up=self._shell_gave_up,
         )
 
     async def start(self) -> None:
@@ -389,6 +393,7 @@ class Supervisor:
             self._kill_engaged = False
             self._safe_mode_reason = ""
             self._restarts.clear()
+            self._shell_restarts.clear()
             if self._core is not None and self._core.alive():
                 await kill_tree(self._core.pid)
             await self._close_core_writer()
@@ -461,6 +466,7 @@ class Supervisor:
 
     def _spawn_shell(self, *, safe_mode: bool) -> None:
         assert self._s.shell_command is not None
+        self._shell_gave_up = False
         self._shell = self._spawn("shell", self._s.shell_command, safe_mode=safe_mode)
 
     async def _wait_exit(self, child: _Child, timeout_s: float) -> bool:
@@ -515,6 +521,13 @@ class Supervisor:
                 self._shell_restarts.append(now)
                 self._log.warning("supervisor.shell_exited", code=self._shell.proc.returncode)
                 self._spawn_shell(safe_mode=self._state == SupervisorState.SAFE_MODE)
+            elif not self._shell_gave_up:
+                self._shell_gave_up = True
+                self._log.error(
+                    "supervisor.shell_gave_up",
+                    code=self._shell.proc.returncode,
+                    how="the tray icon is gone; restart Nox",
+                )
         if self._state == SupervisorState.SAFE_MODE:
             # Nothing restarts the core in safe mode, but an exited one still has to be collected:
             # `alive()` polls, which reaps it - on Linux it would otherwise stay as a zombie.
@@ -569,7 +582,11 @@ class Supervisor:
     def _enter_safe_mode(self, reason: str) -> None:
         self._state = SupervisorState.SAFE_MODE
         self._safe_mode_reason = reason
-        self._log.error("supervisor.safe_mode", reason=reason)
+        how = "`nox resume` lifts it; supervisor.log and core.log say what happened"
+        self._log.error("supervisor.safe_mode", reason=reason, how=how)
+        # Without a shell this and the log are all there is to see.
+        if self._s.shell_command is None and sys.stderr is not None:
+            sys.stderr.write(f"Nox is in safe mode: {reason}. {how}.\n")
 
     # ---- control channel ---------------------------------------------------------------------
 
