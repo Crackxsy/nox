@@ -46,7 +46,7 @@ ROLLO_GROUP = (
 # ---- covers without a class ----
 
 
-@pytest.mark.parametrize("action", ["open", "close", "stop"])
+@pytest.mark.parametrize("action", ["open", "close"])
 async def test_a_cover_without_a_class_is_not_moved_until_released(
     ha_server: FakeHomeAssistant, fake_client: FakeClient, home_config: Path, action: str
 ) -> None:
@@ -89,6 +89,22 @@ async def test_a_group_holding_an_unreleased_cover_is_not_moved(
         )
         assert result["ok"] is False and result["refused"] is True, result
         assert ha_server.service_calls == []
+    finally:
+        await plugin.stop()
+
+
+async def test_a_stop_reaches_covers_without_a_class_too(
+    ha_server: FakeHomeAssistant, fake_client: FakeClient, home_config: Path
+) -> None:
+    """Stopping moves nothing, so it is not held back by what nobody has said about a cover."""
+    classed = ("cover.wohnen", "wz", {"friendly_name": "Rollo", "device_class": "blind"})
+    _house(ha_server, ROLLO, ROLLO_GROUP, classed)
+    api, plugin = await _plugin(ha_server, fake_client, home_config)
+    try:
+        for ids in (["cover.wohnen", "cover.neutral"], ["cover.neutral"], ["cover.gruppe"]):
+            result = await api.tools.call("home.cover", {"entity_ids": ids, "action": "stop"})
+            assert result["ok"] is True and result["entity_ids"] == ids, result
+        assert len(ha_server.service_calls) == 3
     finally:
         await plugin.stop()
 

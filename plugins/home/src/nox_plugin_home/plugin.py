@@ -330,16 +330,14 @@ class HomePlugin:
     def _marks_unreadable(self) -> bool:
         return UNREADABLE_ENTITIES in (*self.settings.never_bulk, *self.settings.relays)
 
-    def _member_reason(self, member: str) -> str | None:
+    def _member_reason(self, member: str, stopping: bool) -> str | None:
         """Why a scene or group may not take `member` along."""
         if self._marks_unreadable():
             return UNREADABLE_REASON
         attributes = self._inventory.attributes.get(member)
-        reason = (
-            self._inventory.hidden_reason(member)
-            or forbidden_reason(member, attributes)
-            or unreleased_cover_reason(member, attributes, self.settings.blind_covers)
-        )
+        reason = self._inventory.hidden_reason(member) or forbidden_reason(member, attributes)
+        if reason is None and not stopping:
+            reason = unreleased_cover_reason(member, attributes, self.settings.blind_covers)
         if reason is not None:
             return reason
         if attributes is None:
@@ -354,7 +352,7 @@ class HomePlugin:
             return "it is not known to be in a room of home.areas_allowed"
         return None
 
-    def _require_harmless_members(self, entity_id: str) -> None:
+    def _require_harmless_members(self, entity_id: str, stopping: bool) -> None:
         """Acting on a scene or group acts on what it holds, however deeply."""
         seen = {entity_id}
         queue = list(self._inventory.members.get(entity_id, ()))
@@ -363,13 +361,14 @@ class HomePlugin:
             if member in seen:
                 continue
             seen.add(member)
-            reason = self._member_reason(member)
+            reason = self._member_reason(member, stopping)
             if reason is not None:
                 raise ForbiddenEntityError(entity_id, f"it holds {member}: {reason}")
             queue.extend(self._inventory.members.get(member, ()))
 
-    def _resolve(self, entity_id: str, domain: str) -> EntityRow:
-        """One target, past the boundary, the domain check and the user's own limits."""
+    def _resolve(self, entity_id: str, domain: str, *, stopping: bool = False) -> EntityRow:
+        """One target, past the boundary, the domain check and the user's own limits. `stopping`
+        a cover needs no release in `home.blind_covers`: it sets nothing in motion."""
         row = self._inventory.by_id(entity_id)
         if row is None:
             reason = self._inventory.hidden_reason(entity_id) or forbidden_reason(entity_id)
@@ -393,10 +392,11 @@ class HomePlugin:
         )
         if relay and names_a_gate_light(row.name, entity_id.partition(".")[2]):
             raise ForbiddenEntityError(entity_id, "a relay that names a door or gate stays shut")
-        reason = unreleased_cover_reason(entity_id, row.attributes, self.settings.blind_covers)
-        if reason is not None:
-            raise ForbiddenEntityError(entity_id, reason)
-        self._require_harmless_members(entity_id)
+        if not stopping:
+            reason = unreleased_cover_reason(entity_id, row.attributes, self.settings.blind_covers)
+            if reason is not None:
+                raise ForbiddenEntityError(entity_id, reason)
+        self._require_harmless_members(entity_id, stopping)
         if not self._in_bounds(entity_id, row.area):
             raise ValueError(f"{entity_id!r} is not in a room of home.areas_allowed")
         return row
@@ -444,7 +444,8 @@ class HomePlugin:
         resolved: list[EntityRow] = []
         for entity_id in wanted:
             try:
-                resolved.append(self._resolve(entity_id, domain))
+                stopping = service == "stop_cover"
+                resolved.append(self._resolve(entity_id, domain, stopping=stopping))
             except ForbiddenEntityError as exc:
                 self.api.log.warning("home.entity_refused", entity=exc.entity_id, reason=exc.reason)
                 return {"ok": False, "connected": True, "reason": exc.reason, "refused": True}
