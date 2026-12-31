@@ -8,7 +8,8 @@ arguments - and hands the "which thing" half to `nox.home.targets`.
   arguments), an :class:`IntentRefusal` (the sentence was about a lock, an alarm or a garage door)
   or `None`.
 * `None` means "this matcher does not understand it", and the caller is expected to fall back to
-  the model or ask back. It never guesses: a sentence that names a room but no kind of device
+  the model or ask back. It never guesses: names are taken only word for word, every word and
+  every number has to be accounted for, a sentence that names a room but no kind of device
   ("mach das Wohnzimmer aus") is `None`, not a coin flip over the lights. So is a question, a
   negation and a sentence naming a place or device the home does not have, and so is a command
   for something that is not clearly harmless (`nox.home.targets`).
@@ -48,9 +49,29 @@ __all__ = [
     "resolve_intent",
 ]
 
-_PERCENT_RE: Final[re.Pattern[str]] = re.compile(r"(\d{1,3})\s*(?:%|prozent|percent)")
-_DEGREES_RE: Final[re.Pattern[str]] = re.compile(r"(\d{1,2}(?:[.,]\d)?)\s*(?:grad|degrees|celsius)")
-_ON_NUMBER_RE: Final[re.Pattern[str]] = re.compile(r"(?:auf|to|at)\s+(\d{1,2}(?:[.,]\d)?)")
+#: A number is a target only behind "auf"/"to"; "at 10" is a time unless it names degrees.
+_PERCENT_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:auf|to|at)\s+(\d{1,3})\s*(?:prozent|percent)"
+)
+_DEGREES_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:(?:auf|to)\s+(\d{1,2}(?:[.,]\d)?)|at\s+(\d{1,2}(?:[.,]\d)?)\s*(?:grad|degrees|celsius))"
+    r"(?![.,]?\d)"
+)
+#: "um 5 Grad", "by 10", "+5": a change, never a target. "21 22": which one?
+_UNCLEAR_NUMBER_RE: Final[re.Pattern[str]] = re.compile(
+    r"\b(?:um|by)\s+(?:(?:etwa|ca\.?|about)\s+)?\d|(?<!\w)[+-]\s*\d|\d[,;.]?\s+\d"
+)
+#: Words that make a sentence about more or less of something, not about a temperature.
+_CHANGE_WORDS: Final[frozenset[str]] = (
+    lexicon.BRIGHTNESS_UP
+    | lexicon.BRIGHTNESS_DOWN
+    | lexicon.COLOR_TEMP_WARMER
+    | lexicon.COLOR_TEMP_COOLER
+    | lexicon.VOLUME_UP
+    | lexicon.VOLUME_DOWN
+    | lexicon.OPEN_WORDS_STRONG
+    | lexicon.CLOSE_WORDS_STRONG
+)
 
 #: Second-person verb forms that turn a sentence ending in "?" into a request.
 _REQUEST_VERBS: Final[frozenset[str]] = frozenset(
@@ -99,10 +120,10 @@ def _percent(text: str) -> int | None:
 
 
 def _degrees(text: str) -> float | None:
-    match = _DEGREES_RE.search(text) or _ON_NUMBER_RE.search(text)
+    match = _DEGREES_RE.search(text)
     if match is None:
         return None
-    value = float(match.group(1).replace(",", "."))
+    value = float((match.group(1) or match.group(2)).replace(",", "."))
     return value if 4.0 <= value <= 35.0 else None
 
 
@@ -156,20 +177,21 @@ def _plural(count: int) -> str:
 # ---- one matcher per kind of command ---------------------------------------------------------
 
 
-def _light_arguments(tokens: Sequence[str], text: str, ids: Sequence[str]) -> dict[str, Any] | None:
-    """`home.light` arguments for a brightness or colour-temperature sentence, if it is one."""
+def _light_arguments(tokens: Sequence[str], text: str) -> list[dict[str, Any]]:
+    """What a sentence asks of a lamp beyond on and off: brightness or colour temperature."""
+    asked: list[dict[str, Any]] = []
     percent = _percent(text)
     if first_of(tokens, lexicon.DIM_WORDS) is not None and percent is not None:
-        return {"entity_ids": list(ids), "on": True, "brightness_pct": percent}
-    if first_of(tokens, lexicon.BRIGHTNESS_UP) is not None:
-        return {"entity_ids": list(ids), "on": True, "brightness_step_pct": 20}
-    if first_of(tokens, lexicon.BRIGHTNESS_DOWN) is not None:
-        return {"entity_ids": list(ids), "on": True, "brightness_step_pct": -20}
-    if first_of(tokens, lexicon.COLOR_TEMP_WARMER) is not None:
-        return {"entity_ids": list(ids), "on": True, "color_temp_kelvin": 2700}
-    if first_of(tokens, lexicon.COLOR_TEMP_COOLER) is not None:
-        return {"entity_ids": list(ids), "on": True, "color_temp_kelvin": 5000}
-    return None
+        asked.append({"brightness_pct": percent})
+    for words, change in (
+        (lexicon.BRIGHTNESS_UP, {"brightness_step_pct": 20}),
+        (lexicon.BRIGHTNESS_DOWN, {"brightness_step_pct": -20}),
+        (lexicon.COLOR_TEMP_WARMER, {"color_temp_kelvin": 2700}),
+        (lexicon.COLOR_TEMP_COOLER, {"color_temp_kelvin": 5000}),
+    ):
+        if first_of(tokens, words) is not None:
+            asked.append(change)
+    return asked
 
 
 def _media_action(tokens: Sequence[str], text: str) -> tuple[str, int | None] | None:
@@ -218,24 +240,35 @@ def _on_off(tokens: Sequence[str]) -> bool | None:
     return None
 
 
-def _cover_intent(tokens: Sequence[str], _text: str, snapshot: IntentSnapshot) -> Intent:
+def _cover_intent(tokens: Sequence[str], text: str, snapshot: IntentSnapshot) -> Intent:
     if first_of(tokens, lexicon.COVER_WORDS) is None:
         return None
-    action = _cover_action(tokens)
-    if action is None:
-        return None
-    targets = resolve_targets(tokens, snapshot, "cover")
+    percent = _percent(text)
+    arguments: dict[str, Any]
+    if percent is None:
+        action = _cover_action(tokens)
+        if action is None:
+            return None
+        arguments = {"action": action}
+        verb = "auf" if action == "open" else "zu"
+    else:
+        # "auf 40 Prozent" is the position; "40 Prozent zu" or "... runter" could mean either.
+        closing = lexicon.COVER_CLOSE | lexicon.OPEN_WORDS_STRONG
+        if first_of(tokens, closing) is not None:
+            return None
+        arguments = {"action": "set_position", "position_pct": percent}
+        verb = f"{percent} %"
+    targets = resolve_targets(tokens, snapshot, "cover", values=0 if percent is None else 1)
     if targets is None:
         return None
-    ids, label, score = targets
+    ids, label = targets
     if not ids:
         return _only_entrances("cover")
-    verb = "auf" if action == "open" else "zu"
     return IntentMatch(
         tool="home.cover",
-        arguments={"entity_ids": list(ids), "action": action},
+        arguments={"entity_ids": list(ids), **arguments},
         entity_ids=ids,
-        confidence=score,
+        confidence=1.0,
         summary=f"Rollladen {label}: {verb} ({len(ids)} {_plural(len(ids))})",
     )
 
@@ -245,17 +278,17 @@ def _climate_intent(tokens: Sequence[str], text: str, snapshot: IntentSnapshot) 
     if hint != "climate" and first_of(tokens, lexicon.CLIMATE_WORDS) is None:
         return None
     degrees = _degrees(text)
-    if degrees is None:
+    if degrees is None or first_of(tokens, _CHANGE_WORDS) is not None:
         return None
-    targets = resolve_targets(tokens, snapshot, "climate")
+    targets = resolve_targets(tokens, snapshot, "climate", values=1)
     if targets is None:
         return None
-    ids, label, score = targets
+    ids, label = targets
     return IntentMatch(
         tool="home.climate",
         arguments={"entity_ids": list(ids), "temperature_c": degrees},
         entity_ids=ids,
-        confidence=score,
+        confidence=1.0,
         summary=f"Heizung {label}: {degrees:g} °C ({len(ids)} {_plural(len(ids))})",
     )
 
@@ -263,15 +296,14 @@ def _climate_intent(tokens: Sequence[str], text: str, snapshot: IntentSnapshot) 
 def _scene_intent(tokens: Sequence[str], _text: str, snapshot: IntentSnapshot) -> Intent:
     if first_of(tokens, lexicon.SCENE_WORDS) is None:
         return None
-    best = scene_or_script(tokens, snapshot, "scene")
-    if best is None:
+    entity = scene_or_script(tokens, snapshot, "scene")
+    if entity is None:
         return None
-    entity, score = best
     return IntentMatch(
         tool="home.scene",
         arguments={"entity_id": entity.entity_id},
         entity_ids=(entity.entity_id,),
-        confidence=score,
+        confidence=1.0,
         summary=f"Szene {entity.name} aktivieren",
     )
 
@@ -284,10 +316,10 @@ def _media_intent(tokens: Sequence[str], text: str, snapshot: IntentSnapshot) ->
     if action is None:
         return None
     verb, volume = action
-    targets = resolve_targets(tokens, snapshot, "media_player")
+    targets = resolve_targets(tokens, snapshot, "media_player", values=0 if volume is None else 1)
     if targets is None:
         return None
-    ids, label, score = targets
+    ids, label = targets
     arguments: dict[str, Any] = {"entity_ids": list(ids), "action": verb}
     if volume is not None:
         arguments["volume_pct"] = volume
@@ -295,7 +327,7 @@ def _media_intent(tokens: Sequence[str], text: str, snapshot: IntentSnapshot) ->
         tool="home.media",
         arguments=arguments,
         entity_ids=ids,
-        confidence=score,
+        confidence=1.0,
         summary=f"Wiedergabe {label}: {verb}",
     )
 
@@ -304,31 +336,33 @@ def _light_or_switch_intent(tokens: Sequence[str], text: str, snapshot: IntentSn
     domain = domain_hint(tokens)
     if domain not in ("light", "switch"):
         return None
-    targets = resolve_targets(tokens, snapshot, domain)
+    asked = _light_arguments(tokens, text) if domain == "light" else []
+    state = _on_off(tokens)
+    # Two changes, or a change and "aus": one of them would be dropped.
+    if len(asked) > 1 or (asked and state is False) or (not asked and state is None):
+        return None
+    targets = resolve_targets(
+        tokens, snapshot, domain, values=1 if asked and "brightness_pct" in asked[0] else 0
+    )
     if targets is None:
         return None
-    ids, label, score = targets
+    ids, label = targets
     if not ids:
         return _only_entrances(domain)
-    if domain == "light":
-        adjusted = _light_arguments(tokens, text, ids)
-        if adjusted is not None:
-            return IntentMatch(
-                tool="home.light",
-                arguments=adjusted,
-                entity_ids=ids,
-                confidence=score,
-                summary=f"Licht {label}: angepasst ({len(ids)} {_plural(len(ids))})",
-            )
-    state = _on_off(tokens)
-    if state is None:
-        return None
+    if asked:
+        return IntentMatch(
+            tool="home.light",
+            arguments={"entity_ids": list(ids), "on": True, **asked[0]},
+            entity_ids=ids,
+            confidence=1.0,
+            summary=f"Licht {label}: angepasst ({len(ids)} {_plural(len(ids))})",
+        )
     noun = "Licht" if domain == "light" else "Schalter"
     return IntentMatch(
         tool="home.light" if domain == "light" else "home.switch",
         arguments={"entity_ids": list(ids), "on": state},
         entity_ids=ids,
-        confidence=score,
+        confidence=1.0,
         summary=f"{noun} {label}: {'an' if state else 'aus'} ({len(ids)} {_plural(len(ids))})",
     )
 
@@ -337,15 +371,14 @@ def _script_intent(tokens: Sequence[str], _text: str, snapshot: IntentSnapshot) 
     if first_of(tokens, lexicon.SCRIPT_WORDS) is None:
         return None
     for domain, tool in (("script", "home.script"), ("automation", "home.automation.trigger")):
-        best = scene_or_script(tokens, snapshot, domain)
-        if best is None:
+        entity = scene_or_script(tokens, snapshot, domain)
+        if entity is None:
             continue
-        entity, score = best
         return IntentMatch(
             tool=tool,
             arguments={"entity_id": entity.entity_id},
             entity_ids=(entity.entity_id,),
-            confidence=score,
+            confidence=1.0,
             summary=f"{entity.name} starten",
         )
     return None
@@ -364,10 +397,9 @@ def _named_entity_intent(tokens: Sequence[str], _text: str, snapshot: IntentSnap
     state = _on_off(tokens)
     if state is None:
         return None
-    best = best_entity(tokens, snapshot, _NAMED_ON_OFF_DOMAINS)
-    if best is None:
+    entity = best_entity(tokens, snapshot, _NAMED_ON_OFF_DOMAINS)
+    if entity is None:
         return None
-    entity, score = best
     if forbidden_reason(entity.entity_id, entity.attributes) is not None:
         return None
     tool = "home.light" if entity.domain == "light" else "home.switch"
@@ -375,7 +407,7 @@ def _named_entity_intent(tokens: Sequence[str], _text: str, snapshot: IntentSnap
         tool=tool,
         arguments={"entity_ids": [entity.entity_id], "on": state},
         entity_ids=(entity.entity_id,),
-        confidence=score,
+        confidence=1.0,
         summary=f"{entity.name}: {'an' if state else 'aus'}",
     )
 
@@ -407,7 +439,7 @@ def resolve_intent(text: str, snapshot: IntentSnapshot) -> Intent:
     refusal = _refusal(tokens)
     if refusal is not None:
         return refusal
-    if _asks(text, tokens):
+    if _asks(text, tokens) or _UNCLEAR_NUMBER_RE.search(folded):
         return None
     # Again on the taken-apart compounds: "Garagenrollladen" is one token above.
     tokens = split_compounds(tokens, snapshot)

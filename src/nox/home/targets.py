@@ -5,10 +5,10 @@ This is the half of the deterministic intent layer that answers "which thing", w
 a verb this package does not know is a missing word in `nox.home.lexicon`, and a name it does not
 find is a threshold or a spelling.
 
-Matching is narrow on purpose. Case and diacritics are folded, the utterance is compared to each
-candidate name with `difflib` over sliding windows, and a candidate must reach
-:data:`MATCH_THRESHOLD` before it counts - which catches "wohnzimer" and "kueche" without ever
-turning "Büro" into "Bad". Everything here is pure: no I/O, no clock, no state.
+Matching is exact on purpose. Case and diacritics are folded and an umlaut may be written out
+("kueche" for "Küche"), and that is all: a name that is only nearly said, another number included,
+is no name. "Schlafzimmer 2" never means "Schlafzimmer 1". Everything here is pure: no I/O, no
+clock, no state.
 
 A sentence is only acted on when every word of it is accounted for, either by a name found here or
 by the closed vocabulary in `nox.home.lexicon`. "Alle Lichter im Arbeitszimmer aus" in a home
@@ -25,8 +25,6 @@ import re
 import unicodedata
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from difflib import SequenceMatcher
-from functools import lru_cache
 from typing import Any, Final
 
 from nox.core.config.features import UNREADABLE_ENTITIES
@@ -42,7 +40,6 @@ from nox.home.boundary import (
 )
 
 __all__ = [
-    "MATCH_THRESHOLD",
     "IntentSnapshot",
     "KnownEntity",
     "best_entity",
@@ -54,14 +51,6 @@ __all__ = [
     "scene_or_script",
     "split_compounds",
 ]
-
-#: A candidate name must reach this similarity before it is accepted as the target. Chosen so that
-#: one wrong letter in a room name still matches and a different room never does.
-MATCH_THRESHOLD: Final[float] = 0.82
-
-#: Candidate names longer than this many words are compared window-by-window; the window search
-#: is bounded so a pathological friendly name cannot make matching slow.
-MAX_CANDIDATE_WORDS: Final[int] = 6
 
 #: Domains a short command may move as they are: nothing here is a way in. Scripts and automations
 #: are always confirmed by the permission engine.
@@ -87,11 +76,6 @@ _BLIND_TAILS: Final[tuple[str, ...]] = (
     *SUN_PROTECTION_TAILS,
     *("gardine gardinen markise markisen plissee plissees shade shades awning awnings".split()),
 )
-
-#: Share of a candidate word's character bigrams that must appear in the sentence before the
-#: candidate is compared properly. Low enough that "kueche" still reaches "Küche", high enough that
-#: most of a large home's entities are skipped without a `difflib` comparison.
-PREFILTER_OVERLAP: Final[float] = 0.5
 
 _TOKEN_RE: Final[re.Pattern[str]] = re.compile(r"[a-z0-9]+")
 
@@ -233,84 +217,10 @@ class _Candidate:
     entity: KnownEntity | None
 
 
-@dataclass(frozen=True, slots=True)
-class _Sentence:
-    """The utterance in the three shapes matching needs, computed once per call."""
-
-    tokens: tuple[str, ...]
-    words: frozenset[str]
-    bigrams: frozenset[str]
-
-    @classmethod
-    def of(cls, tokens: Sequence[str]) -> _Sentence:
-        return cls(
-            tokens=tuple(tokens),
-            words=frozenset(tokens),
-            bigrams=_utterance_bigrams(tokens),
-        )
-
-
-def _windows(
-    matcher: SequenceMatcher[str], utterance: Sequence[str], candidate: tuple[str, ...]
-) -> list[tuple[float, int, int]]:
-    """Every stretch of the utterance that reads like the candidate name: (ratio, start, end).
-
-    A window rather than the whole sentence: "mach das licht im wohnzimmer aus" against
-    "wohnzimmer" scores 0.4 as a whole and 1.0 on the right window, and the second number is the
-    one that means something.
-
-    Two things keep this cheap enough to run against every device in a house. The matcher is
-    reused and only its *first* sequence changes per window, so `difflib`'s index of the second
-    one is built once per candidate instead of once per comparison; and each window is dropped by
-    `real_quick_ratio`/`quick_ratio` - both upper bounds on the real ratio - before the real
-    comparison runs. Only windows reaching :data:`MATCH_THRESHOLD` are returned.
-    """
-    width = min(len(candidate), MAX_CANDIDATE_WORDS)
-    matcher.set_seq2(" ".join(candidate[:MAX_CANDIDATE_WORDS]))
-    found: list[tuple[float, int, int]] = []
-    for size in {max(1, width - 1), width, width + 1}:
-        for start in range(0, max(1, len(utterance) - size + 1)):
-            window = " ".join(utterance[start : start + size])
-            if not window:
-                continue
-            matcher.set_seq1(window)
-            if matcher.real_quick_ratio() < MATCH_THRESHOLD:
-                continue
-            if matcher.quick_ratio() < MATCH_THRESHOLD:
-                continue
-            score = matcher.ratio()
-            if score >= MATCH_THRESHOLD:
-                found.append((score, start, min(start + size, len(utterance))))
-    return found
-
-
-@lru_cache(maxsize=4096)
-def _bigrams(word: str) -> frozenset[str]:
-    """Character bigrams of one word; a one-letter word is its own single "bigram"."""
-    if len(word) < 2:
-        return frozenset({word})
-    return frozenset(word[index : index + 2] for index in range(len(word) - 1))
-
-
-def _utterance_bigrams(tokens: Sequence[str]) -> frozenset[str]:
-    return frozenset().union(*(_bigrams(token) for token in tokens)) if tokens else frozenset()
-
-
-def _shares_a_word(sentence: _Sentence, candidate: tuple[str, ...]) -> bool:
-    """Cheap pre-filter: a candidate no word of which resembles the sentence cannot win.
-
-    Without it every entity in the house is compared against every window of every sentence, which
-    is the difference between a sub-millisecond match and a visibly slow one in a large home. The
-    test is character bigrams rather than a prefix, because "kueche" and "Küche" share no prefix
-    past two letters and are obviously the same room.
-    """
-    for word in candidate:
-        if word in sentence.words:
-            return True
-        grams = _bigrams(word)
-        if len(grams & sentence.bigrams) / len(grams) >= PREFILTER_OVERLAP:
-            return True
-    return False
+def _spellings(name: str) -> frozenset[tuple[str, ...]]:
+    """The ways a name is written: as folded ("kuche") and with umlauts written out ("kueche")."""
+    written_out = name.lower().replace("ä", "ae").replace("ö", "oe").replace("ü", "ue")
+    return frozenset({normalize(name), normalize(written_out)}) - {()}
 
 
 def _candidates(snapshot: IntentSnapshot) -> list[_Candidate]:
@@ -337,7 +247,6 @@ def _candidates(snapshot: IntentSnapshot) -> list[_Candidate]:
 class _Hit:
     """One candidate name found at `tokens[start:end]`."""
 
-    score: float
     start: int
     end: int
     candidate: _Candidate
@@ -353,13 +262,14 @@ class _Mentions:
     excluded: tuple[KnownEntity, ...]
     everything: bool
     joined: bool
-    score: float
+    #: Numbers outside every name ("auf 21,5" is one).
+    values: int
 
 
 def split_compounds(tokens: Sequence[str], snapshot: IntentSnapshot) -> tuple[str, ...]:
     """ "Flurlicht" -> "flur", "licht", when "Flur" is a room and nothing is called "Flurlicht"."""
-    names = {word for entity in snapshot.entities for word in normalize(entity.name)}
-    rooms = {words[0] for words in map(normalize, snapshot.areas) if len(words) == 1}
+    names = {w for entity in snapshot.entities for words in _spellings(entity.name) for w in words}
+    rooms = {words[0] for area in snapshot.areas for words in _spellings(area) if len(words) == 1}
     split: list[str] = []
     for token in tokens:
         parts = [token]
@@ -403,33 +313,30 @@ def _joins_two_things(
 
 
 def _hits(tokens: Sequence[str], candidates: Iterable[_Candidate]) -> list[_Hit]:
-    sentence = _Sentence.of(tokens)
-    matcher: SequenceMatcher[str] = SequenceMatcher(autojunk=False)
+    """Every stretch of the sentence that is a candidate's name, word for word."""
+    said = tuple(tokens)
     return [
-        _Hit(score, start, end, candidate)
+        _Hit(start, start + len(words), candidate)
         for candidate in candidates
-        if _shares_a_word(sentence, candidate.tokens)
-        for score, start, end in _windows(matcher, tokens, candidate.tokens)
+        for words in _spellings(candidate.display)
+        for start in range(len(said) - len(words) + 1)
+        if said[start : start + len(words)] == words
     ]
 
 
 def _take(hits: Iterable[_Hit], used: set[int]) -> list[list[_Hit]]:
-    """Claim words for names, best and longest first; equal names on the same words stay a group."""
+    """Claim words for names, longest first; equal names on the same words stay a group."""
     spans: dict[tuple[int, int], list[_Hit]] = {}
     for hit in hits:
         spans.setdefault((hit.start, hit.end), []).append(hit)
-    ranked = sorted(
-        spans.items(),
-        key=lambda item: (-max(h.score for h in item[1]), item[0][0] - item[0][1], item[0][0]),
-    )
+    ranked = sorted(spans.items(), key=lambda item: (item[0][0] - item[0][1], item[0][0]))
     taken: list[list[_Hit]] = []
     for (start, end), group in ranked:
         words = set(range(start, end))
         if words & used:
             continue
         used |= words
-        best = max(hit.score for hit in group)
-        taken.append([hit for hit in group if hit.score == best])
+        taken.append(group)
     return taken
 
 
@@ -464,8 +371,8 @@ def _exclusions(tokens: Sequence[str], hits: Sequence[_Hit], used: set[int]) -> 
                     position += 1
                     continue
                 return None
-            best = max(here, key=lambda h: (h.score, h.end - h.start))
-            same = [h for h in here if (h.end, h.score) == (best.end, best.score)]
+            best = max(here, key=lambda h: h.end - h.start)
+            same = [h for h in here if h.end == best.end]
             areas = [h for h in same if h.candidate.is_area]
             found.extend(areas or same)
             used |= set(range(position, best.end))
@@ -562,9 +469,7 @@ def _read(
             if hit.candidate.is_area:
                 rooms.setdefault(hit.candidate.display, None)
     named: list[KnownEntity] = []
-    scores: list[float] = []
     for group in groups:
-        scores.append(group[0].score)
         if any(hit.candidate.is_area for hit in group):
             continue
         entities = [hit.candidate.entity for hit in group if hit.candidate.entity is not None]
@@ -586,7 +491,13 @@ def _read(
         excluded=tuple(h.candidate.entity for h in excluded if h.candidate.entity is not None),
         everything=everything,
         joined=_joins_two_things(tokens, groups, named),
-        score=min(scores, default=1.0),
+        values=sum(
+            1
+            for index, word in enumerate(tokens)
+            if word.isdigit()
+            and index not in used
+            and not (index and index - 1 not in used and tokens[index - 1].isdigit())
+        ),
     )
 
 
@@ -660,9 +571,12 @@ def _quick(entity: KnownEntity, snapshot: IntentSnapshot) -> bool:
 
 
 def resolve_targets(
-    tokens: Sequence[str], snapshot: IntentSnapshot, domain: str
-) -> tuple[tuple[str, ...], str, float] | None:
-    """Entity ids, a label for the summary and the confidence - or `None` when in doubt.
+    tokens: Sequence[str], snapshot: IntentSnapshot, domain: str, *, values: int = 0
+) -> tuple[tuple[str, ...], str] | None:
+    """Entity ids and a label for the summary - or `None` when in doubt.
+
+    `values` is how many numbers the caller's command uses; a sentence with any other number of
+    them has not been understood.
 
     No ids at all (an empty tuple) means "alle" matched nothing but entrances. A named device or
     room with anything that is not :func:`_quick` is `None`; "alle" leaves those out and says so.
@@ -672,7 +586,7 @@ def resolve_targets(
     of them are in one place.
     """
     mentions = _read(tokens, snapshot, frozenset({domain}))
-    if mentions is None or mentions.joined:
+    if mentions is None or mentions.joined or mentions.values != values:
         return None
     of_domain = [entity for entity in snapshot.entities if entity.domain == domain]
     if mentions.named:
@@ -722,7 +636,7 @@ def resolve_targets(
             return None
         chosen = [entity for entity in chosen if entity not in entrances + asking]
         if not chosen:
-            return None if asking else ((), label, mentions.score)
+            return None if asking else ((), label)
         label = f"{label} (ohne {len(entrances + asking)}, die nicht per Kurzbefehl gehen)"
     ids = _usable(chosen)
     if not ids:
@@ -730,19 +644,19 @@ def resolve_targets(
     exceptions = [*mentions.excluded_rooms, *(entity.name for entity in mentions.excluded)]
     if exceptions:
         label = f"{label} außer {', '.join(exceptions)}"
-    return ids, label, mentions.score
+    return ids, label
 
 
 def scene_or_script(
     tokens: Sequence[str], snapshot: IntentSnapshot, domain: str
-) -> tuple[KnownEntity, float] | None:
+) -> KnownEntity | None:
     """One named `scene`, `script` or `automation` entity - never a whole area."""
     return best_entity(tokens, snapshot, frozenset({domain}))
 
 
 def best_entity(
     tokens: Sequence[str], snapshot: IntentSnapshot, domains: frozenset[str]
-) -> tuple[KnownEntity, float] | None:
+) -> KnownEntity | None:
     """The one entity in `domains` the sentence names, or `None` when there is not exactly one.
 
     This is what makes "schalte die Stehlampe an" work: the sentence names no kind of device, only
@@ -751,12 +665,14 @@ def best_entity(
     mentions = _read(tokens, snapshot, domains)
     if mentions is None or mentions.joined or len(mentions.named) != 1 or mentions.excluded:
         return None
+    if mentions.values:
+        return None
     entity = mentions.named[0]
     if mentions.excluded_rooms or _opens_a_way_in(entity) or not _quick(entity, snapshot):
         return None
     if forbidden_reason(entity.entity_id, entity.attributes) is not None:
         return None
-    return entity, mentions.score
+    return entity
 
 
 def _switch_is_the_verb(tokens: Sequence[str], index: int) -> bool:

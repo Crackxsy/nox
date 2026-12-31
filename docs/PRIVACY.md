@@ -445,6 +445,10 @@ add its entity id to `home.quick_targets`. A release never covers a door, gate, 
 light whose name or id reads like a gate relay is left out too ("Garagenlicht" is a lamp). For a
 cover that is clearly a blind, "Terrassentür" and "Balkontür" only say where it hangs.
 
+Such a sentence is only acted on when all of it is understood: names word for word (a number
+included), no word left over ("nicht", "vielleicht", "gleich", a time), and a number only as a
+plain target ("auf 21 Grad", not "um 5 Grad"). Anything else goes to the model.
+
 **Which rooms.** `home.areas_allowed` limits Nox to the rooms you name (empty = every room):
 what is in another room, or in none, is not listed, read or switched. `home.roomless_allowed`
 releases single entries without a room, such as scenes. It is checked in the plugin worker before
@@ -457,7 +461,8 @@ with `home.switch`, which asks. A cover without a device class is not moved unti
 `home.blind_covers`; stopping it always works.
 
 **Sensors that warn.** A smoke, gas, carbon monoxide or water sensor that goes off becomes a
-notice on screen and, unless Nox is muted, is said aloud, also in quiet hours, with the room's name.
+notice on screen and, unless Nox is muted, is said aloud, also in quiet hours, with the room's name,
+and again every 30 minutes while it stays on.
 This works only while Nox is connected (not in private or offline mode) and only for rooms
 `home.areas_allowed` lets Nox see. It never replaces the detector's own alarm.
 

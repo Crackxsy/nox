@@ -181,17 +181,18 @@ SCRIPT_WORDS: Final[frozenset[str]] = frozenset(
 #: Everything a command may contain besides verbs, device words and names. The list is closed on
 #: purpose: a sentence with any other word in it is not executed. That is what keeps negations
 #: ("nicht", "never"), questions ("ist", "warum", "ob"), conditions ("wenn", "if"), delays
-#: ("Minuten") and unknown rooms from switching something, so none of those belongs in here.
+#: ("Minuten", "gleich"), doubt ("vielleicht"), leaving things as they are ("lass") and unknown
+#: rooms from switching something, so none of those belongs in here.
 #: "noch" counts only next to one of `COMMAND_VERBS`: "Licht in der Küche noch an" is how
 #: speech-to-text writes a question.
 FILLER_WORDS: Final[frozenset[str]] = frozenset(
     """
     mach mache machen schalt schalte schalten stell stelle stellen dreh drehe drehen fahr fahre
-    fahren setz setze lass starte starten start spiel spiele aktivieren turn switch set put
+    fahren setz setze starte starten start spiel spiele aktivieren turn switch set put
     der die das den dem des ein eine einen einem einer the a es it
     im in am an auf zu bei beim vom von zum zur mit fur to at of on for und and
-    bitte please mal doch eben kurz schnell jetzt sofort gleich nun dann auch wieder ganz
-    komplett etwas bisschen ein bit little again now just also so maybe vielleicht einmal
+    bitte please mal doch eben kurz schnell jetzt sofort nun dann auch wieder ganz
+    komplett etwas bisschen ein bit little again now just also so einmal
     hey hallo nox ok okay ja danke thanks me mich mir
     ahm ah ehm hm hmm um uh
     mein meine meinem meinen meiner unser unsere unserem unseren unserer my our
