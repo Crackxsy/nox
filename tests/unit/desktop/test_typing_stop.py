@@ -186,7 +186,7 @@ async def test_the_stop_hotkey_takes_effect_in_under_200_ms(rig: Rig) -> None:
 
 
 async def test_the_stop_hotkey_also_ends_an_open_session(rig: Rig) -> None:
-    rig.computer.start_session(minutes=5, max_actions=5)
+    rig.computer.start_session(minutes=5, max_actions=5, program="notepad.exe")
     rig.user32.after = lambda _count: setattr(rig.world, "stop", True)
 
     await rig.type()
@@ -235,7 +235,7 @@ async def test_only_one_text_is_typed_at_a_time(rig: Rig) -> None:
 
 
 async def test_computer_use_waits_until_the_typing_is_done(rig: Rig) -> None:
-    rig.computer.start_session(minutes=5, max_actions=5)
+    rig.computer.start_session(minutes=5, max_actions=5, program="notepad.exe")
     rig.computer._make_sender = DryRunSender
     refusals: list[str] = []
 

@@ -53,6 +53,10 @@ against the user's privacy zones (banking, password manager, mail, chats, ...) a
 hosts, terminals and shells - typing a command there would sidestep the shell tool's sandbox and
 permissions. A window whose program cannot be read is treated as off limits.
 
+**One program per session.** `computer.session_start` names it, the confirmation shows it, and
+nothing goes into a window of another one. Another program coming to the front after the first
+action ends the session; before that the action is only refused.
+
 **Steps that cannot be taken back stay with the user.** Shift+Delete and the send shortcut
 Ctrl+Enter are never pressed, nor is Alt with a character (a button's shortcut). A character
 without Ctrl goes only into a text field, and Enter only where the default button it presses passes
@@ -95,6 +99,7 @@ __all__ = [
     "is_button_class",
     "is_text_class",
     "parse_combo",
+    "program_name",
     "stop_hotkey_vks",
     "terminal_runs_nox",
 ]
@@ -411,6 +416,14 @@ class GameRunningError(ComputerUseError):
     """A game is running or in front. Nothing is sent anywhere while that is true."""
 
 
+def program_name(name: str) -> str:
+    """The executable name a session is for; raises for anything but one program's name."""
+    text = name.strip().lower()
+    if not text or any(char in text for char in '\\/:*?"<>|'):
+        raise ComputerUseError("name the one program the session is for, such as notepad.exe")
+    return text if text.endswith(".exe") else f"{text}.exe"
+
+
 def parse_combo(combo: str) -> tuple[list[str], str]:
     """`"Ctrl+Shift+S"` -> (["ctrl", "shift"], "s"). Raises `ComputerUseError` for anything else."""
     parts = [_ALIASES.get(p.strip().lower(), p.strip().lower()) for p in combo.split("+")]
@@ -633,6 +646,10 @@ class Session:
     started: float
     until: float
     actions_left: int
+    #: The only program whose windows get events (`program_name`).
+    program: str
+    #: Whether an event has gone out: from then on a window switch ends the session.
+    acted: bool = False
 
 
 Audit = Callable[[str, str, str], None]
@@ -715,7 +732,7 @@ class ComputerUse:
             return 0.0
         return max(0.0, self._session.until - self._clock())
 
-    def start_session(self, *, minutes: int, max_actions: int) -> Session:
+    def start_session(self, *, minutes: int, max_actions: int, program: str) -> Session:
         game_running = self._game_running()
         if game_running:
             raise GameRunningError(
@@ -725,9 +742,12 @@ class ComputerUse:
             raise ComputerUseError(
                 "computer use is switched off; it can be turned on in the settings (with the PIN)"
             )
+        program = program_name(program)
         now = self._clock()
-        self._session = Session(started=now, until=now + minutes * 60.0, actions_left=max_actions)
-        self._audit("session.start", "", "ok")
+        self._session = Session(
+            started=now, until=now + minutes * 60.0, actions_left=max_actions, program=program
+        )
+        self._audit("session.start", program, "ok")
         self._notice(True, f"for {minutes} minutes")
         log.warning("desktop.computer_use_started", minutes=minutes, max_actions=max_actions)
         return self._session
@@ -937,23 +957,51 @@ class ComputerUse:
         if refusal is not None:
             raise ComputerUseError(refusal)
 
+    def _in_program(self, window: tuple[Any, ...]) -> bool:
+        """Whether a window is the session's program; one that cannot be told is not."""
+        pid = int(window[0])
+        if pid == DRY_RUN_PID and isinstance(self._sender, DryRunSender):
+            return True
+        return self._session is not None and self._program(pid) == self._session.program
+
+    def _follow(self, front: tuple[Any, ...]) -> None:
+        """Another program in front after the first action ends the session."""
+        session = self._session
+        if session is not None and session.acted and not self._in_program(front):
+            self.end_session("another program came to the front")
+            raise ComputerUseError(
+                f"another program came to the front of {session.program}; the session has ended"
+            )
+
+    def _refuse_unbound(self, window: tuple[Any, ...]) -> None:
+        if not self._in_program(window):
+            program = self._session.program if self._session is not None else ""
+            raise ComputerUseError(
+                f"this session is for {program}; nothing goes into another program's window"
+            )
+
     def _event_guard(self, *, pointer: bool) -> Sender:
         """Everything that must hold right before one single input event."""
         sender = self._guard()
+        front = sender.foreground()
+        self._follow(front)
         if self._confirmation_pending():
             raise ComputerUseError(
                 "a Nox confirmation is waiting for your answer; nothing is sent until it is given"
             )
-        front = sender.foreground()
         if self._is_nox(front):
             raise ComputerUseError("a Nox window is in front; Nox does not click itself")
         self._refuse_off_limits(front)
+        self._refuse_unbound(front)
         if pointer:
             under = sender.window_at(*sender.cursor())
             if self._is_nox(under):
                 raise ComputerUseError("the pointer is on a Nox window; Nox does not click itself")
             self._refuse_off_limits(under)
+            self._refuse_unbound(under)
         self._last_event = self._clock()
+        assert self._session is not None
+        self._session.acted = True
         return sender
 
     def _spend(self) -> None:
@@ -966,6 +1014,7 @@ class ComputerUse:
         self, action: PointerAction, x: int | None = None, y: int | None = None, amount: int = 0
     ) -> str:
         sender = self._guard()
+        self._follow(sender.foreground())
         if x is not None and y is not None:
             left, top, width, height = sender.screen()
             if not (left <= x < left + width and top <= y < top + height):
@@ -974,6 +1023,7 @@ class ComputerUse:
                 # Not even a move: a pointer resting on a Nox dialog is one click from "Allow".
                 raise ComputerUseError("that point is on a Nox window; Nox does not click itself")
             self._refuse_off_limits(sender.window_at(x, y))
+            self._refuse_unbound(sender.window_at(x, y))
             ax = round((x - left) * 65535 / max(1, width - 1))
             ay = round((y - top) * 65535 / max(1, height - 1))
             self._event_guard(pointer=False).mouse(
@@ -1004,7 +1054,9 @@ class ComputerUse:
     def keys(self, combo: str) -> str:
         mods, key = parse_combo(combo)
         sender = self._guard()
-        nox_in_front = self._is_nox(sender.foreground())
+        front = sender.foreground()
+        self._follow(front)
+        nox_in_front = self._is_nox(front)
         refusal = combo_refusal(mods, key, nox_in_front=nox_in_front)
         if refusal is not None:
             self._audit("keys", "+".join([*mods, key]), "refused")

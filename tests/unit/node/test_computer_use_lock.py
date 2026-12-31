@@ -36,7 +36,9 @@ async def test_a_stop_ends_the_session_on_the_node() -> None:
     world, seen = device_world()
     tools = world_tools(world)
     start = tools["computer.session_start"]
-    await start.handler(start.args.model_validate({"purpose": "Fenster ordnen"}))
+    await start.handler(
+        start.args.model_validate({"purpose": "Fenster ordnen", "program": "notepad.exe"})
+    )
     world.stop("stopped_by_core")  # what `NodeAgent.on_stop` calls on nox/kill
     pointer = tools["computer.pointer"]
     answer = await pointer.handler(pointer.args.model_validate({"action": "click"}))
@@ -54,7 +56,9 @@ def _answer_with(report: dict[str, Any] | None, **result: Any) -> dict[str, Any]
 
 
 async def _start(specs: dict[str, Any]) -> dict[str, Any]:
-    return await route_call(specs, "computer.session_start", {"purpose": "Datei speichern"})
+    return await route_call(
+        specs, "computer.session_start", {"purpose": "Datei speichern", "program": "notepad.exe"}
+    )
 
 
 async def test_a_node_session_grants_input_on_that_node_only_and_shows_who_is_controlled(
@@ -235,7 +239,9 @@ async def test_the_node_reports_its_sessions_with_a_growing_generation() -> None
     before = world.session_report()
     assert before["active"] is False and before["id"] == ""
     start = tools["computer.session_start"]
-    await start.handler(start.args.model_validate({"purpose": "Fenster ordnen"}))
+    await start.handler(
+        start.args.model_validate({"purpose": "Fenster ordnen", "program": "notepad.exe"})
+    )
     running = world.session_report()
     assert running["active"] and running["gen"] > before["gen"] and len(running["id"]) == 32
     end = tools["computer.session_end"]

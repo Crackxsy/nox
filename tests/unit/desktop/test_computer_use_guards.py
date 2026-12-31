@@ -78,7 +78,7 @@ def make(world: World, rec: Recorder) -> ComputerUse:
         confirmation_pending=lambda: world.pending,
         process_name=lambda _pid: "editor.exe",
     )
-    cu.start_session(minutes=5, max_actions=50)
+    cu.start_session(minutes=5, max_actions=50, program="editor")
     return cu
 
 

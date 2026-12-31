@@ -1,7 +1,9 @@
 """`computer.*` tools: a confirmed session, then pointer and key actions inside it.
 
 `computer.session_start` is `high` and is never remembered across sessions: it asks every time.
-When the user allows it, a temporary grant for `computer.pointer` and `computer.keys` (risk
+The call names the one program the session is for; the confirmation shows it
+(`nox.desktop.computer_use`). When the user allows it, a temporary grant for
+`computer.pointer` and `computer.keys` (risk
 `medium`) is issued for exactly the session's length, so the actions inside it do not ask again,
 and it is revoked the moment the session ends - by time, by its action budget, by the stop hotkey,
 by the kill switch or by `computer.session_end`. Every action is refused outright when no session
@@ -15,10 +17,15 @@ import asyncio
 from collections.abc import Callable
 from typing import Any
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from nox.core.config.hands import ComputerUseConfig
-from nox.desktop.computer_use import ComputerUse, ComputerUseError, PointerAction
+from nox.desktop.computer_use import (
+    ComputerUse,
+    ComputerUseError,
+    PointerAction,
+    program_name,
+)
 from nox.security.model import Risk
 from nox.tools.registry import ToolRegistry, ToolSpec
 
@@ -31,7 +38,23 @@ class SessionStartInput(BaseModel):
         max_length=200,
         description="What you will do with mouse and keyboard, in the user's words.",
     )
+    program: str = Field(
+        min_length=1,
+        max_length=80,
+        description=(
+            "The one program you will work in, by executable name, e.g. 'notepad.exe'. Switching "
+            "to another one ends the session."
+        ),
+    )
     minutes: int | None = Field(default=None, ge=1, le=120)
+
+    @field_validator("program")
+    @classmethod
+    def _one_program(cls, value: str) -> str:
+        try:
+            return program_name(value)
+        except ComputerUseError as exc:
+            raise ValueError(str(exc)) from exc
 
 
 class PointerInput(BaseModel):
@@ -115,10 +138,15 @@ def register_computer_tools(
 
         def run() -> dict[str, Any]:
             end("a new session replaces it")
-            computer.start_session(minutes=minutes, max_actions=cfg.max_actions_per_session)
+            computer.start_session(
+                minutes=minutes,
+                max_actions=cfg.max_actions_per_session,
+                program=payload.program,
+            )
             state["grant"] = grant(minutes)
             return {
                 "ok": True,
+                "program": payload.program,
                 "minutes": minutes,
                 "max_actions": cfg.max_actions_per_session,
                 "stop": f"{cfg.stop_hotkey} stops it at once",
@@ -161,7 +189,9 @@ def register_computer_tools(
             handler=start,
             side_effects=True,
             local=True,
-            targets=lambda payload: str(payload.get("purpose") or "")[:200],
+            targets=lambda payload: (
+                f"{payload.get('program') or ''}: {payload.get('purpose') or ''}"[:200]
+            ),
         )
     )
     registry.register(
