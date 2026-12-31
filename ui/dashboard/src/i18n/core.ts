@@ -18,20 +18,61 @@ export type T = (key: Key) => string;
  * UX-Neubau §12). The test setup loads everything.
  */
 const tables: Record<Lang, Partial<Record<Key, string>>> = { de: {}, en: {} };
-const loaded = {
-  de: false,
-  en: false,
-  deMore: false,
-  enMore: false,
-  deNodes: false,
-  enNodes: false,
-  deHealth: false,
-  enHealth: false,
-  deFirst: false,
-  enFirst: false,
-  dePin: false,
-  enPin: false,
-};
+type Part = Partial<Record<Key, string>>;
+
+/**
+ * The copy fetched later than the start dictionary, one part per place that says it. Each `import()`
+ * is written out so the build makes one chunk per file.
+ */
+const PARTS = {
+  more: {
+    de: async () => (await import('./de.more')).deMore,
+    en: async () => (await import('./en.more')).enMore,
+  },
+  devices: {
+    de: async () => (await import('./de.devices')).deDevices,
+    en: async () => (await import('./en.devices')).enDevices,
+  },
+  caps: {
+    de: async () => (await import('./de.caps')).deCaps,
+    en: async () => (await import('./en.caps')).enCaps,
+  },
+  nodes: {
+    de: async () => (await import('./de.nodes')).deNodes,
+    en: async () => (await import('./en.nodes')).enNodes,
+  },
+  tiles: {
+    de: async () => (await import('./de.tiles')).deTiles,
+    en: async () => (await import('./en.tiles')).enTiles,
+  },
+  health: {
+    de: async () => (await import('./de.health')).deHealth,
+    en: async () => (await import('./en.health')).enHealth,
+  },
+  first: {
+    de: async () => (await import('./de.first')).deFirst,
+    en: async () => (await import('./en.first')).enFirst,
+  },
+  pin: {
+    de: async () => (await import('./de.pin')).dePin,
+    en: async () => (await import('./en.pin')).enPin,
+  },
+} satisfies Record<string, Record<Lang, () => Promise<Part>>>;
+
+/** The files already merged into `tables`. A failed load is not remembered: the next call retries. */
+const loaded = new Set<string>();
+
+async function load(name: string, lang: Lang, fetchPart: () => Promise<Part>): Promise<void> {
+  const file = `${lang}.${name}`;
+  if (loaded.has(file)) return;
+  Object.assign(tables[lang], await fetchPart());
+  loaded.add(file);
+}
+
+const loadPart = (name: keyof typeof PARTS, lang: Lang) => load(name, lang, PARTS[name][lang]);
+
+const loadHealthTable = (lang: Lang) => loadPart('health', lang);
+
 /** The page's language, as `loadLang` was last asked for it. */
 let active: Lang = 'de';
 /**
@@ -52,80 +93,34 @@ export const DICT = tables as Record<Lang, Record<Key, string>>;
  */
 export async function loadLang(lang: Lang): Promise<void> {
   active = lang;
-  if (lang === 'de' && !loaded.de) {
-    Object.assign(tables.de, (await import('./de')).de);
-    loaded.de = true;
-  }
-  if (lang === 'en' && !loaded.en) {
-    Object.assign(tables.en, (await import('./en')).en);
-    loaded.en = true;
-  }
+  await load('start', lang, async () =>
+    lang === 'de' ? (await import('./de')).de : (await import('./en')).en,
+  );
   if (healthWanted) await loadHealth(lang);
 }
 
 /** The copy of the lazily loaded areas, for `lang`; awaited before such an area renders. */
-export async function loadMore(lang: Lang): Promise<void> {
-  if (lang === 'de' && !loaded.deMore) {
-    Object.assign(tables.de, (await import('./de.more')).deMore);
-    loaded.deMore = true;
-  }
-  if (lang === 'en' && !loaded.enMore) {
-    Object.assign(tables.en, (await import('./en.more')).enMore);
-    loaded.enMore = true;
-  }
+export const loadMore = (lang: Lang) => loadPart('more', lang);
+/** Geräte & Fähigkeiten › Geräte: fetched with that area only. */
+export const loadDevicesCopy = (lang: Lang) => loadPart('devices', lang);
+/** Geräte & Fähigkeiten › Fähigkeiten: fetched with that tab only. */
+export const loadCaps = (lang: Lang) => loadPart('caps', lang);
+/** Geräte › Computer und Server (only that section uses it). */
+export const loadNodes = (lang: Lang) => loadPart('nodes', lang);
+/** The settings tiles that are fetched on their own. */
+export const loadTiles = (lang: Lang) => loadPart('tiles', lang);
+/** The copy of the first start. */
+export const loadFirst = (lang: Lang) => loadPart('first', lang);
+/** The copy of the PIN dialog. */
+export const loadPin = (lang: Lang) => loadPart('pin', lang);
+
+/** A lazily loaded module together with the parts it says, in the page's language. */
+function withParts<M>(module: () => Promise<M>, ...names: (keyof typeof PARTS)[]): Promise<M> {
+  return Promise.all([module(), ...names.map((name) => loadPart(name, active))]).then(([m]) => m as M);
 }
 
-/** The copy of Geräte › Computer und Server, for `lang` (only that section uses it). */
-export async function loadNodes(lang: Lang): Promise<void> {
-  if (lang === 'de' && !loaded.deNodes) {
-    Object.assign(tables.de, (await import('./de.nodes')).deNodes);
-    loaded.deNodes = true;
-  }
-  if (lang === 'en' && !loaded.enNodes) {
-    Object.assign(tables.en, (await import('./en.nodes')).enNodes);
-    loaded.enNodes = true;
-  }
-}
-
-/** The copy of the first start, for `lang`. */
-export async function loadFirst(lang: Lang): Promise<void> {
-  if (lang === 'de' && !loaded.deFirst) {
-    Object.assign(tables.de, (await import('./de.first')).deFirst);
-    loaded.deFirst = true;
-  }
-  if (lang === 'en' && !loaded.enFirst) {
-    Object.assign(tables.en, (await import('./en.first')).enFirst);
-    loaded.enFirst = true;
-  }
-}
-
-/** The copy of the PIN dialog, for `lang`. */
-export async function loadPin(lang: Lang): Promise<void> {
-  if (lang === 'de' && !loaded.dePin) {
-    Object.assign(tables.de, (await import('./de.pin')).dePin);
-    loaded.dePin = true;
-  }
-  if (lang === 'en' && !loaded.enPin) {
-    Object.assign(tables.en, (await import('./en.pin')).enPin);
-    loaded.enPin = true;
-  }
-}
-
-/** A lazily loaded module together with the PIN dialog's copy in the page's language. */
-export function withPinCopy<M>(load: () => Promise<M>): Promise<M> {
-  return Promise.all([load(), loadPin(active)]).then(([module]) => module);
-}
-
-async function loadHealthTable(lang: Lang): Promise<void> {
-  if (lang === 'de' && !loaded.deHealth) {
-    Object.assign(tables.de, (await import('./de.health')).deHealth);
-    loaded.deHealth = true;
-  }
-  if (lang === 'en' && !loaded.enHealth) {
-    Object.assign(tables.en, (await import('./en.health')).enHealth);
-    loaded.enHealth = true;
-  }
-}
+/** A lazily loaded module together with the PIN dialog's copy. */
+export const withPinCopy = <M>(module: () => Promise<M>) => withParts(module, 'pin');
 
 /**
  * The health codes' sentences, for `lang` (the health report, its history, the AI providers).
@@ -148,27 +143,25 @@ export async function loadHealth(lang: Lang): Promise<void> {
 }
 
 /** A lazily loaded module together with the health copy of the page's language. */
-export function withHealthCopy<M>(load: () => Promise<M>): Promise<M> {
-  return Promise.all([load(), loadHealth(active)]).then(([module]) => module);
+export function withHealthCopy<M>(module: () => Promise<M>): Promise<M> {
+  return Promise.all([module(), loadHealth(active)]).then(([m]) => m);
 }
 
 /** A lazily loaded module together with the computer copy of the page's language. */
-export function withNodeCopy<M>(load: () => Promise<M>): Promise<M> {
-  return Promise.all([load(), loadNodes(active)]).then(([module]) => module);
-}
-
-/** The first start: its own copy and the area copy (it shows settings tiles). */
-export function withFirstCopy<M>(load: () => Promise<M>): Promise<M> {
-  return Promise.all([load(), loadMore(active), loadFirst(active)]).then(([module]) => module);
-}
-
+export const withNodeCopy = <M>(module: () => Promise<M>) => withParts(module, 'nodes');
+/** A lazily loaded module together with the Fähigkeiten copy. */
+export const withCapsCopy = <M>(module: () => Promise<M>) => withParts(module, 'caps');
+/** A settings tile together with the tiles' copy. */
+export const withTilesCopy = <M>(module: () => Promise<M>) => withParts(module, 'tiles');
+/** The Geräte area: the area copy and its own. */
+export const withDevicesCopy = <M>(module: () => Promise<M>) => withParts(module, 'more', 'devices');
+/** The first start: its own copy, the area copy and the tiles' (it shows settings tiles). */
+export const withFirstCopy = <M>(module: () => Promise<M>) => withParts(module, 'more', 'tiles', 'first');
 /**
  * A lazily loaded module together with the area copy of the page's language - what every
  * `React.lazy` in the shell uses, so an area never renders before its words are there.
  */
-export function withCopy<M>(load: () => Promise<M>): Promise<M> {
-  return Promise.all([load(), loadMore(active)]).then(([module]) => module);
-}
+export const withCopy = <M>(module: () => Promise<M>) => withParts(module, 'more');
 
 /** Whether `key` is in a loaded dictionary (`settingLabel` falls back to the path otherwise). */
 export function hasKey(key: string): boolean {

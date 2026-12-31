@@ -21,6 +21,7 @@ import {
   privacyLabel,
   withHealthCopy,
   withPinCopy,
+  withTilesCopy,
 } from '../i18n';
 import type { IpcClient } from '../ipc';
 import type { DashboardState } from '../model';
@@ -57,10 +58,10 @@ const HealthHistoryTable = lazy(() =>
 
 // Nox-OS only, and the area's budget is tight: its own chunk, fetched when the System page opens.
 const RemoteMaintenance = lazy(() =>
-  import('./settings/RemoteMaintenance').then((m) => ({ default: m.RemoteMaintenance })),
+  withTilesCopy(() => import('./settings/RemoteMaintenance')).then((m) => ({ default: m.RemoteMaintenance })),
 );
 const AboutTile = lazy(() =>
-  import('../pages/settings/AboutTile').then((m) => ({ default: m.AboutTile })),
+  withTilesCopy(() => import('../pages/settings/AboutTile')).then((m) => ({ default: m.AboutTile })),
 );
 // And the delete buttons of the privacy page, with the PIN copy the page fetches anyway.
 const DataTile = lazy(() =>
@@ -68,18 +69,18 @@ const DataTile = lazy(() =>
 );
 // Likewise for the KI page: the local-model setup sits below its providers and settings.
 const LocalAiTile = lazy(() =>
-  import('../pages/settings/LocalAiTile').then((m) => ({ default: m.LocalAiTile })),
+  withTilesCopy(() => import('../pages/settings/LocalAiTile')).then((m) => ({ default: m.LocalAiTile })),
 );
 // The consents and the profile, each shown by one page only.
 const ConsentTile = lazy(() =>
-  import('../pages/settings/ConsentTile').then((m) => ({ default: m.ConsentTile })),
+  withTilesCopy(() => import('../pages/settings/ConsentTile')).then((m) => ({ default: m.ConsentTile })),
 );
 const ProfileTile = lazy(() =>
-  import('../pages/settings/ProfileTile').then((m) => ({ default: m.ProfileTile })),
+  withTilesCopy(() => import('../pages/settings/ProfileTile')).then((m) => ({ default: m.ProfileTile })),
 );
 // And the personality editor, which only the Nox page shows.
 const PersonalityTile = lazy(() =>
-  import('../pages/settings/PersonalityTile').then((m) => ({ default: m.PersonalityTile })),
+  withTilesCopy(() => import('../pages/settings/PersonalityTile')).then((m) => ({ default: m.PersonalityTile })),
 );
 
 const THEME_LABEL: Record<ThemePref, Key> = {
