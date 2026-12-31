@@ -26,7 +26,7 @@ from __future__ import annotations
 import asyncio
 import time
 from collections import deque
-from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from datetime import UTC, date, datetime
 from functools import partial
 from typing import Protocol, runtime_checkable
@@ -47,6 +47,7 @@ from nox.ai.errors import (
 )
 from nox.ai.escalation import DECLINED_CLAUDE
 from nox.ai.limits import ProviderLimit, describe_limit
+from nox.ai.notices import CLOUD_CUTOFF_NOTICE
 from nox.core.completion import run_to_completion
 from nox.core.events import E, Event, EventBus, HealthStatus
 from nox.util.aio import aclose
@@ -56,6 +57,8 @@ CLOUD_BLOCKING_MODES = frozenset({"private", "offline"})
 RULES_PROVIDER_ID = "rules"
 #: The most time kept back for the models after the one being asked, at most half of what is left.
 FALLBACK_RESERVE_S = 20.0
+#: How often a running cloud request asks whether it may still go on.
+CLOUD_RECHECK_S = 0.25
 log = get_logger(__name__)
 
 
@@ -204,7 +207,11 @@ class DefaultRouter:
             await self._emit_started(request, pid)
             try:
                 asked = self._with_cloud_reason(request, provider)
-                response = await asyncio.wait_for(provider.complete(asked), timeout=timeout_s)
+                response = await self._while_allowed(
+                    provider,
+                    request,
+                    lambda: asyncio.wait_for(provider.complete(asked), timeout=timeout_s),
+                )
             except (asyncio.CancelledError, KeyboardInterrupt):
                 raise
             except CloudWithheldError as exc:  # not its failure: it stays in the chain
@@ -259,8 +266,12 @@ class DefaultRouter:
                     if remaining <= 0 and not fixed:
                         raise ProviderTimeoutError(pid, f"timeout after {limit:.0f}s")
                     try:
-                        chunk = await asyncio.wait_for(
-                            iterator.__anext__(), timeout=None if fixed else remaining
+                        chunk = await self._while_allowed(
+                            provider,
+                            request,
+                            lambda: asyncio.wait_for(
+                                iterator.__anext__(), timeout=None if fixed else remaining
+                            ),
                         )
                     except StopAsyncIteration:
                         break
@@ -284,9 +295,20 @@ class DefaultRouter:
             except CloudWithheldError as exc:  # see complete()
                 await _aclose(iterator)
                 withheld = exc.reason
-                decision.notes.append(f"{pid}: skipped ({withheld})")
-                await self._emit_failed(request, pid, withheld, candidates[index + 1 :], decision)
-                continue
+                if not yielded:
+                    decision.notes.append(f"{pid}: skipped ({withheld})")
+                    await self._emit_failed(
+                        request, pid, withheld, candidates[index + 1 :], decision
+                    )
+                    continue
+                # Under a running answer: it ends here, and no other model starts a second one.
+                decision.notes.append(f"{pid}: stopped ({withheld})")
+                language = request.metadata.get("language", "de")[:2]
+                notice = CLOUD_CUTOFF_NOTICE.get(language, CLOUD_CUTOFF_NOTICE["en"])
+                parts.append(notice)
+                chunk = AiChunk(request_id=request.request_id, delta=notice, done=True)
+                await self._emit_chunk(request, pid, chunk)
+                yield chunk
             except Exception as exc:  # noqa: BLE001 - see complete()
                 await _aclose(iterator)
                 last_error = self._as_error(exc, pid, request.timeout_s)
@@ -411,6 +433,37 @@ class DefaultRouter:
         if isinstance(last_error, ProviderTimeoutError):
             return NoProviderAvailableError(message, cause=NoProviderCause.TIMEOUT)
         return NoProviderAvailableError(message, cause=NoProviderCause.FAILED)
+
+    async def _while_allowed[T](
+        self, provider: AiProvider, request: AiRequest, step: Callable[[], Awaitable[T]]
+    ) -> T:
+        """Await `step`. A cloud provider's step is given up as soon as the provider may no longer
+        be asked (`CloudWithheldError`): a privacy switch ends what is already running, too."""
+        if provider.info.local:
+            return await step()
+        pid = provider.info.id
+        if reason := self._cloud_block_reason(request):  # switched while nothing was awaited
+            raise CloudWithheldError(pid, reason)
+        lost = ""
+        try:
+            # In this task, not a new one per chunk: the provider's generator stays where it is.
+            async with asyncio.timeout(None) as scope:
+
+                async def watch() -> None:
+                    nonlocal lost
+                    while not (lost := self._cloud_block_reason(request)):
+                        await asyncio.sleep(CLOUD_RECHECK_S)
+                    scope.reschedule(asyncio.get_running_loop().time())
+
+                watcher = asyncio.create_task(watch())
+                try:
+                    return await step()
+                finally:
+                    watcher.cancel()
+        except TimeoutError:
+            if not lost:
+                raise  # the step's own time limit
+            raise CloudWithheldError(pid, lost) from None
 
     def _cloud_withheld(self, provider: AiProvider, request: AiRequest) -> str:
         """Why `provider` may not be asked right now, "" when it may. Asked before every attempt,
