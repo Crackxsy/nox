@@ -3,39 +3,58 @@
 The commands work on the files directly, with or without a running Nox - except restoring, which
 needs Nox stopped. Output goes through `say`, questions through `confirm`, so tests need no
 console.
+
+`python -m nox.data.backup_cli uninstall-data` is the uninstaller's: what Nox made on this
+computer (`--report FILE`) and, when the user chose so, removing it (`--remove`). An allow list
+decides: Nox's own folders and the files it names. The vault and the clips are never touched,
+links are never followed, and whatever else lies around stays.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import argparse
+import contextlib
+import os
+import stat
+import sys
+from collections.abc import Callable, Iterator, Sequence
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any, Protocol
 
-from nox.core.config import NoxConfig
+from nox.core.config import ConfigError, NoxConfig, load_config
 from nox.data.backup import (
     BackupError,
     BackupInfo,
     archive_of,
+    database_in_use,
     is_valid_backup,
     list_archives,
+    list_backups,
     purge_backups,
 )
 from nox.data.backup_files import extract_files, is_complete, read_summary, sources_for
 from nox.data.backup_service import MIN_KEPT, BackupManager
 from nox.data.recovery import (
     DAMAGED_DIR,
+    DELETIONS_FILE,
     NOTICE_FILE,
     acknowledge,
     discard_staging,
     purge_set_aside,
     restore_backup,
 )
+from nox.paths import nox_home, resolve_config_paths
 
 __all__ = [
     "SET_ASIDE_FOLDERS",
+    "CredentialStore",
     "acknowledge_notice",
     "create_now",
+    "main",
     "manager_for",
     "purge",
+    "remove_data",
     "restore",
     "show_list",
     "show_status",
@@ -270,3 +289,323 @@ def purge(
     if manager.policy.enabled:
         say("While Nox runs, new backups of the current database follow.")
     return 0
+
+
+# ---- what the uninstaller removes ----------------------------------------------------------------
+
+#: Folders in Nox's own home that hold only what Nox made or downloaded.
+_OWN_FOLDERS = (
+    "logs",
+    "cache",
+    "index",
+    "models",
+    "tls",
+    "runtime",
+    "browser",
+    "plugins",
+    "skills",
+    "mcp",
+    "sandbox",
+    "rl",
+    "config-backups",
+)
+#: Files Nox names itself.
+_OWN_FILES = (
+    "user.yaml",
+    "personality.md",
+    "secrets.json",
+    "secrets.lock",
+    "secret_backend",
+    "overlay_tokens.json",
+    "privacy.json",
+    "kill_switch.json",
+    "voice_patience.json",
+    "noxos-reclaim.json",
+)
+_DATABASE_FILES = (
+    "nox.db",
+    "nox.db-wal",
+    "nox.db-shm",
+    "nox.db-journal",
+    NOTICE_FILE,
+    f"{NOTICE_FILE}.tmp",
+    DELETIONS_FILE,
+    f"{DELETIONS_FILE}.tmp",
+    "transcripts.json",
+)
+
+
+class CredentialStore(Protocol):
+    """The system's password store, as far as removing Nox's entries needs it."""
+
+    def entries(self) -> list[tuple[str, str]]:
+        """`(target, user name)` of every generic entry."""
+
+    def delete(self, target: str) -> None: ...
+
+
+def _is_noxs(target: str, user: str) -> bool:
+    """An entry `KeyringSecretStore` wrote: service "nox", name `nox/...` (the keyring calls the
+    second and later ones `<name>@nox`)."""
+    if not user.startswith("nox/"):
+        return False
+    return target == "nox" or target == f"{user}@nox"
+
+
+class _WindowsCredentials:
+    """Credential Manager through `advapi32`."""
+
+    def __init__(self) -> None:
+        import ctypes  # noqa: PLC0415
+        from ctypes import wintypes  # noqa: PLC0415
+
+        class Credential(ctypes.Structure):
+            _fields_ = (
+                ("flags", wintypes.DWORD),
+                ("type", wintypes.DWORD),
+                ("target", wintypes.LPWSTR),
+                ("comment", wintypes.LPWSTR),
+                ("written", wintypes.FILETIME),
+                ("size", wintypes.DWORD),
+                ("blob", ctypes.c_void_p),
+                ("persist", wintypes.DWORD),
+                ("attribute_count", wintypes.DWORD),
+                ("attributes", ctypes.c_void_p),
+                ("alias", wintypes.LPWSTR),
+                ("user", wintypes.LPWSTR),
+            )
+
+        self._ctypes = ctypes
+        self._credential = ctypes.POINTER(Credential)
+        self._api: Any = ctypes.WinDLL("advapi32", use_last_error=True)  # type: ignore[attr-defined,unused-ignore]
+
+    def entries(self) -> list[tuple[str, str]]:
+        ctypes = self._ctypes
+        count = ctypes.c_uint32()
+        found = ctypes.POINTER(self._credential)()
+        if not self._api.CredEnumerateW(None, 0, ctypes.byref(count), ctypes.byref(found)):
+            error = ctypes.get_last_error()  # type: ignore[attr-defined,unused-ignore]
+            if error == 1168:  # nothing stored at all
+                return []
+            raise OSError(error, "the password store cannot be read")
+        try:
+            return [
+                (found[i].contents.target or "", found[i].contents.user or "")
+                for i in range(count.value)
+                if found[i].contents.type == 1  # generic
+            ]
+        finally:
+            self._api.CredFree(found)
+
+    def delete(self, target: str) -> None:
+        if not self._api.CredDeleteW(target, 1, 0):
+            raise OSError(self._ctypes.get_last_error(), "the entry cannot be deleted")  # type: ignore[attr-defined,unused-ignore]
+
+
+def _credential_store() -> CredentialStore | None:
+    return _WindowsCredentials() if sys.platform == "win32" else None
+
+
+def _default_home() -> Path:
+    """Where Nox lives when nobody chose a folder: only what is inside goes as a whole folder."""
+    appdata = os.environ.get("APPDATA", "").strip()
+    return Path(appdata) / "Nox" if appdata else nox_home()
+
+
+def _local_dir() -> Path | None:
+    base = os.environ.get("LOCALAPPDATA", "").strip()
+    return Path(base) / "Nox" if base else None
+
+
+def _is_link(path: Path) -> bool:
+    return path.is_symlink() or path.is_junction()
+
+
+def _inside(path: Path, parent: Path) -> bool:
+    return path.resolve().is_relative_to(parent.resolve())
+
+
+@dataclass(frozen=True)
+class _Targets:
+    #: Removed with all they hold.
+    folders: tuple[Path, ...]
+    #: Single files with a name Nox gave them.
+    files: tuple[Path, ...]
+    #: The user's own: the vault and the clips.
+    protected: tuple[Path, ...]
+    #: Folders of Nox's that are somewhere else, and so stay.
+    elsewhere: tuple[Path, ...]
+    #: Removed when nothing is left in them.
+    emptied: tuple[Path, ...]
+
+    def files_to_remove(self) -> Iterator[Path]:
+        """Every file that would go: links and protected places are passed over."""
+        stack = [*self.folders, *self.files]
+        while stack:
+            path = stack.pop()
+            if _is_link(path) or any(_inside(path, p) for p in self.protected):
+                continue
+            if path.is_dir():
+                with contextlib.suppress(OSError):
+                    stack.extend(path.iterdir())
+            elif path.is_file():
+                yield path
+
+
+def _targets(
+    config: NoxConfig, *, home: Path, default_home: Path, local_dir: Path | None
+) -> _Targets:
+    paths = config.paths
+    data, database = Path(paths.data_dir), Path(paths.database_dir)
+    backups_dir = Path(paths.backups_dir)
+    bases = list(dict.fromkeys((home, data)))
+    named = [base / name for base in bases for name in _OWN_FOLDERS]
+    named += [Path(p) for p in (paths.logs_dir, paths.cache_dir, paths.index_dir)]
+    folders: list[Path] = []
+    elsewhere: list[Path] = []
+    for folder in dict.fromkeys(named):
+        if folder.is_dir():
+            whole = _inside(folder, default_home) and folder.resolve() != default_home.resolve()
+            (folders if whole else elsewhere).append(folder)
+    if local_dir is not None and not os.environ.get("NOX_NODE_HOME", "").strip():
+        folders.append(local_dir / "node")
+
+    files = [base / name for base in bases for name in _OWN_FILES]
+    files += [database / name for name in _DATABASE_FILES]
+    files += database.glob(f"{NOTICE_FILE}.unreadable-*")
+    files += [info.path for info in list_backups(backups_dir)]
+    files += list_archives(backups_dir)
+    files += backups_dir.glob("nox-*.partial")
+    for aside in SET_ASIDE_FOLDERS:
+        files += (database / aside).glob("*/nox.db*")
+    if local_dir is not None:
+        files.append(local_dir / "startup-error.log")
+
+    clips = config.clips
+    protected = [
+        Path(paths.vault_dir),
+        Path(clips.library_root),
+        Path(clips.export_root),
+        Path(clips.quarantine_root),
+        Path(clips.watch_dir),
+        *(base / "vault" for base in bases),
+        *(base / "data" for base in bases),
+    ]
+    emptied = [database, backups_dir, *bases]
+    if local_dir is not None:
+        emptied.append(local_dir)
+    return _Targets(
+        folders=tuple(folders),
+        files=tuple(files),
+        protected=tuple(protected),
+        elsewhere=tuple(elsewhere),
+        emptied=tuple(
+            p for p in emptied if _inside(p, default_home) or (local_dir and _inside(p, local_dir))
+        ),
+    )
+
+
+def _unlink(path: Path) -> None:
+    try:
+        path.unlink(missing_ok=True)
+    except PermissionError:
+        os.chmod(path, stat.S_IWRITE)  # read-only, as version control leaves its files
+        path.unlink(missing_ok=True)
+
+
+def _remove_empty(folder: Path) -> None:
+    """`folder` and everything in it that holds nothing any more."""
+    if _is_link(folder) or not folder.is_dir():
+        return
+    with contextlib.suppress(OSError):
+        for child in folder.iterdir():
+            _remove_empty(child)
+        folder.rmdir()
+
+
+def remove_data(
+    config: NoxConfig,
+    *,
+    home: Path,
+    default_home: Path,
+    local_dir: Path | None,
+    credentials: CredentialStore | None,
+    say: Say,
+) -> int:
+    """Remove what Nox made. 0: all of it, 1: not all of it, 2: nothing (Nox is running)."""
+    database = Path(config.paths.database_dir) / "nox.db"
+    if database.is_file():
+        with contextlib.suppress(BackupError):  # a damaged file is not one that is open
+            if database_in_use(database):
+                say("Nox is still running. Quit it first; nothing was removed.")
+                return 2
+    targets = _targets(config, home=home, default_home=default_home, local_dir=local_dir)
+    failed: list[str] = []
+    for file in list(targets.files_to_remove()):
+        try:
+            _unlink(file)
+        except OSError as exc:
+            failed.append(f"{file}: {type(exc).__name__}")
+    for folder in (*targets.folders, *(database.parent / name for name in SET_ASIDE_FOLDERS)):
+        _remove_empty(folder)
+    for folder in targets.emptied:
+        with contextlib.suppress(OSError):  # something is still in it
+            folder.rmdir()
+    if credentials is not None:
+        try:
+            for target, user in credentials.entries():
+                if _is_noxs(target, user):
+                    credentials.delete(target)
+        except OSError as exc:
+            failed.append(f"password store: {exc}")
+    for folder in targets.elsewhere:
+        say(f"Kept, because it is outside Nox's own folder: {folder}")
+    for line in failed:
+        say(f"Not removed: {line}")
+    return 1 if failed else 0
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m nox.data.backup_cli")
+    parser.add_argument("command", choices=["uninstall-data"])
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--report", type=Path, help="write size and place of the data to this file")
+    mode.add_argument("--remove", action="store_true")
+    args = parser.parse_args(argv)
+
+    def say(line: str) -> None:
+        print(line)  # noqa: T201 - the terminal and the uninstaller's log
+
+    try:
+        config = load_config(*resolve_config_paths())
+    except (ConfigError, OSError) as exc:
+        say(f"The settings cannot be read, so nothing is removed: {exc}")
+        return 2
+    # Where the folders are has to be known, or the vault might not be where it is protected.
+    if any(
+        w.layer == "user" and (w.kind == "unreadable" or w.key.startswith("paths"))
+        for w in config.warnings
+    ):
+        say("The settings cannot be read completely, so nothing is removed.")
+        return 2
+    home, default_home, local_dir = nox_home(), _default_home(), _local_dir()
+    if args.remove:
+        return remove_data(
+            config,
+            home=home,
+            default_home=default_home,
+            local_dir=local_dir,
+            credentials=_credential_store(),
+            say=say,
+        )
+    targets = _targets(config, home=home, default_home=default_home, local_dir=local_dir)
+    size = 0
+    for file in targets.files_to_remove():
+        with contextlib.suppress(OSError):
+            size += file.stat().st_size
+    args.report.write_text(f"{size / 1_000_000:.1f} MB\n{home}\n", encoding="utf-8-sig")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
