@@ -233,7 +233,8 @@ export function ConfigForm({
               checked={value === true}
               disabled={disabled}
               aria-describedby={
-                spec.path === "desktop.computer_use.enabled"
+                spec.path === "desktop.computer_use.enabled" ||
+                spec.path === "memory.capture_enabled"
                   ? `${id}-hint`
                   : undefined
               }
@@ -382,6 +383,11 @@ export function ConfigForm({
           {spec.path === "desktop.computer_use.enabled" && (
             <span id={`${id}-hint`} className="hint">
               {t("setting_desktop_computer_use_enabled_hint")}
+            </span>
+          )}
+          {spec.path === "memory.capture_enabled" && (
+            <span id={`${id}-hint`} className="hint">
+              {t("setting_memory_capture_enabled_hint")}
             </span>
           )}
           {spec.path === "privacy.retention.raw_transcripts_days" && (

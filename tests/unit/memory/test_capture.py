@@ -319,3 +319,54 @@ async def test_confirming_on_the_dashboard_moves_a_fact_into_the_prompt(db: Data
     assert "Rex" in capture.profile.block()
     assert capture.profile.items()[0].source == "capture:remote"
     assert (await confirm(ctx, ProfileConfirm(id=item["id"])))["ok"] is False  # once is enough
+
+
+# ---- the learning switch ---------------------------------------------------------------------
+
+
+async def test_nothing_is_noted_while_learning_is_switched_off(db: Database) -> None:
+    capture, seen = _capture(db, '[{"text": "Alex lernt Gitarre.", "type": "user"}]')
+    capture.enabled = lambda: False
+    capture.observe("Ich lerne gerade Gitarre.", "Gute Wahl.")
+    assert await capture.flush() == 0
+    assert seen == []
+
+
+async def test_what_waited_when_learning_was_switched_off_is_never_sent(db: Database) -> None:
+    capture, seen = _capture(db, '[{"text": "Alex lernt Gitarre.", "type": "user"}]')
+    switch = {"on": True}
+    capture.enabled = lambda: switch["on"]
+    capture.observe("Ich lerne gerade Gitarre.", "Gute Wahl.")
+    switch["on"] = False
+    assert await capture.flush() == 0
+    assert seen == []
+
+
+async def test_switching_off_while_the_model_answers_stores_nothing(db: Database) -> None:
+    capture, _ = _capture(db, "[]")
+    switch = {"on": True}
+    capture.enabled = lambda: switch["on"]
+
+    async def complete(request: AiRequest) -> AiResponse:
+        switch["on"] = False
+        return AiResponse(
+            request_id=request.request_id,
+            provider="fake",
+            text='[{"text": "Alex lernt Gitarre.", "type": "user"}]',
+            latency_ms=1,
+        )
+
+    capture.complete = complete
+    capture.observe("Ich lerne gerade Gitarre.", "Gute Wahl.")
+    assert await capture.flush() == 0
+    assert db.fetch_all("SELECT * FROM memory_items") == []
+
+
+async def test_discarding_forgets_what_waits_and_learning_can_go_on(db: Database) -> None:
+    capture, seen = _capture(db, '[{"text": "Alex lernt Gitarre.", "type": "user"}]')
+    capture.observe("Das soll niemand lernen.", "Gut.")
+    await capture.discard()
+    assert await capture.flush() == 0 and seen == []
+    capture.observe("Ich lerne gerade Gitarre.", "Gute Wahl.")
+    assert await capture.flush() == 1
+    assert "niemand" not in seen[0].messages[-1].content

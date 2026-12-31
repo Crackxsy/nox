@@ -125,3 +125,36 @@ async def test_a_pin_that_cannot_be_shown_to_exist_does_not_count(
         await editor.apply({path: True}, pin=PIN)
 
     assert not file_exists(user_config)
+
+
+async def test_with_a_pin_learning_is_switched_on_only_with_that_pin(
+    config: NoxConfig, defaults_path: Path, user_config: Path
+) -> None:
+    editor = _setup(config, defaults_path, user_config, pin_set=True)
+
+    with pytest.raises(PermissionError):
+        await editor.apply({"memory.capture_enabled": True}, by="dashboard")
+    assert not file_exists(user_config)
+
+    assert (await editor.apply({"memory.capture_enabled": True}, pin=PIN))["ok"] is True
+
+
+async def test_learning_is_switched_off_without_a_pin(
+    config: NoxConfig, defaults_path: Path, user_config: Path
+) -> None:
+    editor = _setup(config, defaults_path, user_config, pin_set=True)
+
+    assert (await editor.apply({"memory.capture_enabled": False}))["ok"] is True
+
+
+@pytest.mark.parametrize("value", [1, "true", "on"])
+async def test_anything_but_off_needs_the_pin_for_learning(
+    config: NoxConfig, defaults_path: Path, user_config: Path, value: object
+) -> None:
+    """Fail closed: the PIN is asked before the type is looked at, whatever a reader would
+    later make of the value."""
+    editor = _setup(config, defaults_path, user_config, pin_set=True)
+
+    with pytest.raises(PermissionError):
+        await editor.apply({"memory.capture_enabled": value}, by="dashboard")
+    assert not file_exists(user_config)
