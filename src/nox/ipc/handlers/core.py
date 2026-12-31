@@ -63,6 +63,7 @@ from nox.security.privacy import (
     PrivacyNotSavedError,
     privacy_state_for_workers,
 )
+from nox.security.secrets import TrivialPinError
 from nox.settings.layers import UserConfigError
 from nox.settings.pin_removal import SWITCHED_OFF_PATHS, save_switched_off
 from nox.voice.engine_status import HearingState, SpeechState
@@ -543,7 +544,8 @@ class CoreHandlers:
         try:
             await asyncio.to_thread(pin.set_pin, p.new_pin, by=ctx.role)
         except ValueError as exc:
-            raise IpcError(ERR_VALIDATION, str(exc), details={"reason": "too_short"}) from exc
+            reason = "too_simple" if isinstance(exc, TrivialPinError) else "too_short"
+            raise IpcError(ERR_VALIDATION, str(exc), details={"reason": reason}) from exc
         return {"ok": True}
 
     async def _prove_pin(self, ctx: RequestContext, value: str) -> None:

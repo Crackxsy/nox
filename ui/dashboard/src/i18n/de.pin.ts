@@ -15,6 +15,8 @@ export const dePin = {
   pinmanage_removed: 'Die PIN ist entfernt. Netzwerkzugriff und Computersteuerung sind jetzt aus.',
   pinmanage_differ: 'Die beiden Eingaben sind verschieden. Nichts wurde geändert.',
   pinmanage_short: 'Die PIN braucht mindestens 6 Zeichen. Nichts wurde geändert.',
+  pinmanage_simple:
+    'Die PIN ist zu leicht zu erraten: nicht nur ein Zeichen oder eine Gruppe wiederholt, keine Reihe wie 123456, nichts Geläufiges. Nichts wurde geändert.',
   pinmanage_not_saved: 'Die Einstellungen ließen sich nicht speichern. Die PIN bleibt.',
   pinmanage_forgot: 'PIN vergessen?',
   pinmanage_forgot_body: 'Am Rechner, auf dem Nox läuft: Nox beenden (Symbol neben der Uhr, „Beenden“). Im Startmenü „Nox – PIN zurücksetzen“ öffnen und den Anweisungen folgen. Danach Nox starten und eine neue PIN festlegen. Netzwerkzugriff und Computersteuerung sind dann aus. Ohne diesen Eintrag (Raspberry Pi, Linux) hilft das Handbuch.',

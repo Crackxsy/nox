@@ -92,8 +92,8 @@ def test_a_new_pin_needs_six_characters() -> None:
     pins = _pins()
     with pytest.raises(ValueError, match="at least 6"):
         pins.set_pin("12345")
-    pins.set_pin("123456")
-    assert pins.verify_pin("123456").ok
+    pins.set_pin("471100")
+    assert pins.verify_pin("471100").ok
 
 
 async def test_an_older_short_pin_stays_valid_and_gets_a_hint() -> None:

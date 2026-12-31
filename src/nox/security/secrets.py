@@ -32,9 +32,11 @@ import sqlite3
 import sys
 import tempfile
 import threading
+import unicodedata
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from itertools import pairwise
 from pathlib import Path
 from time import monotonic
 from typing import Any, Literal
@@ -63,6 +65,44 @@ _PIN_NOT_IN_STORE = (
     "the PIN was set, but the secret store in use does not have it (check "
     "security.secret_store, or run nox pin reset)"
 )
+
+#: PINs that lead the lists of leaked ones and follow no rule `_is_trivial` can see.
+_COMMON_PINS = frozenset(
+    (
+        "000001 010203 100000 100200 101010 102030 112211 121314 123000 123654 123789 131313 "
+        "142536 142857 147147 147258 147852 159357 159753 200000 222333 258258 258369 321654 "
+        "456123 456456 456789 520520 741852 753951 789123 789456 789654 789789 852456 951753 "
+        "963852 963963 111222 1q2w3e 1qaz2wsx qwerty qwertz qwertzuiop asdfgh password "
+        "password1 passwort passwort1 iloveyou letmein hallo123 abc123"
+    ).split()
+)
+
+
+class TrivialPinError(ValueError):
+    """The new PIN is one of those tried first."""
+
+
+def _is_trivial(pin: str) -> bool:
+    """One repeated character or short group (`000000`, `123123`), a straight run (`654321`), a
+    doubled or mirrored run (`112233`, `123321`), or a well-known one."""
+    text = unicodedata.normalize("NFKC", pin).strip().casefold()
+    if text in _COMMON_PINS:
+        return True
+    return (
+        any(text == (text[:size] * len(text))[: len(text)] for size in (1, 2, 3))
+        or _is_run(text)
+        or (len(text) % 2 == 0 and text[::2] == text[1::2] and _is_run(text[::2]))
+        or (len(text) % 2 == 0 and text == text[::-1] and _is_run(text[: len(text) // 2]))
+    )
+
+
+def _is_run(text: str) -> bool:
+    """Each character one after the other, up or down; digits go on from 9 to 0."""
+    if len(text) < 3:
+        return False
+    modulus = 10 if text.isdecimal() else 0x110000
+    steps = {(ord(b) - ord(a)) % modulus for a, b in pairwise(text)}
+    return steps in ({1}, {modulus - 1})
 
 
 class InMemorySecretStore:
@@ -465,6 +505,11 @@ class PinManager:
     def set_pin(self, pin: str, *, by: str = "user") -> None:
         if len(pin) < self._min_length:
             raise ValueError(f"PIN must have at least {self._min_length} characters")
+        if _is_trivial(pin):
+            raise TrivialPinError(
+                "this PIN is too easy to guess: no single repeated character or group, no run "
+                "like 123456, nothing from the well-known lists"
+            )
         with self._lock:
             hashed = self._hash(pin)
             with self._record_lock:
