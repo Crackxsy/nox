@@ -195,6 +195,7 @@ def test_the_dry_run_calls_the_signer_with_the_releases_arguments() -> None:
     )
     release.remove("--key-stdin")
     release[release.index("signed")] = "manifest"  # the folder the upload job reads
+    rehearsal.remove("--allow-unsigned")  # only a rehearsal may write an unsigned manifest
     assert rehearsal == [*release, "<", "/dev/null"]
 
 
@@ -220,13 +221,25 @@ def test_the_dry_run_applies_the_size_limit_of_a_node() -> None:
     assert MAX_BUNDLE_BYTES == 64 * 1024 * 1024
 
 
-def test_an_unsigned_manifest_is_never_published_and_the_run_fails() -> None:
-    steps = _steps("upload")
-    upload = next(s for s in steps if s.get("name") == "Upload")
-    assert 'if [ "$SIGNED" = "true" ]; then' in upload["run"]
-    refuse = next(s for s in steps if s.get("name") == "Refuse to publish an unsigned release")
+def test_without_the_release_key_the_signing_job_fails_and_nothing_is_attached() -> None:
+    assert "--allow-unsigned" not in _run_of("manifest", "Write the manifest and sign it")
+    # The upload job needs the manifest job; even so, it refuses before it attaches anything.
+    names = [step.get("name") for step in _steps("upload")]
+    refuse = _steps("upload")[names.index("Refuse to publish an unsigned release")]
+    assert names.index("Refuse to publish an unsigned release") < names.index("Upload")
     assert refuse["if"] == "needs.manifest.outputs.signed != 'true'"
     assert "exit 1" in refuse["run"]
+    upload = _run_of("upload", "Upload")
+    assert "manifest/release-manifest.json manifest/release-manifest.json.sig" in upload
+    assert "SIGNED" not in upload
+
+
+def test_the_node_bundle_is_kept_even_when_signing_fails() -> None:
+    """After a key leak the release is signed offline with the recovery key, from these files."""
+    steps = _steps("manifest")
+    kept = next(i for i, s in enumerate(steps) if s.get("with", {}).get("name") == "node-bundle")
+    signing = [s.get("name") for s in steps].index("Write the manifest and sign it")
+    assert kept < signing
 
 
 # ---- the Windows installer --------------------------------------------------------------------

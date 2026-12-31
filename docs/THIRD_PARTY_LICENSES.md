@@ -37,7 +37,7 @@ Scope: every installed Python package (`importlib.metadata` against the project 
 | httpx | 0.28.1 | BSD-3-Clause | allow | BSD-3-Clause |
 | huggingface_hub | 1.30.0 | Apache-2.0 | allow | Apache-2.0 |
 | hypothesis | 6.170.2 | MPL-2.0 | allow | [package exception] MPL-2.0, dev-only test dependency (property-based tests), never imported by or shipped with the product; not redistributed to end users. |
-| icalendar | 7.3.0 | BSD-2-Clause | allow | BSD-2-Clause |
+| icalendar | 7.3.2 | BSD-2-Clause | allow | BSD-2-Clause |
 | idna | 3.19 | BSD-3-Clause | allow | BSD-3-Clause |
 | import-linter | 2.17 | BSD 2-Clause License | allow | BSD 2-Clause License |
 | iniconfig | 2.3.0 | MIT | allow | MIT |
@@ -69,14 +69,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | mypy_extensions | 1.1.0 | MIT | allow | MIT |
 | narwhals | 2.26.0 | MIT | allow | MIT |
 | nox | 0.6.0rc1 | Apache-2.0 | allow | Apache-2.0 |
-| numpy | 2.5.3 | BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0 | allow | [package exception] Declared license expression is an SPDX AND of BSD-3-Clause, 0BSD, MIT, Zlib and CC0-1.0 for numpy's own code plus small vendored components; every component is permissive. Verified against numpy's LICENSE.txt (2026-09-14). |
+| numpy | 2.5.5 | BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0 | allow | [package exception] Declared license expression is an SPDX AND of BSD-3-Clause, 0BSD, MIT, Zlib and CC0-1.0 for numpy's own code plus small vendored components; every component is permissive. Verified against numpy's LICENSE.txt (2026-09-14). |
 | onnxruntime | 1.31.0 | MIT License | allow | [package exception] MIT (Microsoft). Inference runtime for the Kokoro and Supertonic TTS models (`voice-kokoro` and `voice-supertonic` extras), for openWakeWord and the Silero speech detector (`voice` extra); used unmodified as a PyPI wheel. |
 | opencv-python-headless | 5.0.0.93 | Apache 2.0 | allow | Apache 2.0 |
 | openwakeword | 0.6.0 | Apache Software License | allow | [package exception] Apache-2.0 (OSI classifier; the PyPI `license` field is empty). Tiny always-on wake-word detector in front of Whisper (#20), used unmodified with ONNX Runtime. Its pre-trained models are separate downloads and fall under the "Not covered" model section of this audit. |
 | packaging | 26.3 | Apache-2.0 OR BSD-2-Clause | allow | OR expression, using the 'Apache-2.0' alternative (Apache-2.0 OR BSD-2-Clause) |
 | pathspec | 1.1.1 | Mozilla Public License 2.0 (MPL 2.0) | allow | [package exception] MPL-2.0, transitive dev-tooling dependency, unmodified - same reasoning as certifi. |
 | pathvalidate | 3.3.1 | MIT License | allow | MIT License |
-| piper-tts | 1.8.0 | GPL-3.0-or-later | allow_with_note | [package exception] GPL-3.0-or-later, and it is an optional dependency of the `voice` extra only - it is never imported by, linked into or shipped with the Apache-2.0 core. Decision, 2026-09-16: Nox's own code is Apache-2.0, which is one-way compatible with GPL-3.0, so any distribution that bundles the voice extra (e.g. the Inno Setup installer) is a combined work that must be distributed under GPL-3.0 terms as a whole; `NOTICE` states this. A checkout without `--extra voice`, and the source distribution of Nox itself, stay pure Apache-2.0. Replacing Piper with a permissively licensed engine (Kokoro/ONNX) is tracked for wave 2. |
+| piper-tts | 1.9.0 | GPL-3.0-or-later | allow_with_note | [package exception] GPL-3.0-or-later, and it is an optional dependency of the `voice` extra only - it is never imported by, linked into or shipped with the Apache-2.0 core. Decision, 2026-09-16: Nox's own code is Apache-2.0, which is one-way compatible with GPL-3.0, so any distribution that bundles the voice extra (e.g. the Inno Setup installer) is a combined work that must be distributed under GPL-3.0 terms as a whole; `NOTICE` states this. A checkout without `--extra voice`, and the source distribution of Nox itself, stay pure Apache-2.0. Replacing Piper with a permissively licensed engine (Kokoro/ONNX) is tracked for wave 2. |
 | playwright | 1.64.0 | Apache-2.0 | allow | Apache-2.0 |
 | pluggy | 1.6.0 | MIT | allow | MIT |
 | protobuf | 7.36.1 | 3-Clause BSD License | allow | 3-Clause BSD License |
@@ -2346,7 +2346,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | sounddevice | 0.5.6 | MIT | allow | MIT |
 | soundfile | 0.14.0 | BSD 3-Clause License | allow | [package exception] BSD-3-Clause. Audio file I/O, pulled by `supertonic` (`voice-supertonic` extra); bundles libsndfile (LGPL-2.1) as a separate shared library, used unmodified via dynamic loading. |
 | sqlite-vec | 0.1.9 | MIT License, Apache License, Version 2.0 | allow | [package exception] Dual-licensed "MIT License, Apache License, Version 2.0" (project's own PyPI classifier text) - Nox uses it under the MIT alternative. |
-| starlette | 1.7.0 | BSD-3-Clause | allow | BSD-3-Clause |
+| starlette | 1.10.0 | BSD-3-Clause | allow | BSD-3-Clause |
 | structlog | 26.1.0 | MIT OR Apache-2.0 | allow | [package exception] Dual-licensed MIT OR Apache-2.0 (SPDX expression); Nox uses it under the MIT alternative. |
 | supertonic | 1.3.1 | MIT | allow_with_note | [package exception] MIT (Supertone Inc.; declared as `License-Expression: MIT`). Optional dependency of the `voice-supertonic` extra only; needs only onnxruntime, numpy, soundfile and huggingface-hub and has no phonemizer, so unlike `kokoro-onnx` it pulls no GPL-3.0 code. NOTE: the Supertonic 3 model WEIGHTS it loads are a separate, user-initiated download under the BigScience OpenRAIL-M license (use-based restrictions, e.g. disclose machine-generated audio, no impersonation, no medical advice) - not covered by this package audit; see NOTICE. |
 | text-unidecode | 1.3 | Artistic License | allow | [package exception] Perl Artistic License 2.0 - OSI-approved permissive license, unmodified dependency. |
@@ -2408,24 +2408,24 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | @jridgewell/resolve-uri | 3.1.2 | MIT | allow | MIT |
 | @jridgewell/sourcemap-codec | 1.6.0 | MIT | allow | MIT |
 | @jridgewell/trace-mapping | 0.3.31 | MIT | allow | MIT |
-| @oxc-project/types | 0.160.0 | MIT | allow | MIT |
-| @rolldown/binding-android-arm-eabi | 1.3.4 | MIT | allow | MIT |
-| @rolldown/binding-android-arm64 | 1.3.4 | MIT | allow | MIT |
-| @rolldown/binding-darwin-arm64 | 1.3.4 | MIT | allow | MIT |
-| @rolldown/binding-darwin-x64 | 1.3.4 | MIT | allow | MIT |
-| @rolldown/binding-freebsd-x64 | 1.3.4 | MIT | allow | MIT |
-| @rolldown/binding-linux-arm-gnueabihf | 1.3.4 | MIT | allow | MIT |
-| @rolldown/binding-linux-arm64-gnu | 1.3.4 | MIT | allow | MIT |
-| @rolldown/binding-linux-arm64-musl | 1.3.4 | MIT | allow | MIT |
-| @rolldown/binding-linux-ppc64-gnu | 1.3.4 | MIT | allow | MIT |
-| @rolldown/binding-linux-s390x-gnu | 1.3.4 | MIT | allow | MIT |
-| @rolldown/binding-linux-x64-gnu | 1.3.4 | MIT | allow | MIT |
-| @rolldown/binding-linux-x64-musl | 1.3.4 | MIT | allow | MIT |
-| @rolldown/binding-openharmony-arm64 | 1.3.4 | MIT | allow | MIT |
-| @rolldown/binding-wasm32-wasi | 1.3.4 | MIT | allow | MIT |
-| @rolldown/binding-win32-arm64-msvc | 1.3.4 | MIT | allow | MIT |
-| @rolldown/binding-win32-x64-msvc | 1.3.4 | MIT | allow | MIT |
-| @rolldown/pluginutils | 1.0.1 | MIT | allow | MIT |
+| @oxc-project/types | 0.164.0 | MIT | allow | MIT |
+| @rolldown/binding-android-arm-eabi | 1.6.0 | MIT | allow | MIT |
+| @rolldown/binding-android-arm64 | 1.6.0 | MIT | allow | MIT |
+| @rolldown/binding-darwin-arm64 | 1.6.0 | MIT | allow | MIT |
+| @rolldown/binding-darwin-x64 | 1.6.0 | MIT | allow | MIT |
+| @rolldown/binding-freebsd-x64 | 1.6.0 | MIT | allow | MIT |
+| @rolldown/binding-linux-arm-gnueabihf | 1.6.0 | MIT | allow | MIT |
+| @rolldown/binding-linux-arm64-gnu | 1.6.0 | MIT | allow | MIT |
+| @rolldown/binding-linux-arm64-musl | 1.6.0 | MIT | allow | MIT |
+| @rolldown/binding-linux-ppc64-gnu | 1.6.0 | MIT | allow | MIT |
+| @rolldown/binding-linux-s390x-gnu | 1.6.0 | MIT | allow | MIT |
+| @rolldown/binding-linux-x64-gnu | 1.6.0 | MIT | allow | MIT |
+| @rolldown/binding-linux-x64-musl | 1.6.0 | MIT | allow | MIT |
+| @rolldown/binding-openharmony-arm64 | 1.6.0 | MIT | allow | MIT |
+| @rolldown/binding-wasm32-wasi | 1.6.0 | MIT | allow | MIT |
+| @rolldown/binding-win32-arm64-msvc | 1.6.0 | MIT | allow | MIT |
+| @rolldown/binding-win32-x64-msvc | 1.6.0 | MIT | allow | MIT |
+| @rolldown/pluginutils | 1.1.2 | MIT | allow | MIT |
 | @testing-library/dom | 10.4.2 | MIT | allow | MIT |
 | @testing-library/react | 16.3.3 | MIT | allow | MIT |
 | @tweenjs/tween.js | 23.1.3 | MIT | allow | MIT |
@@ -2434,23 +2434,23 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | @types/deep-eql | 4.0.2 | MIT | allow | MIT |
 | @types/estree | 1.0.9 | MIT | allow | MIT |
 | @types/json-schema | 7.0.15 | MIT | allow | MIT |
-| @types/node | 22.20.7 | MIT | allow | MIT |
-| @types/react | 19.3.3 | MIT | allow | MIT |
+| @types/node | 22.20.8 | MIT | allow | MIT |
+| @types/react | 19.3.4 | MIT | allow | MIT |
 | @types/react-dom | 19.3.0 | MIT | allow | MIT |
 | @types/stats.js | 0.17.4 | MIT | allow | MIT |
 | @types/three | 0.187.0 | MIT | allow | MIT |
 | @types/webxr | 0.5.24 | MIT | allow | MIT |
-| @typescript-eslint/eslint-plugin | 8.74.0 | MIT | allow | MIT |
-| @typescript-eslint/parser | 8.74.0 | MIT | allow | MIT |
-| @typescript-eslint/project-service | 8.74.0 | MIT | allow | MIT |
-| @typescript-eslint/scope-manager | 8.74.0 | MIT | allow | MIT |
-| @typescript-eslint/tsconfig-utils | 8.74.0 | MIT | allow | MIT |
-| @typescript-eslint/type-utils | 8.74.0 | MIT | allow | MIT |
-| @typescript-eslint/types | 8.74.0 | MIT | allow | MIT |
-| @typescript-eslint/typescript-estree | 8.74.0 | MIT | allow | MIT |
-| @typescript-eslint/utils | 8.74.0 | MIT | allow | MIT |
-| @typescript-eslint/visitor-keys | 8.74.0 | MIT | allow | MIT |
-| @vitejs/plugin-react | 6.3.0 | MIT | allow | MIT |
+| @typescript-eslint/eslint-plugin | 8.77.0 | MIT | allow | MIT |
+| @typescript-eslint/parser | 8.77.0 | MIT | allow | MIT |
+| @typescript-eslint/project-service | 8.77.0 | MIT | allow | MIT |
+| @typescript-eslint/scope-manager | 8.77.0 | MIT | allow | MIT |
+| @typescript-eslint/tsconfig-utils | 8.77.0 | MIT | allow | MIT |
+| @typescript-eslint/type-utils | 8.77.0 | MIT | allow | MIT |
+| @typescript-eslint/types | 8.77.0 | MIT | allow | MIT |
+| @typescript-eslint/typescript-estree | 8.77.0 | MIT | allow | MIT |
+| @typescript-eslint/utils | 8.77.0 | MIT | allow | MIT |
+| @typescript-eslint/visitor-keys | 8.77.0 | MIT | allow | MIT |
+| @vitejs/plugin-react | 6.4.0 | MIT | allow | MIT |
 | @vitest/mocker | 5.1.2 | MIT | allow | MIT |
 | @vitest/spy | 5.1.2 | MIT | allow | MIT |
 | acorn | 8.18.0 | MIT | allow | MIT |
@@ -2476,8 +2476,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | balanced-match | 4.0.4 | MIT | allow | MIT |
 | balanced-match | 1.0.2 | MIT | allow | MIT |
 | baseline-browser-mapping | 2.11.22 | Apache-2.0 | allow | Apache-2.0 |
-| bcp-47 | 2.1.2 | MIT | allow | MIT |
-| bcp-47-match | 2.0.3 | MIT | allow | MIT |
+| bcp-47 | 3.0.1 | MIT | allow | MIT |
+| bcp-47-match | 3.0.0 | MIT | allow | MIT |
 | brace-expansion | 5.1.6 | MIT | allow | MIT |
 | brace-expansion | 1.1.21 | MIT | allow | MIT |
 | browserslist | 4.28.9 | MIT | allow | MIT |
@@ -2558,7 +2558,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | get-symbol-description | 1.1.0 | MIT | allow | MIT |
 | glob-parent | 6.0.2 | ISC | allow | ISC |
 | globals | 14.0.0 | MIT | allow | MIT |
-| globals | 17.14.0 | MIT | allow | MIT |
+| globals | 17.15.0 | MIT | allow | MIT |
 | globalthis | 1.0.4 | MIT | allow | MIT |
 | gopd | 1.2.0 | MIT | allow | MIT |
 | has-bigints | 1.1.0 | MIT | allow | MIT |
@@ -2571,7 +2571,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | hermes-estree | 0.25.1 | MIT | allow | MIT |
 | hermes-parser | 0.25.1 | MIT | allow | MIT |
 | html-encoding-sniffer | 7.0.0 | MIT | allow | MIT |
-| ignore | 7.0.17 | MIT | allow | MIT |
+| ignore | 7.0.18 | MIT | allow | MIT |
 | ignore | 5.3.2 | MIT | allow | MIT |
 | import-fresh | 3.3.1 | MIT | allow | MIT |
 | imurmurhash | 0.1.4 | MIT | allow | MIT |
@@ -2608,7 +2608,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | isexe | 2.0.0 | ISC | allow | ISC |
 | js-tokens | 4.0.0 | MIT | allow | MIT |
 | js-yaml | 4.3.3 | MIT | allow | MIT |
-| jsdom | 31.0.1 | MIT | allow | MIT |
+| jsdom | 31.2.0 | MIT | allow | MIT |
 | jsesc | 3.1.0 | MIT | allow | MIT |
 | json-buffer | 3.0.1 | MIT | allow | MIT |
 | json-schema-traverse | 0.4.1 | MIT | allow | MIT |
@@ -2633,7 +2633,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | lightningcss-win32-x64-msvc | 1.33.0 | MPL-2.0 | allow_with_note | MPL-2.0 |
 | locate-path | 6.0.0 | MIT | allow | MIT |
 | lodash.merge | 4.6.2 | MIT | allow | MIT |
-| lru-cache | 11.5.3 | BlueOak-1.0.0 | allow | BlueOak-1.0.0 |
+| lru-cache | 11.6.8 | BlueOak-1.0.0 | allow | BlueOak-1.0.0 |
 | lru-cache | 5.1.1 | ISC | allow | ISC |
 | lz-string | 1.5.0 | MIT | allow | MIT |
 | magic-string | 1.4.5 | MIT | allow | MIT |
@@ -2664,7 +2664,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | picocolors | 1.1.1 | ISC | allow | ISC |
 | picomatch | 4.0.7 | MIT | allow | MIT |
 | possible-typed-array-names | 1.1.0 | MIT | allow | MIT |
-| postcss | 8.5.33 | MIT | allow | MIT |
+| postcss | 8.5.35 | MIT | allow | MIT |
 | prelude-ls | 1.2.1 | MIT | allow | MIT |
 | pretty-format | 27.5.1 | MIT | allow | MIT |
 | punycode | 2.3.1 | MIT | allow | MIT |
@@ -2674,7 +2674,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | reflect.getprototypeof | 1.0.10 | MIT | allow | MIT |
 | regexp.prototype.flags | 1.5.4 | MIT | allow | MIT |
 | resolve-from | 4.0.0 | MIT | allow | MIT |
-| rolldown | 1.3.4 | MIT | allow | MIT |
+| rolldown | 1.6.0 | MIT | allow | MIT |
 | safe-array-concat | 1.1.4 | MIT | allow | MIT |
 | safe-push-apply | 1.0.0 | MIT | allow | MIT |
 | safe-regex-test | 1.1.0 | MIT | allow | MIT |
@@ -2691,7 +2691,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | side-channel-list | 1.0.1 | MIT | allow | MIT |
 | side-channel-map | 1.0.1 | MIT | allow | MIT |
 | side-channel-weakmap | 1.0.2 | MIT | allow | MIT |
-| source-map-js | 1.2.2 | BSD-3-Clause | allow | BSD-3-Clause |
+| source-map-js | 1.3.0 | BSD-3-Clause | allow | BSD-3-Clause |
 | std-env | 4.3.0 | MIT | allow | MIT |
 | stop-iteration-iterator | 1.1.0 | MIT | allow | MIT |
 | string.prototype.includes | 2.0.1 | MIT | allow | MIT |
@@ -2704,29 +2704,29 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | tinybench | 6.2.5 | MIT | allow | MIT |
 | tinyexec | 1.3.1 | MIT | allow | MIT |
 | tinyglobby | 0.2.17 | MIT | allow | MIT |
-| tldts | 7.4.13 | MIT | allow | MIT |
-| tldts-core | 7.4.13 | MIT | allow | MIT |
-| tough-cookie | 6.0.2 | BSD-3-Clause | allow | BSD-3-Clause |
+| tldts | 7.6.10 | MIT | allow | MIT |
+| tldts-core | 7.6.10 | MIT | allow | MIT |
+| tough-cookie | 6.1.1 | BSD-3-Clause | allow | BSD-3-Clause |
 | tr46 | 7.0.0 | MIT | allow | MIT |
-| ts-api-utils | 2.5.0 | MIT | allow | MIT |
+| ts-api-utils | 2.5.1 | MIT | allow | MIT |
 | type-check | 0.4.0 | MIT | allow | MIT |
 | typed-array-buffer | 1.0.3 | MIT | allow | MIT |
 | typed-array-byte-length | 1.0.3 | MIT | allow | MIT |
 | typed-array-byte-offset | 1.0.4 | MIT | allow | MIT |
 | typed-array-length | 1.0.8 | MIT | allow | MIT |
 | typescript | 6.0.3 | Apache-2.0 | allow | Apache-2.0 |
-| typescript-eslint | 8.74.0 | MIT | allow | MIT |
+| typescript-eslint | 8.77.0 | MIT | allow | MIT |
 | unbox-primitive | 1.1.0 | MIT | allow | MIT |
-| undici | 8.12.4 | MIT | allow | MIT |
+| undici | 8.14.1 | MIT | allow | MIT |
 | undici-types | 6.21.0 | MIT | allow | MIT |
 | update-browserslist-db | 1.3.3 | MIT | allow | MIT |
 | uri-js | 4.4.1 | BSD-2-Clause | allow | BSD-2-Clause |
-| vite | 8.4.0 | MIT | allow | MIT |
+| vite | 8.4.6 | MIT | allow | MIT |
 | vitest | 5.1.2 | MIT | allow | MIT |
 | w3c-xmlserializer | 6.0.0 | MIT | allow | MIT |
 | webidl-conversions | 8.0.1 | BSD-2-Clause | allow | BSD-2-Clause |
 | whatwg-mimetype | 5.0.0 | MIT | allow | MIT |
-| whatwg-url | 17.3.0 | MIT | allow | MIT |
+| whatwg-url | 17.3.2 | MIT | allow | MIT |
 | which | 2.0.2 | ISC | allow | ISC |
 | which-boxed-primitive | 1.1.1 | MIT | allow | MIT |
 | which-builtin-type | 1.2.1 | MIT | allow | MIT |
@@ -2783,34 +2783,34 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | @jridgewell/resolve-uri | 3.1.2 | MIT | allow | MIT |
 | @jridgewell/sourcemap-codec | 1.6.0 | MIT | allow | MIT |
 | @jridgewell/trace-mapping | 0.3.31 | MIT | allow | MIT |
-| @oxc-project/types | 0.160.0 | MIT | allow | MIT |
-| @rolldown/binding-android-arm-eabi | 1.3.4 | MIT | allow | MIT |
-| @rolldown/binding-android-arm64 | 1.3.4 | MIT | allow | MIT |
-| @rolldown/binding-darwin-arm64 | 1.3.4 | MIT | allow | MIT |
-| @rolldown/binding-darwin-x64 | 1.3.4 | MIT | allow | MIT |
-| @rolldown/binding-freebsd-x64 | 1.3.4 | MIT | allow | MIT |
-| @rolldown/binding-linux-arm-gnueabihf | 1.3.4 | MIT | allow | MIT |
-| @rolldown/binding-linux-arm64-gnu | 1.3.4 | MIT | allow | MIT |
-| @rolldown/binding-linux-arm64-musl | 1.3.4 | MIT | allow | MIT |
-| @rolldown/binding-linux-ppc64-gnu | 1.3.4 | MIT | allow | MIT |
-| @rolldown/binding-linux-s390x-gnu | 1.3.4 | MIT | allow | MIT |
-| @rolldown/binding-linux-x64-gnu | 1.3.4 | MIT | allow | MIT |
-| @rolldown/binding-linux-x64-musl | 1.3.4 | MIT | allow | MIT |
-| @rolldown/binding-openharmony-arm64 | 1.3.4 | MIT | allow | MIT |
-| @rolldown/binding-wasm32-wasi | 1.3.4 | MIT | allow | MIT |
-| @rolldown/binding-win32-arm64-msvc | 1.3.4 | MIT | allow | MIT |
-| @rolldown/binding-win32-x64-msvc | 1.3.4 | MIT | allow | MIT |
-| @rolldown/pluginutils | 1.0.1 | MIT | allow | MIT |
+| @oxc-project/types | 0.164.0 | MIT | allow | MIT |
+| @rolldown/binding-android-arm-eabi | 1.6.0 | MIT | allow | MIT |
+| @rolldown/binding-android-arm64 | 1.6.0 | MIT | allow | MIT |
+| @rolldown/binding-darwin-arm64 | 1.6.0 | MIT | allow | MIT |
+| @rolldown/binding-darwin-x64 | 1.6.0 | MIT | allow | MIT |
+| @rolldown/binding-freebsd-x64 | 1.6.0 | MIT | allow | MIT |
+| @rolldown/binding-linux-arm-gnueabihf | 1.6.0 | MIT | allow | MIT |
+| @rolldown/binding-linux-arm64-gnu | 1.6.0 | MIT | allow | MIT |
+| @rolldown/binding-linux-arm64-musl | 1.6.0 | MIT | allow | MIT |
+| @rolldown/binding-linux-ppc64-gnu | 1.6.0 | MIT | allow | MIT |
+| @rolldown/binding-linux-s390x-gnu | 1.6.0 | MIT | allow | MIT |
+| @rolldown/binding-linux-x64-gnu | 1.6.0 | MIT | allow | MIT |
+| @rolldown/binding-linux-x64-musl | 1.6.0 | MIT | allow | MIT |
+| @rolldown/binding-openharmony-arm64 | 1.6.0 | MIT | allow | MIT |
+| @rolldown/binding-wasm32-wasi | 1.6.0 | MIT | allow | MIT |
+| @rolldown/binding-win32-arm64-msvc | 1.6.0 | MIT | allow | MIT |
+| @rolldown/binding-win32-x64-msvc | 1.6.0 | MIT | allow | MIT |
+| @rolldown/pluginutils | 1.1.2 | MIT | allow | MIT |
 | @testing-library/dom | 10.4.2 | MIT | allow | MIT |
 | @testing-library/react | 16.3.3 | MIT | allow | MIT |
-| @testing-library/user-event | 14.6.13 | MIT | allow | MIT |
+| @testing-library/user-event | 14.6.15 | MIT | allow | MIT |
 | @types/aria-query | 5.0.4 | MIT | allow | MIT |
 | @types/chai | 5.2.3 | MIT | allow | MIT |
 | @types/deep-eql | 4.0.2 | MIT | allow | MIT |
 | @types/estree | 1.0.9 | MIT | allow | MIT |
 | @types/json-schema | 7.0.15 | MIT | allow | MIT |
-| @types/node | 22.20.7 | MIT | allow | MIT |
-| @types/react | 19.3.3 | MIT | allow | MIT |
+| @types/node | 22.20.8 | MIT | allow | MIT |
+| @types/react | 19.3.4 | MIT | allow | MIT |
 | @types/react-dom | 19.3.0 | MIT | allow | MIT |
 | @typescript-eslint/eslint-plugin | 8.74.0 | MIT | allow | MIT |
 | @typescript-eslint/parser | 8.74.0 | MIT | allow | MIT |
@@ -2822,7 +2822,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | @typescript-eslint/typescript-estree | 8.74.0 | MIT | allow | MIT |
 | @typescript-eslint/utils | 8.74.0 | MIT | allow | MIT |
 | @typescript-eslint/visitor-keys | 8.74.0 | MIT | allow | MIT |
-| @vitejs/plugin-react | 6.3.0 | MIT | allow | MIT |
+| @vitejs/plugin-react | 6.4.0 | MIT | allow | MIT |
 | @vitest/mocker | 5.1.2 | MIT | allow | MIT |
 | @vitest/spy | 5.1.2 | MIT | allow | MIT |
 | acorn | 8.18.0 | MIT | allow | MIT |
@@ -2848,8 +2848,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | balanced-match | 4.0.4 | MIT | allow | MIT |
 | balanced-match | 1.0.2 | MIT | allow | MIT |
 | baseline-browser-mapping | 2.11.22 | Apache-2.0 | allow | Apache-2.0 |
-| bcp-47 | 2.1.2 | MIT | allow | MIT |
-| bcp-47-match | 2.0.3 | MIT | allow | MIT |
+| bcp-47 | 3.0.1 | MIT | allow | MIT |
+| bcp-47-match | 3.0.0 | MIT | allow | MIT |
 | brace-expansion | 5.1.6 | MIT | allow | MIT |
 | brace-expansion | 1.1.21 | MIT | allow | MIT |
 | browserslist | 4.28.9 | MIT | allow | MIT |
@@ -2929,7 +2929,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | get-symbol-description | 1.1.0 | MIT | allow | MIT |
 | glob-parent | 6.0.2 | ISC | allow | ISC |
 | globals | 14.0.0 | MIT | allow | MIT |
-| globals | 17.14.0 | MIT | allow | MIT |
+| globals | 17.15.0 | MIT | allow | MIT |
 | globalthis | 1.0.4 | MIT | allow | MIT |
 | gopd | 1.2.0 | MIT | allow | MIT |
 | has-bigints | 1.1.0 | MIT | allow | MIT |
@@ -2979,7 +2979,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | isexe | 2.0.0 | ISC | allow | ISC |
 | js-tokens | 4.0.0 | MIT | allow | MIT |
 | js-yaml | 4.3.3 | MIT | allow | MIT |
-| jsdom | 31.0.1 | MIT | allow | MIT |
+| jsdom | 31.2.0 | MIT | allow | MIT |
 | jsesc | 3.1.0 | MIT | allow | MIT |
 | json-buffer | 3.0.1 | MIT | allow | MIT |
 | json-schema-traverse | 0.4.1 | MIT | allow | MIT |
@@ -3004,7 +3004,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | lightningcss-win32-x64-msvc | 1.33.0 | MPL-2.0 | allow_with_note | MPL-2.0 |
 | locate-path | 6.0.0 | MIT | allow | MIT |
 | lodash.merge | 4.6.2 | MIT | allow | MIT |
-| lru-cache | 11.5.3 | BlueOak-1.0.0 | allow | BlueOak-1.0.0 |
+| lru-cache | 11.6.8 | BlueOak-1.0.0 | allow | BlueOak-1.0.0 |
 | lru-cache | 5.1.1 | ISC | allow | ISC |
 | lz-string | 1.5.0 | MIT | allow | MIT |
 | magic-string | 1.4.5 | MIT | allow | MIT |
@@ -3034,7 +3034,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | picocolors | 1.1.1 | ISC | allow | ISC |
 | picomatch | 4.0.7 | MIT | allow | MIT |
 | possible-typed-array-names | 1.1.0 | MIT | allow | MIT |
-| postcss | 8.5.33 | MIT | allow | MIT |
+| postcss | 8.5.35 | MIT | allow | MIT |
 | prelude-ls | 1.2.1 | MIT | allow | MIT |
 | pretty-format | 27.5.1 | MIT | allow | MIT |
 | punycode | 2.3.1 | MIT | allow | MIT |
@@ -3044,7 +3044,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | reflect.getprototypeof | 1.0.10 | MIT | allow | MIT |
 | regexp.prototype.flags | 1.5.4 | MIT | allow | MIT |
 | resolve-from | 4.0.0 | MIT | allow | MIT |
-| rolldown | 1.3.4 | MIT | allow | MIT |
+| rolldown | 1.6.0 | MIT | allow | MIT |
 | safe-array-concat | 1.1.4 | MIT | allow | MIT |
 | safe-push-apply | 1.0.0 | MIT | allow | MIT |
 | safe-regex-test | 1.1.0 | MIT | allow | MIT |
@@ -3061,7 +3061,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | side-channel-list | 1.0.1 | MIT | allow | MIT |
 | side-channel-map | 1.0.1 | MIT | allow | MIT |
 | side-channel-weakmap | 1.0.2 | MIT | allow | MIT |
-| source-map-js | 1.2.2 | BSD-3-Clause | allow | BSD-3-Clause |
+| source-map-js | 1.3.0 | BSD-3-Clause | allow | BSD-3-Clause |
 | std-env | 4.3.0 | MIT | allow | MIT |
 | stop-iteration-iterator | 1.1.0 | MIT | allow | MIT |
 | string.prototype.includes | 2.0.1 | MIT | allow | MIT |
@@ -3073,9 +3073,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | tinybench | 6.2.5 | MIT | allow | MIT |
 | tinyexec | 1.3.1 | MIT | allow | MIT |
 | tinyglobby | 0.2.17 | MIT | allow | MIT |
-| tldts | 7.4.13 | MIT | allow | MIT |
-| tldts-core | 7.4.13 | MIT | allow | MIT |
-| tough-cookie | 6.0.2 | BSD-3-Clause | allow | BSD-3-Clause |
+| tldts | 7.6.10 | MIT | allow | MIT |
+| tldts-core | 7.6.10 | MIT | allow | MIT |
+| tough-cookie | 6.1.1 | BSD-3-Clause | allow | BSD-3-Clause |
 | tr46 | 7.0.0 | MIT | allow | MIT |
 | ts-api-utils | 2.5.0 | MIT | allow | MIT |
 | type-check | 0.4.0 | MIT | allow | MIT |
@@ -3086,16 +3086,16 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 | typescript | 6.0.3 | Apache-2.0 | allow | Apache-2.0 |
 | typescript-eslint | 8.74.0 | MIT | allow | MIT |
 | unbox-primitive | 1.1.0 | MIT | allow | MIT |
-| undici | 8.12.4 | MIT | allow | MIT |
+| undici | 8.14.1 | MIT | allow | MIT |
 | undici-types | 6.21.0 | MIT | allow | MIT |
 | update-browserslist-db | 1.3.3 | MIT | allow | MIT |
 | uri-js | 4.4.1 | BSD-2-Clause | allow | BSD-2-Clause |
-| vite | 8.4.0 | MIT | allow | MIT |
+| vite | 8.4.6 | MIT | allow | MIT |
 | vitest | 5.1.2 | MIT | allow | MIT |
 | w3c-xmlserializer | 6.0.0 | MIT | allow | MIT |
 | webidl-conversions | 8.0.1 | BSD-2-Clause | allow | BSD-2-Clause |
 | whatwg-mimetype | 5.0.0 | MIT | allow | MIT |
-| whatwg-url | 17.3.0 | MIT | allow | MIT |
+| whatwg-url | 17.3.2 | MIT | allow | MIT |
 | which | 2.0.2 | ISC | allow | ISC |
 | which-boxed-primitive | 1.1.1 | MIT | allow | MIT |
 | which-builtin-type | 1.2.1 | MIT | allow | MIT |
@@ -3120,7 +3120,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 ### allow_with_note — compliance approach documented, verify at release time
 
-- **python/piper-tts** 1.8.0: [package exception] GPL-3.0-or-later, and it is an optional dependency of the `voice` extra only - it is never imported by, linked into or shipped with the Apache-2.0 core. Decision, 2026-09-16: Nox's own code is Apache-2.0, which is one-way compatible with GPL-3.0, so any distribution that bundles the voice extra (e.g. the Inno Setup installer) is a combined work that must be distributed under GPL-3.0 terms as a whole; `NOTICE` states this. A checkout without `--extra voice`, and the source distribution of Nox itself, stay pure Apache-2.0. Replacing Piper with a permissively licensed engine (Kokoro/ONNX) is tracked for wave 2.
+- **python/piper-tts** 1.9.0: [package exception] GPL-3.0-or-later, and it is an optional dependency of the `voice` extra only - it is never imported by, linked into or shipped with the Apache-2.0 core. Decision, 2026-09-16: Nox's own code is Apache-2.0, which is one-way compatible with GPL-3.0, so any distribution that bundles the voice extra (e.g. the Inno Setup installer) is a combined work that must be distributed under GPL-3.0 terms as a whole; `NOTICE` states this. A checkout without `--extra voice`, and the source distribution of Nox itself, stay pure Apache-2.0. Replacing Piper with a permissively licensed engine (Kokoro/ONNX) is tracked for wave 2.
 - **python/pynput** 1.8.2: [package exception] LGPLv3. Used as an unmodified PyPI dependency (dynamic import, no static link, no source modification) - same dynamic-linking reasoning as PySide6, not independently re-verified against pynput's own packaging.
 - **python/PySide6** 6.11.2: [package exception] SPDX expression "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only" (Qt for open source). Nox uses the LGPL-3.0 alternative and installs PySide6 as an unmodified PyPI wheel dependency (dynamic linking, no static link, no PySide6 source modification) - the common LGPL-compatible path (see `NOTICE`). OPEN POINT: a named person must sign off that Nox's actual packaging (embedded-Python installer) preserves the user's LGPL right to replace the PySide6/Qt libraries; this is flagged, not resolved, by this audit.
 - **python/PySide6_Addons** 6.11.2: OR expression, using the 'LGPL-3.0-only' alternative (LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only)

@@ -53,6 +53,10 @@ against a core that was taken over or patched to allow everything.
 > Linux run the script from a checkout you trust, `NOX_SOURCE="$PWD" bash scripts/install-linux.sh
 > --node` (with `sudo env` in front for `--headless`), as CI does.
 
+**Checking the Linux installer first:** use the
+[checked install](RASPBERRY_PI.md#checked-install-recommended) and replace its last line with
+`bash install-linux.sh --node` (headless: `sudo bash install-linux.sh --node --headless`).
+
 **What a node offers is installed with it.** The Linux and macOS installers add the libraries
 for what the node can do: the screen and camera (`senses`, on a desktop), the browser library
 (`browser`), the voice satellite (`voice`, `voice-supertonic`) and, on a desktop, the tray and its

@@ -35,13 +35,38 @@ curl -fsSL https://github.com/Crackxsy/nox/releases/latest/download/install-linu
 > dashboard shows a notice page. The installer has no option to build it on the Pi; there is no
 > simpler way than a release.
 
-Prefer to read it first? `curl -fsSLO <same address>`, `less install-linux.sh`, then
-`sudo bash install-linux.sh`. Each release made with the release workflow carries `install-linux.sh.sha256`, which only
-catches a damaged download, and - once the project's release key is set up - a signed
-`release-manifest.json` that lists every file of the release. With it the installer and
-`nox update` refuse a release that was altered or not signed by the release key, and an older
-release offered as an update; [Signed releases](RELEASES.md) shows how to check the script itself
-by hand before running it. Until the key is set up the installer says so and checks checksums only.
+### Checked install (recommended)
+
+The short command above runs whatever it downloads. This one first checks that the download is
+what the project's release key signed, and starts the installer only then. Paste it as a whole:
+
+<!-- checked-install -->
+```bash
+(
+  set -eu
+  cd "$(mktemp -d)"
+  base=https://github.com/Crackxsy/nox/releases/latest/download
+  curl -fsSLO "$base/install-linux.sh" -O "$base/release-manifest.json" -O "$base/release-manifest.json.sig"
+  printf -- '-----BEGIN PUBLIC KEY-----\n%s\n-----END PUBLIC KEY-----\n' 'MCowBQYDK2VwAyEAU+qRJ6vGP2JUXp8PFHXGKDjtD1yDmPAZj1Y7n7xth+o=' > nox.pub
+  python3 -I -c 'import base64,json; open("sig.bin","wb").write(base64.b64decode(json.load(open("release-manifest.json.sig"))["signature"]))'
+  openssl pkeyutl -verify -pubin -inkey nox.pub -rawin -in release-manifest.json -sigfile sig.bin
+  python3 -I -c 'import hashlib,json; a={x["name"]:x["sha256"] for x in json.load(open("release-manifest.json"))["assets"]}; a.get("install-linux.sh")==hashlib.sha256(open("install-linux.sh","rb").read()).hexdigest() or exit("STOP: install-linux.sh is not the file the release key signed")'
+  sudo bash install-linux.sh
+)
+```
+
+It prints `Signature Verified Successfully` and then the installer starts. If it stops earlier,
+nothing was installed: do not run the downloaded file. The key in the command is the release
+signing key `306d7c114db7e216`. It is printed here and in
+[`trusted_keys.py`](../src/nox/release/trusted_keys.py), not taken from the release, so changed
+release files alone cannot pass. It does not protect against somebody who can change both the
+repository and the release; if in doubt, compare the key with an older copy of this page. To read
+the script before it runs, replace the last line with `less "$PWD/install-linux.sh"`.
+
+The `install-linux.sh.sha256` file next to the script only catches a damaged download. Once
+installed, the installer and `nox update` check the signed `release-manifest.json` by themselves
+and refuse a release that was altered or not signed, and an older release offered as an update
+([Signed releases](RELEASES.md)).
 
 The script prints each step and ends with **"Nox is running"** once the service answers. From
 then on it starts by itself after every reboot. It installs the newest release that runs on Linux
@@ -232,6 +257,28 @@ The Pi is the shared brain; device-specific things stay on the device they belon
 | Twitch, OBS, Rocket League coach | – (they belong on the streaming PC) | ✓ |
 
 ## Uninstall
+
+One command; the data stays:
+
+```bash
+sudo bash /opt/nox/current/scripts/install-linux.sh --uninstall
+```
+
+It removes the service, the program in `/opt/nox` and the `nox` command; installing again finds
+your data. To delete your data too (memory, vault, secrets, update snapshots and the service
+user), add `--delete-data`:
+
+```bash
+sudo bash /opt/nox/current/scripts/install-linux.sh --uninstall --delete-data
+```
+
+Already removed without it? The script in `/opt/nox` is gone then, but a copy stays for this:
+
+```bash
+sudo bash /var/backups/nox/uninstall.sh --uninstall --delete-data
+```
+
+A version whose script does not know `--uninstall` yet is removed by hand:
 
 ```bash
 sudo systemctl disable --now nox
