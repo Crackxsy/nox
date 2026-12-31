@@ -87,8 +87,8 @@ e2e = ["playwright>=1.64.0", "pytest-playwright>=0.10.0"]
 # chromium` fetches the browser (on a Pi: `playwright install --with-deps chromium`).
 browser = ["playwright>=1.64.0"]
 # `screen.capture` (mss, MIT) and `camera.snapshot` (OpenCV, Apache-2.0).
-senses = ["mss>=10.2.0", "opencv-python-headless>=5.0.0.93"]
-rl = ["mss>=10.2.0", "opencv-python-headless>=5.0.0.93", "numpy>=2.5.5"]
+senses = ["mss>=10.2.0", "opencv-python-headless>=5.1.0.95"]
+rl = ["mss>=10.2.0", "opencv-python-headless>=5.1.0.95", "numpy>=2.5.5"]
 
 [project.scripts]
 nox = "nox.cli:main"
