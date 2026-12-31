@@ -28,21 +28,21 @@ dependencies = [
     "ruamel.yaml>=0.18",
     "structlog>=24.4",
     "websockets>=13.0",
-    "starlette>=1.7.0",
+    "starlette>=1.10.0",
     "uvicorn[standard]>=0.32",
     "httpx>=0.27",
     "psutil>=7.2.2",
     "sqlite-vec>=0.1.9",
     "keyring>=25.7.0",
     "watchdog>=6.0.0",
-    "numpy>=2.5.3",
+    "numpy>=2.5.5",
     "typer>=0.27.3",
     # Argon2id for the PIN hash (`nox.security.secrets`). Without it the PIN falls back to
     # PBKDF2-SHA256 and the log says so on every start. MIT.
     "argon2-cffi>=25.1.0",
     # Calendar feeds (`nox.day`): iCalendar parsing and RRULE expansion. BSD-2-Clause and
     # BSD-3-Clause/Apache-2.0 - chosen over recurring-ical-events, which is LGPL.
-    "icalendar>=7.3.0",
+    "icalendar>=7.3.2",
     "python-dateutil>=2.9",
     # Network access (`nox.lan`): the per-install certificate authority and the server
     # certificate the home network sees. Apache-2.0 OR BSD-3-Clause.
@@ -59,7 +59,7 @@ shell = ["PySide6>=6.11.2", "pynput>=1.8.2"]
 voice = [
     "faster-whisper>=1.2.1",
     "sounddevice>=0.5.6",
-    "piper-tts>=1.8.0",
+    "piper-tts>=1.9.0",
     "openwakeword>=0.6",
     "onnxruntime>=1.31.0",
 ]
@@ -88,7 +88,7 @@ e2e = ["playwright>=1.64.0", "pytest-playwright>=0.10.0"]
 browser = ["playwright>=1.64.0"]
 # `screen.capture` (mss, MIT) and `camera.snapshot` (OpenCV, Apache-2.0).
 senses = ["mss>=10.2.0", "opencv-python-headless>=5.0.0.93"]
-rl = ["mss>=10.2.0", "opencv-python-headless>=5.0.0.93", "numpy>=2.5.3"]
+rl = ["mss>=10.2.0", "opencv-python-headless>=5.0.0.93", "numpy>=2.5.5"]
 
 [project.scripts]
 nox = "nox.cli:main"
