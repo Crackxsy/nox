@@ -1,7 +1,8 @@
 """Spawning and tracking the worker processes, and speaking through the voice one.
 
 A worker is a separate process that connects back to the hub with a one-time token and declares
-the services it provides. The core tracks three things per worker: the process, the hub client id
+the services it provides. `WorkerRestarter` starts one again whose process ended on
+its own. The core tracks three things per worker: the process, the hub client id
 it authenticated as, and whether it has finished loading. The last one matters for health: a
 worker that has registered but is still loading its engines is `limited`, not `available`.
 """
@@ -12,7 +13,9 @@ import asyncio
 import contextlib
 import os
 import subprocess
-from collections.abc import Callable, Iterable, Sequence
+import time
+from collections import deque
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -27,10 +30,24 @@ from nox.voice.base import TtsRequest
 
 log = get_logger(__name__)
 
-__all__ = ["WorkerProcess", "WorkerSpeaker", "WorkerSupervisor"]
+__all__ = [
+    "RESTART_DELAYS_S",
+    "RESTART_WINDOW_S",
+    "WorkerProcess",
+    "WorkerRestarter",
+    "WorkerSpeaker",
+    "WorkerSupervisor",
+]
 
 #: How long a worker gets to exit after being asked to terminate, before it is killed.
 TERMINATE_GRACE_S = 2.0
+#: The wait before each restart of a worker that ended on its own; their number is how many
+#: restarts there are within `RESTART_WINDOW_S`.
+RESTART_DELAYS_S: tuple[float, ...] = (1.0, 5.0, 30.0)
+RESTART_WINDOW_S = 600.0
+WATCH_INTERVAL_S = 1.0
+#: A report that takes longer is dropped, so it cannot hold the watch up.
+REPORT_TIMEOUT_S = 10.0
 
 
 @dataclass
@@ -153,10 +170,20 @@ class WorkerSupervisor:
         """Record the sentence-gap summary from a heartbeat (nothing to report: None)."""
         worker.speech_gap = None if p95_ms is None or gaps <= 0 else (p95_ms, gaps)
 
-    def spawn(self, service: str) -> None:
+    def exit_code(self, service: str) -> int | None:
+        """The exit code of a worker spawned here whose process has ended, else None."""
+        worker = self._workers.get(service)
+        return None if worker is None or worker.process is None else worker.process.poll()
+
+    def forget(self, service: str) -> None:
+        """Drop the entry of a worker whose process has ended."""
+        self._workers.pop(service, None)
+
+    def spawn(self, service: str) -> bool:
+        """Start a worker process; False when it could not be started."""
         if self._tokens is None:
             log.error("worker.spawn_before_ipc", service=service)
-            return
+            return False
         env = dict(os.environ)
         env.update(self._tokens.worker_env(f"worker:{service}"))
         env["NOX_HUB_URL"] = self._hub_url()
@@ -168,10 +195,11 @@ class WorkerSupervisor:
             )
         except OSError as exc:
             log.error("worker.spawn_failed", service=service, error=str(exc))
-            return
+            return False
         self._job.assign(process.pid)
         self._workers[service] = WorkerProcess(service=service, process=process)
         log.info("worker.spawned", service=service, pid=process.pid)
+        return True
 
     def attach(self, service: str, client_id: str) -> WorkerProcess:
         """Record the hub connection a worker authenticated on."""
@@ -227,3 +255,86 @@ class WorkerSupervisor:
             worker.registered.clear()
             worker.client_id = None
         self._workers.clear()
+
+
+class WorkerRestarter:
+    """Starts a worker again whose process ended without Nox ending it.
+
+    Only an ended process counts, not a lost connection. Each restart waits longer than the one
+    before; after `len(RESTART_DELAYS_S)` of them within `RESTART_WINDOW_S` the worker stays down.
+    While `may_start` says no - Nox is stopped - nothing is started. `report` hears `"exited"`
+    once when restarts begin and `"gave_up"` when they end.
+    """
+
+    def __init__(
+        self,
+        workers: WorkerSupervisor,
+        service: str,
+        *,
+        may_start: Callable[[], bool],
+        report: Callable[[str], Awaitable[None]],
+        clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    ) -> None:
+        self._workers = workers
+        self._service = service
+        self._may_start = may_start
+        self._report = report
+        self._clock = clock
+        self._sleep = sleep
+        #: When each restart within the window was made.
+        self._restarted: deque[float] = deque()
+        #: When the next one is due; None: none is.
+        self._due: float | None = None
+
+    def reset(self) -> None:
+        """The person asked for the worker: it gets its full number of restarts again."""
+        self._restarted.clear()
+        self._due = None
+
+    async def run(self) -> None:
+        while True:
+            await self._sleep(WATCH_INTERVAL_S)
+            try:
+                await self.check()
+            except Exception as exc:  # noqa: BLE001 - the watch must outlive one failed report
+                log.warning("worker.watch_failed", error=type(exc).__name__)
+
+    async def check(self) -> None:
+        # Deciding and starting happen without an await, so no stop comes in between.
+        what = self._step()
+        if what is not None:
+            async with asyncio.timeout(REPORT_TIMEOUT_S):
+                await self._report(what)
+
+    def _step(self) -> str | None:
+        now = self._clock()
+        code = self._workers.exit_code(self._service)
+        if code is not None:
+            self._workers.forget(self._service)
+            log.warning("worker.exited", service=self._service, code=code)
+            if not self._may_start():  # a stop ends workers, and a resume starts them again
+                self._due = None
+                return None
+            return self._plan(now)
+        if self._due is None or now < self._due:
+            return None
+        if self._service in self._workers:  # started elsewhere meanwhile
+            self._due = None
+            return None
+        if not self._may_start():
+            return None
+        self._due = None
+        self._restarted.append(now)
+        return None if self._workers.spawn(self._service) else self._plan(now)
+
+    def _plan(self, now: float) -> str | None:
+        while self._restarted and now - self._restarted[0] > RESTART_WINDOW_S:
+            self._restarted.popleft()
+        count = len(self._restarted)
+        if count >= len(RESTART_DELAYS_S):
+            self._due = None
+            log.error("worker.restart_gave_up", service=self._service, restarts=count)
+            return "gave_up"
+        self._due = now + RESTART_DELAYS_S[count]
+        return "exited" if count == 0 else None
