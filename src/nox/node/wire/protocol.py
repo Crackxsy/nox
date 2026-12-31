@@ -413,6 +413,8 @@ class VoiceHeard(_Peer):
     turn_id: _TurnId
     text: str = Field(min_length=1, max_length=MAX_HEARD_CHARS)
     language: Language = "de"
+    #: The room the satellite says it stands in; empty: not set (or an older node).
+    room: str = Field(default="", max_length=40)
 
 
 class VoiceLevel(_Peer):

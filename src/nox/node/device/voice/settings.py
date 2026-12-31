@@ -30,6 +30,8 @@ class VoiceSettings(BaseModel):
     #: `auto`: push-to-talk with a screen, the wake word without one (`listening_mode`).
     mode: Literal["auto", "push_to_talk", "wake_word"] = "auto"
     wake_word: str = Field(default="Nox", min_length=2, max_length=32)
+    #: The room this device stands in, as the home calls it: "Licht aus" means this room.
+    room: str = Field(default="", max_length=40)
     language: Literal["de", "en", "auto"] = "de"
     #: Empty: by device - `tiny` on a Raspberry Pi (arm), `base` elsewhere.
     stt_model: Literal["", "tiny", "base", "small"] = ""

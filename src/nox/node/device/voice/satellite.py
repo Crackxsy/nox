@@ -376,10 +376,12 @@ class VoiceSatellite:
         language = str(payload.get("language") or "de")
         language = language if language in ("de", "en") else "de"
         turn_id = uuid.uuid4().hex
+        heard = {"turn_id": turn_id, "text": text[: p.MAX_HEARD_CHARS], "language": language}
+        room = self.settings().room.strip()
+        if room:
+            heard["room"] = room
         try:
-            message = p.VoiceHeard.model_validate(
-                {"turn_id": turn_id, "text": text[: p.MAX_HEARD_CHARS], "language": language}
-            )
+            message = p.VoiceHeard.model_validate(heard)
         except ValidationError:
             return
         # A new question: the answer to the last one is not wanted any more.
@@ -388,7 +390,8 @@ class VoiceSatellite:
         self.turns[turn_id] = _Turn(self.clock(), language)
         while len(self.turns) > MAX_TURNS:
             self.turns.pop(next(iter(self.turns)))
-        answer = await self.ask_core(p.M_VOICE_HEARD, message.model_dump())
+        sent = message.model_dump(exclude=None if room else {"room"})
+        answer = await self.ask_core(p.M_VOICE_HEARD, sent)
         result = answer.get("result") if isinstance(answer, dict) else None
         accepted = isinstance(result, dict) and result.get("accepted") is True
         if self.pipeline is not None:
