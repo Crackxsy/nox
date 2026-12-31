@@ -15,6 +15,7 @@ from nox.lan.tls import (
     CA_VALIDITY_DAYS,
     PERMITTED_NETWORKS,
     SERVER_VALIDITY_DAYS,
+    CaDamagedError,
     TlsMaterial,
     ensure_tls,
     fingerprint,
@@ -182,14 +183,103 @@ def test_a_renamed_machine_is_reissued_under_the_same_authority(tmp_path: Path) 
     assert renamed.server_serial != first.server_serial
 
 
-def test_a_damaged_authority_is_replaced_and_invalidates_the_server_certificate(
-    tmp_path: Path,
+def _files(folder: Path) -> dict[str, bytes]:
+    return {p.name: p.read_bytes() for p in sorted(folder.iterdir())}
+
+
+@pytest.mark.parametrize(
+    ("name", "content"),
+    [
+        ("ca.crt", b"-----BEGIN CERTIFICATE-----\nMIIB"),
+        ("ca.crt", b""),
+        ("ca.key", b"not a key"),
+        ("ca.key", None),
+    ],
+    ids=["truncated-certificate", "empty-certificate", "broken-key", "key-gone"],
+)
+def test_a_damaged_authority_is_never_replaced_on_its_own(
+    tmp_path: Path, name: str, content: bytes | None
 ) -> None:
-    first = ensure_tls(tmp_path / "tls", names=NAMES, addresses=ADDRESSES)
-    (tmp_path / "tls" / "ca.key").write_text("not a key", encoding="utf-8")
-    second = ensure_tls(tmp_path / "tls", names=NAMES, addresses=ADDRESSES)
+    """Devices installed this authority: a new one would lock every one of them out."""
+    folder = tmp_path / "tls"
+    ensure_tls(folder, names=NAMES, addresses=ADDRESSES)
+    if content is None:
+        (folder / name).unlink()
+    else:
+        (folder / name).write_bytes(content)
+    before = _files(folder)
+
+    with pytest.raises(CaDamagedError, match="ca.crt"):
+        ensure_tls(folder, names=NAMES, addresses=ADDRESSES)
+
+    assert _files(folder) == before
+
+
+def test_the_way_out_of_a_damaged_authority_is_to_remove_its_certificate(tmp_path: Path) -> None:
+    folder = tmp_path / "tls"
+    first = ensure_tls(folder, names=NAMES, addresses=ADDRESSES)
+    (folder / "ca.key").write_text("not a key", encoding="utf-8")
+    (folder / "ca.crt").unlink()
+
+    second = ensure_tls(folder, names=NAMES, addresses=ADDRESSES)
+
     assert second.fingerprint != first.fingerprint
     _cert(second.cert_file).verify_directly_issued_by(_cert(second.ca_file))
+
+
+class _Killed(BaseException):
+    pass
+
+
+def _end_at(monkeypatch: pytest.MonkeyPatch, file_name: str) -> None:
+    """The process ends just as `file_name` is put in place."""
+    real = os.replace
+
+    def replace(source: str | Path, target: str | Path) -> None:
+        if Path(target).name == file_name:
+            raise _Killed
+        real(source, target)
+
+    monkeypatch.setattr(os, "replace", replace)
+
+
+def test_an_end_while_a_certificate_is_written_leaves_the_old_one_whole(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = tmp_path / "tls"
+    ensure_tls(folder, names=NAMES, addresses=ADDRESSES)
+    server = (folder / "server.crt").read_bytes()
+    _end_at(monkeypatch, "server.crt")
+
+    with pytest.raises(_Killed):
+        ensure_tls(folder, names=NAMES, addresses=("127.0.0.1", "192.0.2.99"))
+
+    assert (folder / "server.crt").read_bytes() == server
+    assert not list(folder.glob("*.tmp"))
+
+
+@pytest.mark.parametrize("at", ["ca.key", "ca.crt"])
+def test_an_end_while_the_authority_is_made_does_not_count_as_damage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, at: str
+) -> None:
+    """The first one, or the renewal of one near its end: no device has the unfinished one."""
+    import datetime as dt
+
+    from nox.lan import tls as tls_module
+
+    folder = tmp_path / "tls"
+    ensure_tls(folder, names=NAMES, addresses=ADDRESSES)
+    real_now = tls_module._now
+    later = real_now() + dt.timedelta(days=CA_VALIDITY_DAYS - 20)
+    monkeypatch.setattr(tls_module, "_now", lambda: later)
+    with monkeypatch.context() as ending:
+        _end_at(ending, at)
+        with pytest.raises(_Killed):
+            ensure_tls(folder, names=NAMES, addresses=ADDRESSES)
+
+    again = ensure_tls(folder, names=NAMES, addresses=ADDRESSES)
+
+    _cert(again.cert_file).verify_directly_issued_by(_cert(again.ca_file))
 
 
 def _handshake(ca_file: Path, cert_file: Path, key_file: Path, hostname: str) -> ssl.SSLObject:

@@ -13,7 +13,7 @@ import pytest
 from nox.core.events import HealthStatus
 from nox.lan.devices import LanDevices
 from nox.lan.install import LanListener, LanRuntime, _add_health_check
-from nox.lan.tls import KeyNotProtectedError, TlsMaterial
+from nox.lan.tls import KeyNotProtectedError, TlsMaterial, ensure_tls
 
 
 def material(serial: int) -> TlsMaterial:
@@ -113,6 +113,25 @@ async def test_no_certificate_means_no_listener(runtime: LanRuntime, failure: Ex
     assert built == []  # fail closed: nothing was even built
     assert not runtime.running
     assert runtime.error.startswith("certificates:") and type(failure).__name__ in runtime.error
+
+
+async def test_a_damaged_authority_is_an_error_not_a_new_authority(
+    runtime: LanRuntime, tmp_path: Path
+) -> None:
+    folder = tmp_path / "tls"
+    ensure_tls(folder, names=("localhost",), addresses=("127.0.0.1",))
+    (folder / "ca.crt").write_bytes(b"-----BEGIN CERTIFICATE-----\nMIIB")
+    built: list[FakeServer] = []
+    lan = LanListener(
+        runtime,
+        make_tls=lambda: ensure_tls(folder, names=("localhost",), addresses=("127.0.0.1",)),
+        build=lambda m: built.append(FakeServer(1)) or built[-1],
+    )
+
+    assert not await lan.start()
+
+    assert built == [] and "CaDamagedError" in runtime.error
+    assert (folder / "ca.crt").read_bytes() == b"-----BEGIN CERTIFICATE-----\nMIIB"
 
 
 async def test_a_hanging_resolver_cannot_hold_the_start(runtime: LanRuntime) -> None:

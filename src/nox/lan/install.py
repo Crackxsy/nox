@@ -46,7 +46,7 @@ from nox.ipc.roles import DEVICE_ROLE, UI_ROLES
 from nox.ipc.server import CLOSE_POLICY_VIOLATION, CLOSE_SIGNED_OUT
 from nox.lan.app import LanSettings, PairLimiter, create_lan_app
 from nox.lan.devices import CLIENT_PREFIX, LanDevices
-from nox.lan.tls import KeyNotProtectedError, TlsMaterial, ensure_tls
+from nox.lan.tls import CaDamagedError, KeyNotProtectedError, TlsMaterial, ensure_tls
 from nox.noxos.claim import ClaimGate, ClaimService
 from nox.noxos.helper import unix_helper
 from nox.remote.models import DeviceRow
@@ -192,7 +192,7 @@ class LanListener:
         deadline: `ensure_tls` resolves this machine's own name."""
         try:
             return await asyncio.wait_for(asyncio.to_thread(self._make_tls), self._timeout_s)
-        except (OSError, ValueError, TimeoutError, KeyNotProtectedError) as exc:
+        except (OSError, ValueError, TimeoutError, KeyNotProtectedError, CaDamagedError) as exc:
             reason = f"certificates: {type(exc).__name__}: {exc}"
             log.error("lan.tls_failed", error=reason)
             return reason
