@@ -1,7 +1,11 @@
 """Running one proposal: branch, session, tests, diff - and always back where we started.
 
-It starts only on a checkout with a branch checked out and nothing uncommitted, one at a time, so
-that nothing of the user's is carried onto the proposal's branch.
+It starts only at the top folder of a checkout with a branch checked out and nothing uncommitted,
+one at a time, so that nothing of the user's is carried onto the proposal's branch.
+
+The session can write into `.git` as well. When the git settings, attributes or hooks are not
+what they were before it, the proposal fails and they are put back before git is used again; if
+they cannot be, git is not used again and the checkout stays where it is.
 
 The tests are code a model wrote a moment ago. They run in a strong sandbox on a throwaway copy of
 the committed files - no `.git`, nothing ignored, no network, none of the core's variables - or
@@ -127,6 +131,11 @@ class ProposalRunner:
         self._committed = False
         #: What git ignored before the session of the running proposal.
         self._ignored: frozenset[str] = frozenset()
+        #: The git settings as they were before the session, and what to say when they changed.
+        self._settings_before: repo.Settings | None = None
+        self._tampered = ""
+        #: The settings could not be put back: git is not used on the checkout any more.
+        self._stuck = False
         self._restoring: asyncio.Task[None] | None = None
         self._proposals: list[Proposal] = []
 
@@ -161,6 +170,16 @@ class ProposalRunner:
         if not await repo.is_repository(workspace):
             return f"{workspace} is not a git repository, so there is nowhere to put a branch"
         try:
+            if await repo.folder_within(workspace):
+                return (
+                    f"{workspace} is a folder inside a repository; name the repository's top "
+                    "folder in extend.workspace"
+                )
+            if await repo.filtered(workspace):
+                return (
+                    f"{workspace} has files that go through a git filter (such as git-lfs), which "
+                    "is not run for proposals, so they would be committed wrong"
+                )
             if await repo.current_branch(workspace) == "HEAD":
                 return f"{workspace} has no branch checked out, so there is nothing to go back to"
             if await repo.is_dirty(workspace):
@@ -210,9 +229,11 @@ class ProposalRunner:
         base = await repo.current_branch(workspace)
         branch = ""
         self._committed = False
+        self._settings_before, self._tampered, self._stuck = None, "", False
         try:
             self._ignored = await repo.ignored(workspace)
             branch = await repo.start_branch(workspace, config.branch_prefix, proposal_id)
+            self._settings_before = await repo.read_settings(workspace)
             proposal = await self._work(proposal_id, intent, config, workspace, base, branch)
             return self._record(proposal)
         except repo.GitError as exc:
@@ -247,10 +268,34 @@ class ProposalRunner:
         if not done:
             log.warning("extend.checkout_restore_waiting", branch=base)
 
+    async def _check_settings(self, base: str) -> str:
+        """What to say when the session changed git's settings; they are put back first."""
+        before = self._settings_before
+        if before is None or self._stuck or not await repo.settings_changed(before):
+            return self._tampered
+        await asyncio.to_thread(repo.restore_settings, before)
+        self._stuck = await repo.settings_changed(before)
+        log.error("extend.git_settings_changed", put_back=not self._stuck)
+        changed = "the git settings of the checkout were changed while the session ran"
+        if self._stuck:
+            self._tampered = (
+                f"{changed} and could not be put back, so nothing was committed or switched back: "
+                f"check them before using git there, then switch back to {base} yourself"
+            )
+        else:
+            self._tampered = (
+                f"{changed}; they were put back (the changed files are kept beside them, ending "
+                "in .nox-changed) and nothing was tested"
+            )
+        return self._tampered
+
     async def _restore(self, workspace: Path, base: str, message: str | None) -> None:
         if self._session_ended is not None:
             await asyncio.sleep(0)  # a cancelled call passes its cancellation on first
             await self._session_ended()
+        await self._check_settings(base)
+        if self._stuck:
+            return
         if message is not None:
             await self._keep_on_branch(workspace, message)
         await repo.back_to(workspace, base)
@@ -272,6 +317,16 @@ class ProposalRunner:
         branch: str,
     ) -> Proposal:
         outcome = await self._call(CODING_TOOL, {"target": str(workspace), "prompt": intent})
+        tampered = await self._check_settings(base)
+        if tampered:
+            return Proposal(
+                id=proposal_id,
+                intent=intent,
+                state=ProposalState.FAILED,
+                base=base,
+                branch=branch,
+                note=tampered,
+            )
         failure = _session_failure(outcome)
         if failure:
             return Proposal(
