@@ -16,7 +16,9 @@ The life of a skill, all of it recorded in `<nox home>/skills/<id>/skill.json` a
    `PluginManager` starts its worker inside the sandbox (`nox.skills.worker_launch`) - never as a
    process with the user's rights. Without a strong sandbox activation is refused (fail closed).
    Its tools ask before they run until the user says "remember".
-5. **deactivate / forget** - stopped, disabled, and on forget deleted with its versions.
+5. **deactivate / forget** - stopped, disabled, and on forget moved with its versions to
+   `<nox home>/skills/.trash`, from where `restore` brings it back switched off. The trash keeps
+   the last `TRASH_KEEP` removed skills.
 """
 
 from __future__ import annotations
@@ -49,6 +51,10 @@ log = get_logger(__name__)
 __all__ = ["SkillRecord", "SkillService", "SkillState", "skill_id_for"]
 
 RECORD_FILE = "skill.json"
+TRASH_DIR = ".trash"
+TRASH_KEEP = 20
+#: What a skill id looks like (`skill_id_for`): nothing else is ever turned into a path.
+_SKILL_ID = re.compile(r"[a-z0-9_]{1,40}")
 #: All of a kill's waiting for a build; the stop hook it runs in has 2 s.
 HALT_WAIT_S = 1.5
 
@@ -202,6 +208,8 @@ class SkillService:
         tmp.replace(folder / RECORD_FILE)
 
     def get(self, skill_id: str) -> SkillRecord | None:
+        if not _SKILL_ID.fullmatch(skill_id):
+            return None
         path = self._dir(skill_id) / RECORD_FILE
         try:
             return SkillRecord.model_validate_json(path.read_text(encoding="utf-8"))
@@ -470,9 +478,73 @@ class SkillService:
         stop = partial(self._plugins.remove, skill_id)
         await self._withdraw(skill_id, stop, "skill.forget", by)
         await asyncio.to_thread(shutil.rmtree, self.plugins_root / skill_id, True)
-        await asyncio.to_thread(shutil.rmtree, self._dir(skill_id), True)
+        try:
+            await asyncio.to_thread(self._discard, skill_id)
+        except OSError as exc:
+            log.warning("skills.forget_failed", id=skill_id, error=type(exc).__name__)
+            self._record(by, "skill.forget", skill_id, "allow", "failed")
+            return {
+                "ok": False,
+                "reason": "it is switched off, but its files are in use and stay; try again",
+            }
         self._record(by, "skill.forget", skill_id, "allow", "ok")
         return {"ok": True}
+
+    async def restore(self, skill_id: str, *, by: str) -> dict[str, Any]:
+        """Bring a removed skill back, switched off and without the approvals it had."""
+        if not _SKILL_ID.fullmatch(skill_id):
+            return {"ok": False, "reason": "unknown skill"}
+        if self._dir(skill_id).exists():
+            return {"ok": False, "reason": "a skill with this name is there"}
+        removed = self._trashed(skill_id)
+        if not removed:
+            return {"ok": False, "reason": "there is no removed skill with this name"}
+        try:
+            removed[-1].rename(self._dir(skill_id))
+        except OSError as exc:
+            log.warning("skills.restore_failed", id=skill_id, error=type(exc).__name__)
+            return {"ok": False, "reason": "its files could not be moved back; try again"}
+        record = self.get(skill_id)
+        if record is None:
+            return {"ok": False, "reason": "its record cannot be read"}
+        if record.state is SkillState.ACTIVE:
+            record.state = SkillState.INACTIVE
+        elif record.state is SkillState.BUILDING:
+            record.state = SkillState.FAILED
+        record.approved_hosts = []
+        self._save(record)
+        self._record(by, "skill.restore", skill_id, "allow", "ok")
+        return {"ok": True, "id": skill_id, "state": record.state.value}
+
+    def _trashed(self, skill_id: str | None = None) -> list[Path]:
+        """Removed skills (of one id, or all), the oldest first."""
+        trash = self.root / TRASH_DIR
+        if not trash.is_dir():
+            return []
+        found = [
+            (p.name.partition("@")[2], p)
+            for p in trash.iterdir()
+            if skill_id is None or p.name.partition("@")[0] == skill_id
+        ]
+        return [path for _stamp, path in sorted(found)]
+
+    def _discard(self, skill_id: str) -> None:
+        """Move a skill's folder into the trash and drop what is beyond `TRASH_KEEP`."""
+        source = self._dir(skill_id)
+        if not source.is_dir():  # removed by a call that ran at the same time
+            return
+        trash = self.root / TRASH_DIR
+        trash.mkdir(exist_ok=True)
+        stamp = self._clock().strftime("%Y%m%dT%H%M%S%f")
+        target, n = trash / f"{skill_id}@{stamp}", 1
+        while target.exists():
+            target, n = trash / f"{skill_id}@{stamp}-{n}", n + 1
+        try:
+            source.rename(target)
+        except FileNotFoundError:
+            return
+        for old in self._trashed()[:-TRASH_KEEP]:
+            shutil.rmtree(old, ignore_errors=True)
 
     async def _withdraw(
         self, skill_id: str, stop: Callable[[], Awaitable[None]], action: str, by: str
