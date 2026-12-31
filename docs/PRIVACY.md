@@ -102,21 +102,34 @@ system's temporary folder.
 - **What you delete leaves the backups after a while, not at once.** A backup made after a
   deletion does not contain the deleted rows (its search indexes are rebuilt and the file is
   compacted). Backups made before are deleted by rotation: at most 7 are kept
-  (`backup.keep_count`) and none older than 14 days (`backup.max_age_days`); the newest one always
-  stays. With automatic backups on, something you delete is therefore usually gone from the backups
-  within 14 days of Nox running. It can stay longer: in the last complete zip while no newer one
-  holds the vault (see above), with `backup.enabled: false`, where the newest existing copy stays
-  until you delete it, and in the case below. `nox backup purge` deletes the copies at any time.
+  (`backup.keep_count`) and none older than 14 days (`backup.max_age_days`). With automatic backups
+  on, the newest copy and the three newest ones Nox made by itself (never more than `keep_count`)
+  stay past that age until newer ones take their place, so a long pause does not leave a single
+  state to go back to; something you delete is therefore gone from the backups after about 14 days
+  of Nox running. With `backup.enabled: false` no newer copy follows, so every copy expires after
+  14 days, the newest too. It can stay longer in the last complete zip while no newer one holds the
+  vault (see above) and in the two cases below. The dashboard (Settings, privacy, with your PIN) and
+  `nox backup purge` delete the copies at any time.
+- **A recovery notice Nox cannot read** (`database/recovery.json`) pauses backups and rotation: it
+  may say that the current database is only a stand-in. `nox backup acknowledge` keeps the file
+  aside and resumes them. The copy before an update is still made.
 - **Safe mode:** while Nox runs in safe mode on an empty stand-in database (the real one was lost
   or damaged beyond repair), it makes and deletes no backups, so that nothing displaces the last
   good copy. This ends when you restore or leave safe mode.
 - **Forgetting everything** includes the backups: `nox backup purge --damaged` deletes all of them
-  and the set-aside databases at once.
+  and the set-aside databases at once; so does "delete backups" in the dashboard.
 - **A damaged database is never deleted.** It is moved to `database/damaged/` and stays there until
   you delete it (`nox backup purge --damaged`, or by hand). It may hold anything the database held.
-- **Restoring** brings back older data, including facts you deleted after that backup. Device
-  pairings, node certificates, open pairing codes, recording consents and remembered permissions in
-  the restored copy are revoked, so access you withdrew does not come back.
+- **Restoring does not bring back what you deleted.** Nox notes each deletion - which table, which
+  row and when, never the content (for a deleted Twitch viewer the row is their numeric user ID) -
+  in the database, in every later backup and in `database/deletions.json`, and applies the notes to
+  the copy before it takes the database's place. This covers conversations, learned facts,
+  reminders, tasks, stream chat and viewers, notifications, withdrawn watchers and a deleted
+  history. So restoring is no way to get back something deleted by mistake. It does not cover
+  deletions made before the first backup of a Nox version that keeps these notes, a change to a row
+  (an edited fact comes back as it was), or files (the vault and your settings are not restored).
+  Device pairings, node certificates, open pairing codes, recording consents and remembered
+  permissions in the restored copy are revoked, so access you withdrew does not come back.
 - **`user.yaml` copies:** before Nox changes your settings file it keeps up to ten earlier versions
   in `config-backups/` beside it.
 
@@ -330,6 +343,10 @@ titles until they are rotated out (see [Backups](#backups)).
   (14 and 7 days by default). To delete everything Nox keeps, stop Nox and delete the data folder
   (vault moved out first, see above): that also removes your settings, the audit log, the pairings
   and the downloaded voice models (about 400 MB to fetch again), and Nox starts as new.
+- **Uninstalling (Windows)** asks whether to keep or remove the data; keeping is the default, and a
+  silent uninstall keeps it. Removing deletes what Nox made - settings, memory, backups, logs,
+  models and its entries in the Credential Manager - and never the vault, the clips or files Nox
+  does not know. Folders you moved outside the data folder lose only the database and backup files.
 - **Database backups:** see [Backups](#backups) above. Deleting the data folder removes them,
   unless you moved `paths.backups_dir` elsewhere - then run `nox backup purge --damaged` first.
 - **Update snapshots** (Linux server): `/var/backups/nox` holds a compressed copy of the data folder from
@@ -341,8 +358,11 @@ titles until they are rotated out (see [Backups](#backups)).
 - **Secrets**: `nox secrets delete <name>`, or remove them directly from Windows Credential
   Manager (entries of the service `nox`). Deleting the data folder does **not** remove secrets
   that live in the Credential Manager.
-- **Audit log**: inspectable from the dashboard; resetting it requires your PIN (it is a security
-  control, not a convenience feature).
+- **Audit log (history)**: inspectable from the dashboard. Deleting it there requires your PIN (it
+  is a security control, not a convenience feature). What remains is the entry saying that it was
+  deleted, the state of the kill switch and hashes that keep the chain checkable - no content.
+  Existing backups still hold the old entries until they expire, unless you delete them in the same
+  step; restoring one removes them again.
 
 ## Your home
 

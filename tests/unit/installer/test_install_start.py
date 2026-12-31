@@ -170,3 +170,32 @@ def test_a_full_install_has_the_nox_command() -> None:
     assert len(reset) == 1 and "nox.cmd" in reset[0] and "IsCoreMode" in reset[0]
     path = [line for line in _section(script, "Registry") if 'ValueName: "Path"' in line]
     assert len(path) == 1 and "NeedsUserPath" in path[0] and "IsNodeMode" not in path[0]
+
+
+# ---- uninstalling and the data ---------------------------------------------------------------------
+
+
+def _data_step() -> str:
+    text = (REPO / "installer" / "nox.iss").read_text(encoding="utf-8-sig")
+    start = text.index("procedure OfferDataRemoval();")
+    return text[start : text.index("procedure RemoveSandboxMarker", start)]
+
+
+def test_uninstalling_asks_about_the_data_and_keeping_is_the_default() -> None:
+    step = _data_step()
+    # A silent or an elevated uninstall never asks and never removes.
+    assert "if UninstallSilent() or RunsElevated() then" in step
+    # The first button - the focused one, and the answer when nobody is there - keeps.
+    assert "Labels[0] := CustomMessage('DataKeep');" in step
+    assert "Labels, 0, IDYES) <> IDNO then" in step
+    assert step.index("<> IDNO then") < step.index("uninstall-data --remove")
+
+
+def test_only_the_program_itself_decides_what_of_the_data_goes() -> None:
+    step = _data_step()
+    assert "nox.data.backup_cli uninstall-data --remove" in step
+    for forbidden in ("DelTree", "{userappdata}", "vault"):
+        assert forbidden not in step
+    text = (REPO / "installer" / "nox.iss").read_text(encoding="utf-8-sig")
+    deleted = text[text.index("[UninstallDelete]") : text.index("[CustomMessages]")]
+    assert "{userappdata}" not in deleted and "vault" not in deleted.split("\nType:", 1)[1]

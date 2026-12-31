@@ -124,8 +124,13 @@ to download.
   Nothing outside `{app}` (the install directory) is written or read by the installer itself; the
   vault path, name, language and optional Twitch/mic-camera/AI-backend choices are all handled by
   nox's own first-start flow, not by Inno Setup.
-- Uninstall removes only `{app}\runtime` and `{app}\app` (program files) - the vault and all other
-  user data are left exactly as they were.
+- Uninstall removes the program files and **asks about the data** Nox collected, showing its size
+  and folder. Keeping it is the default; a silent uninstall (`/VERYSILENT`) and an uninstall with
+  administrator rights never ask and keep it. "Remove the data" runs
+  `runtime\python.exe -I -m nox.data.backup_cli uninstall-data --remove`, which works from an allow
+  list (Nox's own folders and file names, its Credential Manager entries): never the vault, never
+  the clips, never through a link, never a file it does not know. Quit Nox first - while it runs
+  nothing is removed.
 - No telemetry, no network access by the installer itself (everything it packages was already
   fetched by `build.py` beforehand).
 
@@ -169,8 +174,9 @@ To repair:
 
 1. Quit any Nox that is running from a source checkout, if you use one.
 2. Uninstall the old copy: **Settings → Apps → Installed apps → Nox → Uninstall**. This removes
-   only the program files (`runtime\` and `app\` in the install folder). Your vault, database,
-   user configuration (`%APPDATA%\Nox\user.yaml`) and data folder are not touched.
+   only the program files (`runtime\` and `app\` in the install folder). If it asks about your
+   data, keep it; your vault, database, user configuration (`%APPDATA%\Nox\user.yaml`) and data
+   folder then stay as they are.
 3. Build and run a new installer (sections 1 and 2 above) and install. It recreates the
    Start-menu and desktop shortcuts and - if you tick it - the autostart entry, all pointing at
    `start_nox.pyw`.
