@@ -149,9 +149,7 @@ def _register_tools(core: _Core, service: ProactiveService) -> None:
     core.tool_registry.register(
         ToolSpec(
             name="proactive.status.read",
-            description=(
-                "Focus mode, quiet hours, interruption budget and recent notifications."
-            ),
+            description="Focus mode, quiet hours, interruption budget and recent notifications.",
             input_model=EmptyPayload,
             risk=Risk.READ,
             side_effects=False,

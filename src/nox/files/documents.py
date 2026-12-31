@@ -63,7 +63,7 @@ class _Package:
         # UTF-8 without a zero byte, so that the declaration check below cannot be spelled around.
         if b"\x00" in data or b"<!DOCTYPE" in data or b"<!ENTITY" in data:
             raise DocumentError("it holds a declaration or encoding Nox does not read")
-        return ElementTree.fromstring(data)
+        return ElementTree.fromstring(data)  # noqa: S314 - no DTD gets here, checked above
 
 
 def _joined(element: ElementTree.Element, tag: str) -> str:

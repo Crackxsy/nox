@@ -48,9 +48,9 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import re
 import ipaddress
 import os
+import re
 import shutil
 import time
 import uuid
@@ -66,8 +66,8 @@ from nox.core.logging import get_logger
 from nox.hands.capture_files import CaptureFolderError, capture_files, protected_folder
 from nox.sandbox.netguard import BlockedAddress, NetGuard, resolve_all
 from nox.sandbox.proxy import EgressProxy, Resolver, StreamPair
-from nox.security.reserved import untrusted_text
 from nox.security.model import Risk
+from nox.security.reserved import untrusted_text
 from nox.tools.registry import ToolRegistry, ToolSpec
 
 log = get_logger(__name__)
@@ -482,9 +482,7 @@ class BrowserSession:
             found = await element.evaluate(_DESCRIBE_JS)
             label = untrusted_text(found["label"], _MAX_LABEL)
             self._marks.append((element, label))
-            listed.append(
-                {"n": len(self._marks), "kind": str(found["kind"])[:20], "label": label}
-            )
+            listed.append({"n": len(self._marks), "kind": str(found["kind"])[:20], "label": label})
         return listed
 
     def _forget(self) -> None:

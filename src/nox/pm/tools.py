@@ -93,9 +93,7 @@ def make_project_list_tool(repo: PmVaultRepo) -> ToolSpec:
 
     return ToolSpec(
         name="pm.project.list",
-        description=(
-            "Nox's own development projects. Work on Nox itself, not the user's plans."
-        ),
+        description="Nox's own development projects. Work on Nox itself, not the user's plans.",
         input_model=_EmptyInput,
         risk=Risk.READ,
         side_effects=False,
@@ -135,9 +133,7 @@ def make_story_list_tool(index: PmIndex) -> ToolSpec:
 
     return ToolSpec(
         name="pm.story.list",
-        description=(
-            "Stories of Nox's own development backlog."
-        ),
+        description="Stories of Nox's own development backlog.",
         input_model=_StoryListInput,
         risk=Risk.READ,
         side_effects=False,

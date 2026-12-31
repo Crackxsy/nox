@@ -124,10 +124,16 @@ def _sleeper(pid_file: Path, **overrides: Any) -> PresetActionConfig:
     return action(script, **overrides)
 
 
+def _written_pid(pid_file: Path) -> int | None:
+    if pid_file.is_file() and (text := pid_file.read_text()):
+        return int(text)
+    return None
+
+
 async def _pid_from(pid_file: Path) -> int:
     for _ in range(200):
-        if pid_file.is_file() and pid_file.read_text():
-            return int(pid_file.read_text())
+        if (pid := _written_pid(pid_file)) is not None:
+            return pid
         await asyncio.sleep(0.05)
     raise AssertionError("the program never started")
 

@@ -107,7 +107,9 @@ def _ask_again(path: Path) -> dict[str, Any]:
     return {"ok": False, "error": f"{path.name} looks sensitive; ask again so the user can confirm"}
 
 
-def _read_document(path: Path, size: int, max_chars: int, sensitive_allowed: bool) -> dict[str, Any]:
+def _read_document(
+    path: Path, size: int, max_chars: int, sensitive_allowed: bool
+) -> dict[str, Any]:
     try:
         text, truncated = document_text(path, max_chars)
     except DocumentError as exc:

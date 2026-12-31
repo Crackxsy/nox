@@ -42,9 +42,7 @@ def root(tmp_path: Path) -> Path:
     return inside
 
 
-def specs(
-    root: Path, opened: list[str] | None = None, *, show: bool = True
-) -> ToolRegistry:
+def specs(root: Path, opened: list[str] | None = None, *, show: bool = True) -> ToolRegistry:
     registry = ToolRegistry()
     zone = (root / "secretzone").as_posix()
     register_file_tools(
@@ -122,7 +120,7 @@ async def test_every_configured_folder_is_put_to_the_profile_rules(root: Path) -
     narrowed = tool.scope({"name": "x", "folder": str(root / "bills")})
 
     assert everywhere.action == "search" and everywhere.risk is Risk.READ
-    assert everywhere.other_targets == (str(root.resolve()),)
+    assert everywhere.other_targets == (str(root.resolve()),)  # noqa: ASYNC240
     assert narrowed.target == str((root / "bills").resolve())
     assert tool.private_content
 
