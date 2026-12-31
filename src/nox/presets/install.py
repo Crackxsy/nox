@@ -19,7 +19,7 @@ from nox.core.config import NoxConfig
 from nox.core.logging import get_logger
 from nox.core.modes import guard_for, switch_mode
 from nox.core.state import Mode
-from nox.presets.engine import IN_TOOL_STEP, PresetRunner
+from nox.presets.engine import IN_TOOL_STEP, PERSON_TRIGGERS, TRIGGER, PresetRunner
 from nox.presets.gate import FROM_SATELLITE, SATELLITE_AGENT, VoicePresetGate
 from nox.presets.ipc import register_preset_ipc
 from nox.presets.tools import register_preset_tools
@@ -104,7 +104,13 @@ def install(core: CoreLike) -> PresetsRuntime:
         # so a preset's "stream" could never start Twitch or OBS.
         guard = guard_for(core.security, core.config)
         await switch_mode(
-            core.state, core.security.engine, core.bus, Mode(mode), by="preset", guard=guard
+            core.state,
+            core.security.engine,
+            core.bus,
+            Mode(mode),
+            by="preset",
+            guard=guard,
+            by_person=TRIGGER.get() in PERSON_TRIGGERS,
         )
 
     async def say(text: str) -> None:

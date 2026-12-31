@@ -255,7 +255,7 @@ ai:
       # answer - it writes prose where a tool directive belongs, so the local fallback could
       # talk and do nothing. This one hits 3 of 4 at 2.9s. See docs/LOCAL_MODELS.md.
       model: "qwen3:4b-instruct"
-      gpu_allowed_modes: [companion, coding, research, idle]   # never during rocket_league
+      gpu_allowed_modes: [companion, coding, research, work, idle]   # never during rocket_league
       timeout_s: 60
 
 pet:
@@ -322,6 +322,8 @@ stream:                          # the stream bot. Every rate below is a conserv
     min_backoff_s: 1.0           # IRC reconnect backoff, doubled up to max_backoff_s
     max_backoff_s: 30.0
     schedule_text: ""            # what !streamplan answers (one line); empty = "no schedule set"
+    chat_mood: false             # true = notice when several viewers cheer (the clips plugin
+                                 # marks a highlight); nothing about a viewer is stored for it
     ignored_chatters: [nightbot, streamelements, streamlabs, moobot, fossabot, wizebot, sery_bot]
                                  # other bots: Nox never answers them, pays them or takes commands
   auto_session:                  # start the stream session when OBS or the channel goes live
@@ -335,7 +337,7 @@ stream:                          # the stream bot. Every rate below is a conserv
 
 attention:
   proactivity_level: 3           # 0..5 global ceiling
-  per_mode: { stream: 4, companion: 3, creative: 2, research: 2, coding: 2, rocket_league: 1, focus: 0 }
+  per_mode: { stream: 4, companion: 3, creative: 2, research: 2, coding: 2, work: 2, rocket_league: 1, focus: 0 }
   interruptions_per_hour: 3
   quiet_hours: { start: "23:00", end: "08:00" }
 

@@ -251,3 +251,49 @@ def test_an_older_copy_of_the_audit_trail_restored_is_rejected(tmp_path: Path) -
     save_manifest(home.manifest_file, manifest)
     assert cli_runtime.open_audit(home).verify_chain()  # a consistent chain ...
     assert _effective(home).enabled() == {"system"}  # ... but not the current confirmation
+
+
+def _leave_a_gap(home: Any) -> None:
+    """Entries gone from the start of the log, as after a purge: `count()` is below the last seq."""
+    from nox.node.device.cli import runtime as cli_runtime
+
+    audit = cli_runtime.open_audit(home)
+    for i in range(6):
+        audit.append(
+            actor="local",
+            tool="node",
+            action="note",
+            target=str(i),
+            decision="allow",
+            result="ok",
+        )
+    assert audit.clear_history() > 1
+    assert audit.count() < audit.entries(since_seq=0, limit=100)[-1].seq
+
+
+def test_a_confirmation_after_a_purged_log_is_still_trusted(tmp_path: Path) -> None:
+    home = node_home(tmp_path)
+    _yes(home, "notify")
+    _leave_a_gap(home)
+    _yes(home, "notify")
+    assert _effective(home).groups["notify"] is True
+
+
+def test_the_node_log_shows_the_newest_entries_after_a_purge(tmp_path: Path) -> None:
+    from nox.node.device.cli import controls
+    from nox.node.device.cli import runtime as cli_runtime
+
+    home = node_home(tmp_path)
+    _leave_a_gap(home)
+    audit = cli_runtime.open_audit(home)
+    for target in ("older", "newer", "newest"):
+        audit.append(
+            actor="local",
+            tool="node",
+            action="note",
+            target=target,
+            decision="allow",
+            result="ok",
+        )
+    shown = controls.log_lines(home, limit=2)[:-1]
+    assert [line.split()[-2] for line in shown] == ["newer", "newest"]

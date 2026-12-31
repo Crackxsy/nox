@@ -133,7 +133,7 @@ def record_confirmed(
     secret, counter = advanced
     body = json.dumps(manifest.model_dump(), sort_keys=True)
     with audit._lock:  # the entry's place in the chain must not move between read and append
-        last = audit.entries(since_seq=max(audit.count() - 1, 0), limit=1)
+        last = audit.tail(1)
         seq = (last[-1].seq + 1) if last else 1
         prev_hash = last[-1].hash if last else _GENESIS
         audit.append(

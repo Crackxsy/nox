@@ -35,6 +35,7 @@ from nox.security.model import Risk
 
 from .irc_client import TwitchIrcClient, TwitchRejectedError, has_line_break
 from .moderation import ModerationGate
+from .mood import ChatMood
 from .outbound import filter_outbound
 from .protocol import ChatTags, non_negative_int
 from .ratelimit import RateLimiter
@@ -148,6 +149,7 @@ class TwitchPlugin:
         }
         #: Injectable so tests can move time without sleeping.
         self._clock: Callable[[], float] = time.monotonic
+        self.mood = ChatMood()
         self._info_answered_at: dict[str, float] = {}
         self._message_award_at: dict[str, float] = {}
         self._ignored = {name.lower() for name in self.settings.ignored_chatters}
@@ -196,6 +198,7 @@ class TwitchPlugin:
         await self.api.events.emit("twitch.connected", {"reason": ""})
 
     async def _on_disconnected(self, reason: str) -> None:
+        self.mood.clear()
         await self.api.events.emit(
             "twitch.disconnected", {"reason": reason, "backoff_s": self.client.backoff_s}
         )
@@ -253,8 +256,16 @@ class TwitchPlugin:
             await self._handle_command(chat_event_id, viewer_id, text)
         else:
             await self._award_message(viewer_id)
+            await self._note_mood(viewer_id, text)
         if tags.bits > 0:
             await self._award(viewer_id, "bit", float(tags.bits))
+
+    async def _note_mood(self, viewer_id: str, text: str) -> None:
+        """Off unless `stream.twitch.chat_mood`; the event names no viewer and quotes nothing."""
+        if self.settings.chat_mood and self.mood.observe(viewer_id, text, self._clock()):
+            await self.api.events.emit(
+                "twitch.chat_mood_changed", {"category": "hype", "window": "short"}
+            )
 
     # -- Funken requests ---------------------------------------------------------------------------
 

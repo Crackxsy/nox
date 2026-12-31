@@ -6,6 +6,7 @@ import asyncio
 import sqlite3
 from collections.abc import Callable
 from dataclasses import replace
+from functools import partial
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -22,12 +23,18 @@ from nox.core.modes import (
     guard_for,
     profile_for,
     refusal_sentence,
-    switch_mode,
+)
+from nox.core.modes import (
+    switch_mode as switch_mode_as_asked,
 )
 from nox.core.state import Mode
 from nox.paths import PROFILES_DIR
 from nox.security.model import Decision, Profile, ProfileRule
 from nox.security.profiles import YamlProfileProvider
+
+#: Every switch here is the person's own; the ones Nox makes by itself are covered in
+#: tests/unit/security/test_seal_holds.py.
+switch_mode = partial(switch_mode_as_asked, by_person=True)
 
 
 def _profile(profile_id: str, **fields: Any) -> Profile:

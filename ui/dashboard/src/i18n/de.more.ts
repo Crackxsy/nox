@@ -105,6 +105,7 @@ export const deMore = {
   ux_mode_rules_stream: 'Darf: OBS und Twitch. Fragt vor jeder Änderung in OBS; Bildschirmfotos bleiben hier.',
   ux_mode_rules_coding: 'Darf: nur in deinen Projektordnern schreiben. Zuhause, Telegram und OBS sind aus.',
   ux_mode_rules_research: 'Darf: im Netz suchen und Seiten lesen. Kauft nichts und schickt keine Formulare ab.',
+  ux_mode_rules_work: 'Nur das lokale Modell, keine Cloud. Speichert weder Gespräch noch Gemerktes.',
   presets_load_failed: 'Abläufe konnten nicht geladen werden.',
   presets_lede:
     'Ein Satz, mehrere Systeme: Licht, Nox’ eigener Modus und Programme, die du hier einträgst.',
@@ -637,7 +638,9 @@ export const deMore = {
   caps_mcp_empty: 'Noch kein MCP-Server eingetragen',
   caps_mcp_empty_hint: 'Mit „Fähigkeit hinzufügen“ trägst du ein Programm oder eine Adresse ein.',
   caps_mcp_not_sandboxed:
-    'Nicht isoliert: Programme laufen mit deinen Rechten, bis die Sandbox installiert ist. Trag nur Programme ein, denen du vertraust.',
+    'Nicht isoliert: In user.yaml steht „mcp.allow_unsandboxed: true“, deshalb laufen Programme ohne Sandbox mit deinen Rechten. Trag nur Programme ein, denen du vertraust.',
+  caps_mcp_no_sandbox_refused:
+    'Hier gibt es keine Sandbox, deshalb startet Nox keine Programme. Nur „mcp.allow_unsandboxed: true“ in user.yaml startet sie trotzdem, dann mit deinen Rechten.',
   caps_mcp_badge_not_sandboxed: 'nicht isoliert',
   caps_mcp_state_disabled: 'ausgeschaltet',
   caps_mcp_state_blocked: 'blockiert',

@@ -51,6 +51,7 @@ def test_twitch_manifest_events_match_events_py() -> None:
         "twitch.disconnected",
         "twitch.chat_message",
         "twitch.command_invoked",
+        "twitch.chat_mood_changed",
         "stream.funken_awarded",
         "stream.minigame_started",
         "stream.minigame_ended",

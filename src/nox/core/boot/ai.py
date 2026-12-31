@@ -88,8 +88,28 @@ def free_gpu_for_games(bus: EventBus, providers: list[AiProvider]) -> None:
         for provider in local:
             provider.game_ended(str(event.payload.get("process", "")))
 
+    # The game plugin's own detection too: the mode may stay "work" while the game runs, and
+    # `gpu_allowed_modes` must not hand it the graphics memory then.
+    async def detected(event: Event) -> None:
+        for provider in local:
+            provider.game_started(str(event.payload.get("game", "")))
+
+    async def over(event: Event) -> None:
+        for provider in local:
+            provider.game_ended(str(event.payload.get("game", "")))
+
+    # A stopped game plugin never says `game.ended`; the process sensor still holds its own.
+    async def plugin_gone(event: Event) -> None:
+        if event.payload.get("plugin_id") == "rl":
+            for provider in local:
+                provider.game_ended("rocket_league")
+
+    bus.subscribe(E.PLUGIN_STOPPED, plugin_gone)
+    bus.subscribe(E.PLUGIN_FAILED, plugin_gone)
     bus.subscribe(E.SENSOR_PROCESS_STARTED, started)
     bus.subscribe(E.SENSOR_PROCESS_ENDED, ended)
+    bus.subscribe(E.GAME_DETECTED, detected)
+    bus.subscribe(E.GAME_ENDED, over)
 
 
 class ProviderCard:

@@ -86,6 +86,7 @@ export const de = {
   setting_stream_twitch_max_backoff_s: 'Längste Wartezeit beim Neuverbinden (Sekunden)',
   setting_stream_twitch_schedule_text: 'Antwort auf !streamplan (eine Zeile)',
   setting_stream_twitch_ignored_chatters: 'Andere Bots, die der Bot ignoriert',
+  setting_stream_twitch_chat_mood: 'Merken, wenn der Chat jubelt (für Clips)',
   setting_stream_ai_voice_disclosure_enabled: 'Im Stream sagen, dass die Stimme KI-erzeugt ist',
   setting_stream_ai_voice_disclosure_chat_text: 'Hinweis im Chat',
   setting_stream_ai_voice_disclosure_chat_text_hint:
@@ -235,6 +236,7 @@ export const de = {
   mode_research: 'Recherche',
   mode_focus: 'Fokus',
   mode_idle: 'Ruhe',
+  mode_work: 'Arbeit',
   mode_suffix: '{0}-Modus',
 
   level_running: 'Läuft',
@@ -508,6 +510,7 @@ export const de = {
   ux_mode_desc_project: 'Ein Vorhaben über mehrere Tage',
   ux_mode_desc_creative: 'Ideen, Texte, Musik',
   ux_mode_desc_research: 'Sucht und liest im Netz',
+  ux_mode_desc_work: 'Berufliches, bleibt auf diesem Rechner',
   ux_mode_desc_rocket_league: 'Schaut beim Spielen zu, nur beobachten',
   ux_mute: 'Stumm',
   ux_mute_desc: 'Nox antwortet nur noch schriftlich.',

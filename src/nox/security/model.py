@@ -132,6 +132,13 @@ class PermissionResult(BaseModel):
     grant_id: str | None = None  # set when a temporary grant ("mach einfach") applied
 
 
+#: The profiles whose closed cloud and closed memory hold for the conversation too, not only for
+#: tools: `PrivacyService` enforces them, and nothing but the person lifts them (`nox.core.modes`).
+#: `rocket_league` is not among them: its flag never reached the chat and changing that is a
+#: product decision.
+SEALING_PROFILES = frozenset({"work", "offline"})
+
+
 class ProfileRule(BaseModel):
     """One row of a profile. Matching is by glob on each field; first matching rule wins,
     but DENY from hard prohibitions is evaluated first and cannot be overridden."""

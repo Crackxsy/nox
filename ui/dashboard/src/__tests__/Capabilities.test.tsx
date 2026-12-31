@@ -186,7 +186,7 @@ describe("the add-server helpers", () => {
   });
 
   it("parses malformed answers into empty lists instead of crashing", () => {
-    expect(parseMcpServers("x")).toEqual({ sandboxed: false, servers: [] });
+    expect(parseMcpServers("x")).toEqual({ sandboxed: false, unsandboxed: false, servers: [] });
     expect(parseSkills(null).skills).toEqual([]);
     expect(parseWatchers({ watchers: [{ nope: 1 }] })).toEqual([]);
   });
@@ -208,7 +208,7 @@ describe("MCP servers", () => {
 
   it("shows a refused tool greyed out with its reason, and the missing sandbox honestly", async () => {
     renderPage({
-      "mcp.servers.list": { sandboxed: false, servers: [SERVER_RUNNING] },
+      "mcp.servers.list": { sandboxed: false, unsandboxed: true, servers: [SERVER_RUNNING] },
     });
     const card = await screen.findByRole("region", { name: "Dateien" });
     const blocked = within(card).getByText("delete_everything").closest("li");
@@ -221,6 +221,14 @@ describe("MCP servers", () => {
       within(card).getByText(t("caps_mcp_badge_not_sandboxed")),
     ).toBeTruthy();
     expect(within(card).getByText(t("caps_mcp_state_running"))).toBeTruthy();
+  });
+
+  it("says that programs are not started without a sandbox, unless user.yaml allows it", async () => {
+    renderPage({
+      "mcp.servers.list": { sandboxed: false, unsandboxed: false, servers: [] },
+    });
+    expect(await screen.findByText(t("caps_mcp_no_sandbox_refused"))).toBeTruthy();
+    expect(screen.queryByText(t("caps_mcp_not_sandboxed"))).toBeNull();
   });
 
   it("asks for the first start next to the exact address and version", async () => {

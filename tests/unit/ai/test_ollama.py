@@ -354,3 +354,43 @@ async def test_the_game_sensor_reaches_the_local_model(rec: Recorder) -> None:
             break
         await asyncio.sleep(0.01)
     assert not p.gpu_allowed(make_request("hallo"))
+
+
+async def test_a_detected_game_keeps_the_gpu_free_even_while_the_mode_stays_work(
+    rec: Recorder,
+) -> None:
+    from nox.core.boot.ai import free_gpu_for_games
+    from nox.core.bus import AsyncEventBus
+    from nox.core.events import E, Event
+
+    rec.routes["/api/ps"] = lambda _r: httpx.Response(200, json={"models": []})
+    bus = AsyncEventBus()
+    p = provider(rec, gpu_allowed_modes=["companion", "work"])
+    free_gpu_for_games(bus, [p])
+    request = make_request("hallo", mode="work")
+    assert p.gpu_allowed(request)
+
+    await bus.publish(Event(name=E.GAME_DETECTED, payload={"game": "rocket_league"}))
+    assert p.game_running and not p.gpu_allowed(request)
+
+    await bus.publish(Event(name=E.GAME_ENDED, payload={"game": "rocket_league"}))
+    assert not p.game_running and p.gpu_allowed(request)
+
+
+async def test_a_game_plugin_stopped_mid_game_does_not_hold_the_gpu_for_good(rec: Recorder) -> None:
+    from nox.core.boot.ai import free_gpu_for_games
+    from nox.core.bus import AsyncEventBus
+    from nox.core.events import E, Event
+
+    rec.routes["/api/ps"] = lambda _r: httpx.Response(200, json={"models": []})
+    bus = AsyncEventBus()
+    p = provider(rec)
+    free_gpu_for_games(bus, [p])
+    p.game_started("RocketLeague.exe")  # what the process sensor saw stays its own matter
+    await bus.publish(Event(name=E.GAME_DETECTED, payload={"game": "rocket_league"}))
+
+    stopped = {"plugin_id": "rl", "version": "1.0.0"}
+    await bus.publish(Event(name=E.PLUGIN_STOPPED, payload=stopped))
+    assert p.game_running  # the process still runs
+    p.game_ended("rocketleague.exe")
+    assert not p.game_running

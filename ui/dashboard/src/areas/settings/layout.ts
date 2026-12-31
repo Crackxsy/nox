@@ -85,6 +85,7 @@ export const SETTINGS_LAYOUT: readonly SettingsPageLayout[] = [
     more: [
       'stream.ai_voice_disclosure.chat_text',
       'stream.ai_voice_disclosure.overlay_label',
+      'stream.twitch.chat_mood',
       'stream.twitch.bot_names',
       'stream.twitch.relevance_cooldown_s',
       'stream.twitch.rate_limit_max_messages',

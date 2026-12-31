@@ -316,6 +316,9 @@ def _build_senses(core: CoreLike, captures: Path, within: Path, privacy: Any) ->
     egress = getattr(core.security, "egress", None)
 
     def gpu_allowed() -> bool:
+        providers = getattr(core, "ai_providers", None) or []
+        if any(getattr(provider, "game_running", False) for provider in providers):
+            return False
         state = getattr(getattr(core, "state", None), "state", None)
         mode = getattr(getattr(state, "assistant", None), "mode", None)
         return mode is None or str(getattr(mode, "value", mode)) in ollama_cfg.gpu_allowed_modes

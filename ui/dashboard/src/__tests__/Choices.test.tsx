@@ -47,6 +47,17 @@ describe('ModeChoice', () => {
     expect(focus.textContent).toContain(t('ux_mode_rules_companion'));
   });
 
+  it('offers the work mode and says that it closes the cloud and the memory', async () => {
+    const { c, calls } = client(() => Promise.resolve({ ok: true, mode: 'work', profile: 'work' }));
+    render(<ModeChoice t={t} state={state} client={c} device={false} />);
+    const radio = screen.getByRole('radio', { name: /^Arbeit/ });
+    expect(radio.closest('label')!.textContent).toContain(t('ux_mode_rules_work'));
+    fireEvent.click(radio);
+    await act(async () => screen.getByRole('button', { name: 'Zu „Arbeit“ wechseln' }).click());
+    expect(calls).toEqual([{ name: 'mode.set', payload: { mode: 'work' } }]);
+    expect(screen.getByRole('status').textContent).toBe(`Jetzt: Arbeit-Modus. Regeln: ${t('profile_work')}.`);
+  });
+
   it('can be cancelled without sending anything', () => {
     const { c, calls } = client(() => Promise.resolve({}));
     render(<ModeChoice t={t} state={state} client={c} device={false} />);

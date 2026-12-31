@@ -1,4 +1,5 @@
-"""Spoken mode switches: "lass uns streamen" starts the stream, "Stream beenden" ends it.
+"""Spoken mode switches: "lass uns streamen" starts the stream, "Stream beenden" ends it,
+"Arbeitsmodus" closes the cloud and the memory.
 
 Saying "lass uns streamen" used to reach the language model, which talked about streaming and
 switched nothing - a user report from a real install. A mode switch is a command, not a topic, so
@@ -41,6 +42,39 @@ _QUESTION_WORDS = frozenset(
 )  # fmt: skip
 _NEGATION = re.compile(r"\b(nicht|kein|keinen|keine|nie|niemals|not|never|dont)\b")
 
+_WORK = r"(arbeits ?modus|work ?mode)"
+_START_WORK = [
+    # The bare name, or an instruction: "Der Arbeitsmodus gefällt mir" is talk.
+    re.compile(rf"^(bitte )?{_WORK}( an| ein| on| bitte)*$"),
+    re.compile(
+        rf"\b(starte|start|aktiviere|wechsle|wechsel|geh|gehe|schalte|mach|enable|switch)"
+        rf"\b.*\b{_WORK}\b"
+    ),
+    re.compile(rf"\b{_WORK} (starten|aktivieren|einschalten)\b"),
+]
+#: Leaving work reopens the cloud, so the whole sentence has to be that order (`fullmatch`):
+#: only filler words between the verb and the mode, a verb or "aus" behind it ends the sentence.
+#: A conjunction, another object, "an" or anything unclear keeps work on.
+_FILL = r"(?: (?:den|die|das|dem|der|the|bitte|jetzt|wieder|mal|please|now))*"
+_LEAD = r"(?:(?:hey|ok|okay|nox|bitte|jetzt|please|now) )*(?:(?:den|die|das|the) )?"
+_TAIL = r"(?: (?:bitte|jetzt|mal|please|now))*"
+_OFF_AFTER = (
+    r"(?:aus|ab|off|weg|ende|vorbei|schluss|beenden|beende|verlassen|ausschalten|abschalten"
+    r"|ausmachen|deaktivieren|stoppen|stopp|stop)"
+)
+_END_WORK = [
+    re.compile(_LEAD + order + _TAIL)
+    for order in (
+        rf"{_WORK}{_FILL} {_OFF_AFTER}",
+        rf"(?:beende|verlasse|verlass|deaktiviere|deaktivier|stoppe|stopp|end|stop|leave|exit"
+        rf"|quit|disable|deactivate){_FILL} {_WORK}",
+        rf"(?:schalte|schalt|mache|mach){_FILL} {_WORK}{_FILL} "
+        rf"(?:aus|ab|weg|ausschalten|abschalten)",
+        rf"(?:switch|turn|shut){_FILL} {_WORK}{_FILL} (?:off|down)",
+        rf"(?:switch|turn|shut) off{_FILL} {_WORK}",
+        rf"(?:(?:geh|gehe)(?: raus)? aus|raus aus|get out of|out of){_FILL} {_WORK}",
+    )
+]
 _START = [
     re.compile(r"\b(lass|lasst)( uns)?\b.*\b(streamen|stream|live)\b"),
     re.compile(
@@ -53,8 +87,15 @@ _START = [
 _END = [
     re.compile(r"\bstream\b.*\b(beenden|beende|aus|stoppen|stopp|ende|vorbei|schluss)\b"),
     re.compile(r"\b(beende|stoppe|stopp|end|stop)\b.*\bstream\b"),
-    re.compile(r"\b(begleiter|normal|normaler|normalen) ?(modus|mode)\b"),
 ]
+#: "Back to normal" leaves whichever of these modes is on; work only as a whole order.
+_NORMAL_MODE = r"(?:begleiter|normal|normaler|normalen|companion) ?(?:modus|mode)"
+_NORMAL = re.compile(rf"\b{_NORMAL_MODE}\b")
+_NORMAL_ORDER = re.compile(
+    rf"{_LEAD}(?:(?:schalte|schalt|mach|wechsle|wechsel|geh|gehe|go|switch){_FILL} )?"
+    rf"(?:(?:zurück|back) )?(?:(?:in|auf|zu|zum|to|into) )?(?:(?:den|the) )?"
+    rf"{_NORMAL_MODE}(?: (?:an|ein|on|zurück|bitte|jetzt|please|now))*"
+)
 
 _APOSTROPHE = re.compile(r"['`´’]")
 _PUNCTUATION = re.compile(r"[!.…,;:\"-]+")
@@ -68,19 +109,40 @@ def _normalise(text: str) -> str:
     return _ADDRESS.sub("", folded).strip()
 
 
-def match_mode_intent(text: str) -> Mode | None:
-    """`Mode.STREAM` or `Mode.COMPANION` when `text` is a spoken mode switch, otherwise None."""
+def _command(text: str) -> str:
+    """`text` ready for the patterns, or "" when it cannot be a command."""
     if "?" in text:
-        return None
+        return ""
     normalised = _normalise(text)
     words = normalised.split()
     if not words or len(words) > MAX_WORDS or words[0] in _QUESTION_WORDS:
+        return ""
+    return "" if _NEGATION.search(normalised) else normalised
+
+
+def _leaves(command: str) -> frozenset[Mode]:
+    """The modes an end phrase ends; empty when `command` is none."""
+    if _NORMAL_ORDER.fullmatch(command):
+        return frozenset({Mode.STREAM, Mode.WORK})
+    if _NORMAL.search(command):
+        return frozenset({Mode.STREAM})
+    if any(pattern.fullmatch(command) for pattern in _END_WORK):
+        return frozenset({Mode.WORK})
+    if any(pattern.search(command) for pattern in _END):
+        return frozenset({Mode.STREAM})
+    return frozenset()
+
+
+def match_mode_intent(text: str) -> Mode | None:
+    """The mode `text` asks for out loud, otherwise None; `Mode.COMPANION` for an end phrase."""
+    command = _command(text)
+    if not command:
         return None
-    if _NEGATION.search(normalised):
-        return None
-    if any(pattern.search(normalised) for pattern in _END):
+    if _leaves(command):
         return Mode.COMPANION
-    if any(pattern.search(normalised) for pattern in _START):
+    if any(pattern.search(command) for pattern in _START_WORK):
+        return Mode.WORK
+    if any(pattern.search(command) for pattern in _START):
         return Mode.STREAM
     return None
 
@@ -122,11 +184,15 @@ class ModeGate:
     poll_s: float = 0.25
     sleep: Callable[[float], Awaitable[None]] = field(default=asyncio.sleep)
 
+    def _leaving(self, text: str) -> bool:
+        """Whether an end phrase names the mode that is on: otherwise it is talk, not a command,
+        and "stop the stream" never reopens the cloud from work mode."""
+        return self.current_mode() in {mode.value for mode in _leaves(_command(text))}
+
     def claims(self, text: str) -> bool:
         target = match_mode_intent(text)
         if target is Mode.COMPANION:
-            # Not streaming: "companion mode" is talk, not a command.
-            return self.current_mode() == Mode.STREAM.value
+            return self._leaving(text)
         return target is not None
 
     async def handle(self, text: str, language: str) -> str | None:
@@ -135,16 +201,22 @@ class ModeGate:
             return None
         german = not language.lower().startswith("en")
         if target is Mode.COMPANION:
-            if self.current_mode() != Mode.STREAM.value:
-                return None  # "Begleitermodus" while not streaming is talk, not a command
+            if not self._leaving(text):
+                return None
+            left = self.current_mode()
             try:
                 await self.switch(Mode.COMPANION)
             except ModeSwitchError as exc:
                 return refusal_sentence(exc, language)
+            if left == Mode.WORK.value:
+                log.info("mode_intent.work_ended")
+                return "Arbeitsmodus aus." if german else "Work mode off."
             log.info("mode_intent.stream_ended")
             if german:
                 return "Stream-Modus aus. Ich bin wieder ganz bei dir."
             return "Stream mode off. I'm all yours again."
+        if target is Mode.WORK:
+            return await self._enter_work(language, german=german)
         if self.current_mode() == Mode.STREAM.value:
             return self._report(already=True, german=german)
         try:
@@ -154,6 +226,18 @@ class ModeGate:
         log.info("mode_intent.stream_started", profile=profile)
         await self._wait_for_plugins()
         return self._report(already=False, german=german)
+
+    async def _enter_work(self, language: str, *, german: bool) -> str:
+        if self.current_mode() == Mode.WORK.value:
+            return "Der Arbeitsmodus ist schon an." if german else "Work mode is already on."
+        try:
+            profile = await self.switch(Mode.WORK)
+        except ModeSwitchError as exc:
+            return refusal_sentence(exc, language)
+        log.info("mode_intent.work_started", profile=profile)
+        if german:
+            return "Arbeitsmodus ist an: nur das lokale Modell, und ich merke mir nichts."
+        return "Work mode is on: the local model only, and I remember nothing."
 
     async def _wait_for_plugins(self) -> None:
         waited = 0.0

@@ -41,6 +41,7 @@ TWITCH_MANIFEST: dict[str, Any] = {
             "twitch.disconnected",
             "twitch.chat_message",
             "twitch.command_invoked",
+            "twitch.chat_mood_changed",
             "stream.funken_awarded",
             "stream.minigame_started",
             "stream.minigame_ended",
