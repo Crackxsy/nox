@@ -12,7 +12,13 @@ import pytest
 
 from nox.hands.browser import BrowserSession, BrowserSettings, register_browser_data_tools
 from nox.sandbox.netguard import NetGuard
-from nox.security.model import Risk
+from nox.security.model import Decision, Risk
+from nox.security.permissions import (
+    DefaultPermissionEngine,
+    PermissionRequest,
+    PrivacySnapshot,
+)
+from nox.security.profiles import YamlProfileProvider
 from nox.tools.registry import ToolRegistry
 
 
@@ -138,3 +144,28 @@ async def test_a_profile_still_in_use_is_reported_and_kept(
 async def test_without_a_full_profile_path_nothing_is_deleted(profile: str) -> None:
     result = await _call(_tools(_session(profile)), "browserdata.delete")
     assert result["ok"] is False
+
+
+class _Offline:
+    def snapshot(self) -> PrivacySnapshot:
+        return PrivacySnapshot(mode="offline")
+
+
+@pytest.mark.parametrize(
+    ("tool", "action", "risk", "decision"),
+    [
+        ("browserdata", "size", Risk.READ, Decision.ALLOW),
+        ("browserdata", "delete", Risk.MEDIUM, Decision.CONFIRM),
+        ("browser", "open", Risk.LOW, Decision.DENY),  # the browser itself stays off
+    ],
+)
+def test_the_stored_data_can_be_seen_and_deleted_while_offline(
+    tool: str, action: str, risk: Risk, decision: Decision
+) -> None:
+    profiles = Path(__file__).resolve().parents[3] / "config" / "profiles"
+    engine = DefaultPermissionEngine(profiles=YamlProfileProvider(profiles), privacy=_Offline())
+    engine.set_profile("offline", by="test")
+    request = PermissionRequest(
+        agent="companion", tool=tool, action=action, mode="companion", risk=risk
+    )
+    assert engine.check(request).decision == decision
