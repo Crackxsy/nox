@@ -225,6 +225,44 @@ is shown, and a caption already up is taken down at once, in private mode, in th
 mode, while Nox is muted or stopped, in stream mode or while a stream is live, while any game runs
 or a program owns the screen. The stream overlay never receives it. Nothing is stored.
 
+## Stream guard
+
+While others may be watching - OBS or your Twitch channel reports a stream, or the mode is
+`stream`; when Nox cannot tell, it assumes so - everything Nox is about to say, and the text a model
+wants to put into an OBS source, caption or event, is checked on your machine first. No model and no
+network are involved. Twitch chat lines are checked whether or not a stream is live.
+
+It looks for passwords, keys and tokens (also "the password is ..."), e-mail addresses (also
+spelled "at ... dot"), IBANs, phone numbers (also in number words or digit by digit), IP and street
+addresses, user names in file paths, text spelled out letter by letter, and full names: your display
+name if it has two words or more, names Nox has noted about you after words such as "sister" or
+"is called", and the ones you list:
+
+```yaml
+stream:
+  guard:
+    private_names: ["Erika Mustermann", "Beispielmann"]
+```
+
+A place that can be pointed at is replaced by "hidden" in speech; otherwise the sentence is not
+said. A chat line or an OBS call is not sent at all. A silent note on your screen says which kind of
+thing was held back, never the thing itself. Calendar and reminder lists, like notes, memory and
+files, are closed to the model on air.
+
+**What it cannot do.** It is a net, not a promise. It does not recognise: a name it was never told,
+a first name or nickname alone, private things in ordinary words ("I am at the doctor on Friday"), a
+spelling alphabet, numbers run together into one word, number words of other languages than German
+and English, a secret with neither a typical shape nor a word announcing it, or one that begins
+with a word like "wrong" or "new". When a value is split over two sentences, the first half has been
+said by the time the second is held back. The names in Nox's memory are not known to the Twitch
+plugin, so they are checked only for lines a model writes through Nox. It also holds back harmless
+things at times: counting to seven aloud, or a business address you meant to show (a `!schedule`
+text with an e-mail address is not sent). It does not look at pictures or sound: what your screen,
+camera and microphone send to OBS is not touched, and a text you put into OBS yourself, or one set
+before the stream began, stays as it is. Steps of a preset you wrote are run as they are (the
+Twitch plugin still checks their chat lines). A reminder or notice of Nox's own is still said on air
+unless it holds one of the things above.
+
 ## Privacy modes
 
 | Mode | What changes |

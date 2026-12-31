@@ -168,6 +168,11 @@ def install_satellites(
     overlay_allowed = TtlCache(read_overlay_allowed, ttl_s=OVERLAY_CHECK_TTL_S)
     # The hub asks again whenever a node's overlay credential is used over the network.
     services.tokens.add_node_overlay_check(HOOK_NAME, overlay_allowed)
+
+    def screen(text: str, language: str) -> str | None:
+        guard = getattr(orchestrator, "screen_spoken", None)
+        return text if guard is None else guard(text, language)
+
     hub = SatelliteHub(
         NodeDirectory(
             offers=directory.offers,
@@ -176,7 +181,7 @@ def install_satellites(
             opted_in=registry.policy.opted_in,
             label=directory.label_of,
         ),
-        VoiceAssistant(turn=turn, capture_refusal=capture_refusal, publish=publish),
+        VoiceAssistant(turn=turn, capture_refusal=capture_refusal, publish=publish, screen=screen),
         OverlayAccess(
             store=services.tokens.overlay,
             disconnect=services.hub.disconnect_credential,

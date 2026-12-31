@@ -195,6 +195,8 @@ class VoiceAssistant:
     capture_refusal: CaptureFn
     #: Publishes an event on the core's bus (`tts.level`).
     publish: Callable[[str, dict[str, Any]], None]
+    #: The stream guard: `(sentence, language)` as it may be said now, None: not at all.
+    screen: Callable[[str, str], str | None] = lambda text, _language: text
 
 
 @dataclass(frozen=True)
@@ -230,6 +232,7 @@ class SatelliteHub:
         self._turn = assistant.turn
         self._capture_refusal = assistant.capture_refusal
         self._publish = assistant.publish
+        self._screen = assistant.screen
         self._audit = audit
         self._overlay = overlay.store
         self._disconnect = overlay.disconnect
@@ -336,7 +339,7 @@ class SatelliteHub:
             if text:
                 # Never its own name or a kill phrase out of a speaker a microphone hears - not
                 # even when an untrusted conversation made the model write it.
-                text = speakable(text) or ""
+                text = speakable(self._screened(text, heard.language)) or ""
             if not text and not last:
                 # A dropped sentence (or an empty one) is skipped, never sent as an empty say:
                 # only the last one goes out empty, so the node knows the answer is over.
@@ -389,6 +392,14 @@ class SatelliteHub:
             await send(sentence, last=index == len(rest) - 1)
         if not rest:
             await send("", last=True)
+
+    def _screened(self, text: str, language: str) -> str:
+        """`text` as the stream guard lets it through; unchecked words are not sent."""
+        try:
+            return self._screen(text, language) or ""
+        except Exception as exc:  # noqa: BLE001 - cannot tell: not said
+            log.warning("node.voice_screen_failed", error=type(exc).__name__)
+            return ""
 
     def _safe_label(self, device_id: str) -> str:
         try:

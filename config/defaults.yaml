@@ -332,6 +332,8 @@ stream:                          # the stream bot. Every rate below is a conserv
     enabled: true                # model license, OpenRAIL-M, requires it); once per stream session
     chat_text: ""                # chat line; empty = built-in sentence in the identity's language
     overlay_label: "KI-Stimme"   # small label in a corner of the OBS overlay; empty = none
+  guard:                         # holds private data back while a stream is live
+    private_names: []            # names never to say or show there, besides those Nox knows
 
 attention:
   proactivity_level: 3           # 0..5 global ceiling

@@ -15,11 +15,11 @@ import re
 import time
 import uuid
 from collections import deque
-from collections.abc import AsyncGenerator, Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import NamedTuple, Protocol
+from typing import Any, NamedTuple, Protocol
 from weakref import WeakSet
 
 from nox.ai.base import AiRequest, AiRole, Message, Router, ToolCallRequest, ToolDefinition
@@ -394,6 +394,10 @@ class Orchestrator:
     #: Current facts (time, mode, privacy) for the turn context; `None` = none. An extension adds
     #: its own lines with `add_fact_source`, which sit after these and never replace them.
     facts: Callable[[], str] | None = None
+    #: Set by `NoxCore` (the stream guard): why a model's call may not run because of what it
+    #: would show others, and what a sentence may still say (None: nothing of it).
+    screen_call: Callable[[str, Mapping[str, Any]], str | None] | None = None
+    screen_spoken: Callable[[str, str], str | None] | None = None
     #: Whether cloud models are allowed right now. Turns recorded while they are not are marked
     #: private, and cloud providers never send them, not even later as history. `None` = always.
     cloud_allowed: Callable[[], bool] | None = None
@@ -1040,6 +1044,7 @@ class Orchestrator:
                 user_text=text,
                 follow_up=follow_up,
                 on_air=lambda: turn.on_stream or self.on_air(),
+                refuse=self.screen_call,
             )
             if self.tool_loop is not None
             else None

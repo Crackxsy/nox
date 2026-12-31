@@ -27,7 +27,7 @@ from nox.plans.model import Taint
 from nox.plans.runner import KIND, plan_handler
 from nox.plans.tools import register_plan_tools
 from nox.security.taint import current_conversation
-from nox.tools.executor import ToolExecutor
+from nox.tools.executor import ToolExecutor, ToolResult
 from nox.tools.registry import ToolRegistry
 
 log = get_logger(__name__)
@@ -80,6 +80,12 @@ def install(core: CoreLike) -> PlansRuntime:
     queue = TaskQueue(core.bus, tasks)
 
     async def call(name: str, arguments: dict[str, Any]) -> Any:
+        # A model writes the steps and they reach the executor without the tool loop, so the
+        # stream guard is asked here too. Read per step: a stream may start between two.
+        screen = getattr(getattr(core, "orchestrator", None), "screen_call", None)
+        held = screen(name, arguments) if screen is not None else None
+        if held is not None:
+            return ToolResult(ok=False, error=held)
         return await core.tool_executor.call(
             agent=_AGENT, name=name, arguments=arguments, mode=_mode(core)
         )
