@@ -1002,20 +1002,23 @@ class NoxCore:
         if self.plugins is None:
             return
         panic = self.security is not None and self.security.killswitch.stopping_for_panic
+        answers: dict[str, str] = {}  # this stop's own: an earlier panic answers for nothing
         try:
-            await self.plugins.stop_all("panic" if panic else "kill_switch", ack_timeout_s=1.5)
+            await self.plugins.stop_all(
+                "panic" if panic else "kill_switch", ack_timeout_s=1.5, panic_answers=answers
+            )
         finally:
             if panic:
-                self._report_unswitched_privacy_scene()
+                self._report_unswitched_privacy_scene(answers.get("obs", ""))
 
-    def _report_unswitched_privacy_scene(self) -> None:
-        """A panic for which the OBS plugin gave no answer - not running, or hung: say that OBS
+    def _report_unswitched_privacy_scene(self, answer: str) -> None:
+        """A panic for which the OBS plugin gave no `answer` - not running, or hung: say that OBS
         was not switched. A failure the plugin met itself it has reported itself."""
-        if self.plugins is None or self.bus is None or "obs" not in self.config.plugins.enabled:
+        if answer in ("ok", "failed") or "obs" not in self.config.plugins.enabled:
+            return
+        if self.plugins is None or self.bus is None:
             return
         record = self.plugins.records().get("obs")
-        if record is not None and record.panic_outcome in ("ok", "failed"):
-            return
         manifest = None if record is None else record.manifest
         scene = "" if manifest is None else str(manifest.config.get("privacy_scene", ""))
         payload = {"scene": scene, "missing": False, "panic_failed": True}

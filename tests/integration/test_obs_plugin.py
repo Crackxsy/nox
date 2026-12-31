@@ -265,6 +265,30 @@ async def test_a_panic_after_a_kill_says_that_obs_was_not_switched(
     assert any("OBS" in notice.text for notice in notices)
 
 
+async def test_a_second_panic_without_a_resume_says_that_obs_was_not_switched(
+    core: NoxCore, obs_server: FakeObsServer
+) -> None:
+    reported = await _ready_for_panic(core)
+    await core.panic_report(by="shell")
+    await asyncio.sleep(0.3)
+    assert _failures(reported) == []
+
+    await core.panic_report(by="hotkey")  # nobody is left to ask: the first answer is not this one
+
+    await _until(lambda: _failures(reported))
+
+
+async def test_two_overlapping_panics_both_hear_that_obs_was_switched(
+    core: NoxCore, obs_server: FakeObsServer
+) -> None:
+    reported = await _ready_for_panic(core)
+
+    await asyncio.gather(core.panic_report(by="shell"), core.panic_report(by="hotkey"))
+    await asyncio.sleep(0.3)
+
+    assert _failures(reported) == []
+
+
 # ---- real OBS (this machine, port 4455, secret required) -----------------------------------------
 
 
