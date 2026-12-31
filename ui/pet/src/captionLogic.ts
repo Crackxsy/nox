@@ -10,7 +10,7 @@ export const PAGE_CHARS = 60;
 const CHARS_PER_SECOND = 14;
 const MIN_PAGE_MS = 1400;
 const MAX_PAGE_MS = 6000;
-/** A caption nobody cleared (a lost event) goes by itself after this long. */
+/** A caption nobody cleared (a lost event) goes by itself this long after its pieces are through. */
 export const SUBTITLE_EXPIRY_MS = 30_000;
 
 /** `text` in pieces of at most `limit` characters, cut between words; a word longer than a piece

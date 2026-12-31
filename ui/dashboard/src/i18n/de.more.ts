@@ -237,6 +237,9 @@ export const deMore = {
   // -- chat ---------------------------------------------------------------------------------------
   chat_title: 'Chat',
   chat_input_label: 'Nachricht an Nox',
+  chat_stop: 'Anhalten',
+  chat_stopped: 'Angehalten',
+  chat_stop_failed: 'Anhalten ging nicht',
   chat_send: 'Senden',
   chat_sending: 'antwortet …',
   chat_empty: 'Frag Nox etwas — zum Beispiel:',
@@ -1033,4 +1036,10 @@ export const deMore = {
   ssh_err_passphrase_locked: 'Zu viele falsche Wartungs-Passphrasen. Bitte später erneut versuchen.',
   ssh_err_passphrase_short: 'Eine Wartungs-Passphrase hat mindestens 12 Zeichen.',
   ssh_err_passphrase_exists: 'Es gibt schon eine Wartungs-Passphrase. Ändern geht nur mit der bisherigen.',
+  about_title: 'Neue Version',
+  about_version: 'Du hast Nox {0}.',
+  about_update_how: 'Nox sucht nicht selbst nach neuen Versionen. Steht auf der Download-Seite eine höhere Nummer, lade die neue Setup-Datei und starte sie. Deine Daten bleiben erhalten.',
+  about_update_link: 'Download-Seite öffnen',
+  about_setup_hint: 'Etwas übersprungen? Die Einrichtung vom ersten Start kannst du jederzeit wiederholen.',
+  about_setup_again: 'Einrichtung noch einmal durchgehen',
 } as const;

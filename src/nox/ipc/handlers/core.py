@@ -765,15 +765,25 @@ class CoreHandlers:
         # counts as the user's own (`TaintLedger.user_directed`) and every off-machine call asks
         # (`nox.node.hub.session_access`).
         untrusted = registry.policy.chat_untrusted(ctx.client)
-        with turn_origin("chat"):  # facts learned from it count as the user's own words
-            turn = await self._core.orchestrator.handle_text(
-                p.text,
-                language=p.language,
-                speak=p.speak,
-                on_chunk=on_chunk,
-                channel=f"chat:{ctx.client_id}",
-                untrusted=untrusted,
-            )
+        try:
+            with turn_origin("chat"):  # facts learned from it count as the user's own words
+                turn = await self._core.orchestrator.handle_text(
+                    p.text,
+                    language=p.language,
+                    speak=p.speak,
+                    on_chunk=on_chunk,
+                    channel=f"chat:{ctx.client_id}",
+                    untrusted=untrusted,
+                )
+        except asyncio.CancelledError:
+            # The turn was ended (stop, or newer input), not this request: the page that waits
+            # for it is told so instead of running into its timeout.
+            task = asyncio.current_task()
+            if task is None or task.cancelling():
+                raise
+            raise IpcError(
+                ERR_UNAVAILABLE, "the answer was stopped", details={"reason": "stopped"}
+            ) from None
         return {
             "request_id": turn.request_id,
             "text": turn.response,

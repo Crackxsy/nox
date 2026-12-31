@@ -439,6 +439,10 @@ def test_main_says_in_plain_words_why_it_cannot_start(
     assert "Nox did not start" in said
     assert ("NOX_HOME" in said and "NTFS" in said) if failure == "unprotected" else "open" in said
     assert str(tmp_path) not in said and tmp_path.name not in said
+    # The installed launcher has no console: it shows this sentence, German first (E023).
+    problem = supervisor_main.START_PROBLEM
+    assert problem.startswith("Nox wurde nicht gestartet") and "Nox did not start" in problem
+    assert str(tmp_path) not in problem and tmp_path.name not in problem
 
 
 async def test_a_hung_core_is_stopped_on_disk_and_the_supervisor_never_releases(

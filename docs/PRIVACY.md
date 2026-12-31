@@ -14,10 +14,17 @@ the dashboard.
 
 Depending on what you enabled at onboarding (`nox onboard`) or later:
 
-- **Microphone audio** — only while actively listening (push-to-talk held, or after the wake word
-  fires), never persisted as raw audio (see "What is stored" below). A new installation keeps the
-  microphone off until you say yes - in the first start, in Settings or in `nox onboard`; an
-  installation that has run before keeps what it had.
+- **Microphone audio** — with push-to-talk (the default) the microphone is only listened to while
+  you hold the key. With hands-free listening switched on it listens all the time: there is no
+  trained model for the word "Nox" yet, so every stretch of speech is turned into text on this
+  computer and only then checked for "Nox". Raw audio is never stored (see "What is stored"
+  below). A new installation keeps the microphone off until you say yes - in the first start, in
+  Settings or in `nox onboard`; an installation that has run before keeps what it had.
+- **Microphone on a Nox node (voice satellite)** — only after you switch it on twice: on that
+  device and for it in the dashboard. Its `mode` is `auto` by default: with a screen that is
+  push-to-talk; without a screen (a headless Pi has no key to hold) the microphone stays open and
+  listens for the word "Nox" all the time. Speech is turned into text on that device, audio never
+  leaves it, and only what was said to Nox by name is sent to your Nox.
 - **Screen / HUD** — only for features that need it (e.g. Rocket League observation), and never
   while a privacy zone is active (see below).
 - **Camera** — off by default; only if you explicitly enable it.
@@ -196,10 +203,11 @@ and treat the data folder like your documents.
 
 Nox defaults to `voice.stt.listening_mode: ptt_only`: the microphone is opened only while
 push-to-talk is held, so nothing is captured unless you ask for it. With `continuous`,
-microphone audio passes a local wake-word gate
-first; audio that does not pass the gate is never transcribed. Short segments still reach the
-recogniser for the voice kill-phrase watchdog, and those transcripts are discarded without
-becoming an event.
+microphone audio passes a local wake-word gate. A trained acoustic model for "Nox" would sort
+speech out before it is transcribed; none exists yet, so every segment is transcribed on this
+computer and its text checked for "Nox". What does not pass is dropped without becoming an event.
+Short segments are also checked by the voice kill-phrase watchdog, and those transcripts are
+discarded the same way.
 
 Speech without the wake word or the key reaches a language model - a cloud one in the privacy
 modes that allow it - only as a follow-up: the one sentence that starts within

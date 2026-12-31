@@ -11,6 +11,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { FigureAnimator, fpsCap } from './figure/animator';
+import type { HitBox } from './figure/hitBox';
 import { directiveFor } from './figure/mapping';
 import type { FigureDef } from './figure/registry';
 import { type FigureScene, createRenderer, createScene, loadModel } from './figure/scene';
@@ -70,6 +71,7 @@ export function FigurePet({
   /** Draws the next frame at once: a change must not wait out a slow resting rate. */
   const wakeRef = useRef<() => void>(() => {});
   const [ready, setReady] = useState(false);
+  const [box, setBox] = useState<HitBox | null>(null);
 
   useEffect(() => {
     inputRef.current = input;
@@ -143,6 +145,7 @@ export function FigurePet({
       view.resize(size, window.devicePixelRatio || 1);
       draw(startMs, true);
       setReady(true);
+      setBox(view.hitBox);
 
       const loop = (nowMs: number): void => {
         raf = requestAnimationFrame(loop);
@@ -261,6 +264,19 @@ export function FigurePet({
         style={{ width: size, height: size, filter: `grayscale(${dim}) brightness(${1 - 0.25 * dim})` }}
         aria-hidden="true"
       />
+      {box && (
+        <span
+          className="pet-hitbox"
+          data-hit-box=""
+          aria-hidden="true"
+          style={{
+            left: `${box.left * 100}%`,
+            top: `${box.top * 100}%`,
+            width: `${box.width * 100}%`,
+            height: `${box.height * 100}%`,
+          }}
+        />
+      )}
       {badge && (
         <span
           className="pet-chip pet-badge"

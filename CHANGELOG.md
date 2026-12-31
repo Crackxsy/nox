@@ -8,6 +8,15 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 
 ## [Unreleased]
 
+### Fixed (first steps)
+
+- A failed start says why; setup offers to start Nox and says where its icon is.
+- The first start is retried if the browser did not open.
+- Without an AI model Nox says where to set one up.
+- The privacy statement describes hands-free listening correctly, also for nodes without a screen.
+- The dashboard shows every setting's explanation, can repeat the setup, links to new versions and
+  explains a missing sign-in in plain words.
+
 ### Changed (network access, tokens and start)
 
 - Network access now runs only in a confirmed home network. After updating, open the Devices page
@@ -1503,6 +1512,17 @@ The [release notes](docs/releases/v0.6.0.md) list what else to check.
 - `setup.ps1` checks prerequisites, speaks German, logs failures and creates a shortcut.
 - Nox-OS setup takes the time zone from the phone.
 - A release without a signed manifest gets no files; Dependabot updates `uv.lock`.
+
+### Added (the figure)
+
+- Stop a running answer in the chat.
+- Three figure sizes (right-click or tray).
+- The first start shows what Nox heard.
+
+### Fixed (the figure)
+
+- Long captions stay until their last piece was shown.
+- Clicks beside the 3D figure reach the program underneath.
 
 ## [0.5.0] - 2026-10-14
 

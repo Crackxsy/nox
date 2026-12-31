@@ -19,6 +19,15 @@ where GPU compositing under a transparent, click-through, always-on-top window m
 `QTWEBENGINE_CHROMIUM_FLAGS` when the `QApplication` is constructed, so `nox.shell.app.run` sets it
 before that call; this module only documents and consumes the resulting behaviour.
 
+Size: three steps (`pet_layout.SIZES`), applied by scaling the window and the page's zoom together,
+so the figure, its chips and the caption grow as one, without a reload. A right click asks the
+shell for its size menu instead of the browser's.
+
+Beside the figure: the window is a rectangle, most of it transparent. While it is shown, the
+pointer is looked at; over a spot where the page paints nothing (`nox.shell.pet_hit`) the window
+is made click-through, so the click reaches the program underneath. A page that says nothing
+leaves the window solid.
+
 Placement and quiet: the window opens on `pet.default_monitor` unless its saved position is still
 on a screen, is pulled back whenever it ends up off the screens that exist (a monitor unplugged, a
 smaller resolution, a drag too far), and can be told that a game is running so the page draws at
@@ -33,14 +42,24 @@ from collections.abc import Callable
 from typing import Any
 
 from PySide6.QtCore import QEvent, QObject, QPoint, Qt, QTimer, QUrl
-from PySide6.QtGui import QGuiApplication, QMouseEvent, QScreen
+from PySide6.QtGui import QCursor, QGuiApplication, QMouseEvent, QScreen
 from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineProfile, QWebEngineSettings
 from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWidgets import QWidget
 
 from nox.shell import win32
 from nox.shell.logutil import get_logger
-from nox.shell.pet_layout import Monitor, Rect, corrected_rect, initial_rect, without_monitor
+from nox.shell.pet_hit import HIT_SCRIPT, Region, parse_regions, solid_at
+from nox.shell.pet_layout import (
+    DEFAULT_SIZE,
+    SIZES,
+    Monitor,
+    Rect,
+    corrected_rect,
+    fitted_rect,
+    initial_rect,
+    without_monitor,
+)
 from nox.shell.runtime import ShellState
 
 log = get_logger(__name__)
@@ -55,6 +74,10 @@ FRAMES_EVENT = "nox-pet-frames"
 #: After a screen is removed, the screens are looked at once more: the list Qt hands out can still
 #: be settling when the signal arrives.
 SCREEN_RECHECK_MS = 500
+#: How often the pointer is looked at, and how often the page is asked what it paints (only while
+#: the pointer is over the window).
+HOVER_MS = 50
+HIT_REFRESH_TICKS = 5
 
 _pet_profile_instance: QWebEngineProfile | None = None
 
@@ -97,9 +120,14 @@ class PetWindow(QWidget):
         on_moved: Callable[[int, int], None] | None = None,
         default_monitor: str = "left",
         monitors: Callable[[], list[Monitor]] = qt_monitors,
+        on_menu: Callable[[QPoint], None] | None = None,
+        cursor: Callable[[], QPoint] = QCursor.pos,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
+        self._on_menu = on_menu
+        self._base_size = (state.width, state.height)
+        self._zoom = SIZES.get(state.size, SIZES[DEFAULT_SIZE])
         self._on_moved = on_moved
         self._default_monitor = default_monitor
         self._monitors = monitors
@@ -109,6 +137,15 @@ class PetWindow(QWidget):
         self._dragging = False
         self._filtered: QObject | None = None
         self._click_through = False
+        #: What the page paints; None: unknown, solid everywhere.
+        self._regions: list[Region] | None = None
+        #: Click-through for the moment, because the pointer is beside the figure.
+        self._passing = False
+        self._cursor = cursor
+        self._ticks = 0
+        self.hover_timer = QTimer(self)
+        self.hover_timer.setInterval(HOVER_MS)
+        self.hover_timer.timeout.connect(self.hover_tick)
         self._url: str | None = None
 
         self.setWindowFlags(PET_FLAGS)
@@ -117,9 +154,10 @@ class PetWindow(QWidget):
         # user went back to.
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
         self.setWindowTitle("Nox")
-        self.resize(state.width, state.height)
+        width, height = self._scaled()
+        self.resize(width, height)
         saved = (state.x, state.y) if state.x is not None and state.y is not None else None
-        placed = initial_rect(saved, (state.width, state.height), default_monitor, monitors())
+        placed = initial_rect(saved, (width, height), default_monitor, monitors())
         if placed is not None:
             self.move(placed.x, placed.y)
 
@@ -128,7 +166,10 @@ class PetWindow(QWidget):
         self.view.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.view.page().setBackgroundColor(Qt.GlobalColor.transparent)
         self.view.settings().setAttribute(QWebEngineSettings.WebAttribute.ShowScrollBars, False)
-        self.view.setGeometry(0, 0, state.width, state.height)
+        self.view.setGeometry(0, 0, width, height)
+        self.view.setZoomFactor(self._zoom)
+        self.view.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.view.customContextMenuRequested.connect(self._ask_for_menu)
         self.view.loadFinished.connect(self._on_load_finished)
         self._watch_screens()
 
@@ -145,13 +186,40 @@ class PetWindow(QWidget):
         self.view.setHtml(OFFLINE_HTML, QUrl("about:offline"))
 
     def _on_load_finished(self, ok: bool) -> None:
+        self.set_hit_regions(None)  # another page: solid until it says what it paints
         self._install_filter(ok)
         if ok:
+            self.view.setZoomFactor(self._zoom)  # Chromium keeps a zoom per page origin
             self._push_frames()  # a reloaded page starts from its defaults again
 
     def resizeEvent(self, event: object) -> None:  # noqa: N802 - Qt API
         self.view.setGeometry(0, 0, self.width(), self.height())
         super().resizeEvent(event)  # type: ignore[arg-type]
+
+    # -- size ------------------------------------------------------------------------------------
+
+    def _scaled(self) -> tuple[int, int]:
+        width, height = self._base_size
+        return round(width * self._zoom), round(height * self._zoom)
+
+    def set_size(self, name: str) -> None:
+        """Change the size step: the figure keeps standing where it stood (bottom middle), as
+        far as its screen allows."""
+        self._zoom = SIZES.get(name, SIZES[DEFAULT_SIZE])
+        width, height = self._scaled()
+        x = self.x() + (self.width() - width) // 2
+        y = self.y() + self.height() - height
+        self.resize(width, height)
+        self.view.setGeometry(0, 0, width, height)  # a hidden window gets no resize event
+        self.view.setZoomFactor(self._zoom)
+        fitted = fitted_rect(Rect(x, y, width, height), self._monitors())
+        self.move(fitted.x, fitted.y)
+        if self._on_moved is not None:
+            self._on_moved(self.x(), self.y())
+
+    def _ask_for_menu(self, at: QPoint) -> None:
+        if self._on_menu is not None:
+            self._on_menu(self.view.mapToGlobal(at))
 
     # -- placement -------------------------------------------------------------------------------
 
@@ -234,8 +302,42 @@ class PetWindow(QWidget):
         """Toggle WS_EX_TRANSPARENT. Returns the effective state (False if unsupported)."""
         applied = win32.set_click_through(int(self.winId()), enabled)
         self._click_through = enabled if applied else False
+        self._passing = False
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, self._click_through)
         return self._click_through
+
+    # -- beside the figure -----------------------------------------------------------------------
+
+    def set_hit_regions(self, answer: object) -> None:
+        """What the page says it paints (`pet_hit.HIT_SCRIPT`)."""
+        self._regions = parse_regions(answer)
+
+    def hover_tick(self) -> None:
+        """Solid over what is painted, click-through beside it. The user's own click-through
+        setting and a drag in progress are left alone."""
+        if self._click_through or self._press_global is not None:
+            return
+        at = self.mapFromGlobal(self._cursor())
+        if not self.rect().contains(at):
+            return
+        self._ticks += 1
+        if self._ticks % HIT_REFRESH_TICKS == 1:
+            self.view.page().runJavaScript(HIT_SCRIPT, 0, self.set_hit_regions)
+        regions = self._regions
+        self._pass_clicks(regions is not None and not solid_at(at.x(), at.y(), regions, self._zoom))
+
+    def _pass_clicks(self, through: bool) -> None:
+        if through != self._passing:
+            self._passing = win32.set_click_through(int(self.winId()), through) and through
+
+    def showEvent(self, event: object) -> None:  # noqa: N802 - Qt API
+        self.hover_timer.start()
+        super().showEvent(event)  # type: ignore[arg-type]
+
+    def hideEvent(self, event: object) -> None:  # noqa: N802 - Qt API
+        self.hover_timer.stop()
+        self._pass_clicks(False)  # nobody watches the pointer now
+        super().hideEvent(event)  # type: ignore[arg-type]
 
     # -- drag ------------------------------------------------------------------------------------
 

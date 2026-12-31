@@ -28,6 +28,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import re
+import time
 from collections.abc import Callable
 
 from nox.core.config import NoxConfig
@@ -38,12 +39,20 @@ from nox.core.speech_policy import SILENT_MODES, StateReader
 
 log = get_logger(__name__)
 
-__all__ = ["MAX_CHARS", "Subtitles", "caption_text"]
+__all__ = ["MAX_CHARS", "Subtitles", "caption_text", "reading_s"]
 
 #: Longest caption that leaves the core. The page shows it in pieces of two lines.
 MAX_CHARS = 400
 #: How long a caption stays after its sentence ended, so the last words can still be read.
 LINGER_S = 1.6
+#: How the pet page cuts and times a caption (`ui/pet/src/captionLogic.ts`); the tests on both
+#: sides hold the same sentence to the same total.
+_PAGE_CHARS = 60
+_PAGE_CHARS_PER_S = 14
+_MIN_PAGE_S = 1.4
+_MAX_PAGE_S = 6.0
+#: What the page may be behind: the event travels, and its timers start when it arrives.
+_PAGE_SLACK_S = 0.3
 #: Channels whose speech may become text (`nox.voice.base.Channel`). Speech for the user's
 #: headphones alone needs `pet.subtitles_private` as well: the pet window is not hidden from a
 #: screen capture.
@@ -75,6 +84,31 @@ def caption_text(text: object) -> str:
     return cut.rstrip(" ,;:.") + "\u2026"
 
 
+def reading_s(text: str) -> float:
+    """How long the pet page needs until the last piece of `text` has had its full time; 0 for a
+    caption that fits one piece."""
+    lengths: list[int] = []
+    line = 0
+    for word in text.split():
+        rest = len(word)
+        while rest > _PAGE_CHARS:
+            if line:
+                lengths.append(line)
+                line = 0
+            lengths.append(_PAGE_CHARS)
+            rest -= _PAGE_CHARS
+        if line and line + 1 + rest > _PAGE_CHARS:
+            lengths.append(line)
+            line = rest
+        else:
+            line = line + 1 + rest if line else rest
+    if line:
+        lengths.append(line)
+    if len(lengths) <= 1:
+        return 0.0
+    return sum(min(_MAX_PAGE_S, max(_MIN_PAGE_S, n / _PAGE_CHARS_PER_S)) for n in lengths)
+
+
 class Subtitles:
     def __init__(
         self,
@@ -86,12 +120,16 @@ class Subtitles:
         stream_live: Callable[[], bool],
         linger_s: float = LINGER_S,
         game_locked: Callable[[], bool] | None = None,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._bus = bus
         self._config = config
         self._state = state
         self._privacy_mode = privacy_mode
         self._linger_s = linger_s
+        self._clock = clock
+        #: When the page has shown the last piece of the caption that is up.
+        self._read_until = 0.0
         self._game_locked = game_locked
         self._stream_live = stream_live
         #: Bumped by everything that locks or clears captions. A sentence that was being decided
@@ -227,6 +265,8 @@ class Subtitles:
             await self._clear_now()
             return
         self._current = utterance_id
+        pages_s = reading_s(text)
+        self._read_until = self._clock() + pages_s + _PAGE_SLACK_S if pages_s else 0.0
         await self._publish(E.SUBTITLE_SHOWN, {"utterance_id": utterance_id, "text": text})
 
     async def _screen_taken(self) -> bool:
@@ -239,7 +279,8 @@ class Subtitles:
             return True
 
     async def _on_finished(self, event: Event) -> None:
-        await self._ended(event, self._linger_s)
+        # The voice may be faster than the page: the last pieces are still to come then.
+        await self._ended(event, max(self._linger_s, self._read_until - self._clock()))
 
     async def _on_interrupted(self, event: Event) -> None:
         # Cut off by the user: the sentence is not going to be finished, so neither is the caption.

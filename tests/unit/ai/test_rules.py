@@ -74,8 +74,8 @@ async def test_time_answer_en(rules: RulesProvider) -> None:
 async def test_fallback_is_honest_about_being_offline(rules: RulesProvider) -> None:
     de = await rules.complete(make_request("Erklär mir Quantenphysik", metadata={"language": "de"}))
     en = await rules.complete(make_request("Explain quantum physics", metadata={"language": "en"}))
-    assert de.text.startswith("Ich bin gerade offline")
-    assert en.text.startswith("I'm offline right now")
+    assert "kann ich noch nicht beantworten" in de.text and "KI-Modell fehlt" in de.text
+    assert en.text.startswith("I can't answer that yet") and "no AI model" in en.text
 
 
 async def test_language_falls_back_to_heuristic_without_hint(rules: RulesProvider) -> None:
@@ -103,3 +103,21 @@ async def test_stream_yields_text_then_done(rules: RulesProvider) -> None:
     assert [c.done for c in chunks] == [False, True]
     assert chunks[0].delta.startswith("Hey.")
     assert chunks[1].delta == ""
+
+
+@pytest.mark.parametrize(
+    ("text", "page"),
+    [
+        ("Schreib mir ein Gedicht", "Einstellungen unter „KI“"),
+        ("Please write me a poem about the sea", "Settings under “AI”"),
+        ("Wie geht's dir?", "Einstellungen unter „KI“"),
+        ("how are you", "Settings under “AI”"),
+    ],
+)
+async def test_without_a_model_the_answer_says_how_to_get_one(
+    rules: RulesProvider, text: str, page: str
+) -> None:
+    """BEF-erlebnis-E050: "wait until a model is reachable" helps nobody who never set one up."""
+    response = await rules.complete(make_request(text))
+    assert page in response.text
+    assert "warten" not in response.text and "wait until" not in response.text
