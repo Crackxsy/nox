@@ -60,13 +60,44 @@ async def test_the_core_speaks_up_only_where_the_obs_plugin_did_not(
 ) -> None:
     core = app.NoxCore(NoxConfig(), voice=False, extensions=False)
     core.config.plugins.enabled = enabled
-    record = SimpleNamespace(panic_outcome=outcome, manifest=None)
+    record = SimpleNamespace(manifest=None)
     core.plugins = cast("Any", SimpleNamespace(records=lambda: {"obs": record}))
     core.bus = AsyncEventBus()
     reported: list[Event] = []
     core.bus.subscribe(E.OBS_PRIVACY_SCENE_CHECKED, reported.append)
 
-    core._report_unswitched_privacy_scene()
+    core._report_unswitched_privacy_scene(outcome)
     await asyncio.gather(*core._tasks)
 
     assert bool(reported) is said
+
+
+@pytest.mark.parametrize("panic_first", [True, False])
+async def test_overlapping_stops_each_keep_what_they_are(panic_first: bool) -> None:
+    killswitch = KillSwitchService(bus=AsyncEventBus())
+    release = asyncio.Event()
+    entered: list[None] = []
+    seen: dict[int, bool] = {}
+
+    async def hook() -> None:
+        number = len(entered)
+        entered.append(None)
+        await release.wait()
+        seen[number] = killswitch.stopping_for_panic
+
+    async def entries(count: int) -> None:
+        async with asyncio.timeout(5):
+            while len(entered) < count:  # noqa: ASYNC110 - counting hook calls
+                await asyncio.sleep(0)
+
+    killswitch.register_stop_hook("probe", hook)
+    panic = killswitch.panic
+    plain = killswitch.engage
+    first = asyncio.create_task(panic(by="hotkey") if panic_first else plain("tray"))
+    await entries(1)
+    second = asyncio.create_task(plain("tray") if panic_first else panic(by="hotkey"))
+    await entries(2)
+    release.set()
+    await asyncio.gather(first, second)
+
+    assert [seen[0], seen[1]] == [panic_first, not panic_first]

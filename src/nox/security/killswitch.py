@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable, Coroutine
+from contextvars import ContextVar
 from datetime import UTC, datetime
 from typing import Any
 
@@ -40,6 +41,10 @@ from nox.security.model import AuditLog
 from nox.security.privacy import PrivacyService
 
 log = get_logger(__name__)
+
+#: Whether the stop this task belongs to is a panic. Set inside the task that carries a stop out,
+#: so its hooks see their own stop's answer, whatever other stops run beside it.
+_FOR_PANIC: ContextVar[bool] = ContextVar("nox_stop_for_panic", default=False)
 
 #: How long past its budget a cancelled stop hook may take to clean up before the switch moves on.
 HOOK_CLEANUP_S = 1.0
@@ -97,8 +102,6 @@ class KillSwitchService:
         self._reason = ""
         self._security_path = False
         self._panic = False
-        #: The stop asked for last is a panic (`stopping_for_panic`).
-        self._for_panic = False
         #: Engaged by what was read at construction, not by anything that happened since.
         self._restored = False
         #: How often `engage` ran, so a resume can tell that a stop arrived while it waited.
@@ -151,7 +154,7 @@ class KillSwitchService:
     @property
     def stopping_for_panic(self) -> bool:
         """For a stop hook: whether the stop it runs for is a panic."""
-        return self._for_panic
+        return _FOR_PANIC.get()
 
     @property
     def engaged_at(self) -> datetime | None:
@@ -182,7 +185,6 @@ class KillSwitchService:
         # Sticky while engaged: a user kill on top of a security-path kill must not clear the flag.
         self._security_path = by_security_path or (already and self._security_path)
         self._panic = panic or (already and self._panic)
-        self._for_panic = panic
         self._engaged = True
         self._engaged_at = self._clock()
         self._origin = origin
@@ -196,7 +198,8 @@ class KillSwitchService:
         )
         # Written first, without awaiting anything: a crash in the lines below must not lose it.
         failure = self._keep()
-        return await self._outliving_the_caller(self._stop_everything(report, failure))
+        stop = self._stop_everything(report, failure, panic=panic)
+        return await self._outliving_the_caller(stop)
 
     async def _outliving_the_caller(self, stop: Coroutine[Any, Any, KillReport]) -> KillReport:
         """Run a stop in its own task. One of the hooks may end whoever asked - a plugin that
@@ -206,13 +209,16 @@ class KillSwitchService:
         task.add_done_callback(self._running.discard)
         return await asyncio.shield(task)
 
-    async def _stop_everything(self, report: KillReport, failure: str) -> KillReport:
+    async def _stop_everything(
+        self, report: KillReport, failure: str, *, panic: bool
+    ) -> KillReport:
+        _FOR_PANIC.set(panic)
         origin, reason = report.origin, report.reason
         already = report.already_engaged
         # The event goes out first: the permission engine, the UI and the workers all react to it,
         # and every millisecond here is a millisecond in which something may still act.
         try:
-            payload = _kill_event(origin, reason, panic=self._for_panic)
+            payload = _kill_event(origin, reason, panic=panic)
             await publish(self._bus, E.SECURITY_KILL_SWITCH, payload)
         except Exception as exc:  # noqa: BLE001 - the kill switch must never raise
             failure = f"{failure}; {type(exc).__name__}: {exc}".lstrip("; ")
@@ -291,12 +297,13 @@ class KillSwitchService:
     async def _reassert_now(self) -> None:
         self._keep()
         # A panic read from disk was acted on when it was pressed: nobody has to do that again.
-        self._for_panic = self._panic and not self._restored
+        panic = self._panic and not self._restored
+        _FOR_PANIC.set(panic)
         try:
             await publish(
                 self._bus,
                 E.SECURITY_KILL_SWITCH,
-                _kill_event(self._origin, self._reason, panic=self._for_panic),
+                _kill_event(self._origin, self._reason, panic=panic),
             )
             if self._panic:
                 await publish(
