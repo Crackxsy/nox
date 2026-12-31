@@ -8,10 +8,13 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 
 ## [Unreleased]
 
-### Added (spoken setup)
+### Added (setting up by talking)
 
-- Nox can be set up by talking to it at this computer.
-- Questions before an action are read aloud; a spoken no declines, a spoken yes permits nothing.
+- "Nox, richte dich ein" asks for your name, a stricter privacy level, whether to keep remembering
+  and a voice. A name is written only after your yes; by talking privacy is only made stricter and
+  memory only switched off.
+- A permission question of a spoken request is said aloud, and "Nox, nein" refuses it. Allowing
+  stays a click on the screen.
 
 ### Security (hardening)
 
