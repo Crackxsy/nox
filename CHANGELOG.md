@@ -1417,6 +1417,14 @@ The [release notes](docs/releases/v0.6.0.md) list what else to check.
   repository. See `docs/PRIVACY_GUARD.md`.
 
 
+### Added (installing and removing)
+
+- One documented command verifies the first download before it runs.
+- `scripts/uninstall.ps1` and `install-linux.sh --uninstall` remove an installation.
+- `setup.ps1` checks prerequisites, speaks German, logs failures and creates a shortcut.
+- Nox-OS setup takes the time zone from the phone.
+- A release without a signed manifest gets no files; Dependabot updates `uv.lock`.
+
 ## [0.5.0] - 2026-10-14
 
 ### Changed
