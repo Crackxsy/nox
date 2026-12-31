@@ -561,6 +561,16 @@ jobs:
         if: always()
         run: sudo journalctl -u nox -n 200 --no-pager || true
 
+      - name: Uninstall keeps the data, --delete-data removes it
+        run: |
+          script="$(mktemp)"; cp scripts/install-linux.sh "$script"
+          sudo bash "$script" --uninstall
+          test ! -e /opt/nox && test ! -e /usr/local/bin/nox && test ! -e /etc/systemd/system/nox.service
+          sudo test -f /var/lib/nox/user.yaml
+          sudo bash "$script" --uninstall --delete-data
+          sudo test ! -e /var/lib/nox && sudo test ! -e /var/backups/nox
+          ! id nox
+
   installer-linux-node:
     name: Node installer on Linux (desktop and headless)
     # `install-linux.sh --node`: a desktop node as the logged-in user with a systemd *user* unit,

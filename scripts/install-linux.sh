@@ -29,6 +29,11 @@
 # accepted (NOX_ALLOW_DOWNGRADE=1 for a deliberate step back). The dashboard package must then match
 # the signed manifest, not just the checksum file next to it.
 #
+# Removing a server again (no download needed):
+#   sudo bash /opt/nox/current/scripts/install-linux.sh --uninstall [--delete-data]
+# removes the service, the program and the `nox` command; data and snapshots stay. --delete-data
+# also deletes /var/lib/nox (vault included), the snapshots and the service user.
+#
 # Actions (normally through the `nox` command): NOX_ACTION=install (default) | rollback | restore
 # (NOX_SNAPSHOT=<file>) | verify-bundle (NOX_BUNDLE=<file>, for tests) | verify-release
 # (NOX_RELEASE_DIR=<folder with the manifest and its .sig>, NOX_EXPECT_COMMIT=<commit>, for tests;
@@ -73,6 +78,7 @@ umask 022
 NODE_MODE=""
 NODE_HEADLESS=""
 NODE_UNINSTALL=""
+DELETE_DATA=""
 NODE_PAIR=""
 NODE_BROWSER=""
 NODE_AUDIO=""
@@ -83,6 +89,7 @@ while [ "$#" -gt 0 ]; do
     --node) NODE_MODE=1 ;;
     --headless) NODE_HEADLESS=1 ;;
     --uninstall) NODE_UNINSTALL=1 ;;
+    --delete-data) DELETE_DATA=1 ;;
     --pair) shift; NODE_PAIR="${1:-}" ;;
     --with-browser) NODE_BROWSER=1 ;;
     --with-audio) NODE_AUDIO=on ;;
@@ -93,12 +100,20 @@ while [ "$#" -gt 0 ]; do
     --image) IMAGE_MODE=1 ;;
     --version) shift; NOX_REF="${1:-}" ;;
     --ui-bundle) shift; IMAGE_UI_BUNDLE="${1:-}" ;;
-    *) printf 'Unknown option: %s (known: --node --headless --pair <link> --uninstall --with-browser --with-audio --without-audio --image --version <ref> --ui-bundle <file>)\n' "$1" >&2; exit 2 ;;
+    *) printf 'Unknown option: %s (known: --node --headless --pair <link> --uninstall --delete-data --with-browser --with-audio --without-audio --image --version <ref> --ui-bundle <file>)\n' "$1" >&2; exit 2 ;;
   esac
   shift
 done
-if [ -z "$NODE_MODE" ] && { [ -n "$NODE_HEADLESS$NODE_UNINSTALL$NODE_BROWSER$NODE_AUDIO" ] || [ -n "$NODE_PAIR" ]; }; then
-  printf '%s\n' "--headless, --pair, --uninstall, --with-browser and --with(out)-audio belong to --node." >&2
+if [ -z "$NODE_MODE" ] && { [ -n "$NODE_HEADLESS$NODE_BROWSER$NODE_AUDIO" ] || [ -n "$NODE_PAIR" ]; }; then
+  printf '%s\n' "--headless, --pair, --with-browser and --with(out)-audio belong to --node." >&2
+  exit 2
+fi
+if [ -n "$DELETE_DATA" ] && { [ -z "$NODE_UNINSTALL" ] || [ -n "$NODE_MODE" ]; }; then
+  printf '%s\n' "--delete-data belongs to --uninstall of a server (without --node)." >&2
+  exit 2
+fi
+if [ -n "$NODE_UNINSTALL" ] && { [ -n "$IMAGE_MODE" ] || [ "${NOX_ACTION:-install}" != install ]; }; then
+  printf '%s\n' "--uninstall does not go with --image or NOX_ACTION." >&2
   exit 2
 fi
 if [ -n "$NODE_AUDIO" ] && [ -z "$NODE_HEADLESS" ]; then
@@ -128,6 +143,8 @@ NOX_HOME_DIR="/var/lib/nox"
 BACKUP_DIR="/var/backups/nox"
 SERVICE_USER="nox"
 HTTP_PORT="47801"
+SERVER_UNIT="/etc/systemd/system/nox.service"
+SERVER_COMMAND="/usr/local/bin/nox"
 #: The first release that runs on Linux. Older tags would install a Windows-only Nox.
 MIN_VERSION="0.6.0"
 UV_VERSION="0.13.4"
@@ -565,6 +582,12 @@ define node_audio_group \
 define node_voice_next \
   'Stimme: nox-node allow voice, dann die Modelle laden: nox-node voice setup' \
   'Voice: nox-node allow voice, then fetch the models: nox-node voice setup'
+define server_removed \
+  'Nox entfernt. Daten bleiben in %s, Schnappschüsse in %s. Alles löschen: dieselbe Zeile mit --uninstall --delete-data.' \
+  'Nox removed. The data stays in %s, the snapshots in %s. To delete everything: the same line with --uninstall --delete-data.'
+define server_removed_all \
+  'Nox entfernt, mit Daten (auch dem Vault), Schnappschüssen und Dienstbenutzer.' \
+  'Nox removed, with its data (the vault too), snapshots and service user.'
 define node_removed \
   'Nox-Knoten entfernt. Kennung und Protokoll bleiben in %s (löschen, um das Gerät zu vergessen; am Nox unter "Geräte" ebenfalls entfernen).' \
   'Nox node removed. Its identity and audit trail stay in %s (delete it to forget this device; remove it in Nox'"'"'s Devices page too).'
@@ -590,6 +613,18 @@ fail() {
   exit 1
 }
 trap 'fail "$(msg step_failed "$LINENO")"' ERR
+
+nox_bwrap=/usr/lib/nox/bwrap
+nox_profile=/etc/apparmor.d/nox-bwrap
+nox_apt_hook=/etc/apt/apt.conf.d/99nox-bwrap
+restrict=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
+remove_nox_bwrap() {
+  # Unload first: a profile that stays loaded keeps applying after its file is gone.
+  if [ -e "$nox_profile" ] && command -v apparmor_parser >/dev/null 2>&1; then
+    apparmor_parser -R "$nox_profile" 2>/dev/null || true
+  fi
+  rm -f "$nox_profile" "$nox_bwrap" "$nox_apt_hook"
+}
 
 # ---- helpers --------------------------------------------------------------------------------------
 
@@ -964,6 +999,31 @@ verify_release() {
   read -r _ MANIFEST_UI_SHA256 MANIFEST_UI_SIZE MANIFEST_FLOOR <<<"$out"
 }
 
+# ---- removing a server ----------------------------------------------------------------------------
+
+#: The service, the program and the `nox` command go. Data, snapshots and the service user stay
+#: unless --delete-data asked for them: the next install finds them again.
+server_uninstall() {
+  if [ -e "$PREFIX" ] && [ ! -d "$SRC/.git" ] && [ -n "$(find "$PREFIX" -mindepth 1 -maxdepth 1 ! -name .install.lock -print -quit 2>/dev/null)" ]; then
+    fail "$(msg prefix_foreign "$PREFIX")"
+  fi
+  systemctl disable --now nox >/dev/null 2>&1 || true
+  rm -f -- "$SERVER_UNIT" "$SERVER_COMMAND"
+  systemctl daemon-reload >/dev/null 2>&1 || true
+  remove_nox_bwrap
+  rm -rf -- "$PREFIX"
+  if [ -z "$DELETE_DATA" ]; then
+    say "$(msg server_removed "$NOX_HOME_DIR" "$BACKUP_DIR")"
+    return 0
+  fi
+  rm -rf --one-file-system -- "$NOX_HOME_DIR" "$NOX_HOME_DIR".vor-wiederherstellung-* "$BACKUP_DIR"
+  # Only the account this installer made: its home is Nox's data folder.
+  if [ "$(getent passwd "$SERVICE_USER" | cut -d: -f6)" = "$NOX_HOME_DIR" ]; then
+    userdel "$SERVICE_USER" >/dev/null 2>&1 || true
+  fi
+  say "$(msg server_removed_all)"
+}
+
 # ---- node mode ------------------------------------------------------------------------------------
 
 #: systemctl for the node's unit: the user's own manager on a desktop, the system's when headless.
@@ -1221,6 +1281,11 @@ fi
 exec 9>"$LOCK_FILE"
 flock -n 9 || fail "$(msg locked)"
 
+if [ -n "$NODE_UNINSTALL" ]; then  # a node's was done above, so this is the server
+  server_uninstall
+  exit 0
+fi
+
 if [ "$ACTION" = "verify-bundle" ]; then
   trap - ERR
   [ -n "${NOX_BUNDLE:-}" ] || fail "$(msg bundle_missing)"
@@ -1410,17 +1475,6 @@ install -d -m 0700 -o "$SERVICE_USER" -g "$SERVICE_USER" "$NOX_HOME_DIR"
 # --disable-userns. Raspberry Pi OS and Debian have no such restriction: nothing is installed there, and
 # leftovers of an earlier install are removed. Not in image mode: /proc there is the build machine's,
 # and the image (Raspberry Pi OS) needs no profile.
-nox_bwrap=/usr/lib/nox/bwrap
-nox_profile=/etc/apparmor.d/nox-bwrap
-nox_apt_hook=/etc/apt/apt.conf.d/99nox-bwrap
-restrict=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
-remove_nox_bwrap() {
-  # Unload first: a profile that stays loaded keeps applying after its file is gone.
-  if [ -e "$nox_profile" ] && command -v apparmor_parser >/dev/null 2>&1; then
-    apparmor_parser -R "$nox_profile" 2>/dev/null || true
-  fi
-  rm -f "$nox_profile" "$nox_bwrap" "$nox_apt_hook"
-}
 if [ -z "$IMAGE_MODE" ] && [ -r "$restrict" ] && [ "$(cat "$restrict")" = "1" ] && [ -x /usr/bin/bwrap ] && command -v apparmor_parser >/dev/null 2>&1; then
   say "$(msg step_apparmor)"
   remove_nox_bwrap  # also unloads a profile an earlier installer version attached elsewhere

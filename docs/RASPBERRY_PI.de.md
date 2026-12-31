@@ -272,6 +272,22 @@ Der Pi ist das gemeinsame Gehirn; Gerätespezifisches bleibt auf dem Gerät, zu 
 
 ## Deinstallieren
 
+Ein Befehl; die Daten bleiben:
+
+```bash
+sudo bash /opt/nox/current/scripts/install-linux.sh --uninstall
+```
+
+Er entfernt den Dienst, das Programm in `/opt/nox` und den Befehl `nox`; eine neue Installation
+findet deine Daten wieder. Sollen auch die Daten weg (Gedächtnis, Vault, Zugangsdaten,
+Update-Schnappschüsse und der Dienstbenutzer), `--delete-data` anhängen:
+
+```bash
+sudo bash /opt/nox/current/scripts/install-linux.sh --uninstall --delete-data
+```
+
+Eine Version, deren Skript `--uninstall` noch nicht kennt, wird von Hand entfernt:
+
 ```bash
 sudo systemctl disable --now nox
 sudo rm /etc/systemd/system/nox.service /usr/local/bin/nox
