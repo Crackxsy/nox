@@ -3,7 +3,9 @@ the real one."""
 
 from __future__ import annotations
 
+import socket
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -148,3 +150,69 @@ def test_the_linux_gateway_is_read_from_its_default_route() -> None:
     assert homenet._linux_gateway_macs(routes, silent) == (set(), True)
     # No default route at all is not a failure to read one.
     assert homenet._linux_gateway_macs(header, arp) == (set(), False)
+
+
+def test_a_range_kept_without_a_router_does_not_count_while_a_router_is_silent(
+    tmp_path: Path,
+) -> None:
+    now = [Network(ranges=frozenset({"net-a"}))]
+    store = _store(tmp_path, now)
+    store.remember()
+
+    # Somewhere with the same addresses and a router that did not answer this time.
+    now[0] = Network(ranges=frozenset({"net-a"}), gateway_unread=True)
+    assert not store.at_home()
+
+
+def test_a_network_that_cannot_be_read_is_not_home(tmp_path: Path) -> None:
+    now = [HOME]
+    store = _store(tmp_path, now)
+    store.remember()
+
+    def broken() -> Network:
+        raise OSError("the routing table could not be read")
+
+    unreadable = HomeNetworks(tmp_path / "lan_home.json", current=broken)
+    assert not unreadable.at_home()
+    with pytest.raises(HomeNetworkError):
+        unreadable.remember()
+
+
+# ---- the address range ------------------------------------------------------------------------
+
+
+def _adapters(
+    monkeypatch: pytest.MonkeyPatch, route: str | None, adapters: dict[str, str]
+) -> set[str]:
+    """`_private_ranges` with made-up adapters: name -> address, each a /24."""
+    addresses = {
+        name: [SimpleNamespace(family=socket.AF_INET, address=a, netmask="255.255.255.0")]
+        for name, a in adapters.items()
+    }
+    up = {name: SimpleNamespace(isup=True) for name in adapters}
+    monkeypatch.setattr(homenet.psutil, "net_if_addrs", lambda: addresses)
+    monkeypatch.setattr(homenet.psutil, "net_if_stats", lambda: up)
+    monkeypatch.setattr(homenet, "_route_address", lambda: route, raising=False)
+    return homenet._private_ranges()
+
+
+def test_only_the_range_of_the_adapter_with_the_default_route(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    adapters = {"Ethernet": "192.0.2.10", "vEthernet (Default Switch)": "198.51.100.1"}
+    assert _adapters(monkeypatch, "192.0.2.10", adapters) == {"192.0.2.0/24"}
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["tun0", "wg0", "docker0", "VirtualBox Host-Only Network", "vEthernet (WSL)", "Work VPN"],
+)
+def test_a_virtual_or_tunnel_adapter_names_no_network(
+    monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    adapters = {"eth0": "192.0.2.10", name: "198.51.100.7"}
+    assert _adapters(monkeypatch, "198.51.100.7", adapters) == set()
+
+
+def test_without_a_default_route_there_is_no_range(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert _adapters(monkeypatch, None, {"eth0": "192.0.2.10"}) == set()
