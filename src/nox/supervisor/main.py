@@ -82,6 +82,10 @@ AUTH_TIMEOUT_S = 5.0
 MAX_UNAUTHENTICATED_FRAMES = 3
 
 
+class ControlPortBusyError(OSError):
+    """The control port is taken: by Nox itself, already running, or by another program."""
+
+
 class SupervisorState(StrEnum):
     STARTING = "starting"
     RUNNING = "running"
@@ -244,6 +248,8 @@ class Supervisor:
         self._clock = clock
         self._log = get_logger(__name__)
         self._token = generate_token()
+        #: Whether the token file on disk is this instance's, to take away again.
+        self._token_written = False
         self._server: asyncio.AbstractServer | None = None
         self._job = JobObject("nox-supervisor") if settings.use_job_object else None
         self._core: _Child | None = None
@@ -302,10 +308,26 @@ class Supervisor:
 
     async def start(self) -> None:
         self._s.runtime_dir.mkdir(parents=True, exist_ok=True)
-        write_secret_file(m.token_path(self._s.runtime_dir), self._token)
-        self._server = await asyncio.start_server(
-            self._on_connection, self._s.control_host, self._s.control_port, limit=m.MAX_LINE
-        )
+        # The port first: it is what makes this the only instance. A second start must end here,
+        # before it replaces the token the running one's shell reads.
+        try:
+            server = await asyncio.start_server(
+                self._on_connection,
+                self._s.control_host,
+                self._s.control_port,
+                limit=m.MAX_LINE,
+                start_serving=False,
+            )
+        except OSError as exc:
+            raise ControlPortBusyError(f"control port {self._s.control_port}: {exc}") from exc
+        try:
+            write_secret_file(m.token_path(self._s.runtime_dir), self._token)
+            self._token_written = True
+            await server.start_serving()  # nobody is answered before the token is there
+        except BaseException:
+            server.close()
+            raise
+        self._server = server
         self._start_hotkey()
         self._spawn_core()
         if self._s.shell_command:
@@ -353,7 +375,8 @@ class Supervisor:
             await self._server.wait_closed()
             self._server = None
         await self._close_core_writer()
-        m.token_path(self._s.runtime_dir).unlink(missing_ok=True)
+        if self._token_written:
+            m.token_path(self._s.runtime_dir).unlink(missing_ok=True)
         self._log.info("supervisor.stopped")
 
     def request_stop(self) -> None:
@@ -926,6 +949,13 @@ def main(argv: list[str] | None = None) -> int:
         asyncio.run(supervisor.run())
     except KeyboardInterrupt:
         return 130
+    except ControlPortBusyError as exc:
+        log.warning("supervisor.control_port_busy", error=str(exc))
+        return _did_not_start(
+            "it is already running - look for its icon near the clock. If it is not, another "
+            f"program uses port {settings.control_port}: close it (or restart the computer) and "
+            "start Nox again."
+        )
     except SecretNotProtectedError:
         log.error("supervisor.token_not_protected")
         return _did_not_start(
