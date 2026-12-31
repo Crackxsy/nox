@@ -482,6 +482,8 @@ def typing_rig(
         return len(text)
 
     monkeypatch.setattr("nox.desktop.tools.type_text", fake_type)
+    # Every question about the desktop is answered here: the real ones would read whatever is in
+    # front of the machine the test runs on, and refuse everywhere but on Windows.
     computer = ComputerUse(
         enabled=lambda: False,
         game_running=lambda: False,
@@ -492,6 +494,9 @@ def typing_rig(
         process_name=lambda _pid: "editor.exe",
         window_class=lambda _handle: "Notepad",
         focused_button=lambda: None,
+        focus_is_text=lambda: True,
+        default_button=lambda: None,
+        runs_shell=lambda _pid: False,
         stop_pressed=desk.stop_pressed,
         on_primary=lambda _handle: True,
     )
