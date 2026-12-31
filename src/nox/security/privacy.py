@@ -39,7 +39,7 @@ from nox.core.state import PrivacyMode, PrivacyState
 from nox.security._events import publish
 from nox.security._logging import get_logger
 from nox.security.audit_sink import SafeAuditLog
-from nox.security.model import AuditLog
+from nox.security.model import AuditLog, Profile
 from nox.security.permissions import PrivacySnapshot
 
 if TYPE_CHECKING:  # avoids a runtime cycle: the config package reads the security hard list
@@ -58,6 +58,10 @@ _STRICTNESS = (PrivacyMode.FULL, PrivacyMode.BALANCED, PrivacyMode.PRIVATE, Priv
 _WRITE_ATTEMPTS = 3
 #: Actors whose changes are not the owner choosing: Nox itself and the remote chat.
 _NOT_THE_OWNER = frozenset({"system", "telegram"})
+#: Profiles whose "no cloud" and "nothing is remembered" also close the conversation itself, not
+#: only cloud and memory tools. `rocket_league` is not among them: its flag never reached the chat
+#: and changing that is a product decision.
+_SEALING_PROFILES = frozenset({"work", "offline"})
 
 
 class _Kept(BaseModel):
@@ -400,6 +404,9 @@ class PrivacyService:
         self._foreground: tuple[str, str] = ("", "")
         self._panic = False
         self._private_session = False
+        #: The profile in force, set by the security context; None = no profile to ask.
+        self._profile: Callable[[], Profile] | None = None
+        self._cloud_sealed_announced = False
         self._store_path = store_path
         self._kept = _Kept()
         self._writes: set[asyncio.Task[None]] = set()
@@ -558,11 +565,30 @@ class PrivacyService:
             ),
         )
 
+    def bind_profile(self, active: Callable[[], Profile]) -> None:
+        """Ask `active` what the profile in force closes (`_SEALING_PROFILES`)."""
+        self._profile = active
+
+    def _sealed(self, permission: Literal["cloud_allowed", "memory_writes_allowed"]) -> bool:
+        if self._profile is None:
+            return False
+        profile = self._profile()
+        return profile.id in _SEALING_PROFILES and not getattr(profile, permission)
+
+    async def announce_profile(self) -> None:
+        """Tell the indicators when a profile switch closed or reopened the cloud."""
+        sealed = self._sealed("cloud_allowed")
+        if sealed == self._cloud_sealed_announced:
+            return
+        self._cloud_sealed_announced = sealed
+        await publish(self._bus, E.PRIVACY_CAPTURE_CHANGED, self.effective_capture())
+
     def allows_cloud(self) -> bool:
         return (
             self.mode in (PrivacyMode.FULL, PrivacyMode.BALANCED)
             and not self._panic
             and not self._safe_mode()
+            and not self._sealed("cloud_allowed")
         )
 
     def allows_capture(self, kind: CaptureKind) -> bool:
@@ -579,6 +605,7 @@ class PrivacyService:
             and not self._private_session
             and self._active_zone is None
             and not self._safe_mode()
+            and not self._sealed("memory_writes_allowed")
         )
 
     def allows_screenshot_to_cloud(self) -> bool:

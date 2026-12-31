@@ -221,6 +221,7 @@ export const en: Record<CoreKey, string> = {
   mode_research: 'Research',
   mode_focus: 'Focus',
   mode_idle: 'Idle',
+  mode_work: 'Work',
   mode_suffix: '{0} mode',
 
   level_running: 'Running',
@@ -491,6 +492,7 @@ export const en: Record<CoreKey, string> = {
   ux_mode_desc_project: 'One undertaking over several days',
   ux_mode_desc_creative: 'Ideas, writing, music',
   ux_mode_desc_research: 'Searches and reads the web',
+  ux_mode_desc_work: 'Work matters, stay on this computer',
   ux_mode_desc_rocket_league: 'Watches you play, observing only',
   ux_mute: 'Muted',
   ux_mute_desc: 'Nox answers in writing only.',

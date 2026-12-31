@@ -29,6 +29,7 @@ const PROFILE_FOR_MODE: Record<string, string> = {
   coding: 'coding',
   stream: 'stream',
   research: 'research',
+  work: 'work',
 };
 
 export function profileForMode(mode: string): string {
@@ -37,7 +38,7 @@ export function profileForMode(mode: string): string {
 
 /** The modes most households need, shown first; the rest sit under "Weitere Modi". */
 export const PRIMARY_MODES = ['companion', 'stream', 'coding', 'focus', 'idle'] as const;
-export const MORE_MODES = ['project', 'creative', 'research', 'rocket_league'] as const;
+export const MORE_MODES = ['work', 'project', 'creative', 'research', 'rocket_league'] as const;
 
 export interface WaitingCounts {
   prompts: number;

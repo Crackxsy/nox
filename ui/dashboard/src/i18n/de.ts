@@ -235,6 +235,7 @@ export const de = {
   mode_research: 'Recherche',
   mode_focus: 'Fokus',
   mode_idle: 'Ruhe',
+  mode_work: 'Arbeit',
   mode_suffix: '{0}-Modus',
 
   level_running: 'Läuft',
@@ -508,6 +509,7 @@ export const de = {
   ux_mode_desc_project: 'Ein Vorhaben über mehrere Tage',
   ux_mode_desc_creative: 'Ideen, Texte, Musik',
   ux_mode_desc_research: 'Sucht und liest im Netz',
+  ux_mode_desc_work: 'Berufliches, bleibt auf diesem Rechner',
   ux_mode_desc_rocket_league: 'Schaut beim Spielen zu, nur beobachten',
   ux_mute: 'Stumm',
   ux_mute_desc: 'Nox antwortet nur noch schriftlich.',

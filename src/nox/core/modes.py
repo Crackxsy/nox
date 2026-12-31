@@ -42,6 +42,7 @@ __all__ = [
     "guard_for",
     "profile_for",
     "refusal_sentence",
+    "resume_profile",
     "switch_mode",
 ]
 
@@ -50,6 +51,7 @@ PROFILE_FOR_MODE: dict[Mode, str] = {
     Mode.CODING: "coding",
     Mode.STREAM: "stream",
     Mode.RESEARCH: "research",
+    Mode.WORK: "work",
 }
 DEFAULT_PROFILE = "companion"
 #: The last fallback when a switch that was meant to close something fails.
@@ -341,6 +343,20 @@ def close_after_failed_switch(
         for candidate in (baseline, STRICTEST_PROFILE)
         if candidate != before.id and not guard.allows_more(before, candidate)
     )
+
+
+def resume_profile(engine: _Engine, mode: str) -> None:
+    """At the start of a core: a restored mode "work" gets its profile back, else the strictest.
+
+    The profile otherwise starts at the configured one, which would leave the cloud and the memory
+    open under a mode that promises neither. No other restored mode changes the profile: that
+    could only allow more than the configuration does.
+    """
+    if mode != Mode.WORK.value:
+        return
+    profile = profile_for(Mode.WORK)
+    if not _apply(engine, profile, by="boot"):
+        _apply(engine, STRICTEST_PROFILE, by="boot")
 
 
 async def _to_the_end(announcement: Coroutine[Any, Any, None]) -> None:

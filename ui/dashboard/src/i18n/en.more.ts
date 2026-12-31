@@ -105,6 +105,7 @@ export const enMore: Record<MoreKey, string> = {
   ux_mode_rules_stream: 'May: OBS and Twitch. Asks before every change in OBS; screenshots stay here.',
   ux_mode_rules_coding: 'May: write only in your project folders. Home, Telegram and OBS are off.',
   ux_mode_rules_research: 'May: search the web and read pages. Buys nothing and sends no forms.',
+  ux_mode_rules_work: 'Local model only, no cloud. Stores neither the conversation nor facts.',
   presets_load_failed: 'Flows could not be loaded.',
   presets_lede:
     'One sentence, several systems: lights, Nox’ own mode, and programs you register here.',

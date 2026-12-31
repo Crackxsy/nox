@@ -55,6 +55,7 @@ const MODE_KEYS: Record<string, Key> = {
   research: 'mode_research',
   focus: 'mode_focus',
   idle: 'mode_idle',
+  work: 'mode_work',
 };
 
 /** `assistant.mode` as a plain noun ("Begleiter"), for a select option. */

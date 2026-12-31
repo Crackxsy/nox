@@ -29,6 +29,7 @@ const RULES_OF_PROFILE: Record<string, Key> = {
   stream: 'ux_mode_rules_stream',
   coding: 'ux_mode_rules_coding',
   research: 'ux_mode_rules_research',
+  work: 'ux_mode_rules_work',
 };
 
 const MODE_DESC: Record<string, Key> = {
@@ -40,6 +41,7 @@ const MODE_DESC: Record<string, Key> = {
   project: 'ux_mode_desc_project',
   creative: 'ux_mode_desc_creative',
   research: 'ux_mode_desc_research',
+  work: 'ux_mode_desc_work',
   rocket_league: 'ux_mode_desc_rocket_league',
 };
 

@@ -67,7 +67,7 @@ from nox.core.jobobject import JobObject
 from nox.core.logging import configure_logging, get_logger, shutdown_logging
 from nox.core.loopwatch import LoopWatch
 from nox.core.mode_intents import ModeGate, PluginStatus
-from nox.core.modes import guard_for, switch_mode
+from nox.core.modes import guard_for, resume_profile, switch_mode
 from nox.core.orchestrator import Orchestrator, OrchestratorConfig
 from nox.core.speech_policy import SpeechPolicy
 from nox.core.state import Mode, PetFunctional, SystemLevel
@@ -377,6 +377,7 @@ class NoxCore:
         await keep_microphone_closed_until_asked(self)
         await self.security.killswitch.restore_privacy()
         verification = await asyncio.to_thread(self.security.verify_boot)
+        resume_profile(self.security.engine, str(self.state.get("assistant.mode")))
         await self.state.update("privacy.mode", self.security.privacy.mode.value, reason="boot")
         # The restored checkpoint may be older than the last switch of private mode.
         await self.state.update(

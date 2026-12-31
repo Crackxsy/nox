@@ -255,7 +255,7 @@ ai:
       # answer - it writes prose where a tool directive belongs, so the local fallback could
       # talk and do nothing. This one hits 3 of 4 at 2.9s. See docs/LOCAL_MODELS.md.
       model: "qwen3:4b-instruct"
-      gpu_allowed_modes: [companion, coding, research, idle]   # never during rocket_league
+      gpu_allowed_modes: [companion, coding, research, work, idle]   # never during rocket_league
       timeout_s: 60
 
 pet:
@@ -335,7 +335,7 @@ stream:                          # the stream bot. Every rate below is a conserv
 
 attention:
   proactivity_level: 3           # 0..5 global ceiling
-  per_mode: { stream: 4, companion: 3, creative: 2, research: 2, coding: 2, rocket_league: 1, focus: 0 }
+  per_mode: { stream: 4, companion: 3, creative: 2, research: 2, coding: 2, work: 2, rocket_league: 1, focus: 0 }
   interruptions_per_hour: 3
   quiet_hours: { start: "23:00", end: "08:00" }
 

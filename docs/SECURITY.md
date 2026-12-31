@@ -105,7 +105,9 @@ Evaluation order, first match wins:
 5. **Profile rules** — first match wins (`companion`, `coding`, `stream`, `research`, `work`,
    `offline` — each profile declares its own `cloud_allowed`, `egress_allowlist`,
    `memory_writes_allowed`, `screenshots_to_cloud`, `filesystem_roots`, `tools_allowed`,
-   `integrations_allowed`).
+   `integrations_allowed`). For `work` and `offline`, `cloud_allowed: false` and
+   `memory_writes_allowed: false` also close the conversation itself (model router, history,
+   learned facts), not only cloud and memory tools. For `rocket_league` the flag covers tools only.
 6. **Default by risk**: `read` → allow, `low` → allow, `medium` → ask for confirmation,
    `high` → ask for confirmation, `critical` → deny.
 

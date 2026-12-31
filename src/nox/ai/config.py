@@ -96,7 +96,7 @@ class OllamaConfig(BaseModel):
     cpu_model: str = ""  # model when the GPU is not allowed; empty = same model
     embed_model: str = "nomic-embed-text"
     gpu_allowed_modes: list[str] = Field(
-        default_factory=lambda: ["companion", "coding", "research", "idle"]
+        default_factory=lambda: ["companion", "coding", "research", "work", "idle"]
     )
     timeout_s: float = Field(default=60.0, gt=0.0)
     #: How long the server keeps the model in memory after a request. Loading `llama3.2:3b` costs

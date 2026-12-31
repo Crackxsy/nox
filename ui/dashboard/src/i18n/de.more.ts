@@ -105,6 +105,7 @@ export const deMore = {
   ux_mode_rules_stream: 'Darf: OBS und Twitch. Fragt vor jeder Änderung in OBS; Bildschirmfotos bleiben hier.',
   ux_mode_rules_coding: 'Darf: nur in deinen Projektordnern schreiben. Zuhause, Telegram und OBS sind aus.',
   ux_mode_rules_research: 'Darf: im Netz suchen und Seiten lesen. Kauft nichts und schickt keine Formulare ab.',
+  ux_mode_rules_work: 'Nur das lokale Modell, keine Cloud. Speichert weder Gespräch noch Gemerktes.',
   presets_load_failed: 'Abläufe konnten nicht geladen werden.',
   presets_lede:
     'Ein Satz, mehrere Systeme: Licht, Nox’ eigener Modus und Programme, die du hier einträgst.',

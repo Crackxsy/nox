@@ -247,6 +247,17 @@ speaks it at the start when voice is ready. A choice that cannot
 be written still applies, you are told, and the next start takes the strictest state. Panic switches
 to offline; that too stays, also after Resume and a restart, until you choose another level.
 
+## Work mode
+
+The mode **Work** (dashboard, or said to this computer: "Arbeitsmodus" / "work mode") puts the
+`work` profile in force. While it is, the cloud is closed for the conversation as well as for
+tools: only the local model answers, and neither the conversation nor facts from it are stored.
+Because nothing is stored, a follow-up question does not know the answer before it. The mode and
+its profile survive a restart. Leaving it ("Arbeitsmodus aus", or another mode in the dashboard)
+opens both again; what was said in work mode is not there to be sent anywhere. The `offline`
+profile closes the cloud for the conversation in the same way. Without a local model Nox can only
+answer its built-in commands in work mode.
+
 ## Private mode
 
 Private mode is a switch you turn on for one conversation. While it is on, Nox uses **local
