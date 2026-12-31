@@ -465,6 +465,7 @@ class ObsPlugin:
         scene_set = [str(s) for s in self.api.config.get("scene_set", [])]
         if scene_set and data.target not in scene_set:
             raise ValueError(f"{data.target!r} is not in the configured Nox scene set")
+        self._refuse_after_panic()
         await self.client.request("SetCurrentProgramScene", {"sceneName": data.target})
         return {"target": data.target, "ok": True}
 
@@ -599,6 +600,10 @@ class ObsPlugin:
                 f"not connected to OBS ({self.client.last_error or 'unavailable'})"
             )
 
+    def _refuse_after_panic(self) -> None:
+        if self._panicked:
+            raise PermissionError("the panic button was pressed; OBS stays as it is")
+
     def _privacy_scene(self) -> str:
         return str(self.api.config.get("privacy_scene", "") or "")
 
@@ -612,9 +617,9 @@ class ObsPlugin:
         self._require_connection()
         scope = classify(data.request_type, data.request_data, privacy_scene=self._privacy_scene())
         if scope.risk is not Risk.READ:
-            if self._panicked:
-                raise PermissionError("the panic button was pressed; OBS stays as it is")
+            self._refuse_after_panic()
             await self._check_privacy_scene(data)
+            self._refuse_after_panic()  # it may have been pressed while OBS was being asked
         try:
             raw = await self.client.request(data.request_type, data.request_data)
         except ObsRequestError as exc:
