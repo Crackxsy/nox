@@ -16,6 +16,7 @@ wrong one of the two costs the user work.
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Callable
 from typing import Any, Protocol
 
@@ -24,7 +25,16 @@ from pydantic import BaseModel, Field, model_validator
 from nox.core.logging import get_logger
 from nox.desktop import processes
 from nox.desktop.boundary import BoundaryError, check_process
-from nox.desktop.effect import Baseline, StepCheck, Verdict
+from nox.desktop.effect import (
+    IN_A_ROW,
+    LOOK_FIRST,
+    SAME_STEP,
+    Baseline,
+    Step,
+    StepCheck,
+    Steps,
+    Verdict,
+)
 from nox.desktop.keyboard import TypingError, TypingInterruptedError, type_text
 from nox.desktop.win32 import WindowInfo, WindowProbe
 from nox.security.model import Risk
@@ -311,22 +321,41 @@ def _titled_by_typing(before: str, now: str, text: str) -> bool:
     return not added or first.startswith(added) or first.startswith(leading)
 
 
-def _typed_answer(answer: dict[str, Any], verdict: Verdict) -> dict[str, Any]:
-    """What typing did, as far as the screen shows it."""
-    answer.update(sent=True, effect=verdict.effect)
+#: A text that showed nothing is remembered this long: typing needs no session that would end.
+_FORGET_S = 600.0
+
+
+def _typed_answer(
+    answer: dict[str, Any], verdict: Verdict, steps: Steps, step: Step
+) -> dict[str, Any]:
+    """The answer with what was seen; a text without an effect counts like a useless click."""
     if verdict.stopped:
+        error = f"{verdict.stopped}; the text had been sent, its effect was not checked"
+        return {**answer, "ok": False, "effect": "unknown", "sent": True, "error": error}
+    if verdict.effect == "changed":
+        steps.record(step, "changed")
+        return {**answer, "effect": "changed", "sent": True}
+    if verdict.effect == "unknown":
+        note = "whether it arrived was not checked"
+        return {**answer, "effect": "unknown", "sent": True, "why": verdict.why, "note": note}
+    steps.record(step, "unchanged", commits=True, lasts_s=_FORGET_S)
+    tries = steps.failures(step)
+    answer = {
+        **answer,
+        "ok": False,
+        "effect": "unchanged",
+        "sent": True,
+        "attempts": tries,
+        "give_up": tries >= SAME_STEP,
+        "error": "the text was sent but nothing visibly changed, though it may have arrived; do "
+        "not repeat it - look at the screen again first (screen.capture, then vision.describe)",
+    }
+    if steps.in_a_row >= IN_A_ROW:
         answer.update(
-            ok=False,
-            error=f"{verdict.stopped}; the text had been sent, its effect was not checked",
+            give_up=True,
+            session_ended=steps.on_worn_out(),
+            error=f"{IN_A_ROW} steps in a row had no visible effect; tell the user what you tried",
         )
-    elif verdict.effect == "unchanged":
-        answer.update(
-            ok=False,
-            error="the text was sent but nothing visibly changed, so it may not have arrived; "
-            "look at the window before typing it again",
-        )
-    elif verdict.effect == "unknown":
-        answer.update(why=verdict.why, note="whether it arrived was not checked")
     return answer
 
 
@@ -336,6 +365,7 @@ def _build_type(
     guard: InputGuard,
     zone_of: ZoneOf,
     check: StepCheck | None,
+    steps: Steps,
 ) -> ToolSpec:
     """The only tool that synthesises input, and the order of its checks is the safety.
 
@@ -368,6 +398,15 @@ def _build_type(
         if refusal is not None:
             log.info("desktop.type_refused", pid=window.pid, reason=refusal)
             return {"ok": False, "error": refusal}
+        # The same text into the same window: only as often as a click. A digest, not the text.
+        digest = hashlib.sha256(ref.text.encode("utf-8", "surrogatepass")).hexdigest()
+        step: Step = ("type", str(window.handle), digest)
+        refusal = steps.refusal(step, enter=enters)
+        if refusal:
+            answer = {"ok": False, "sent": False, "error": refusal}
+            if refusal == LOOK_FIRST:
+                answer["look_first"] = True
+            return answer
         if not probe.focus(window.handle):
             return {
                 "ok": False,
@@ -434,7 +473,7 @@ def _build_type(
             guard.mark_input()
             guard.finish_typing()
         answer = {"ok": True, "window": _as_dict(window, zone_of), "characters": typed}
-        return answer if verdict is None else _typed_answer(answer, verdict)
+        return answer if verdict is None else _typed_answer(answer, verdict, steps, step)
 
     return ToolSpec(
         name="desktop.type_text",
@@ -460,10 +499,11 @@ def register_desktop_tools(
     input_guard: InputGuard | None = None,
     zone_of: ZoneOf | None = None,
     check: StepCheck | None = None,
+    steps: Steps | None = None,
 ) -> None:
     """Register the `desktop.*` tools. `input_guard` is computer use's self-approval lock;
     `zone_of` the configured privacy zones, the shipped ones without it; `check` looks whether
-    typed text had a visible effect."""
+    typed text had a visible effect, and `steps` counts what had none."""
     zone_of = zone_of or PrivacyService(zones=sorted(BUILTIN_ZONES)).match_zone
     actions = (
         (
@@ -498,7 +538,8 @@ def register_desktop_tools(
         for name, description, risk, act, verb in actions
     ]
     specs.append(_build_stop(game_pids))
-    specs.append(_build_type(probe, game_pids, input_guard or _TitleGuard(), zone_of, check))
+    guard = input_guard or _TitleGuard()
+    specs.append(_build_type(probe, game_pids, guard, zone_of, check, steps or Steps()))
     for spec in specs:
         registry.register(spec)
     log.info("desktop.tools_registered", count=len(specs))

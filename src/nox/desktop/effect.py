@@ -10,13 +10,20 @@ already moving between the two pictures before the step does not count, nor does
 than a blinking text cursor.
 
 The looking is bounded (`DELAYS_S`, `GRAB_TIMEOUT_S`) and asks `stopped` in short intervals, so a
-stop ends it at once. `Steps` bounds the trying: a step that had no effect twice is not sent again,
-and after `IN_A_ROW` such steps in a row the caller gives up.
+stop ends it at once.
+
+`Steps` bounds the trying, for computer use and typing together. A click, Enter or a text that
+showed nothing may still have arrived (a "Send" that answers slowly), so it is never repeated
+blindly: only after the model has looked at a newer picture of the screen, and until then no Enter
+follows it either. A step that had no effect twice is not sent again at all, and after `IN_A_ROW`
+such steps in a row the caller gives up.
 """
 
 from __future__ import annotations
 
 import asyncio
+import math
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Literal
@@ -26,13 +33,17 @@ from nox.core.logging import get_logger
 log = get_logger(__name__)
 
 __all__ = [
+    "GIVEN_UP",
     "IN_A_ROW",
+    "LOOK_FIRST",
     "SAME_STEP",
+    "SETTLE_S",
     "Baseline",
     "Effect",
     "Frame",
     "Look",
     "LookUnavailable",
+    "Looks",
     "StepCheck",
     "Steps",
     "Verdict",
@@ -52,14 +63,26 @@ HIDDEN_LIMIT = 0.25
 DELAYS_S = (0.25, 0.5, 1.0)
 #: Between the two pictures before a step.
 GAP_S = 0.15
+#: After the pointer was moved, before the first picture: hover colours and tooltips are not the
+#: click's effect.
+SETTLE_S = 0.6
 GRAB_TIMEOUT_S = 3.0
 #: How often `stopped` is asked while waiting.
 POLL_S = 0.05
 #: Tries of one step without a visible effect, and such steps in a row, before giving up.
 SAME_STEP = 2
 IN_A_ROW = 4
+#: After this long without another useless step the count in a row starts again.
+ROW_LASTS_S = 600.0
 #: Clicks this close to each other are the same step.
 NEAR_PX = 8
+
+_LOOK = "look at the screen again first (screen.capture, then vision.describe)"
+GIVEN_UP = (
+    "this step had no visible effect twice, so it is not sent again; tell the user what you tried"
+)
+LOOK_FIRST = f"not sent: the last try showed no visible effect and may still have arrived; {_LOOK}"
+_WORN_OUT = "not sent: several steps in a row had no visible effect; tell the user what you tried"
 
 
 @dataclass(frozen=True, slots=True)
@@ -166,8 +189,9 @@ class StepCheck:
     timeout_s: float = GRAB_TIMEOUT_S
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
 
-    async def before(self, stopped: Stopped) -> Baseline:
+    async def before(self, stopped: Stopped, *, settle_s: float = 0.0) -> Baseline:
         try:
+            await self._pause(settle_s, stopped)
             first = await self._grab(stopped)
             await self._pause(self.gap_s, stopped)
             return Baseline(frames=(first, await self._grab(stopped)))
@@ -241,26 +265,81 @@ def _same(a: Step, b: Step) -> bool:
     )
 
 
+#: Asked later: has the model looked at a newer picture of the screen?
+Looked = Callable[[], bool]
+#: Takes the mark for that question now.
+Looks = Callable[[], Looked]
+
+
+def _never_looked() -> Looked:
+    return lambda: False
+
+
+@dataclass(frozen=True, slots=True)
+class _Failure:
+    step: Step
+    commits: bool
+    looked: Looked
+    until: float
+
+
 @dataclass(slots=True)
 class Steps:
-    """Which steps had no effect since the last one that had one."""
+    """Which steps had no visible effect. One for computer use and typing together."""
 
+    looks: Looks = _never_looked
+    clock: Callable[[], float] = time.monotonic
+    #: Ends the computer session when too many steps in a row showed nothing; says whether
+    #: one was open.
+    on_worn_out: Callable[[], bool] = lambda: False
     in_a_row: int = 0
-    _failed: list[Step] = field(default_factory=list)
+    _row_until: float = math.inf
+    _failed: list[_Failure] = field(default_factory=list)
+    #: Set by a click or Enter that showed nothing, until something else has an effect.
+    _doubt: Looked | None = None
+
+    def _same_as(self, step: Step) -> list[_Failure]:
+        now = self.clock()
+        if self._row_until <= now:
+            self.in_a_row, self._doubt = 0, None
+        self._failed = [failure for failure in self._failed if failure.until > now]
+        return [failure for failure in self._failed if _same(failure.step, step)]
 
     def failures(self, step: Step) -> int:
-        return sum(1 for old in self._failed if _same(old, step))
+        return len(self._same_as(step))
 
     def used_up(self, step: Step) -> bool:
         return self.failures(step) >= SAME_STEP
 
-    def record(self, step: Step, effect: Effect) -> None:
+    def refusal(self, step: Step, *, enter: bool = False) -> str:
+        """Why this step is not sent, or "". `enter`: it presses Enter or Space."""
+        same = self._same_as(step)
+        if len(same) >= SAME_STEP:
+            return GIVEN_UP
+        if same and same[-1].commits and not same[-1].looked():
+            return LOOK_FIRST
+        if enter and self._doubt is not None and not self._doubt():
+            return LOOK_FIRST
+        if self.in_a_row >= IN_A_ROW and not self._failed[-1].looked():
+            return _WORN_OUT
+        return ""
+
+    def record(
+        self, step: Step, effect: Effect, *, commits: bool = False, lasts_s: float = math.inf
+    ) -> None:
+        """`commits`: a click, Enter or a text. `lasts_s`: how long the failure is remembered."""
         if effect == "changed":
-            self.clear()
+            self._failed = [failure for failure in self._failed if not _same(failure.step, step)]
+            self.in_a_row, self._doubt = 0, None
         elif effect == "unchanged":
-            self._failed.append(step)
+            looked = self.looks()
+            self._failed.append(_Failure(step, commits, looked, self.clock() + lasts_s))
             self.in_a_row += 1
+            self._row_until = self.clock() + ROW_LASTS_S
+            if commits:
+                self._doubt = looked
 
     def clear(self) -> None:
+        """A new session the user allowed."""
         self._failed.clear()
-        self.in_a_row = 0
+        self.in_a_row, self._doubt = 0, None

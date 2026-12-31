@@ -183,4 +183,33 @@ def test_only_a_visible_effect_gives_new_tries() -> None:
     steps.record(step, "unchanged")
     assert steps.used_up(step) and steps.in_a_row == 2
     steps.record(("keys", "enter"), "changed")
-    assert not steps.used_up(step) and steps.in_a_row == 0
+    assert steps.used_up(step) and steps.in_a_row == 0  # another step's effect is not its own
+    steps.record(step, "changed")
+    assert not steps.used_up(step)
+
+
+async def test_the_screen_may_settle_before_the_first_picture() -> None:
+    slept: list[float] = []
+    taken_after: list[float] = []
+
+    async def sleep(seconds: float) -> None:
+        slept.append(seconds)
+
+    async def look() -> Frame:
+        taken_after.append(sum(slept))
+        return Frame(bytes(12), 2, 2)
+
+    baseline = await StepCheck(look, sleep=sleep).before(lambda: None, settle_s=0.6)
+    assert baseline.frames is not None and taken_after[0] >= 0.59
+
+
+def test_a_worn_out_count_does_not_block_typing_for_ever() -> None:
+    now = [0.0]
+    steps = Steps(clock=lambda: now[0])
+    for x in (100, 200, 300, 400):
+        steps.record(("click", x, 1, ""), "unchanged", commits=True)
+    text = ("type", "7", "digest")
+    assert steps.refusal(text)
+    now[0] = 3600.0
+    assert steps.refusal(text, enter=True) == ""
+    assert steps.refusal(("click", 100, 1, ""))  # that click still needs a new look

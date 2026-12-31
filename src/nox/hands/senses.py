@@ -491,6 +491,10 @@ class Senses:
     keep: int = 50
     max_age_s: float = MAX_AGE_S
     _retention: CaptureRetention | None = field(default=None, init=False)
+    #: The screen pictures taken: by file name their number, and the newest number described.
+    _screens: dict[str, int] = field(default_factory=dict, init=False)
+    _screens_taken: int = field(default=0, init=False)
+    _screen_described: int = field(default=0, init=False)
 
     def folder(self, kind: CaptureKind) -> Path:
         return self.captures_root / kind
@@ -581,12 +585,25 @@ class Senses:
             path = await self._store("screen", png)
         except CaptureUnavailable as exc:
             return {"ok": False, "error": "capture.unavailable", "detail": str(exc)}
+        self._screens_taken += 1
+        self._screens[path.name] = self._screens_taken
+        while len(self._screens) > self.keep:
+            del self._screens[next(iter(self._screens))]
         return {
             "ok": True,
             "path": str(path),
             "stays_local": True,
             "cloud_allowed": cloud_refusal("screen", privacy) is None,
         }
+
+    def look_mark(self) -> Callable[[], bool]:
+        """A mark for now. The answer turns True once a screen picture taken after it was
+        described: then the model has looked again."""
+        taken = self._screens_taken
+        return lambda: self._screen_described > taken
+
+    def _described(self, path: Path) -> None:
+        self._screen_described = max(self._screen_described, self._screens.get(path.name, 0))
 
     async def snapshot_camera(self) -> dict[str, Any]:
         if not self.privacy.allows_capture("camera"):
@@ -642,6 +659,7 @@ class Senses:
             except (httpx.HTTPError, CaptureUnavailable, ValueError) as exc:
                 log.info("vision.local_failed", error=type(exc).__name__)
             else:
+                self._described(path)
                 return {
                     "ok": True,
                     "description": text,
@@ -666,6 +684,7 @@ class Senses:
             text = await self.cloud_vision(png, prompt)
         except (OSError, RuntimeError, TimeoutError) as exc:
             return {"ok": False, "error": "vision.failed", "detail": type(exc).__name__}
+        self._described(path)
         return {
             "ok": True,
             "description": text,

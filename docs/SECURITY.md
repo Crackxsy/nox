@@ -276,9 +276,18 @@ target:
   not denying it, no game running; zone windows and Nox's own windows are blanked and the capture indicator shows.
   They do not ask a second time: the session's confirmation says that the screen is compared.
   Where no picture may be taken (also on a node, which does not look) the answer says `unknown`
-  and never claims success. `changed` means only that the screen changed. Nox repeats no click or
-  key by itself; the same step is sent at most twice without an effect, and four useless steps in a
-  row end the session. A stop, the kill switch or the hotkey ends the looking at once.
+  and never claims success. `changed` means only that the screen changed. The pointer is in place
+  before the first picture, so hovering does not count. A stop, the kill switch or the hotkey ends
+  the looking at once.
+
+  **No blind repeats.** A click, Enter or a text that showed nothing may still have arrived, so Nox
+  never repeats it and never advises to. The same one is only sent again after the model has looked
+  at a newer picture of the screen (`screen.capture`, then `vision.describe`), and until then no
+  Enter or Space follows either. Whatever showed nothing twice is not sent a third time; four
+  useless steps in a row, typing included, end the session. A new session, which the user has to
+  allow, starts the count again; without one, typing failures are forgotten after ten minutes.
+  Nox sets per-monitor DPI awareness when the core or a node starts, so a move and the click after
+  it mean the same point.
 
   The user ends the session with the stop hotkey, which this module never sends, and then answers. Every
   combination with the Windows key, Ctrl+Esc, Alt+Tab, Alt+Esc, Alt+Space, Ctrl+Alt+Del,

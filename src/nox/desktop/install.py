@@ -21,6 +21,7 @@ import asyncio
 import os
 import sys
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
@@ -38,7 +39,7 @@ from nox.desktop.computer_use import (
     hotkey_down,
     stop_hotkey_vks,
 )
-from nox.desktop.effect import Frame, Look, LookUnavailable, StepCheck
+from nox.desktop.effect import Frame, Look, Looks, LookUnavailable, StepCheck, Steps
 from nox.desktop.game_guard import GameGuard
 from nox.desktop.process_probe import is_nox_process, nox_pids
 from nox.desktop.tools import register_desktop_tools
@@ -53,7 +54,7 @@ from nox.tools.requests import build_request
 
 log = get_logger(__name__)
 
-__all__ = ["ANTI_CHEAT_PROCESSES", "install", "notice_visible", "screen_look"]
+__all__ = ["ANTI_CHEAT_PROCESSES", "install", "notice_visible", "screen_look", "screen_looks"]
 
 
 class CoreLike(Protocol):
@@ -172,7 +173,21 @@ def _step_check(core: CoreLike) -> StepCheck | None:
     return None if os.environ.get(DRY_RUN_ENV) else StepCheck(screen_look(core))
 
 
-def _install_computer_use(core: CoreLike, check: StepCheck | None = None) -> ComputerUse:
+def screen_looks(core: CoreLike) -> Looks:
+    """ "Looked again" means: the senses described a newer screen picture for the model. Asked
+    for late, since the extensions are listed only after all of them are installed."""
+
+    def mark() -> Callable[[], bool]:
+        hands = getattr(core, "extensions", {}).get("hands")
+        senses = getattr(hands, "senses", None)
+        return senses.look_mark() if senses is not None else lambda: False
+
+    return mark
+
+
+def _install_computer_use(
+    core: CoreLike, check: StepCheck | None = None, steps: Steps | None = None
+) -> ComputerUse:
     """The second input-synthesis module (`nox.desktop.computer_use`); off until enabled."""
     settings = core.config.desktop.computer_use
     engine = core.security.engine
@@ -255,6 +270,7 @@ def _install_computer_use(core: CoreLike, check: StepCheck | None = None) -> Com
         unremember=lambda: engine.revoke_scope("session:computer/session_start"),
         check=check or _step_check(core),
         notice_visible=lambda: notice_visible(core),
+        steps=steps,
     )
 
     async def on_kill() -> None:
@@ -280,7 +296,9 @@ def install(core: CoreLike) -> ExtensionRuntime:
 
     # Computer use first: typing shares its self-approval lock (`InputGuard`).
     check = _step_check(core)
-    computer = _install_computer_use(core, check)
+    # One count of useless steps for computer use and typing.
+    steps = Steps(looks=screen_looks(core))
+    computer = _install_computer_use(core, check, steps)
     privacy = getattr(core.security, "privacy", None)
     register_desktop_tools(
         core.tool_registry,
@@ -290,6 +308,7 @@ def install(core: CoreLike) -> ExtensionRuntime:
         # The zones the user configured; the shipped ones without a privacy service.
         zone_of=privacy.match_zone if privacy is not None else None,
         check=check,
+        steps=steps,
     )
     log.info("desktop.installed")
     return None

@@ -461,3 +461,27 @@ def test_a_fresh_installation_does_not_capture_the_screen() -> None:
     )
     assert CaptureConfig().screen is False
     assert shipped["privacy"]["capture"]["screen"] is False
+
+
+# ---- "looked again" ------------------------------------------------------------------------------
+
+
+async def test_only_a_newer_screen_picture_that_was_described_counts_as_a_look(
+    tmp_path: Path,
+) -> None:
+    cloud = FakeModel("claude")
+    senses = _senses(
+        tmp_path,
+        FakePrivacy(PrivacyMode.FULL, camera=True),
+        cloud_vision=cloud.describe,
+        screen=Recorder(),
+        camera=Recorder(),
+    )
+    old = (await senses.capture_screen())["path"]
+    looked = senses.look_mark()
+    assert (await senses.describe(old, ""))["ok"] and not looked()  # taken before the mark
+    camera = (await senses.snapshot_camera())["path"]
+    await senses.describe(camera, "")
+    new = (await senses.capture_screen())["path"]
+    assert not looked()  # taken, but not looked at
+    assert (await senses.describe(new, ""))["ok"] and looked()

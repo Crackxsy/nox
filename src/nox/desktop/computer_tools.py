@@ -12,9 +12,10 @@ itself. A session starts, and goes on, only while something can show the notice 
 
 **Every step is checked** (`nox.desktop.effect`) and the answer says which it was: `changed`,
 `unchanged` (reported as a failure), `arrived` (a pointer move) or `unknown` (no picture may be
-taken, or nothing is there to see - never reported as success). Nox repeats no click or key by
-itself. The same step is sent at most twice without an effect, and after a few useless steps in a
-row the session ends.
+taken, or nothing is there to see - never reported as success). The pointer is in place before the
+first picture, so that hovering does not count. Nox repeats no click or key by itself and never
+advises to: the same click or Enter is only sent again after a new look at the screen, never a
+third time, and after a few useless steps in a row the session ends.
 """
 
 from __future__ import annotations
@@ -33,7 +34,17 @@ from nox.desktop.computer_use import (
     parse_combo,
     program_name,
 )
-from nox.desktop.effect import IN_A_ROW, SAME_STEP, Baseline, Step, StepCheck, Steps
+from nox.desktop.effect import (
+    GIVEN_UP,
+    IN_A_ROW,
+    LOOK_FIRST,
+    SAME_STEP,
+    SETTLE_S,
+    Baseline,
+    Step,
+    StepCheck,
+    Steps,
+)
 from nox.security.model import Risk
 from nox.tools.registry import ToolRegistry, ToolSpec
 
@@ -43,13 +54,15 @@ _NO_NOTICE = (
     "nothing on screen can show the notice that Nox controls mouse and keyboard; start the Nox "
     "window first"
 )
-_GIVEN_UP = (
-    "this step had no visible effect twice, so it is not sent again; tell the user what you tried"
-)
+_NO_EFFECT = "sent, but no visible effect"
+_LOOK_AGAIN = "look at the screen again first (screen.capture, then vision.describe)"
 _UNCHECKED = "sent, but whether it worked was not checked; do not claim that it did"
 #: Keys that change nothing on screen, and keys that may only move the text cursor.
 _UNSEEN_KEYS = frozenset({"ctrl+c", "ctrl+insert", "ctrl+s"})
 _CURSOR_KEYS = frozenset({"left", "right", "up", "down", "home", "end"})
+#: Keys that press the button in focus: like a click, never repeated blindly.
+_PRESS_KEYS = frozenset({"enter", "space"})
+_MOVED = "the pointer was moved while looking; nothing was clicked"
 
 
 class SessionStartInput(BaseModel):
@@ -116,25 +129,33 @@ def register_computer_tools(
     unremember: Unremember = lambda: None,
     check: StepCheck | None = None,
     notice_visible: Callable[[], bool] = lambda: True,
+    steps: Steps | None = None,
 ) -> Callable[[str], None]:
     """Register the four tools; returns `end(reason)` for the kill switch and the settings.
     `check` looks whether a step had an effect (None: this device does not look);
-    `notice_visible` says whether anything can show that a session is running."""
+    `notice_visible` says whether anything can show that a session is running; `steps` counts
+    the useless ones, shared with typing."""
     state: dict[str, str] = {}
     timers: list[asyncio.TimerHandle] = []
-    steps = Steps()
+    steps = steps or Steps()
     #: One step at a time, or one step's effect would count for another.
     turn = asyncio.Lock()
 
     def end(reason: str) -> None:
         computer.halt()
-        steps.clear()
         while timers:
             timers.pop().cancel()
         computer.end_session(reason)
         grant_id = state.pop("grant", None)
         if grant_id:
             revoke(grant_id)
+
+    def worn_out() -> bool:
+        was_open = computer.active
+        end("nothing had a visible effect")
+        return was_open
+
+    steps.on_worn_out = worn_out
 
     def expire() -> None:
         """The session's time is up: end it now, so that the notice on screen goes away
@@ -158,21 +179,31 @@ def register_computer_tools(
                 end(str(exc))
             return {"ok": False, "error": str(exc)}
 
-    async def act(step: Step, seen: str, send: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+    async def act(
+        step: Callable[[], Step],
+        seen: str,
+        send: Callable[[], dict[str, Any]],
+        *,
+        aim: tuple[int, int] | None = None,
+        press: bool = False,
+        enter: bool = False,
+    ) -> dict[str, Any]:
         """Send one step and judge it. `seen`: how - "screen", "cursor-key" (too small to call a
-        failure), "arrived" (the pointer itself was checked), or why nothing can be seen."""
+        failure), "arrived" (the pointer itself was checked), or why nothing can be seen.
+        `aim`: where the pointer goes before the first picture. `press`: a click, Enter or Space;
+        `enter`: Enter or Space."""
         async with turn:
             if computer.active and not notice_visible():
                 end("the notice cannot be shown")
                 return {"ok": False, "sent": False, "error": _NO_NOTICE}
-            if steps.used_up(step):
-                return {
-                    "ok": False,
-                    "sent": False,
-                    "effect": "unchanged",
-                    "give_up": True,
-                    "error": _GIVEN_UP,
-                }
+            key = step()
+            refusal = steps.refusal(key, enter=enter)
+            if refusal:
+                refused: dict[str, Any] = {"ok": False, "sent": False, "error": refusal}
+                refused.update(effect="unchanged", give_up=refusal != LOOK_FIRST)
+                if refusal == LOOK_FIRST:
+                    refused["look_first"] = True
+                return refused
             session = computer.session
 
             def stopped() -> str | None:
@@ -184,8 +215,19 @@ def register_computer_tools(
 
             looks = seen in ("screen", "cursor-key")
             baseline = Baseline(why="this device does not check the screen")
+            if aim is not None:
+                x, y = aim
+
+                def move() -> dict[str, Any]:
+                    computer.aim(x, y)
+                    return {"ok": True}
+
+                moved = checked(move)
+                if not moved["ok"]:
+                    return moved
             if looks and check is not None and computer.active:
-                baseline = await check.before(stopped)
+                settle = SETTLE_S if aim is not None else 0.0
+                baseline = await check.before(stopped, settle_s=settle)
                 if baseline.stopped:
                     close(baseline.stopped)
                     error = f"{baseline.stopped}; nothing was sent"
@@ -195,7 +237,7 @@ def register_computer_tools(
                 return result
             result["sent"] = True
             if looks:
-                await judge(result, step, seen, baseline, stopped, close)
+                await judge(result, key, seen, baseline, stopped, close, press=press)
             elif seen == "arrived":
                 result["effect"] = "arrived"
             else:
@@ -209,6 +251,8 @@ def register_computer_tools(
         baseline: Baseline,
         stopped: Callable[[], str | None],
         close: Callable[[str], None],
+        *,
+        press: bool,
     ) -> None:
         effect, why = "unknown", baseline.why
         if check is not None:
@@ -229,17 +273,19 @@ def register_computer_tools(
         elif effect == "unknown":
             result.update(effect="unknown", why=why, note=_UNCHECKED)
         else:
-            steps.record(step, "unchanged")
+            steps.record(step, "unchanged", commits=press)
             tries = steps.failures(step)
+            advice = (
+                f"{_NO_EFFECT}; do not repeat it - {_LOOK_AGAIN}"
+                if press
+                else f"{_NO_EFFECT}; {_LOOK_AGAIN}"
+            )
             result.update(
                 ok=False,
                 effect="unchanged",
                 attempts=tries,
                 give_up=tries >= SAME_STEP,
-                error=_GIVEN_UP
-                if tries >= SAME_STEP
-                else "sent, but nothing visibly changed; try once more at most, or do it "
-                "differently",
+                error=GIVEN_UP if tries >= SAME_STEP else advice,
             )
             if steps.in_a_row >= IN_A_ROW:
                 result.update(
@@ -260,6 +306,7 @@ def register_computer_tools(
 
         def run() -> dict[str, Any]:
             end("a new session replaces it")
+            steps.clear()
             computer.start_session(
                 minutes=minutes,
                 max_actions=cfg.max_actions_per_session,
@@ -282,17 +329,29 @@ def register_computer_tools(
     async def pointer(arguments: dict[str, Any]) -> dict[str, Any]:
         payload = PointerInput.model_validate(arguments)
         wheel = "up" if payload.amount > 0 else "down" if payload.amount < 0 else ""
+        action, x, y = payload.action, payload.x, payload.y
         seen = "screen"
-        if payload.action == "move":
-            seen = "arrived" if payload.x is not None else "nothing was moved"
-        return await act(
-            (payload.action, payload.x, payload.y, wheel),
-            seen,
-            lambda: {
-                "ok": True,
-                "done": computer.pointer(payload.action, payload.x, payload.y, payload.amount),
-            },
-        )
+        if action == "move":
+            seen = "arrived" if x is not None else "nothing was moved"
+        press = action in ("click", "double_click", "right_click")
+        #: Where the pointer was found, for a click "here".
+        here: list[tuple[int, int] | None] = [None]
+
+        def step() -> Step:
+            point = (x, y)
+            if x is None:
+                here[0] = computer.position()
+                point = here[0] or (None, None)
+            # A double click presses the same button as a click.
+            return ("click" if action == "double_click" else action, *point, wheel)
+
+        def send() -> dict[str, Any]:
+            if here[0] is not None and action != "move" and computer.position() != here[0]:
+                raise ComputerUseError(_MOVED)
+            return {"ok": True, "done": computer.pointer(action, x, y, payload.amount)}
+
+        aim = (x, y) if action != "move" and x is not None and y is not None else None
+        return await act(step, seen, send, aim=aim, press=press)
 
     async def keys(arguments: dict[str, Any]) -> dict[str, Any]:
         payload = KeysInput.model_validate(arguments)
@@ -304,10 +363,13 @@ def register_computer_tools(
         seen = "cursor-key" if key in _CURSOR_KEYS else "screen"
         if name in _UNSEEN_KEYS:
             seen = "this key changes nothing that can be seen"
+        press = key in _PRESS_KEYS
         return await act(
-            ("keys", name),
+            lambda: ("keys", name),
             seen,
             lambda: {"ok": True, "pressed": computer.keys(payload.combo)},
+            press=press,
+            enter=press,
         )
 
     async def stop(_arguments: dict[str, Any]) -> dict[str, Any]:

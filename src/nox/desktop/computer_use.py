@@ -1119,26 +1119,40 @@ class ComputerUse:
 
     # -- actions -------------------------------------------------------------------------------
 
+    def position(self) -> tuple[int, int] | None:
+        """Where the pointer is, inside a session."""
+        if not self.active:
+            return None
+        if self._sender is None:
+            self._sender = self._make_sender()
+        return self._sender.cursor()
+
+    def aim(self, x: int, y: int) -> None:
+        """Move the pointer there, with every guard of a click; nothing is pressed or counted."""
+        sender = self._guard()
+        self._follow(sender.foreground())
+        screen = sender.screen()
+        left, top, width, height = screen
+        if not _within((x, y), screen):
+            raise ComputerUseError(
+                f"({x}, {y}) is outside the screen of the first (primary) monitor"
+            )
+        if self._is_nox(sender.window_at(x, y)):
+            # Not even a move: a pointer resting on a Nox dialog is one click from "Allow".
+            raise ComputerUseError("that point is on a Nox window; Nox does not click itself")
+        self._refuse_off_limits(sender.window_at(x, y))
+        self._refuse_unbound(sender.window_at(x, y))
+        ax = round((x - left) * 65535 / max(1, width - 1))
+        ay = round((y - top) * 65535 / max(1, height - 1))
+        self._move_to(ax, ay, (x, y))
+
     def pointer(
         self, action: PointerAction, x: int | None = None, y: int | None = None, amount: int = 0
     ) -> str:
-        sender = self._guard()
-        self._follow(sender.foreground())
         if x is not None and y is not None:
-            screen = sender.screen()
-            left, top, width, height = screen
-            if not _within((x, y), screen):
-                raise ComputerUseError(
-                    f"({x}, {y}) is outside the screen of the first (primary) monitor"
-                )
-            if self._is_nox(sender.window_at(x, y)):
-                # Not even a move: a pointer resting on a Nox dialog is one click from "Allow".
-                raise ComputerUseError("that point is on a Nox window; Nox does not click itself")
-            self._refuse_off_limits(sender.window_at(x, y))
-            self._refuse_unbound(sender.window_at(x, y))
-            ax = round((x - left) * 65535 / max(1, width - 1))
-            ay = round((y - top) * 65535 / max(1, height - 1))
-            self._move_to(ax, ay, (x, y))
+            self.aim(x, y)
+        else:
+            self._follow(self._guard().foreground())
         steps: list[tuple[int, int]] = {
             "move": [],
             "click": [(MOUSEEVENTF_LEFTDOWN, 0), (MOUSEEVENTF_LEFTUP, 0)],
