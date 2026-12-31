@@ -11,6 +11,8 @@ from pathlib import Path
 
 import pytest
 
+from nox.settings.layers import write_user_config
+
 SCRIPTS = Path(__file__).parents[3] / "scripts"
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="the scripts are for Windows")
@@ -138,6 +140,7 @@ def _checkout(tmp_path: Path) -> Path:
     (repo / "scripts").mkdir(parents=True)
     for name in ("setup.ps1", "uninstall.ps1", "uv-requirements.txt"):
         shutil.copy(SCRIPTS / name, repo / "scripts" / name)
+    shutil.copy(SCRIPTS.parent / "pyproject.toml", repo / "pyproject.toml")
     for ui in ("pet", "dashboard"):
         (repo / "ui" / ui / "dist").mkdir(parents=True)
     (repo / ".venv" / "Scripts").mkdir(parents=True)
@@ -179,8 +182,13 @@ def test_a_finished_setup_leaves_a_shortcut_and_uninstall_takes_it_away(tmp_path
     assert (repo / "scripts" / "setup.ps1").is_file()
 
 
+def _appdata(tmp_path: Path) -> Path:
+    # A user name with an umlaut and a space: the script has to read user.yaml as UTF-8.
+    return tmp_path / "J\u00fcrgen Muster" / "Roaming"
+
+
 def _data(tmp_path: Path, settings: str = "language: en\n") -> Path:
-    data = tmp_path / "appdata" / "Nox"
+    data = _appdata(tmp_path) / "Nox"
     (data / "vault").mkdir(parents=True)
     (data / "database").mkdir()
     (data / "vault" / "note.md").write_text("a made-up note", encoding="utf-8")
@@ -190,7 +198,8 @@ def _data(tmp_path: Path, settings: str = "language: en\n") -> Path:
 
 def _uninstall(tmp_path: Path, *args: str) -> subprocess.CompletedProcess[str]:
     repo = _checkout(tmp_path)
-    env = {**os.environ, "APPDATA": str(tmp_path / "appdata")}
+    env = {**os.environ, "APPDATA": str(_appdata(tmp_path))}
+    env.pop("NOX_HOME", None)
     folders = ["-ShortcutDirectory", str(tmp_path), "-StartupDirectory", str(tmp_path)]
     return _powershell(
         repo / "scripts" / "uninstall.ps1", ["-Language", "en", *folders, *args], env
@@ -216,10 +225,68 @@ def test_deleting_the_data_never_deletes_the_vault(tmp_path: Path) -> None:
     assert (data / "vault" / "note.md").is_file()
 
 
-def test_nothing_is_deleted_where_the_folders_were_moved(tmp_path: Path) -> None:
-    data = _data(tmp_path, "paths:\n  vault_dir: ${NOX_HOME}/notes\n")
+def test_the_folders_onboarding_writes_by_default_do_not_block_deleting(tmp_path: Path) -> None:
+    data = _data(tmp_path)
+    paths = {"data_dir": str(data), "vault_dir": str(data / "vault")}
+    write_user_config(data / "user.yaml", {"paths": paths})
 
     result = _uninstall(tmp_path, "-DeleteData", "-Yes")
 
-    assert result.returncode == 1
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert not (data / "database").exists() and not (data / "user.yaml").exists()
+    assert (data / "vault" / "note.md").is_file()
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        "  data_dir: ${NOX_HOME}\n  vault_dir: ${NOX_HOME}/vault\n",
+        "  data_dir: '%APPDATA%/Nox/'\n  vault_dir: \"${APPDATA}/Nox/Vault\"  # default\n",
+    ],
+)
+def test_other_spellings_of_the_default_folders_count_as_default(
+    tmp_path: Path, lines: str
+) -> None:
+    data = _data(tmp_path, "paths:\n" + lines)
+
+    result = _uninstall(tmp_path, "-DeleteData", "-Yes")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert not (data / "database").exists()
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        "paths:\n  vault_dir: ${NOX_HOME}/notes\n",
+        "paths:\n  data_dir: D:\\Temp\\nox-data\n",
+        "paths:\n  data_dir: ${NOX_HOME}\n  vault_dir: C:\\Users\\Alex\\Notes\n",
+        "paths: {vault_dir: '${NOX_HOME}/notes'}\n",
+        'paths:\n  "vault_dir": ${NOX_HOME}/notes\n',
+    ],
+)
+def test_nothing_is_deleted_where_the_folders_were_moved(tmp_path: Path, settings: str) -> None:
+    data = _data(tmp_path, settings)
+
+    result = _uninstall(tmp_path, "-DeleteData", "-Yes")
+
+    assert result.returncode == 1, result.stdout + result.stderr
     assert (data / "database").is_dir() and (data / "user.yaml").is_file()
+
+
+def test_nothing_is_deleted_outside_a_nox_checkout(tmp_path: Path) -> None:
+    data = _data(tmp_path)
+    other = _checkout(tmp_path)
+    (other / "pyproject.toml").write_text('[project]\nname = "something-else"\n', "utf-8")
+    env = {**os.environ, "APPDATA": str(_appdata(tmp_path))}
+    folders = ["-ShortcutDirectory", str(tmp_path), "-StartupDirectory", str(tmp_path)]
+
+    result = _powershell(
+        other / "scripts" / "uninstall.ps1",
+        ["-Language", "en", *folders, "-DeleteData", "-Yes"],
+        env,
+    )
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert (other / ".venv").is_dir() and (other / "ui" / "dashboard" / "dist").is_dir()
+    assert (data / "database").is_dir()

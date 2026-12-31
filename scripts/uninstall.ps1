@@ -39,6 +39,30 @@ function Test-InRepo([string]$path) {
     $path -and $path.StartsWith("$repo\", [StringComparison]::OrdinalIgnoreCase)
 }
 
+# Is this `data_dir:`/`vault_dir:` line of user.yaml just the default folder, written out?
+# `nox onboard` writes both, also when nobody changed them.
+function Test-DefaultFolder([string]$line, [string]$data) {
+    if ($line -cnotmatch '^\s*(data_dir|vault_dir)\s*:(.*)$') { return $false }
+    $expected = if ($Matches[1] -eq 'data_dir') { $data } else { Join-Path $data 'vault' }
+    $value = $Matches[2].Trim()
+    if ($value -match '^"([^"]*)"\s*(#.*)?$') { $value = $Matches[1].Replace('\\', '\') }
+    elseif ($value -match "^'([^']*)'\s*(#.*)?$") { $value = $Matches[1] }
+    else { $value = ($value -replace '\s+#.*$', '') }
+    $noxHome = if ($env:NOX_HOME) { $env:NOX_HOME } else { $data }
+    foreach ($name in @(@('${NOX_HOME}', $noxHome), @('${APPDATA}', $env:APPDATA), @('%APPDATA%', $env:APPDATA))) {
+        $value = $value.Replace($name[0], $name[1])
+    }
+    $value.Replace('/', '\').TrimEnd('\') -eq $expected.TrimEnd('\')
+}
+
+# Everything below deletes inside this folder: it has to be a Nox checkout.
+$project = Join-Path $repo 'pyproject.toml'
+if (-not ((Test-Path -LiteralPath $project) -and (Select-String -LiteralPath $project -Pattern '^name\s*=\s*"nox"\s*$' -Quiet))) {
+    Write-Host (T "$repo ist kein Nox-Checkout (pyproject.toml fehlt oder gehört zu etwas anderem). Nichts wurde gelöscht." `
+                  "$repo is not a Nox checkout (pyproject.toml is missing or belongs to something else). Nothing was deleted.") -ForegroundColor Red
+    exit 1
+}
+
 $venv = Join-Path $repo '.venv'
 $running = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { Test-InRepo $_.Path })
 if ($running) {
@@ -89,7 +113,14 @@ if (-not $DeleteData) {
 
 # A moved vault or data folder could be anything inside this one: then delete nothing.
 $settings = Join-Path $data 'user.yaml'
-if ((Test-Path -LiteralPath $settings) -and (Select-String -LiteralPath $settings -Pattern '^\s*(vault_dir|data_dir)\s*:' -Quiet)) {
+$moved = @()
+if (Test-Path -LiteralPath $settings) {
+    # Any mention outside a comment counts, so that a spelling this cannot read refuses too.
+    $moved = @(Get-Content -LiteralPath $settings -Encoding UTF8 | Where-Object {
+        $_ -notmatch '^\s*#' -and $_ -match '\b(vault_dir|data_dir)\b["'']?\s*:' -and -not (Test-DefaultFolder $_ $data)
+    })
+}
+if ($moved) {
     Write-Host (T "In $settings sind eigene Ordner eingetragen (vault_dir oder data_dir). Zur Sicherheit wird nichts gelöscht: bitte selbst in $data aufräumen." `
                   "$settings names its own folders (vault_dir or data_dir). To be safe nothing is deleted: tidy up $data yourself.") -ForegroundColor Yellow
     exit 1
