@@ -34,7 +34,11 @@ from nox.plugins.manager import PluginState
 from nox.security.profiles import load_profile
 from nox.security.secrets import InMemorySecretStore
 from tests._ports import free_port_base
-from tests.unit.plugins.home.fake_ha_server import VALID_TOKEN, FakeHomeAssistant
+from tests.unit.plugins.home.fake_ha_server import (
+    VALID_TOKEN,
+    FakeHomeAssistant,
+    default_states,
+)
 
 pytestmark = pytest.mark.timeout(180)
 
@@ -294,6 +298,25 @@ async def test_a_spoken_sentence_switches_without_a_model(
     call = ha_server.service_calls[-1]
     assert (call["domain"], call["service"]) == ("light", "turn_off")
     assert call["target"] == {"entity_id": ["light.kueche"]}
+
+
+async def test_a_water_sensor_going_off_becomes_a_notice(
+    core: NoxCore, ha_server: FakeHomeAssistant
+) -> None:
+    await _wait_state(core, PluginState.RUNNING)
+    await _wait_connected(core)
+    attributes = {"friendly_name": "Wassermelder", "device_class": "moisture"}
+    water = {"entity_id": "binary_sensor.wasser", "state": "on", "attributes": attributes}
+    ha_server.set_response("get_states", lambda _frame: [*default_states(), water])
+    await ha_server.broadcast_state_changed("binary_sensor.wasser", "on", attributes)
+    status = core.tool_registry.get("proactive.status.read")
+    assert status is not None
+    async with asyncio.timeout(5):
+        while True:
+            recent = (await status.handler({}))["recent"]
+            if any("Wassermelder" in row["text"] for row in recent):
+                break
+            await asyncio.sleep(0.05)
 
 
 @pytest.mark.network
