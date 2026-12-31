@@ -449,14 +449,17 @@ class StreamGuard:
             return result
         now = self._clock()
         tail = self._tail if now - self._at < TAIL_S else ""
-        if tail and not result.kinds:
-            joined = f"{tail} {text}"[-MAX_CHARS:]
+        # What actually goes out, a hidden place as a neutral sign. Read together with what went
+        # out before even when something was found here: a find must not excuse the rest.
+        out = result.text.replace(mark, " \u2022 ")
+        if tail:
+            joined = f"{tail} {out}"[-MAX_CHARS:]
             # A sentence end after a number may be only the splitter's.
             for view in (joined, re.sub(r"(?<=\d)[.!?](?=\s)", "", joined)):
                 found = screen(view, names=self._known, mark=mark).kinds
                 if found:
                     return Screened(None, found)
-        tail = f"{tail} {result.text}".strip()
+        tail = f"{tail} {out}".strip()
         if len(tail) > TAIL_CHARS:
             cut = tail[-TAIL_CHARS:]
             tail = cut[cut.find(" ") + 1 :]

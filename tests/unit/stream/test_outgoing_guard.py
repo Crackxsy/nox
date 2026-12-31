@@ -256,3 +256,61 @@ def test_settings_too_deep_or_too_many_to_read_are_refused() -> None:
     for data in ({"eventData": deep}, {"eventData": many}):
         arguments = {"request_type": "BroadcastCustomEvent", "request_data": data}
         assert guard.tool_refusal("obs.request", arguments)
+
+
+def _set_settings(settings: dict[str, Any]) -> dict[str, Any]:
+    data = {"inputName": "Web", "inputSettings": settings}
+    return {"request_type": "SetInputSettings", "request_data": data}
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        _set_settings({"url": "data:text/html,<b>Hallo</b>"}),
+        _set_settings({"url": " JavaScript:document.write(1)"}),
+        _set_settings({"url": "java\tscript:document.write(1)"}),
+        _set_settings({"input": "data:text/plain;base64,SGFsbG8="}),
+        _set_settings({"local_file": "data:text/html,Hallo"}),
+        _set_settings({"url": "https://example.org/?q=erika%40example.org"}),
+        _set_settings({"url": "https://example.org/?q=Erika%2520Mustermann"}),
+        _set_settings({"url": "https://example.org/?q=Erika+Mustermann"}),
+        _set_settings({"input": "https://example.org/a?tel=%2B49%20171%202345678"}),
+        {
+            "request_type": "CallVendorRequest",
+            "request_data": {
+                "vendorName": "v",
+                "requestType": "show",
+                "requestData": {"line": "erika@example.org"},
+            },
+        },
+        {
+            "request_type": "CreateInput",
+            "request_data": {"sceneName": "Game", "inputName": NAME, "inputKind": "color_source"},
+        },
+        _set_settings({"somethingNew": {"lines": ["erika@example.org"]}}),
+    ],
+)
+def test_no_field_of_an_obs_request_carries_private_text_past(arguments: dict[str, Any]) -> None:
+    assert Setup().guard.tool_refusal("obs.request", arguments)
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        _set_settings({"url": "https://example.org/overlay?theme=dark"}),
+        _set_settings({"local_file": r"C:\Users\alex\overlay.html", "is_local_file": True}),
+        _set_settings({"text_file": r"C:\Users\alex\now-playing.txt"}),
+        _set_settings({"file": "/home/alex/bg.png"}),
+        _set_settings({"text": "Data: live!", "font": {"face": "Arial", "style": "Regular"}}),
+        {
+            "request_type": "SetSceneItemEnabled",
+            "request_data": {
+                "sceneUuid": "3f2b8c1e-9a4d-4e7f-b1c2-0d5e6f7a8b9c",
+                "sceneItemId": 4,
+                "sceneItemEnabled": True,
+            },
+        },
+    ],
+)
+def test_ordinary_obs_settings_still_pass(arguments: dict[str, Any]) -> None:
+    assert Setup().guard.tool_refusal("obs.request", arguments) is None

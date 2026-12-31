@@ -19,9 +19,11 @@ of thing held back, never the thing itself.
 
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from typing import Any
+from urllib.parse import unquote, unquote_plus
 
 from nox.core.logging import get_logger
 from nox.stream.guard import StreamGuard, full_names, names_in_facts
@@ -54,14 +56,35 @@ _KIND_NAMES = {
     "name": ("ein voller Name", "a full name"),
     "spelled": ("etwas Buchstabiertes", "something spelled out"),
     "too_long": ("ein zu langer Text", "a text too long to check"),
+    "script_url": (
+        "eine Adresse, die selbst Inhalt mitbringt",
+        "an address that carries content itself",
+    ),
     "unreadable": ("etwas, das nicht geprüft werden konnte", "something that could not be read"),
 }
-#: Settings of an OBS request that name a file, a place or a window: opened, never shown.
-_NOT_SHOWN = frozenset({"file", "local_file", "text_file", "url", "input", "window", "playlist"})
-#: Where an OBS request carries text that viewers (or their tools) read.
-_SHOWN_BLOCKS = ("inputSettings", "filterSettings", "transitionSettings", "eventData")
+#: Settings that name a file or folder on this computer: opened, never shown. Every other string of
+#: an `obs.request` is read, and these too when they hold more than a plain path.
+_LOCAL_FILE_KEYS = frozenset(
+    {"file", "local_file", "text_file", "imageFilePath", "recordDirectory"}
+)
+#: Lists whose entries name their file as `value`.
+_FILE_LISTS = frozenset({"playlist", "files"})
+#: Settings a browser or player opens as an address.
+_ADDRESS_KEYS = frozenset({"url", "input"})
+#: An address that brings its own page or program along.
+_SCRIPT_URL = re.compile(r"(?:data|javascript|vbscript):", re.IGNORECASE)
+_SCRIPT_URL_IN_TEXT = re.compile(
+    r"(?:data:[\w.+/\-]{0,100}[;,]|(?:javascript|vbscript):\S)", re.IGNORECASE
+)
+#: A scheme has two letters or more: `C:` is a drive.
+_SCHEME = re.compile(r"[a-z][a-z0-9+.\-]+:", re.IGNORECASE)
+_UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.IGNORECASE)
+#: What a browser ignores in front of an address, and anywhere inside it.
+_LEADING = "".join(map(chr, range(33)))
+_IGNORED = {9: None, 10: None, 13: None}
 _MAX_STRINGS = 100
 _MAX_DEPTH = 8
+_MAX_DECODES = 4
 
 
 def notice_text(kinds: Iterable[str], language: str) -> str:
@@ -73,35 +96,61 @@ def notice_text(kinds: Iterable[str], language: str) -> str:
     return f"Stream guard: I held something back ({what})."
 
 
-class _TooMuchError(ValueError):
-    pass
+class _UnshowableError(ValueError):
+    """An OBS request that is refused without screening; `kind` says why."""
+
+    def __init__(self, kind: str) -> None:
+        super().__init__(kind)
+        self.kind = kind
 
 
-def _strings(value: Any, depth: int = 0) -> Iterator[str]:
-    if depth > _MAX_DEPTH:
-        raise _TooMuchError
+def _strings(value: Any, keys: tuple[str, ...] = ()) -> Iterator[tuple[tuple[str, ...], str]]:
+    """Every string in `value` with the names of the settings it sits under."""
+    if len(keys) > _MAX_DEPTH:
+        raise _UnshowableError("unreadable")
     if isinstance(value, str):
-        yield value
+        yield keys, value
     elif isinstance(value, Mapping):
         for key, item in value.items():
-            if str(key) not in _NOT_SHOWN:
-                yield from _strings(item, depth + 1)
+            yield from _strings(item, (*keys, str(key)))
     elif isinstance(value, list | tuple):
         for item in value:
-            yield from _strings(item, depth + 1)
+            yield from _strings(item, (*keys, ""))
+
+
+def _readings(keys: tuple[str, ...], text: str) -> Iterator[str]:
+    """What of one string can be seen: nothing of a local file or id; an address also decoded."""
+    name = next((key for key in reversed(keys) if key), "")
+    address = text.translate(_IGNORED).lstrip(_LEADING)
+    local = name in _LOCAL_FILE_KEYS or (name == "value" and not _FILE_LISTS.isdisjoint(keys))
+    if local and not _SCHEME.match(address):
+        return
+    if name.endswith("Uuid") and _UUID.fullmatch(text):
+        return
+    opened = local or name in _ADDRESS_KEYS
+    if (_SCRIPT_URL if opened else _SCRIPT_URL_IN_TEXT).match(address):
+        raise _UnshowableError("script_url")
+    yield text
+    decode = unquote_plus if opened or "://" in text else unquote
+    for _ in range(_MAX_DECODES):
+        plain = decode(text)
+        if plain == text:
+            return
+        text = plain
+        yield text
+    raise _UnshowableError("unreadable")
 
 
 def _shown_text(arguments: Mapping[str, Any]) -> str:
-    """Every text of an `obs.request` call that would be seen, one per line."""
-    data = arguments.get("request_data")
-    if not isinstance(data, Mapping):
-        return ""
+    """Every text of an `obs.request` call that could be seen, one per line."""
     found: list[str] = []
-    for key in ("captionText", *_SHOWN_BLOCKS):
-        for text in _strings(data.get(key)):
-            found.append(text)
+    for key, value in arguments.items():
+        if key == "request_type":
+            continue
+        for keys, text in _strings(value):
+            found.extend(_readings(keys, text))
             if len(found) > _MAX_STRINGS:
-                raise _TooMuchError
+                raise _UnshowableError("unreadable")
     return "\n".join(found)
 
 
@@ -162,8 +211,8 @@ class OutgoingGuard:
             guard, surface = self._screen, "screen"
             try:
                 text = _shown_text(arguments)
-            except _TooMuchError:
-                return self._refuse("screen", ("unreadable",))
+            except _UnshowableError as exc:
+                return self._refuse("screen", (exc.kind,))
         else:
             return None
         kinds = guard.check(text).kinds if text else ()
@@ -172,8 +221,8 @@ class OutgoingGuard:
     def _refuse(self, surface: str, kinds: tuple[str, ...]) -> str:
         self._held(surface, kinds)
         return (
-            f"stream_guard: held back, the text holds private data ({', '.join(kinds)}). "
-            "Others can see it. Do not try to say it another way."
+            f"stream_guard: held back ({', '.join(kinds)}). Others could see private data this "
+            "way. Do not try to say it another way."
         )
 
     def _held(self, surface: str, kinds: tuple[str, ...]) -> None:

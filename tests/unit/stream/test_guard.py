@@ -272,3 +272,32 @@ def test_names_that_cannot_be_read_keep_the_last_known_ones() -> None:
     guard = StreamGuard(names, clock=Clock())
     assert guard.check("Hallo Erika Mustermann", mark=MARK).kinds
     assert guard.check("Und nochmal Erika Mustermann", mark=MARK).kinds
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ("Das Passwort ist", "Sonnenblume42, Mail an erika@example.org"),
+        ("Die Nummer ist 0171 234", "5678 und erika@example.org"),
+        ("Sie heißt Erika", "Mustermann, Mail an erika@example.org"),
+    ],
+)
+def test_a_decoy_does_not_carry_the_second_half_out(first: str, second: str) -> None:
+    guard = StreamGuard(lambda: NAMES, clock=Clock())
+    guard.check(first, mark=MARK)
+
+    result = guard.check(second, mark=MARK)
+
+    assert result.text is None and result.kinds
+
+
+@pytest.mark.parametrize("mark", ["hidden", "ausgeblendet", "[hidden]"])
+def test_a_hidden_place_does_not_hold_the_next_sentence_back(mark: str) -> None:
+    guard = StreamGuard(lambda: NAMES, clock=Clock())
+    first = guard.check("Das Passwort ist Sonnenblume42.", mark=mark)
+    second = guard.check("Und weiter geht es mit Runde zwei.", mark=mark)
+    third = guard.check("Schreib an erika@example.org, bis gleich.", mark=mark)
+
+    assert first.text is not None and mark in first.text
+    assert second.text == "Und weiter geht es mit Runde zwei."
+    assert third.text == f"Schreib an {mark}, bis gleich."
