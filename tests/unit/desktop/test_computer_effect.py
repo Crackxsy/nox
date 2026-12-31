@@ -168,39 +168,26 @@ async def test_a_step_with_an_effect_says_so() -> None:
 async def test_a_step_without_an_effect_is_reported_as_failed() -> None:
     rig = await session(Desk())
     answer = await rig.click()
-    assert answer["ok"] is False and answer["effect"] == "unchanged"
-    assert answer["sent"] is True and answer["attempts"] == 1
+    assert answer["ok"] is False and answer["effect"] == "unchanged" and answer["sent"] is True
     assert rig.clicks() == 1  # Nox never repeats a click on its own
-
-
-async def test_the_same_step_is_given_up_after_two_tries() -> None:
-    rig = await session(Desk())
-    await rig.click()
-    rig.look()
-    second = await rig.click(102, 101)
-    assert second["give_up"] is True and second["attempts"] == 2
-    looks = rig.desk.looks
-    rig.look()
-    third = await rig.click()
-    assert third["ok"] is False and third["give_up"] is True and third["sent"] is False
-    assert rig.clicks() == 2 and rig.desk.looks == looks
 
 
 async def test_after_four_useless_steps_the_session_ends() -> None:
     rig = await session(Desk())
-    answers = [await rig.click(x, 100) for x in (100, 200, 300, 400)]
-    assert answers[-1]["session_ended"] is True
+    await rig.click()
+    for _ in range(3):
+        answer = await rig.call("computer.keys", combo="tab")
+    assert answer["session_ended"] is True
     assert not rig.computer.active and rig.desk.revoked == ["grant-1"]
-    assert (await rig.click(600, 100))["ok"] is False and rig.clicks() == 4
+    assert (await rig.click(600, 100))["ok"] is False and rig.clicks() == 1
 
 
 async def test_a_new_session_starts_counting_again() -> None:
     desk = Desk()
     rig = await session(desk)
     await rig.click()
-    await rig.click()
     assert (await rig.start())["ok"]
-    assert (await rig.click())["attempts"] == 1
+    assert (await rig.click())["sent"] is True and rig.clicks() == 2
 
 
 @pytest.mark.parametrize("how", ["stop", "hotkey", "killed"])
@@ -298,70 +285,145 @@ async def test_a_session_ends_when_the_notice_is_gone() -> None:
 # ---- never advise or allow a blind repeat ------------------------------------------------------
 
 
-@pytest.mark.parametrize("what", ["click", "enter"])
-async def test_nox_never_advises_to_repeat_a_click_or_enter(what: str) -> None:
+Step = tuple[str, dict[str, Any]]
+
+#: What sets something off: a click, Enter, Space, delete, paste, a typed character.
+ACTING: list[Step] = [
+    ("computer.pointer", {"action": "click", "x": 100, "y": 100}),
+    ("computer.pointer", {"action": "click", "x": 600, "y": 400}),
+    ("computer.pointer", {"action": "double_click", "x": 600, "y": 400}),
+    ("computer.pointer", {"action": "right_click", "x": 600, "y": 400}),
+    ("computer.keys", {"combo": "enter"}),
+    ("computer.keys", {"combo": "shift+enter"}),
+    ("computer.keys", {"combo": "space"}),
+    ("computer.keys", {"combo": "delete"}),
+    ("computer.keys", {"combo": "backspace"}),
+    ("computer.keys", {"combo": "ctrl+v"}),
+    ("computer.keys", {"combo": "shift+insert"}),
+    ("computer.keys", {"combo": "a"}),
+]
+FREE: list[Step] = [
+    ("computer.keys", {"combo": "tab"}),
+    ("computer.keys", {"combo": "down"}),
+    ("computer.pointer", {"action": "scroll", "amount": -3}),
+    ("computer.pointer", {"action": "move", "x": 600, "y": 400}),
+]
+
+
+def _name(step: Step) -> str:
+    return "-".join(str(value) for value in step[1].values())
+
+
+@pytest.mark.parametrize("what", ["click", "enter", "delete", "ctrl+v"])
+async def test_nox_never_advises_to_repeat_what_sets_something_off(what: str) -> None:
     rig = await session(Desk())
-    answer = (
-        await rig.click() if what == "click" else await rig.call("computer.keys", combo="enter")
-    )
+    answer = await rig.click() if what == "click" else await rig.call("computer.keys", combo=what)
     assert "do not repeat" in answer["error"] and "look at the screen" in answer["error"]
     assert "once more" not in answer["error"]
 
 
-async def test_an_identical_click_needs_a_new_look() -> None:
+@pytest.mark.parametrize("step", ACTING, ids=_name)
+async def test_after_no_effect_nothing_is_set_off_without_a_look(step: Step) -> None:
     rig = await session(Desk())
     await rig.click()
-    for action in ("click", "double_click"):
-        again = await rig.call("computer.pointer", action=action, x=101, y=100)
-        assert again["ok"] is False and again["sent"] is False and again["look_first"] is True
-    assert rig.clicks() == 1
+    sent = len(rig.desk.events)
+    name, arguments = step
+    answer = await rig.call(name, **arguments)
+    assert answer["ok"] is False and answer["sent"] is False and answer["look_first"] is True
+    assert len(rig.desk.events) == sent  # not even the pointer moved
     rig.look()
-    assert (await rig.click())["sent"] is True and rig.clicks() == 2
+    assert (await rig.call(name, **arguments))["sent"] is True
 
 
-@pytest.mark.parametrize("combo", ["enter", "space"])
-async def test_enter_after_an_unchanged_click_needs_a_look(combo: str) -> None:
-    """The focus may be on the very button that was just clicked."""
+@pytest.mark.parametrize("first", ["enter", "delete", "ctrl+v", "a"])
+async def test_a_key_that_showed_nothing_blocks_the_click_too(first: str) -> None:
+    rig = await session(Desk())
+    await rig.call("computer.keys", combo=first)
+    assert (await rig.click(600, 400))["look_first"] is True and rig.clicks() == 0
+
+
+@pytest.mark.parametrize("step", FREE, ids=_name)
+async def test_moving_around_stays_free(step: Step) -> None:
     rig = await session(Desk())
     await rig.click()
-    answer = await rig.call("computer.keys", combo=combo)
-    assert answer["sent"] is False and answer["look_first"] is True and rig.keys_sent() == 0
-    rig.look()
-    assert (await rig.call("computer.keys", combo=combo))["sent"] is True
+    name, arguments = step
+    answer = await rig.call(name, **arguments)
+    assert "look_first" not in answer and (answer["ok"] or answer["sent"])
 
 
-async def test_the_same_enter_is_not_sent_again_without_a_look() -> None:
+async def test_a_free_step_that_showed_nothing_blocks_nothing() -> None:
     rig = await session(Desk())
-    await rig.call("computer.keys", combo="enter")
-    assert (await rig.call("computer.keys", combo="enter"))["sent"] is False
-    assert rig.keys_sent() == 1
+    await rig.call("computer.keys", combo="tab")
+    assert (await rig.click())["sent"] is True
 
 
-async def test_another_steps_effect_does_not_unblock_the_click() -> None:
+async def test_a_visible_effect_frees_again() -> None:
     desk = Desk()
     rig = await session(desk)
     await rig.click()
     desk.reacts = True
     assert (await rig.call("computer.keys", combo="tab"))["effect"] == "changed"
-    assert (await rig.click())["sent"] is False and rig.clicks() == 1
+    assert (await rig.click())["sent"] is True and rig.clicks() == 2
 
 
-async def test_a_click_without_a_point_counts_where_the_pointer_is() -> None:
+async def test_every_look_starts_all_counts_again() -> None:
     rig = await session(Desk())
+    for _ in range(6):  # more than any count allows without a look in between
+        assert (await rig.click())["sent"] is True
+        rig.look()
+    assert rig.clicks() == 6 and rig.computer.active
+
+
+# ---- where nothing can be checked ----------------------------------------------------------------
+
+
+async def unchecked() -> Rig:
+    rig = Rig(Desk(), check=False)
+    assert (await rig.start())["ok"]
+    return rig
+
+
+@pytest.mark.parametrize("step", [ACTING[0], ACTING[4], ACTING[7], ACTING[9]], ids=_name)
+async def test_unchecked_the_same_thing_is_sent_twice_in_a_row_and_no_more(step: Step) -> None:
+    rig = await unchecked()
+    name, arguments = step
+    for _ in range(2):
+        assert (await rig.call(name, **arguments))["sent"] is True
+    await rig.call("computer.pointer", action="move", x=30, y=40)  # a move changes nothing
+    third = await rig.call(name, **arguments)
+    assert third["ok"] is False and third["sent"] is False and third["give_up"] is True
+    rig.look()
+    assert (await rig.call(name, **arguments))["sent"] is True
+
+
+@pytest.mark.parametrize("between", [FREE[0], FREE[2], ACTING[1], ACTING[4]], ids=_name)
+async def test_unchecked_another_step_in_between_keeps_work_going(between: Step) -> None:
+    rig = await unchecked()
+    for _ in range(4):
+        assert (await rig.click())["sent"] is True
+        assert (await rig.call(between[0], **between[1]))["sent"] is True
+
+
+async def test_unchecked_typing_characters_is_not_limited() -> None:
+    rig = await unchecked()
+    for combo in ("a", "a", "a", "backspace", "backspace", "backspace"):
+        assert (await rig.call("computer.keys", combo=combo))["sent"] is True
+
+
+async def test_unchecked_a_click_without_a_point_counts_where_the_pointer_is() -> None:
+    rig = await unchecked()
 
     async def move(x: int, y: int) -> None:
         await rig.call("computer.pointer", action="move", x=x, y=y)
 
-    async def here() -> dict[str, Any]:
-        return await rig.call("computer.pointer", action="click")
+    async def here() -> bool:
+        return bool((await rig.call("computer.pointer", action="click"))["sent"])
 
     await move(100, 100)
-    await here()
+    assert await here() and await here()
+    assert (await rig.click(102, 101))["sent"] is False  # the same spot, named
     await move(400, 400)
-    assert (await here())["sent"] is True  # another place, another step
-    await move(100, 100)
-    assert (await here())["sent"] is False
-    assert (await rig.click(100, 100))["sent"] is False and rig.clicks() == 2
+    assert await here()  # another spot
 
 
 # ---- the picture before is taken with the pointer in place --------------------------------------
@@ -397,7 +459,9 @@ async def test_a_click_here_is_dropped_when_the_pointer_was_moved_meanwhile() ->
 # ---- typing --------------------------------------------------------------------------------------
 
 
-def typing_rig(monkeypatch: pytest.MonkeyPatch, desk: Desk, steps: Steps | None = None) -> Any:
+def typing_rig(
+    monkeypatch: pytest.MonkeyPatch, desk: Desk, steps: Steps | None = None, *, check: bool = True
+) -> Any:
     async def fake_type(text: str, **_kwargs: Any) -> int:
         desk.events.append(("typed", text))
         desk.seed += 1 if desk.reacts else 0
@@ -430,7 +494,7 @@ def typing_rig(monkeypatch: pytest.MonkeyPatch, desk: Desk, steps: Steps | None 
         probe,  # type: ignore[arg-type]
         set,
         input_guard=computer,
-        check=StepCheck(desk.look, sleep=instant),
+        check=StepCheck(desk.look, sleep=instant) if check else None,
         steps=steps or Steps(looks=desk.mark),
     )
     spec = registry.get("desktop.type_text")
@@ -465,23 +529,21 @@ def typed(desk: Desk) -> int:
     return sum(1 for event in desk.events if event[0] == "typed")
 
 
-async def test_the_same_text_is_not_typed_again_without_a_look(
+async def test_after_a_text_that_showed_nothing_nothing_is_typed_without_a_look(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     desk = Desk()
     type_it, _computer = typing_rig(monkeypatch, desk)
-    first = await type_it()
-    assert "do not repeat" in first["error"]
-    blocked = await type_it()
-    assert blocked["sent"] is False and blocked["look_first"] is True and typed(desk) == 1
+    assert "do not repeat" in (await type_it())["error"]
+    for text in ("hallo", "anders"):
+        blocked = await type_it(text)
+        assert blocked["sent"] is False and blocked["look_first"] is True
+    assert typed(desk) == 1
     desk.seen += 1
-    assert (await type_it())["give_up"] is True
-    desk.seen += 1
-    assert (await type_it())["sent"] is False and typed(desk) == 2
-    assert (await type_it("anders"))["sent"] is True
+    assert (await type_it())["sent"] is True and typed(desk) == 2
 
 
-async def test_typing_with_enter_after_an_unchanged_click_needs_a_look(
+async def test_typing_after_an_unchanged_click_needs_a_look(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     desk = Desk()
@@ -489,7 +551,7 @@ async def test_typing_with_enter_after_an_unchanged_click_needs_a_look(
     rig = await session(desk, steps=steps)
     type_it, _computer = typing_rig(monkeypatch, desk, steps)
     await rig.click()
-    assert (await type_it(press_enter=True))["sent"] is False and typed(desk) == 0
+    assert (await type_it())["look_first"] is True and typed(desk) == 0
 
 
 async def test_typing_counts_towards_the_steps_in_a_row(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -497,12 +559,25 @@ async def test_typing_counts_towards_the_steps_in_a_row(monkeypatch: pytest.Monk
     steps = Steps(looks=desk.mark)
     rig = await session(desk, steps=steps)
     type_it, _computer = typing_rig(monkeypatch, desk, steps)
-    for x in (100, 200, 300):
-        await rig.click(x, 100)
+    for _ in range(3):
+        await rig.call("computer.keys", combo="tab")
     answer = await type_it()
     assert answer["session_ended"] is True and answer["give_up"] is True
     assert not rig.computer.active and desk.revoked == ["grant-1"]
-    assert (await type_it("anders"))["sent"] is False and typed(desk) == 1
+
+
+async def test_unchecked_the_same_text_with_enter_is_sent_twice_and_no_more(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    desk = Desk()
+    type_it, _computer = typing_rig(monkeypatch, desk, Steps(looks=desk.mark), check=False)
+    for _ in range(4):
+        assert (await type_it())["ok"] is True  # without Enter nothing is set off
+    for _ in range(2):
+        assert (await type_it(press_enter=True))["ok"] is True
+    third = await type_it(press_enter=True)
+    assert third["sent"] is False and third["give_up"] is True and typed(desk) == 6
+    assert (await type_it("anders", press_enter=True))["ok"] is True
 
 
 async def test_old_typing_failures_are_forgotten(monkeypatch: pytest.MonkeyPatch) -> None:

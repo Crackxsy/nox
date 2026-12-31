@@ -278,10 +278,11 @@ what is and is not covered.
   while the Nox window on your desktop runs to show the notice.
   **Did it work?** With screen capture switched on (`privacy.capture.screen`, off until you turn it
   on) Nox compares the screen before and after each step, in memory only, and tells you when
-  nothing happened. A click, Enter or text that showed nothing is not sent again before Nox has
-  looked at the screen anew, and never a third time; four steps in a row without an effect end the
-  session. Without screen capture it says that it has not checked. Buttons on web pages cannot be
-  read, so watch what it does there. Details: [`SECURITY.md`](SECURITY.md).
+  nothing happened. After that it clicks, confirms, deletes, pastes and types nothing more until
+  it has looked at the screen anew; four steps in a row without an effect end the session. Without
+  screen capture it says that it has not checked, and sends the same click, Enter or delete at most
+  twice in a row. Buttons on web pages cannot be read, so watch what it does there. Details:
+  [`SECURITY.md`](SECURITY.md).
 - **Opening things** (Windows): "open Spotify" starts an entry of your Start menu, Store apps
   included, and a web address opens in your own browser. Nox asks first and names what will open;
   a name that fits several programs starts none. Uninstallers are left out, and no program gets

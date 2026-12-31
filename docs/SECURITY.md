@@ -280,14 +280,16 @@ target:
   before the first picture, so hovering does not count. A stop, the kill switch or the hotkey ends
   the looking at once.
 
-  **No blind repeats.** A click, Enter or a text that showed nothing may still have arrived, so Nox
-  never repeats it and never advises to. The same one is only sent again after the model has looked
-  at a newer picture of the screen (`screen.capture`, then `vision.describe`), and until then no
-  Enter or Space follows either. Whatever showed nothing twice is not sent a third time; four
-  useless steps in a row, typing included, end the session. A new session, which the user has to
-  allow, starts the count again; without one, typing failures are forgotten after ten minutes.
-  Nox sets per-monitor DPI awareness when the core or a node starts, so a move and the click after
-  it mean the same point.
+  **No blind repeats.** A click, a key or a text that showed nothing may still have arrived, so Nox
+  never repeats it and never advises to. After one, nothing that sets something off is sent -
+  click, Enter, Space, delete, paste or typing, anywhere - until the model has looked at a newer
+  picture of the screen (`screen.capture`, then `vision.describe`); Tab, arrows, scrolling and
+  moving the pointer stay free. A visible effect or such a look starts all counts again. Where
+  nothing can be checked, the same click, Enter, Space, delete, paste or text with Enter is sent
+  at most twice in a row. Four steps in a row that showed nothing, typing included, end the
+  session. Without a session, what typing left behind is forgotten after ten minutes. Nox sets
+  per-monitor DPI awareness when the core or a node starts, so a move and the click after it mean
+  the same point.
 
   The user ends the session with the stop hotkey, which this module never sends, and then answers. Every
   combination with the Windows key, Ctrl+Esc, Alt+Tab, Alt+Esc, Alt+Space, Ctrl+Alt+Del,

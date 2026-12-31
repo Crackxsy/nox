@@ -28,7 +28,6 @@ from nox.desktop.boundary import BoundaryError, check_process
 from nox.desktop.effect import (
     IN_A_ROW,
     LOOK_FIRST,
-    SAME_STEP,
     Baseline,
     Step,
     StepCheck,
@@ -326,27 +325,28 @@ _FORGET_S = 600.0
 
 
 def _typed_answer(
-    answer: dict[str, Any], verdict: Verdict, steps: Steps, step: Step
+    answer: dict[str, Any], verdict: Verdict | None, steps: Steps, step: Step, enters: bool
 ) -> dict[str, Any]:
-    """The answer with what was seen; a text without an effect counts like a useless click."""
-    if verdict.stopped:
+    """The answer with what was seen (`verdict` None: this device does not look). A text that
+    showed nothing counts like a useless click; one with Enter is limited like a click while it
+    cannot be checked."""
+    if verdict is not None and verdict.stopped:
         error = f"{verdict.stopped}; the text had been sent, its effect was not checked"
         return {**answer, "ok": False, "effect": "unknown", "sent": True, "error": error}
-    if verdict.effect == "changed":
-        steps.record(step, "changed")
+    effect = "unknown" if verdict is None else verdict.effect
+    steps.record(step, effect, acts=True, limited=enters, lasts_s=_FORGET_S)
+    if verdict is None:
+        return answer
+    if effect == "changed":
         return {**answer, "effect": "changed", "sent": True}
-    if verdict.effect == "unknown":
+    if effect == "unknown":
         note = "whether it arrived was not checked"
         return {**answer, "effect": "unknown", "sent": True, "why": verdict.why, "note": note}
-    steps.record(step, "unchanged", commits=True, lasts_s=_FORGET_S)
-    tries = steps.failures(step)
     answer = {
         **answer,
         "ok": False,
         "effect": "unchanged",
         "sent": True,
-        "attempts": tries,
-        "give_up": tries >= SAME_STEP,
         "error": "the text was sent but nothing visibly changed, though it may have arrived; do "
         "not repeat it - look at the screen again first (screen.capture, then vision.describe)",
     }
@@ -398,14 +398,13 @@ def _build_type(
         if refusal is not None:
             log.info("desktop.type_refused", pid=window.pid, reason=refusal)
             return {"ok": False, "error": refusal}
-        # The same text into the same window: only as often as a click. A digest, not the text.
+        # Which text into which window, as a digest and not the text itself.
         digest = hashlib.sha256(ref.text.encode("utf-8", "surrogatepass")).hexdigest()
         step: Step = ("type", str(window.handle), digest)
-        refusal = steps.refusal(step, enter=enters)
+        refusal = steps.refusal(step, acts=True)
         if refusal:
             answer = {"ok": False, "sent": False, "error": refusal}
-            if refusal == LOOK_FIRST:
-                answer["look_first"] = True
+            answer["look_first" if refusal == LOOK_FIRST else "give_up"] = True
             return answer
         if not probe.focus(window.handle):
             return {
@@ -473,7 +472,7 @@ def _build_type(
             guard.mark_input()
             guard.finish_typing()
         answer = {"ok": True, "window": _as_dict(window, zone_of), "characters": typed}
-        return answer if verdict is None else _typed_answer(answer, verdict, steps, step)
+        return _typed_answer(answer, verdict, steps, step, enters)
 
     return ToolSpec(
         name="desktop.type_text",

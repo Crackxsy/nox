@@ -12,11 +12,12 @@ than a blinking text cursor.
 The looking is bounded (`DELAYS_S`, `GRAB_TIMEOUT_S`) and asks `stopped` in short intervals, so a
 stop ends it at once.
 
-`Steps` bounds the trying, for computer use and typing together. A click, Enter or a text that
-showed nothing may still have arrived (a "Send" that answers slowly), so it is never repeated
-blindly: only after the model has looked at a newer picture of the screen, and until then no Enter
-follows it either. A step that had no effect twice is not sent again at all, and after `IN_A_ROW`
-such steps in a row the caller gives up.
+`Steps` bounds the trying, for computer use and typing together. A click, key or text that showed
+nothing may still have arrived (a "Send" that answers slowly), so after one nothing that sets
+something off is sent until the model has looked at a newer picture of the screen. A visible
+effect or such a look starts all counts again. Where no effect can be checked, the same click,
+Enter or delete is sent only `UNCHECKED_TIMES` in a row; and after `IN_A_ROW` steps in a row that
+showed nothing the caller gives up.
 """
 
 from __future__ import annotations
@@ -25,7 +26,7 @@ import asyncio
 import math
 import time
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Literal
 
 from nox.core.logging import get_logger
@@ -33,10 +34,9 @@ from nox.core.logging import get_logger
 log = get_logger(__name__)
 
 __all__ = [
-    "GIVEN_UP",
     "IN_A_ROW",
     "LOOK_FIRST",
-    "SAME_STEP",
+    "UNCHECKED_TIMES",
     "SETTLE_S",
     "Baseline",
     "Effect",
@@ -69,20 +69,21 @@ SETTLE_S = 0.6
 GRAB_TIMEOUT_S = 3.0
 #: How often `stopped` is asked while waiting.
 POLL_S = 0.05
-#: Tries of one step without a visible effect, and such steps in a row, before giving up.
-SAME_STEP = 2
+#: Steps without a visible effect in a row before giving up.
 IN_A_ROW = 4
-#: After this long without another useless step the count in a row starts again.
-ROW_LASTS_S = 600.0
+#: How often the same click, Enter or delete is sent in a row while its effect cannot be checked.
+UNCHECKED_TIMES = 2
 #: Clicks this close to each other are the same step.
 NEAR_PX = 8
 
-_LOOK = "look at the screen again first (screen.capture, then vision.describe)"
-GIVEN_UP = (
-    "this step had no visible effect twice, so it is not sent again; tell the user what you tried"
+LOOK_FIRST = (
+    "not sent: the last step showed no visible effect and may still have arrived; look at the "
+    "screen again first (screen.capture, then vision.describe)"
 )
-LOOK_FIRST = f"not sent: the last try showed no visible effect and may still have arrived; {_LOOK}"
-_WORN_OUT = "not sent: several steps in a row had no visible effect; tell the user what you tried"
+_NOT_AGAIN = (
+    "not sent: this has been sent twice in a row and its effect cannot be checked; do not repeat "
+    "it - tell the user, or do something else"
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -275,17 +276,9 @@ def _never_looked() -> Looked:
     return lambda: False
 
 
-@dataclass(frozen=True, slots=True)
-class _Failure:
-    step: Step
-    commits: bool
-    looked: Looked
-    until: float
-
-
 @dataclass(slots=True)
 class Steps:
-    """Which steps had no visible effect. One for computer use and typing together."""
+    """What showed nothing lately. One for computer use and typing together."""
 
     looks: Looks = _never_looked
     clock: Callable[[], float] = time.monotonic
@@ -293,53 +286,55 @@ class Steps:
     #: one was open.
     on_worn_out: Callable[[], bool] = lambda: False
     in_a_row: int = 0
-    _row_until: float = math.inf
-    _failed: list[_Failure] = field(default_factory=list)
-    #: Set by a click or Enter that showed nothing, until something else has an effect.
-    _doubt: Looked | None = None
+    #: Set by something that showed nothing although it sets something off.
+    _blocked: bool = False
+    #: The last step that could not be checked, and how often it was sent in a row.
+    _unchecked: tuple[Step, int] | None = None
+    _looked: Looked | None = None
+    _until: float = math.inf
 
-    def _same_as(self, step: Step) -> list[_Failure]:
-        now = self.clock()
-        if self._row_until <= now:
-            self.in_a_row, self._doubt = 0, None
-        self._failed = [failure for failure in self._failed if failure.until > now]
-        return [failure for failure in self._failed if _same(failure.step, step)]
+    def _forget_when_due(self) -> None:
+        if (self._looked is not None and self._looked()) or self.clock() >= self._until:
+            self.clear()
 
-    def failures(self, step: Step) -> int:
-        return len(self._same_as(step))
+    def _times(self, step: Step) -> int:
+        if self._unchecked is None or not _same(self._unchecked[0], step):
+            return 0
+        return self._unchecked[1]
 
-    def used_up(self, step: Step) -> bool:
-        return self.failures(step) >= SAME_STEP
-
-    def refusal(self, step: Step, *, enter: bool = False) -> str:
-        """Why this step is not sent, or "". `enter`: it presses Enter or Space."""
-        same = self._same_as(step)
-        if len(same) >= SAME_STEP:
-            return GIVEN_UP
-        if same and same[-1].commits and not same[-1].looked():
+    def refusal(self, step: Step, *, acts: bool) -> str:
+        """Why this step is not sent, or "". `acts`: it sets something off (a click, Enter,
+        Space, delete, paste, a typed text); moving around is always free."""
+        self._forget_when_due()
+        if not acts:
+            return ""
+        if self._blocked:
             return LOOK_FIRST
-        if enter and self._doubt is not None and not self._doubt():
-            return LOOK_FIRST
-        if self.in_a_row >= IN_A_ROW and not self._failed[-1].looked():
-            return _WORN_OUT
-        return ""
+        return _NOT_AGAIN if self._times(step) >= UNCHECKED_TIMES else ""
 
     def record(
-        self, step: Step, effect: Effect, *, commits: bool = False, lasts_s: float = math.inf
+        self,
+        step: Step,
+        effect: Effect,
+        *,
+        acts: bool = False,
+        limited: bool = False,
+        lasts_s: float = math.inf,
     ) -> None:
-        """`commits`: a click, Enter or a text. `lasts_s`: how long the failure is remembered."""
+        """What became of a sent step. `limited`: a click, Enter, delete or paste, which is not
+        repeated for ever while unchecked. `lasts_s`: how long this is remembered."""
         if effect == "changed":
-            self._failed = [failure for failure in self._failed if not _same(failure.step, step)]
-            self.in_a_row, self._doubt = 0, None
-        elif effect == "unchanged":
-            looked = self.looks()
-            self._failed.append(_Failure(step, commits, looked, self.clock() + lasts_s))
+            self.clear()
+            return
+        self._forget_when_due()
+        self._unchecked = (step, self._times(step) + 1) if limited else None
+        if effect == "unchanged":
             self.in_a_row += 1
-            self._row_until = self.clock() + ROW_LASTS_S
-            if commits:
-                self._doubt = looked
+            self._blocked = self._blocked or acts
+        self._looked = self.looks()
+        self._until = self.clock() + lasts_s
 
     def clear(self) -> None:
-        """A new session the user allowed."""
-        self._failed.clear()
-        self.in_a_row, self._doubt = 0, None
+        """An effect, a new look, or a new session the user allowed."""
+        self.in_a_row, self._blocked, self._unchecked = 0, False, None
+        self._looked, self._until = None, math.inf

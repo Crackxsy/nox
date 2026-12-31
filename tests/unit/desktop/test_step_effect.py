@@ -164,28 +164,36 @@ async def test_a_grab_that_takes_too_long_is_given_up() -> None:
 # ---- counting the tries --------------------------------------------------------------------------
 
 
-def test_the_same_step_without_effect_is_tried_twice_and_no_more() -> None:
+CLICK = ("click", 100, 100, "")
+
+
+def test_a_step_that_showed_nothing_blocks_all_that_sets_something_off() -> None:
     steps = Steps()
-    step = ("click", 100, 100, 0)
+    steps.record(CLICK, "unchanged", acts=True)
+    assert steps.refusal(("keys", "delete"), acts=True)
+    assert steps.refusal(("keys", "tab"), acts=False) == ""
+
+
+def test_an_effect_or_a_look_starts_all_counts_again() -> None:
+    seen = [0]
+    steps = Steps(looks=lambda: lambda before=seen[0]: seen[0] > before)
+    steps.record(CLICK, "unchanged", acts=True)
+    steps.record(("keys", "tab"), "changed")
+    assert steps.refusal(CLICK, acts=True) == "" and steps.in_a_row == 0
+    steps.record(CLICK, "unchanged", acts=True)
+    seen[0] += 1
+    assert steps.refusal(CLICK, acts=True) == "" and steps.in_a_row == 0
+
+
+def test_unchecked_only_the_same_step_in_a_row_is_limited() -> None:
+    steps = Steps()
     for _ in range(2):
-        assert not steps.used_up(step)
-        steps.record(step, "unchanged")
-    assert steps.used_up(("click", 105, 96, 0))  # a few pixels beside it is the same step
-    assert not steps.used_up(("click", 300, 100, 0))
-    assert not steps.used_up(("right_click", 100, 100, 0))
-
-
-def test_only_a_visible_effect_gives_new_tries() -> None:
-    steps = Steps()
-    step = ("click", 1, 1, 0)
-    steps.record(step, "unchanged")
+        assert steps.refusal(CLICK, acts=True) == ""
+        steps.record(CLICK, "unknown", acts=True, limited=True)
+    assert steps.refusal(("click", 105, 96, ""), acts=True)  # a few pixels beside it
+    assert steps.refusal(("click", 300, 100, ""), acts=True) == ""
     steps.record(("keys", "tab"), "unknown")
-    steps.record(step, "unchanged")
-    assert steps.used_up(step) and steps.in_a_row == 2
-    steps.record(("keys", "enter"), "changed")
-    assert steps.used_up(step) and steps.in_a_row == 0  # another step's effect is not its own
-    steps.record(step, "changed")
-    assert not steps.used_up(step)
+    assert steps.refusal(CLICK, acts=True) == ""
 
 
 async def test_the_screen_may_settle_before_the_first_picture() -> None:
@@ -203,13 +211,10 @@ async def test_the_screen_may_settle_before_the_first_picture() -> None:
     assert baseline.frames is not None and taken_after[0] >= 0.59
 
 
-def test_a_worn_out_count_does_not_block_typing_for_ever() -> None:
+def test_a_block_with_a_time_limit_runs_out() -> None:
     now = [0.0]
     steps = Steps(clock=lambda: now[0])
-    for x in (100, 200, 300, 400):
-        steps.record(("click", x, 1, ""), "unchanged", commits=True)
-    text = ("type", "7", "digest")
-    assert steps.refusal(text)
-    now[0] = 3600.0
-    assert steps.refusal(text, enter=True) == ""
-    assert steps.refusal(("click", 100, 1, ""))  # that click still needs a new look
+    steps.record(("type", "7", "digest"), "unchanged", acts=True, lasts_s=600.0)
+    assert steps.refusal(CLICK, acts=True)
+    now[0] = 601.0
+    assert steps.refusal(CLICK, acts=True) == ""
