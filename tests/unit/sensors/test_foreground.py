@@ -244,3 +244,29 @@ async def test_a_switch_to_private_while_a_sample_is_taken_keeps_the_title_out(
 
     assert state.get("user.window_title") == ""
     assert all("Entwurf" not in str(event.payload) for event in bus.published)
+
+
+async def test_a_switch_to_private_while_the_title_is_written_keeps_it_off_the_event(
+    probe: FakeWin32Probe, bus: FakeBus, state: FakeState, privacy: PrivacyService
+) -> None:
+    sensor = ForegroundSensor(probe, bus, state, privacy)
+    update = state.update
+
+    async def switched_meanwhile(path: str, value: object, *, reason: str = "") -> int:
+        version = await update(path, value, reason=reason)
+        if path == "user.window_title" and value:
+            await privacy.set_mode(PrivacyMode.PRIVATE)
+        return version
+
+    state.update = switched_meanwhile  # type: ignore[method-assign]
+    probe.set_foreground("Entwurf Muster - Editor", "editor.exe")
+    await sensor.poll()
+
+    changed = [e for e in bus.published if e.name == E.SENSOR_FOREGROUND_CHANGED]
+    assert [e.payload for e in changed] == [{"process": "editor.exe", "title": ""}]
+    assert state.get("user.window_title") == ""
+
+    state.update = update  # type: ignore[method-assign]
+    await privacy.set_mode(PrivacyMode.BALANCED)
+    await sensor.poll()  # the same window: the title is taken again
+    assert state.get("user.window_title") == "Entwurf Muster - Editor"

@@ -4,6 +4,7 @@ state nor anywhere in the checkpoint history."""
 from __future__ import annotations
 
 import sqlite3
+import time
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -197,3 +198,31 @@ async def test_no_title_stays_in_the_database_files(tmp_path: Path, bus: AsyncEv
         assert b"Quastenflosser" not in data, name
     await manager.close()
     database.close()
+
+
+async def test_a_busy_write_ahead_log_is_emptied_with_a_later_checkpoint(
+    tmp_path: Path, db: Database, repo: StateCheckpointRepository, bus: AsyncEventBus
+) -> None:
+    manager = NoxStateManager(bus, repo, checkpoint_interval_s=10)
+    await _sampled(manager)
+    reader = sqlite3.connect(tmp_path / "nox.db", isolation_level=None)
+    reader.execute("BEGIN")
+    reader.execute("SELECT COUNT(*) FROM state_checkpoints").fetchone()  # holds the old pages
+    wal = tmp_path / "nox.db-wal"
+    before = db.execute("PRAGMA busy_timeout").fetchone()[0]
+
+    started = time.monotonic()
+    await manager.update("privacy.mode", "private", reason="privacy.set")  # must not raise
+
+    assert time.monotonic() - started < 2.0  # the core is not held up for the busy timeout
+    assert TITLE.encode() in wal.read_bytes()  # noqa: ASYNC240 - a test reading a file
+    assert db.execute("PRAGMA busy_timeout").fetchone()[0] == before
+
+    reader.close()
+    await manager.update("voice.listening", True)
+    await manager.checkpoint(immediate=True)
+
+    for path in (wal, tmp_path / "nox.db"):
+        assert TITLE.encode() not in path.read_bytes(), path.name  # noqa: ASYNC240
+        assert OLDER.encode() not in path.read_bytes(), path.name  # noqa: ASYNC240
+    await manager.close()
