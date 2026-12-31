@@ -194,6 +194,15 @@ describe('the first run: what Nox remembers', () => {
   });
 });
 
+describe('the first run: what it promises about backups', () => {
+  it.each([
+    ['de', /14 Tage.*länger/],
+    ['en', /14 days.*longer/],
+  ] as const)('does not call 14 days the limit (%s)', (lang, truth) => {
+    expect(translator(lang)('first_mem_backup')).toMatch(truth);
+  });
+});
+
 describe('the first run in English', () => {
   it('asks and explains in English', async () => {
     const en = translator('en');
