@@ -54,8 +54,9 @@ hosts, terminals and shells - typing a command there would sidestep the shell to
 permissions. A window whose program cannot be read is treated as off limits.
 
 **One program per session.** `computer.session_start` names it, the confirmation shows it, and
-nothing goes into a window of another one. Another program coming to the front after the first
-action ends the session; before that the action is only refused.
+nothing goes into a window of another one. A store app's window belongs to the Windows frame
+host; the app's own process inside it is what counts. Another program coming to the front after the
+first action ends the session; before that the action is only refused.
 
 **Steps that cannot be taken back stay with the user.** Shift+Delete and the send shortcut
 Ctrl+Enter are never pressed, nor is Alt with a character (a button's shortcut). A character
@@ -69,6 +70,7 @@ title) and does not close it.
 **Releasing keys respects the game rule too.** Keys that were pressed are released in a `finally`,
 but not into a game: if a game came to the foreground or started meanwhile, the key-ups are
 skipped and logged, and the session ends (the user's next physical key press clears the state).
+The same holds for a mouse button that is down when an action is cut short.
 """
 
 from __future__ import annotations
@@ -84,6 +86,7 @@ from typing import Any, Literal, Protocol
 
 from nox.core.globbing import value_matches
 from nox.core.logging import get_logger
+from nox.desktop.win32 import FRAME_HOST, hosted_pid
 from nox.security.privacy import BUILTIN_ZONES, ZoneSpec
 
 log = get_logger(__name__)
@@ -119,6 +122,7 @@ MOUSEEVENTF_WHEEL = 0x0800
 MOUSEEVENTF_VIRTUALDESK = 0x4000
 MOUSEEVENTF_ABSOLUTE = 0x8000
 WHEEL_DELTA = 120
+_BUTTON_UPS = {MOUSEEVENTF_LEFTDOWN: MOUSEEVENTF_LEFTUP, MOUSEEVENTF_RIGHTDOWN: MOUSEEVENTF_RIGHTUP}
 SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN = 76, 77, 78, 79
 
 MODIFIERS: dict[str, int] = {"ctrl": 0x11, "alt": 0x12, "shift": 0x10, "win": 0x5B}
@@ -422,7 +426,10 @@ def program_name(name: str) -> str:
     text = name.strip().lower()
     if not text or any(char in text for char in '\\/:*?"<>|'):
         raise ComputerUseError("name the one program the session is for, such as notepad.exe")
-    return text if text.endswith(".exe") else f"{text}.exe"
+    text = text if text.endswith(".exe") else f"{text}.exe"
+    if text == FRAME_HOST:
+        raise ComputerUseError("that program frames every store app; name the app itself")
+    return text
 
 
 def parse_combo(combo: str) -> tuple[list[str], str]:
@@ -533,6 +540,19 @@ def hotkey_down(hotkey: str) -> bool:
     return _keys_down(ctypes.windll.user32, stop_hotkey_vks(hotkey))
 
 
+def _framed(pid: int) -> bool:
+    try:
+        return _process_name(pid).lower() == FRAME_HOST
+    except Exception:  # noqa: BLE001 - unreadable: the zone check refuses it anyway
+        return False
+
+
+def _hosted(handle: int, pid: int) -> int:
+    if sys.platform != "win32" or not hasattr(ctypes, "windll"):
+        return pid
+    return hosted_pid(ctypes.windll.user32, handle, pid)
+
+
 class Win32Sender:
     """`SendInput` for one event at a time, plus the reads the guards need."""
 
@@ -562,7 +582,10 @@ class Win32Sender:
         self._user32.GetWindowThreadProcessId(root, ctypes.byref(pid))
         buffer = ctypes.create_unicode_buffer(512)
         self._user32.GetWindowTextW(root, buffer, 512)
-        return int(pid.value), buffer.value, _window_class(root)
+        owner = int(pid.value)
+        if _framed(owner):
+            owner = hosted_pid(self._user32, root, owner)
+        return owner, buffer.value, _window_class(root)
 
     def window_at(self, x: int, y: int) -> tuple[int, str, str]:
         return self._describe(int(self._user32.WindowFromPoint(wintypes.POINT(x, y))))
@@ -837,6 +860,10 @@ class ComputerUse:
         stray = False
         try:
             if handle is not None:
+                if self._program(pid) == FRAME_HOST:
+                    pid = _hosted(handle, pid)
+                    if in_front and self._program(pid) == FRAME_HOST:
+                        return "cannot tell which app is inside this window; nothing is typed"
                 window = (pid, title, self._window_class(handle))
             if self._is_nox(window):
                 return "that is a Nox window; Nox does not type into itself"
@@ -1037,16 +1064,21 @@ class ComputerUse:
             "right_click": [(MOUSEEVENTF_RIGHTDOWN, 0), (MOUSEEVENTF_RIGHTUP, 0)],
             "scroll": [(MOUSEEVENTF_WHEEL, max(-10, min(10, amount)) * WHEEL_DELTA)],
         }[action]
-        for flags, data in steps:
-            # Before every down, up and wheel event: game, stop key, Nox under the cursor, Nox in
-            # front, a confirmation waiting, a privacy zone or a terminal.
-            guarded = self._event_guard(pointer=True)
-            if flags == MOUSEEVENTF_LEFTDOWN:
-                point = guarded.cursor()
-                button = getattr(guarded, "button_at", None)
-                label = button(*point) if button is not None else ""
-                self._refuse_commit(guarded.window_at(*point), label)
-            guarded.mouse(0, 0, flags, data)
+        held = 0  # the button-up that is still owed
+        try:
+            for flags, data in steps:
+                # Before every down, up and wheel event: game, stop key, Nox under the cursor, Nox
+                # in front, a confirmation waiting, a privacy zone or a terminal.
+                guarded = self._event_guard(pointer=True)
+                if flags == MOUSEEVENTF_LEFTDOWN:
+                    point = guarded.cursor()
+                    button = getattr(guarded, "button_at", None)
+                    label = button(*point) if button is not None else ""
+                    self._refuse_commit(guarded.window_at(*point), label)
+                guarded.mouse(0, 0, flags, data)
+                held = _BUTTON_UPS.get(flags, 0)
+        finally:
+            self._release_button(held)
         self._spend()
         target = "" if x is None else f"{x},{y}"
         self._audit(f"pointer.{action}", target, "ok")
@@ -1094,6 +1126,18 @@ class ComputerUse:
         name = "+".join([*mods, key])
         self._audit("keys", name, "ok")
         return name
+
+    def _release_button(self, up: int) -> None:
+        """Let a button go that is still down, so it does not stay held - never into a game."""
+        if not up or self._sender is None:
+            return
+        game_running = self._game_running() or self._game_in_foreground()
+        if game_running:
+            log.warning("desktop.computer_use_button_up_skipped")
+            self.end_session("a game came to the foreground")
+            return
+        self._last_event = self._clock()
+        self._sender.mouse(0, 0, up)
 
     def _release(self, pressed: list[int]) -> None:
         """Release what was pressed - but never into a game (the rule holds for key-ups too)."""

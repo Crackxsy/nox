@@ -284,6 +284,32 @@ def _build_stop(game_pids: GamePids) -> ToolSpec:
     )
 
 
+def _title_words(title: str) -> list[str]:
+    """A title's words without the marks editors add (unsaved, cut off)."""
+    words = (
+        w.lstrip("*\u25cf\u2022").removesuffix("\u2026").removesuffix("...") for w in title.split()
+    )
+    return [word for word in words if word]
+
+
+def _titled_by_typing(before: str, now: str, text: str) -> bool:
+    """Whether a title changed only because the program names itself after the first line typed:
+    what is new in it is the start of that line. Then the title accepted before typing still says
+    what the window is, and the words the user asked Nox to write are not judged as a window."""
+    old, new = _title_words(before), _title_words(now)
+    shortest = min(len(old), len(new))
+    head = 0
+    while head < shortest and old[head] == new[head]:
+        head += 1
+    tail = 0
+    while tail < shortest - head and old[-1 - tail] == new[-1 - tail]:
+        tail += 1
+    end = len(new) - tail
+    added, leading = " ".join(new[head:end]), " ".join(new[:end])
+    first = next((" ".join(line.split()) for line in text.splitlines() if line.strip()), "")
+    return not added or first.startswith(added) or first.startswith(leading)
+
+
 def _build_type(
     probe: WindowProbe, game_pids: GamePids, guard: InputGuard, zone_of: ZoneOf
 ) -> ToolSpec:
@@ -342,8 +368,13 @@ def _build_type(
             now = next((w for w in probe.windows() if w.handle == window.handle), None)
             if now is None:
                 return "that window is gone"
+            if now.pid != window.pid:
+                return "that window belongs to another program now"
+            title = now.title
+            if _titled_by_typing(window.title, title, ref.text):
+                title = window.title
             reason = guard.typing_refusal(
-                now.pid, now.title, now.handle, in_front=True, press_enter=enter
+                now.pid, title, now.handle, in_front=True, press_enter=enter
             )
             if reason is None:
                 reason = guard.typing_stopped()

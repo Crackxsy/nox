@@ -100,7 +100,7 @@ def test_moving_onto_a_nox_window_is_refused() -> None:
     assert rec.events == []
 
 
-def test_a_nox_window_appearing_between_down_and_up_stops_the_up() -> None:
+def test_a_nox_window_appearing_between_down_and_up_only_releases_the_button() -> None:
     world, rec = World(), Recorder()
     cu = make(world, rec)
 
@@ -110,7 +110,10 @@ def test_a_nox_window_appearing_between_down_and_up_stops_the_up() -> None:
     rec.after_event = dialog_opens
     with pytest.raises(ComputerUseError):
         cu.pointer("click")
-    assert len(rec.events) == 1  # the down went out before the dialog; the up never did
+    # The down went out before the dialog; the button must not stay held (no confirmation
+    # counts while the session is open).
+    assert [event[1] for event in rec.events] == [0x0002, 0x0004]
+    assert cu.blocks_confirmation() is True
 
 
 def test_nothing_is_sent_while_a_confirmation_waits() -> None:

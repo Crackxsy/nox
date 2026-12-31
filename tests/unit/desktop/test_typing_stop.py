@@ -66,8 +66,10 @@ class FakeUser32:
 
 
 class Probe:
+    window: WindowInfo = EDITOR
+
     def windows(self) -> list[WindowInfo]:
-        return [EDITOR]
+        return [self.window]
 
     def focus(self, handle: int) -> bool:
         return True
@@ -99,6 +101,7 @@ class Rig:
     computer: ComputerUse
     user32: FakeUser32
     world: World
+    probe: Probe
 
     async def type(self, text: str = TEXT, **extra: Any) -> dict[str, Any]:
         return await self.handler({"handle": EDITOR.handle, "text": text, **extra})
@@ -131,10 +134,11 @@ def rig(monkeypatch: pytest.MonkeyPatch) -> Rig:
         stopped=lambda: world.killed,
     )
     registry = ToolRegistry()
-    register_desktop_tools(registry, Probe(), lambda: world.games, input_guard=computer)
+    probe = Probe()
+    register_desktop_tools(registry, probe, lambda: world.games, input_guard=computer)
     spec = registry.get("desktop.type_text")
     assert spec is not None
-    return Rig(spec.handler, computer, user32, world)
+    return Rig(spec.handler, computer, user32, world, probe)
 
 
 async def test_a_long_text_goes_out_in_small_blocks_and_arrives_whole(rig: Rig) -> None:
@@ -290,3 +294,65 @@ async def test_ending_computer_use_from_outside_stops_the_typing_too(rig: Rig) -
     answer = await rig.type()
 
     assert answer["ok"] is False and len(rig.user32.blocks) == 2
+
+
+def retitle(rig: Rig, title: Callable[[str], str], **other: Any) -> None:
+    """After each block the window is titled from what has been typed so far."""
+
+    def after(_count: int) -> None:
+        rig.probe.window = EDITOR._replace(title=title(rig.user32.typed), **other)
+
+    rig.user32.after = after
+
+
+@pytest.mark.parametrize(
+    ("first_line", "title"),
+    [
+        ("Meine Bank und das Depot", lambda typed: f"*{typed.splitlines()[0]} - Editor"),
+        ("Nox soll das Passwort nie sehen", lambda typed: f"{typed.splitlines()[0]} - Editor"),
+        ("Kasse machen am Freitag im Verein", lambda typed: f"{typed[:22]}\u2026 - Editor"),
+    ],
+)
+async def test_a_title_made_from_the_typed_text_does_not_stop_the_typing(
+    rig: Rig, first_line: str, title: Callable[[str], str]
+) -> None:
+    text = first_line + "\n" + TEXT[:200]
+    retitle(rig, title)
+
+    answer = await rig.type(text)
+
+    assert answer["ok"] is True and rig.user32.typed == text
+
+
+@pytest.mark.parametrize(
+    "title",
+    ["Online-Banking - Editor", "Posteingang - Mail", "Kasse - Beispielshop", "Nox - Editor"],
+)
+async def test_a_title_that_did_not_come_from_the_text_is_still_judged(
+    rig: Rig, title: str
+) -> None:
+    retitle(rig, lambda _typed: title)
+
+    answer = await rig.type()
+
+    assert answer["ok"] is False and len(rig.user32.blocks) == 1
+
+
+async def test_a_window_that_changes_its_process_gets_nothing_more(rig: Rig) -> None:
+    retitle(rig, lambda _typed: EDITOR.title, pid=999)
+
+    answer = await rig.type()
+
+    assert answer["ok"] is False and len(rig.user32.blocks) == 1
+
+
+async def test_a_protected_program_is_still_refused_whatever_the_title_says(rig: Rig) -> None:
+    def after(_count: int) -> None:
+        rig.computer._process_name = lambda _pid: "keepassxc.exe"
+
+    rig.user32.after = after
+
+    answer = await rig.type()
+
+    assert answer["ok"] is False and "privacy zone" in answer["error"]
+    assert len(rig.user32.blocks) == 1
