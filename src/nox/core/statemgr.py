@@ -271,6 +271,8 @@ class NoxStateManager:
                     expected=NoxState().schema_version,
                 )
                 continue
+            # Whether a game runs is not kept across a restart: the game plugin says it again.
+            restored.system.game_running = False
             async with self._lock:
                 self._state = restored
                 self._last_checkpoint_version = restored.version

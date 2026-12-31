@@ -70,6 +70,8 @@ class RlModeBridge:
         self._unsubs = [
             self._bus.subscribe(E.GAME_DETECTED, self._on_detected),
             self._bus.subscribe(E.GAME_ENDED, self._on_ended),
+            self._bus.subscribe(E.PLUGIN_STOPPED, self._on_plugin_gone),
+            self._bus.subscribe(E.PLUGIN_FAILED, self._on_plugin_gone),
         ]
 
     async def stop(self) -> None:
@@ -83,6 +85,7 @@ class RlModeBridge:
         current = str(self._state.get("assistant.mode") or "companion")
         if current != "rocket_league":
             self._previous_mode = current
+        await self._state.update("system.game_running", True, reason="game.detected")
         reason = self._enter_game_profile()
         # The mode "work" stays: it is what brings the work profile back after a restart.
         entered = current if current == Mode.WORK.value else "rocket_league"
@@ -109,6 +112,7 @@ class RlModeBridge:
         reason = "game.ended"
         if str(self._security.active_profile().id) == "rocket_league":
             reason = self._mode_reason(reason, self._previous_profile or self._guard.baseline())
+        await self._state.update("system.game_running", False, reason="game.ended")
         await self._state.update("assistant.mode", current, reason="game.ended")
         await self._bus.publish(
             Event(
@@ -122,6 +126,11 @@ class RlModeBridge:
             )
         )
         await self._report_failed_switch()
+
+    async def _on_plugin_gone(self, ev: Event) -> None:
+        # A stopped game plugin never says `game.ended`: the next mode switch releases the game.
+        if ev.payload.get("plugin_id") == "rl":
+            await self._state.update("system.game_running", False, reason=ev.name)
 
     async def _report_failed_switch(self) -> None:
         payload, self._switch_failed = self._switch_failed, None

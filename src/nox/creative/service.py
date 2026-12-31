@@ -107,6 +107,11 @@ class CreativeModeService:
         await self._core.bus.publish(
             Event(
                 name=E.SYSTEM_MODE_CHANGED,
-                payload={"previous": previous, "current": current, "reason": "creative"},
+                payload={
+                    "previous": previous,
+                    "current": current,
+                    "reason": "creative",
+                    "game_running": self._core.state.get("system.game_running") is True,
+                },
             )
         )
