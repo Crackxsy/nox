@@ -224,7 +224,7 @@ def _neighbour(address: str, mac: str, iface: str) -> str:
 _HOME_ARP = _neighbour("192.0.2.1", "02:00:00:00:00:01", "eth0")
 
 
-@pytest.mark.parametrize("other", ["br0", "br-1a2b", "vmbr0", "tap0"])
+@pytest.mark.parametrize("other", ["br0", "br-1a2b", "vmbr0"])
 def test_every_router_with_a_hardware_address_counts_whatever_the_adapter(other: str) -> None:
     """Behind a bridge or a virtual switch is where the home router is."""
     routes = _ROUTE_HEADER + _route(other, "198.51.100.1", 50)
@@ -261,7 +261,7 @@ def test_every_router_of_every_physical_default_route_counts(tmp_path: Path) -> 
     store.remember()
     now[0] = Network(gateways=HOME.gateways | CAFE.gateways)
     assert not store.at_home() and store.several
-    store.remember()  # asked for by a person: every one of them
+    store.remember(all_networks=True)  # asked for by a person: every one of them
     assert store.at_home()
     now[0] = CAFE
     assert store.at_home() and not store.several
@@ -301,7 +301,14 @@ def test_windows_counts_every_router_with_a_hardware_address() -> None:
         asked.append(interface)
         return f"02:00:00:00:00:{interface:02x}"
 
-    found = homenet._windows_routers(homenet._windows_default_routes(table), mac_of)
+    names = {
+        3: ["Ethernet", "Example PCIe Controller"],
+        4: ["WLAN", "Example Wireless Adapter"],
+        7: ["vEthernet (External)", "Hyper-V Virtual Ethernet Adapter"],
+    }
+    found = homenet._windows_routers(
+        homenet._windows_default_routes(table), lambda i: names[i], mac_of
+    )
 
     assert asked == [7, 3, 4]
     assert found == ({f"02:00:00:00:00:{i:02x}" for i in (3, 4, 7)}, False)
@@ -310,7 +317,9 @@ def test_windows_counts_every_router_with_a_hardware_address() -> None:
 def test_windows_counts_a_route_without_a_router_as_unread() -> None:
     table = _windows_table(_windows_row(7, 5, "0.0.0.0"), _windows_row(3, 25, "192.0.2.1"))
     found = homenet._windows_routers(
-        homenet._windows_default_routes(table), lambda _i, _h: "02:00:00:00:00:03"
+        homenet._windows_default_routes(table),
+        lambda _i: ["Ethernet", "Example PCIe Controller"],
+        lambda _i, _h: "02:00:00:00:00:03",
     )
     assert found == (set(), True)
 
@@ -334,3 +343,51 @@ def test_the_range_sorts_adapters_like_the_routers(monkeypatch: pytest.MonkeyPat
     assert _adapters(monkeypatch, "198.51.100.7", adapters, {}) == set()
     plain = {"Ethernet 3": ["Ethernet 3", "Example PCIe Controller"]}
     assert _adapters(monkeypatch, "198.51.100.7", adapters, plain) == {"198.51.100.0/24"}
+
+
+@pytest.mark.parametrize(
+    "tunnel", ["tap0", "tun0", "wg0", "ppp0", "utun3", "ipsec0", "tailscale0", "ztabc", "nordvpn"]
+)
+def test_a_default_route_through_a_tunnel_is_unread_whatever_answers(tunnel: str) -> None:
+    """A VPN that replaces the default route brings the same router to every network."""
+    alone = _ROUTE_HEADER + _route(tunnel, "198.51.100.1", 50)
+    arp = _ARP_HEADER + _neighbour("198.51.100.1", "02:00:00:00:00:99", tunnel)
+    assert homenet._linux_gateway_macs(alone, arp) == (set(), True)
+    beside = alone + _route("eth0", "192.0.2.1", 100)
+    assert homenet._linux_gateway_macs(beside, arp + _HOME_ARP) == (set(), True)
+
+
+@pytest.mark.parametrize(
+    "labels",
+    [
+        [],  # nobody can name it
+        ["Ethernet 3", "TAP-Windows Adapter V9"],
+        ["Ethernet 4", "Wintun Userspace Tunnel"],
+        ["Office", "WireGuard Tunnel"],
+        ["Ethernet 5", "Example SSL VPN Virtual Ethernet Adapter"],
+        ["Tailscale", "Tailscale Tunnel"],
+        ["ZeroTier One", "ZeroTier Virtual Port"],
+    ],
+    ids=["unnamed", "tap", "wintun", "wireguard", "vpn", "tailscale", "zerotier"],
+)
+def test_windows_counts_a_tunnel_as_unread_whatever_answers(labels: list[str]) -> None:
+    table = _windows_table(_windows_row(9, 1, "198.51.100.1"))
+    found = homenet._windows_routers(
+        homenet._windows_default_routes(table),
+        lambda _i: labels,
+        lambda _i, _h: "02:00:00:00:00:09",
+    )
+    assert found == (set(), True)
+
+
+def test_more_than_one_network_is_only_saved_once_it_was_said(tmp_path: Path) -> None:
+    now = [Network(gateways=HOME.gateways | CAFE.gateways)]
+    store = _store(tmp_path, now)
+    with pytest.raises(HomeNetworkError) as refused:
+        store.remember()
+    assert refused.value.reason == "several_networks" and store.several
+    assert not store.known()  # nothing was written
+
+    store.remember(all_networks=True)
+    assert store.at_home()
+    store.remember()  # nothing new to save: nothing to say

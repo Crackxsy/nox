@@ -543,6 +543,7 @@ const IPC_REASON_KEYS: Record<string, Key> = {
   paused: 'reason_paused',
   home_network: 'reason_home_network',
   router_unknown: 'reason_router_unknown',
+  several_networks: 'reason_several_networks',
   pin_not_set: 'reason_pin_not_set',
   pin_required: 'reason_pin_required',
   pin_wrong: 'reason_pin_wrong',

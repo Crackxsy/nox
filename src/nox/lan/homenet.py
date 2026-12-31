@@ -1,9 +1,11 @@
 """Which networks are home: the network listener serves only in those.
 
 A network is known by the hardware addresses of its default gateways - an address range alone says
-little, most routers hand out the same ones. Every router of every default route counts, whatever
-the adapter: all must be readable and known, or this is not home. A route that leads to no hardware
-address (a tunnel, dial-up) counts as unreadable. Only where there is no router to ask (macOS) the
+little, most routers hand out the same ones. Every router of every default route counts, also one
+behind a bridge or a virtual switch: all must be readable and known, or this is not home. A route
+through a tunnel or VPN adapter (it brings its router along to every network) or an unnamed one,
+and a route without a hardware address, count as unreadable. Only where there is no router to ask
+(macOS) the
 private address range of the physical adapter holding the default route stands in. Only SHA-256 is
 kept, owner-only, in `lan_home.json` next to Nox's data.
 
@@ -38,6 +40,11 @@ __all__ = ["HOME_FILE", "HomeNetworkError", "HomeNetworks", "Network", "current_
 HOME_FILE = "lan_home.json"
 #: How many networks are kept; the oldest goes first.
 MAX_REMEMBERED = 16
+#: Adapters whose router comes along to every network.
+_TUNNEL = re.compile(
+    r"^(tun|tap|wg|ppp|utun|ipsec|zt)|vpn|wireguard|wintun|tap-windows|tailscale|zerotier",
+    re.IGNORECASE,
+)
 #: Adapters whose address range says nothing about the network: tunnels, VPNs, virtual switches,
 #: containers.
 _VIRTUAL = re.compile(
@@ -94,6 +101,11 @@ def _route_address() -> str | None:
 def _is_physical(labels: Sequence[str]) -> bool:
     """An adapter by what it can be called; one that cannot be named is not taken for physical."""
     return bool(labels) and not any(_VIRTUAL.search(label) for label in labels)
+
+
+def _may_be_a_tunnel(labels: Sequence[str]) -> bool:
+    """A tunnel by what it is called; one that cannot be named may be one."""
+    return not labels or any(_TUNNEL.search(label) for label in labels)
 
 
 def _adapter_labels() -> dict[str, list[str]]:
@@ -162,7 +174,8 @@ def _linux_gateway_macs(routes: str, arp: str) -> tuple[set[str], bool]:
         if len(fields) <= 7 or fields[1] != "00000000" or fields[7] != "00000000":
             continue
         address = socket.inet_ntoa(struct.pack("<L", int(fields[2], 16)))
-        defaults.append(None if int(fields[2], 16) == 0 else (address, fields[0]))
+        hidden = int(fields[2], 16) == 0 or _may_be_a_tunnel([fields[0]])
+        defaults.append(None if hidden else (address, fields[0]))
     return _all_routers(defaults, neighbours.get)
 
 
@@ -178,10 +191,15 @@ def _windows_default_routes(table: bytes) -> list[tuple[int, int]]:
 
 
 def _windows_routers(
-    rows: Iterable[tuple[int, int]], mac_of: Callable[[int, int], str | None]
+    rows: Iterable[tuple[int, int]],
+    labels_of: Callable[[int], Sequence[str]],
+    mac_of: Callable[[int, int], str | None],
 ) -> tuple[set[str], bool]:
     """`_all_routers` of (interface, next hop) rows; next hop 0: the route names no router."""
-    defaults = [(interface, hop) if hop else None for interface, hop in rows]
+    defaults = [
+        (interface, hop) if hop and not _may_be_a_tunnel(labels_of(interface)) else None
+        for interface, hop in rows
+    ]
     return _all_routers(defaults, lambda router: mac_of(*router))
 
 
@@ -239,7 +257,7 @@ def _windows_gateway_macs() -> tuple[set[str], bool]:  # pragma: no cover - Wind
     from ctypes import wintypes  # noqa: PLC0415
 
     iphlpapi = ctypes.WinDLL("iphlpapi")
-    addresses = _windows_adapters()[0]
+    addresses, labels = _windows_adapters()
 
     def mac_of(interface: int, hop: int) -> str | None:
         own = addresses.get(interface, [])
@@ -256,7 +274,7 @@ def _windows_gateway_macs() -> tuple[set[str], bool]:  # pragma: no cover - Wind
         (interface, 0 if hop in addresses.get(interface, []) else hop)  # on-link: no router
         for interface, hop in _windows_default_routes(_windows_table(iphlpapi.GetIpForwardTable))
     ]
-    return _windows_routers(routes, mac_of)
+    return _windows_routers(routes, lambda interface: labels.get(interface, []), mac_of)
 
 
 def _entries(now: Network) -> list[tuple[str, str]]:
@@ -315,13 +333,15 @@ class HomeNetworks:
         # Every one of them: a router nobody confirmed must not come in beside a known one.
         return bool(entries) and all(entry in remembered for entry in entries)
 
-    def remember(self) -> None:
+    def remember(self, *, all_networks: bool = False) -> None:
         """The network this machine is in is home: by its router, or by the address range where
-        there is none to be told. Raises `HomeNetworkError` when nothing could be kept."""
+        there is none to be told. More than one network is only saved with `all_networks`: the
+        person was told. Raises `HomeNetworkError` when nothing could be kept."""
         try:
             now = self._current()
         except _UNREADABLE as exc:
             raise HomeNetworkError("this computer's network could not be read") from exc
+        self.several = len(now.gateways) > 1
         if now.gateway_unread:
             raise HomeNetworkError(
                 "a connection of this computer has no router that can be identified (a VPN, a "
@@ -335,7 +355,15 @@ class HomeNetworks:
                 "no home network to be told apart: connect this computer to your home router "
                 "(not through a VPN or virtual adapter) and pair again"
             )
-        kept = [n for n in self._load() or [] if n not in found] + found
+        before = self._load() or []
+        # Judged on the very networks that get written below.
+        if self.several and not all_networks and any(n not in before for n in found):
+            raise HomeNetworkError(
+                "more than one network is connected, and all of them would be saved as home; "
+                "confirm that, or disconnect the others",
+                reason="several_networks",
+            )
+        kept = [n for n in before if n not in found] + found
         entries = [{"kind": kind, "id": value} for kind, value in kept[-MAX_REMEMBERED:]]
         try:
             write_secret_file(self._path, json.dumps({"networks": entries}))

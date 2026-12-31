@@ -75,6 +75,8 @@ MESSAGES: dict[str, dict[str, str]] = {
         "lässt sich das Heimnetz nicht bestätigen. Das passiert mit VPN, direkter Einwahl\n"
         "(PPPoE) oder Mobilfunk, oder wenn ein Router nicht antwortet. Diese Verbindung\n"
         "trennen, über den Router zu Hause verbinden und noch einmal koppeln.",
+        "several": "Gerade sind mehrere Netze verbunden. Beim Koppeln werden alle als Zuhause\n"
+        "gespeichert.",
         "bad_pin": "Die PIN stimmt nicht.",
         "failed": "Koppeln geht gerade nicht: {error}",
         "pin_prompt": "Sicherheits-PIN",
@@ -144,6 +146,7 @@ MESSAGES: dict[str, dict[str, str]] = {
         "the home network cannot be confirmed. That happens with a VPN, direct dial-up (PPPoE)\n"
         "or mobile data, or when a router does not answer. Disconnect it, connect through your\n"
         "router at home and pair again.",
+        "several": "More than one network is connected. Pairing saves all of them as home.",
         "bad_pin": "That PIN is not right.",
         "failed": "Pairing is not possible right now: {error}",
         "pin_prompt": "Security PIN",
@@ -233,10 +236,14 @@ async def _request(
     pin: str | None,
     text: dict[str, str],
     request: str = "lan.pair.start",
+    *,
+    all_networks: bool = False,
 ) -> dict[str, Any]:
     payload: dict[str, Any] = {"name": name}
     if pin:
         payload["pin"] = pin
+    if all_networks:
+        payload["all_networks"] = True
     return await _call(runtime_dir, request, payload, text)
 
 
@@ -295,17 +302,23 @@ def pair_in_terminal(
     say: Callable[[str], None] = print,
 ) -> None:
     """Ask the core for a code and print it. When the core wants the PIN, `ask_pin(prompt)` is
-    called once and the request repeated with it."""
+    called once and the request repeated with it. When more than one network would become home,
+    that is said first and the request repeated."""
     text = _text(language)
-    try:
-        result = asyncio.run(_request(runtime_dir, name, None, text))
-    except IpcError as exc:
-        if exc.code != ERR_PERMISSION:
-            raise PairingError(_explain(exc, text)) from exc
+    pin: str | None = None
+    all_networks = False
+    while True:
         try:
-            result = asyncio.run(_request(runtime_dir, name, ask_pin(text["pin_prompt"]), text))
-        except IpcError as again:
-            raise PairingError(_explain(again, text)) from again
+            result = asyncio.run(_request(runtime_dir, name, pin, text, all_networks=all_networks))
+            break
+        except IpcError as exc:
+            if exc.details.get("reason") == "several_networks" and not all_networks:
+                say(text["several"])
+                all_networks = True
+            elif exc.code == ERR_PERMISSION and pin is None:
+                pin = ask_pin(text["pin_prompt"])
+            else:
+                raise PairingError(_explain(exc, text)) from exc
     say(render(result, language=language))
 
 

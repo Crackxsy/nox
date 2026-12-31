@@ -93,6 +93,8 @@ SEVERAL_TEXT = (
 class PairStartRequest(BaseModel):
     name: str = Field(default="", max_length=64)
     pin: str | None = Field(default=None, max_length=128)
+    #: The person was told that every connected network becomes home.
+    all_networks: bool = False
 
 
 class UnpairRequest(BaseModel):
@@ -157,7 +159,7 @@ class LanRuntime:
     warning: str = ""
     #: Closed because this is not a home network.
     paused: bool = False
-    #: More than one router is connected (said with the pause: confirming covers all of them).
+    #: More than one router is connected (said before pairing: it makes all of them home).
     several: bool = False
     listener: LanListener | None = None
     tasks: set[asyncio.Task[None]] = field(default_factory=set)
@@ -312,12 +314,15 @@ class LanListener:
             if not await self._hold_if_away() and was_paused:
                 await self._renew()
 
-    async def adopt_network(self) -> None:
+    async def adopt_network(self, *, all_networks: bool = False) -> None:
         """Its owner, at this computer, pairs a device here: this network is home from now on.
         Raises `HomeNetworkError` when it cannot be kept."""
         if self._home is None or not self._runtime.enabled:
             return
-        await asyncio.to_thread(self._home.remember)
+        try:
+            await asyncio.to_thread(self._home.remember, all_networks=all_networks)
+        finally:  # a refusal for several networks is shown with them
+            self._runtime.several = self._home.several
         await self.check_network()
 
     async def watch(self, interval_s: float = HOME_CHECK_S) -> None:
@@ -584,7 +589,7 @@ def _register_requests(core: Any, runtime: LanRuntime) -> None:
             "enabled": runtime.enabled,
             "running": runtime.running,
             "paused": runtime.paused,
-            "several": runtime.paused and runtime.several,
+            "several": runtime.several,
             "error": runtime.error if local else ("unavailable" if runtime.error else ""),
             "warning": (runtime.pause_text() if runtime.paused else runtime.warning)
             if local
@@ -622,7 +627,7 @@ def _register_requests(core: Any, runtime: LanRuntime) -> None:
         await authorize(ctx, p.pin, "lan.pair", local_needs_pin=True)
         if local and runtime.listener is not None:
             try:
-                await runtime.listener.adopt_network()
+                await runtime.listener.adopt_network(all_networks=p.all_networks)
             except HomeNetworkError as exc:
                 # No code without it: pairing would look done and the network stay unconfirmed.
                 raise IpcError(

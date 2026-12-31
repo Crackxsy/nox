@@ -323,7 +323,9 @@ class Home:
     def at_home(self) -> bool:
         return self.here or not self.remembered
 
-    def remember(self) -> None:
+    def remember(self, *, all_networks: bool = False) -> None:
+        if self.several and not all_networks:
+            raise HomeNetworkError("more than one network", reason="several_networks")
         self.adopted += 1
         self.remembered = self.here = True
 
@@ -491,7 +493,7 @@ async def test_a_paired_device_cannot_declare_a_network_home(runtime: LanRuntime
 
 async def test_a_pairing_whose_network_cannot_be_kept_is_refused(runtime: LanRuntime) -> None:
     class Unwritable(Home):
-        def remember(self) -> None:
+        def remember(self, **_kw: Any) -> None:
             raise HomeNetworkError("the home network could not be saved")
 
     home = Unwritable(known=False)
@@ -650,7 +652,7 @@ async def test_a_refused_confirmation_says_why_and_how_many_networks_there_are(
     runtime: LanRuntime,
 ) -> None:
     class Unread(Home):
-        def remember(self) -> None:
+        def remember(self, **_kw: Any) -> None:
             raise HomeNetworkError("no router", reason="router_unknown")
 
     home = Unread(at_home=False)
@@ -663,4 +665,41 @@ async def test_a_refused_confirmation_says_why_and_how_many_networks_there_are(
         await handlers["lan.pair.start"](_HERE, PairStartRequest())
 
     assert refused.value.details == {"reason": "router_unknown"}
+    assert (await handlers["lan.status"](_HERE, EmptyRequest()))["several"] is True
+
+
+async def test_more_than_one_network_is_told_without_a_pause_and_confirmed_before_saving(
+    runtime: LanRuntime,
+) -> None:
+    built: list[FakeServer] = []
+    home = Home()
+    home.several = True
+    runtime.listener = homed(runtime, home, built)
+    await runtime.listener.start()
+    handlers = _asked(runtime)
+
+    status = await handlers["lan.status"](_HERE, EmptyRequest())
+    assert status["several"] is True and status["paused"] is False
+
+    with pytest.raises(IpcError) as refused:
+        await handlers["lan.pair.start"](_HERE, PairStartRequest())
+    assert refused.value.details == {"reason": "several_networks"}
+    assert home.adopted == 0
+
+    paired = await handlers["lan.pair.start"](_HERE, PairStartRequest(all_networks=True))
+    assert home.adopted == 1 and paired["code"]
+
+
+async def test_a_refusal_for_several_networks_shows_them_in_the_status_at_once(
+    runtime: LanRuntime,
+) -> None:
+    home = Home(at_home=False)
+    runtime.listener = homed(runtime, home, [])
+    await runtime.listener.start()
+    handlers = _asked(runtime)
+    home.several = True  # a second network since the last look
+
+    with pytest.raises(IpcError):
+        await handlers["lan.pair.start"](_HERE, PairStartRequest())
+
     assert (await handlers["lan.status"](_HERE, EmptyRequest()))["several"] is True
