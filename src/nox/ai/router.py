@@ -208,9 +208,7 @@ class DefaultRouter:
             try:
                 asked = self._with_cloud_reason(request, provider)
                 response = await self._while_allowed(
-                    provider,
-                    request,
-                    lambda: asyncio.wait_for(provider.complete(asked), timeout=timeout_s),
+                    provider, request, partial(provider.complete, asked), timeout_s
                 )
             except (asyncio.CancelledError, KeyboardInterrupt):
                 raise
@@ -267,11 +265,7 @@ class DefaultRouter:
                         raise ProviderTimeoutError(pid, f"timeout after {limit:.0f}s")
                     try:
                         chunk = await self._while_allowed(
-                            provider,
-                            request,
-                            lambda: asyncio.wait_for(
-                                iterator.__anext__(), timeout=None if fixed else remaining
-                            ),
+                            provider, request, iterator.__anext__, None if fixed else remaining
                         )
                     except StopAsyncIteration:
                         break
@@ -435,12 +429,17 @@ class DefaultRouter:
         return NoProviderAvailableError(message, cause=NoProviderCause.FAILED)
 
     async def _while_allowed[T](
-        self, provider: AiProvider, request: AiRequest, step: Callable[[], Awaitable[T]]
+        self,
+        provider: AiProvider,
+        request: AiRequest,
+        step: Callable[[], Awaitable[T]],
+        timeout_s: float | None,
     ) -> T:
-        """Await `step`. A cloud provider's step is given up as soon as the provider may no longer
-        be asked (`CloudWithheldError`): a privacy switch ends what is already running, too."""
+        """Await `step()` within `timeout_s`. A cloud provider's step is given up as soon as the
+        provider may no longer be asked (`CloudWithheldError`): a privacy switch ends what is
+        already running, too."""
         if provider.info.local:
-            return await step()
+            return await asyncio.wait_for(step(), timeout_s)
         pid = provider.info.id
         if reason := self._cloud_block_reason(request):  # switched while nothing was awaited
             raise CloudWithheldError(pid, reason)
@@ -451,13 +450,14 @@ class DefaultRouter:
 
                 async def watch() -> None:
                     nonlocal lost
-                    while not (lost := self._cloud_block_reason(request)):
+                    # The gate is a function, not an event: there is nothing to await.
+                    while not (lost := self._cloud_block_reason(request)):  # noqa: ASYNC110
                         await asyncio.sleep(CLOUD_RECHECK_S)
                     scope.reschedule(asyncio.get_running_loop().time())
 
                 watcher = asyncio.create_task(watch())
                 try:
-                    return await step()
+                    return await asyncio.wait_for(step(), timeout_s)
                 finally:
                     watcher.cancel()
         except TimeoutError:
