@@ -16,6 +16,7 @@ until someone stores a real token.
 from __future__ import annotations
 
 import asyncio
+import os
 import shutil
 from pathlib import Path
 from types import SimpleNamespace
@@ -282,7 +283,8 @@ async def test_a_light_toggle_from_the_dashboard_reaches_home_assistant(
 
 @pytest.mark.network
 async def test_real_home_assistant_connection() -> None:
-    """Skipped until the maintainer points Nox at a real instance and stores a real token.
+    """Skipped until the maintainer points Nox at a real instance and passes a real token in
+    `NOX_TEST_HA_TOKEN` (the suite has no access to the keyring).
 
     No fake data and no fabricated pass: with no token this test skips, and the rest of the suite
     says openly that it has only ever run against the fake server. The probe goes through a real
@@ -291,15 +293,10 @@ async def test_real_home_assistant_connection() -> None:
     """
     from nox.home.probe import probe_home_assistant
     from nox.security.egress import EgressGuard
-    from nox.security.secret_names import SecretStoreError
-    from nox.security.secrets import KeyringSecretStore
 
-    try:
-        token = KeyringSecretStore().get("nox/home/access_token")
-    except SecretStoreError:  # no keyring on this machine (a headless runner): no token either
-        token = None
+    token = os.environ.get("NOX_TEST_HA_TOKEN")
     if not token:
-        pytest.skip("nox/home/access_token is not set; run `nox secrets set nox/home/access_token`")
+        pytest.skip("NOX_TEST_HA_TOKEN is not set")
 
     config = load_config(DEFAULTS_PATH)
     profile = load_profile(PROFILES_DIR / "companion.yaml")
