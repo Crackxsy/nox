@@ -3,13 +3,16 @@ spoken where speaking is allowed, and only the person dismisses them.
 
 Only while Nox is connected to the home: in private and offline mode there is no connection, so
 nothing is heard from a sensor. This is a second pair of ears, never the alarm itself.
+
+An alarm that stays on is repeated by a timer of its own, not by waiting for another event. The
+plugin marks the moment a sensor goes off (`raised`), so a lost "off" cannot mute the next alarm.
 """
 
 from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Any, Final
 
 from nox.core.events import Event, EventBus
@@ -53,50 +56,80 @@ class HomeAlarmRelay:
         *,
         language: Callable[[], str],
         monotonic: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
         self._service = service
         self._language = language
         self._monotonic = monotonic
-        #: Sensors that are still going off, and when each one was last said.
-        self._ringing: set[str] = set()
+        self._sleep = sleep
+        #: One timer per sensor that is still going off, and when each one was last said.
+        self._ringing: dict[str, asyncio.Task[None]] = {}
         self._said_at: dict[str, float] = {}
         self._tasks: set[asyncio.Task[Any]] = set()
-        self._unsubscribe: Callable[[], None] | None = None
+        self._unsubscribes: list[Callable[[], None]] = []
 
     def attach(self, bus: EventBus) -> None:
-        self._unsubscribe = bus.subscribe("home.state_changed", self._on_changed)
+        self._unsubscribes = [
+            bus.subscribe("home.state_changed", self._on_changed),
+            bus.subscribe("home.disconnected", self._on_disconnected),
+            bus.subscribe("plugin.stopped", self._on_plugin_gone),
+            bus.subscribe("plugin.failed", self._on_plugin_gone),
+        ]
 
     def detach(self) -> None:
-        if self._unsubscribe is not None:
-            self._unsubscribe()
-            self._unsubscribe = None
+        for unsubscribe in self._unsubscribes:
+            unsubscribe()
+        self._unsubscribes = []
+        self._forget()
         for task in list(self._tasks):
             task.cancel()
+
+    async def _on_disconnected(self, _event: Event) -> None:
+        # Nobody can say any more whether a sensor is still on; a connect passes it on again.
+        self._forget()
+
+    async def _on_plugin_gone(self, event: Event) -> None:
+        if event.payload.get("plugin_id") == "home":
+            self._forget()
+
+    def _forget(self, entity_id: str | None = None) -> None:
+        """Stop repeating one sensor, or all of them."""
+        for known in [entity_id] if entity_id is not None else list(self._ringing):
+            timer = self._ringing.pop(known, None)
+            if timer is not None:
+                timer.cancel()
 
     async def _on_changed(self, event: Event) -> None:
         entity_id = str(event.payload.get("entity_id", ""))
         state = str(event.payload.get("state", ""))
         attributes = event.payload.get("attributes")
         if state == "off":
-            self._ringing.discard(entity_id)
+            self._forget(entity_id)
             return
         if not isinstance(attributes, dict) or not raises_alarm(entity_id, state, attributes):
             return
-        now = self._monotonic()
-        wait = REPEAT_AFTER_S if entity_id in self._ringing else MIN_GAP_S
-        said = self._said_at.get(entity_id)
-        if said is not None and now - said < wait:
+        if entity_id in self._ringing and not event.payload.get("raised"):
             return
-        self._ringing.add(entity_id)
-        self._said_at[entity_id] = now
+        self._forget(entity_id)
         text = self._text(entity_id, str(attributes["device_class"]), event.payload.get("area"))
-        # In a task of its own: speaking takes seconds, and this runs inside the delivery of the
-        # plugin's event.
-        task = asyncio.create_task(
-            self._service.notify("urgent", "security", text), name="nox-home-alarm"
+        self._ringing[entity_id] = asyncio.create_task(
+            self._keep_saying(entity_id, text), name="nox-home-alarm-timer"
         )
-        self._tasks.add(task)
-        task.add_done_callback(self._done)
+
+    async def _keep_saying(self, entity_id: str, text: str) -> None:
+        said = self._said_at.get(entity_id)
+        if said is not None and said + MIN_GAP_S > self._monotonic():
+            await self._sleep(said + MIN_GAP_S - self._monotonic())
+        while True:
+            self._said_at[entity_id] = self._monotonic()
+            # In a task of its own: speaking takes seconds, and an "off" that stops the timer
+            # must not cut a sentence off.
+            task = asyncio.create_task(
+                self._service.notify("urgent", "security", text), name="nox-home-alarm"
+            )
+            self._tasks.add(task)
+            task.add_done_callback(self._done)
+            await self._sleep(REPEAT_AFTER_S)
 
     def _done(self, task: asyncio.Task[Any]) -> None:
         self._tasks.discard(task)

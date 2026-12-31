@@ -107,6 +107,7 @@ class HomePlugin:
         self._waiting: dict[str, dict[str, Any]] = {}
         self._tasks: set[asyncio.Task[None]] = set()
         self._flush: asyncio.Task[None] | None = None
+        self._alarm_order = asyncio.Lock()
         url = websocket_url(self.settings)
         self.client = HomeAssistantClient(
             url,
@@ -243,19 +244,26 @@ class HomePlugin:
                 await self._send_alarm(row.entity_id, row.state, row.attributes)
 
     async def _send_alarm(self, entity_id: str, state: str, attributes: Mapping[str, Any]) -> None:
-        """A sensor going off is never held back by the event limit."""
+        """The start and the end of an alarm are never held back by the event limit, and they
+        leave in the order they happened."""
+        async with self._alarm_order:
+            await self._pass_alarm(entity_id, state, attributes)
+
+    async def _pass_alarm(self, entity_id: str, state: str, attributes: Mapping[str, Any]) -> None:
         if self._inventory.by_id(entity_id) is None:
             await self._load_new(entity_id)
         row = self._inventory.by_id(entity_id)
         if self._blocked() or row is None or not self._in_bounds(entity_id, row.area):
             return
         self._waiting.pop(entity_id, None)
-        change = {
+        change: dict[str, Any] = {
             "entity_id": entity_id,
             "state": state,
             "attributes": filter_attributes(attributes),
             "area": row.area,
         }
+        if raises_alarm(entity_id, state, attributes):
+            change["raised"] = True
         await self.api.events.emit("home.state_changed", change)
 
     async def _load_new(self, entity_id: str) -> None:
@@ -286,9 +294,8 @@ class HomePlugin:
             return
         state = str(new_state.get("state", ""))
         old = data.get("old_state") or {}
-        if raises_alarm(entity_id, state, attributes) and not raises_alarm(
-            entity_id, str(old.get("state", "")), old.get("attributes")
-        ):
+        was_on = raises_alarm(entity_id, str(old.get("state", "")), old.get("attributes") or {})
+        if raises_alarm(entity_id, state, attributes) != was_on:
             # As a task: a sensor new to the inventory is looked up first, and the client reads
             # that reply only after this hook has returned.
             self._spawn(self._send_alarm(entity_id, state, attributes))

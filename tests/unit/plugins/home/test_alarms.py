@@ -94,3 +94,27 @@ async def test_private_mode_forwards_no_alarm(
         assert _alarms(fake_client) == []
     finally:
         await plugin.stop()
+
+
+async def test_the_start_and_the_end_of_an_alarm_are_marked_and_never_held_back(
+    ha_server: FakeHomeAssistant, fake_client: FakeClient, home_config: Path
+) -> None:
+    _fit(ha_server, "off")
+    api, plugin = await _plugin(ha_server, fake_client, home_config, max_state_events_per_s=0.5)
+    wet = {"device_class": "moisture"}
+    try:
+        await api.tools.call("home.list", {})
+        await ha_server.broadcast_state_changed(WATER, "on", wet, old_state="off")
+        await wait_until(lambda: len(_alarms(fake_client)) == 1, timeout=1.0)
+        for index in range(10):
+            await ha_server.broadcast_state_changed("light.wz_decke", f"v{index}")
+        await ha_server.broadcast_state_changed(WATER, "off", wet, old_state="on")
+        await ha_server.broadcast_state_changed(WATER, "on", wet, old_state="off")
+        await wait_until(lambda: len(_alarms(fake_client)) == 3, timeout=1.0)
+        assert [(a["state"], a.get("raised", False)) for a in _alarms(fake_client)] == [
+            ("on", True),
+            ("off", False),
+            ("on", True),
+        ]
+    finally:
+        await plugin.stop()
