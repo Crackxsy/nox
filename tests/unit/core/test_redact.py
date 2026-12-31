@@ -266,3 +266,209 @@ def test_a_jwt_behind_a_hyphen_is_still_hidden() -> None:
     token = "eyJhbGciOiJub25lIn0.eyJzdWIiOiJtYWRlLXVwIn0.abc"
     assert mask_personal(f"id-{token} end") == f"id-{HIDDEN} end"
     assert mask_personal(f"eyJab.{token}") == f"eyJab.{HIDDEN}"
+
+
+# ---- contact data: phone numbers, IP and postal addresses (logs) ---------------------------------
+
+#: Thirty invented numbers, from the ranges kept free for drama and documentation.
+PHONES = [
+    "+49 30 23125000",
+    "+49 (0)30 23125001",
+    "+49-30-23125-002",
+    "+49 (30) 2312 5003",
+    "+493023125004",
+    "+49 171 3920000",
+    "+491713920001",
+    "+49 171/3920002",
+    "0049 30 23125005",
+    "0049-171-3920003",
+    "00491713920004",
+    "030 23125006",
+    "030/23125007",
+    "030-231 25 008",
+    "(030) 23125009",
+    "030 2312 5010",
+    "0171 3920005",
+    "0171-3920006",
+    "0171/392 00 07",
+    "01713920008",
+    "0152 28817386",
+    "069 90009000",
+    "089-99998 000",
+    "0221 4710000",
+    "+43 1 2345678",
+    "+41 44 123 45 67",
+    "+44 20 7946 0000",
+    "+1 (555) 010-0199",
+    "+1.555.010.0123",
+    "555-010-0188",
+]
+
+
+@pytest.mark.parametrize("number", PHONES)
+@pytest.mark.parametrize("line", ["call {} now", "tel:{}", "phone={}, ok", "{}"])
+def test_logs_hide_phone_numbers(number: str, line: str) -> None:
+    assert mask_personal(line.format(number)) == line.format("[phone]")
+
+
+ADDRESSES = [
+    "192.0.2.17",
+    "198.51.100.254",
+    "203.0.113.5",
+    "192.168.178.23",
+    "10.11.12.13",
+    "2001:db8::8a2e:370:7334",
+    "2001:0db8:0000:0000:0000:ff00:0042:8329",
+    "fe80::1ff:fe23:4567:890a",
+]
+
+
+@pytest.mark.parametrize("address", ADDRESSES)
+@pytest.mark.parametrize("line", ["connect to {} failed", "peer={}.", "http://[{}]/api", "{}"])
+def test_logs_hide_ip_addresses(address: str, line: str) -> None:
+    assert address not in mask_personal(line.format(address))
+    assert "[ip]" in mask_personal(line.format(address))
+
+
+def test_logs_hide_an_address_with_a_port() -> None:
+    assert mask_personal("GET http://192.0.2.17:8123/api") == "GET http://[ip]:8123/api"
+    assert mask_personal("from ::ffff:192.0.2.17") == "from ::ffff:[ip]"
+
+
+STREETS = [
+    ("Musterstraße 12", "Muster"),
+    ("Musterstr. 12a", "Muster"),
+    ("Beispielweg 3", "Beispiel"),
+    ("Karl-Muster-Straße 7", "Karl"),
+    ("Testgasse 1", "Test"),
+    ("Musterallee 101", "Muster"),
+    ("Probeplatz 4", "Probe"),
+    ("Beispieldamm 9b", "Beispiel"),
+    ("Musterstädter Straße 5", "Musterst"),
+    ("musterstrasse 8", "muster"),
+    ("Musterstraße 12, 12345 Beispielstadt", "Beispielstadt"),
+    ("Am Probemarkt 5, 12345 Beispielstadt", "Probemarkt"),
+    ("221 Example Street", "Example"),
+]
+
+
+@pytest.mark.parametrize(("address", "private"), STREETS)
+def test_logs_hide_postal_addresses(address: str, private: str) -> None:
+    masked = mask_personal(f"deliver to {address} today")
+    assert private not in masked and "[address]" in masked
+    assert masked.startswith("deliver to ") and masked.endswith(" today")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "2026-12-31T14:03:22.123456+00:00",
+        "2026-12-31 14:03:22+01:00",
+        "31.12.2026 08:15:00",
+        "05.01.2026 bis 07.01.2026",
+        "01/02/2026",
+        "open 08:00-09:30",
+        "Nox 0.6.1, Python 3.12.7",
+        "Windows 10.0.26300.1234",
+        "version 1.2.3.4",
+        "driver v31.0.15.4601",
+        "schema 0001-0002",
+        "0.6.1+20261231",
+        "update_id=123456789012",
+        "guild 123456789012345678",
+        "exit code 0x80070005",
+        "pid 4711, port 8123, 1234567 bytes",
+        "delta +1234567 rows",
+        "score +12.5 / -0 312 ms",
+        "offset +3.14159265",
+        "listening on 127.0.0.1:7777 and 0.0.0.0",
+        "loopback ::1 refused",
+        "std::vector and Foo::bar",
+        "tests/unit/test_x.py::test_add",
+        "mac aa:bb:cc:dd:ee:ff",
+        "slice a[::2] and a::2x",
+        "String 5 und Warning 2",
+        "Kapitel 3, Seite 12",
+        "Du bist auf Platz 3",
+        "Speicherplatz 500 MB frei",
+        "der Weg 2 ist kürzer",
+        "am Montag 5 Termine",
+        "12345 Zeilen gelesen",
+        "sizes 05 100 200 300",
+        "chunk 001 002 003",
+        "mode 0755 1024",
+        "room 101, 2 items",
+    ],
+)
+def test_logs_keep_numbers_times_and_versions(text: str) -> None:
+    assert mask_personal(text) == text
+
+
+@pytest.mark.parametrize(
+    "unit",
+    ["0 1", "+1 ", "0049", "(030) ", "1.", "1:", ":a", "a::", "Aa ", "Aa-", "Aastraße ", "0-"],
+)
+def test_masking_contact_data_stays_fast(unit: str) -> None:
+    text = (unit * (_LONG // len(unit) + 1))[:_LONG]
+    started = time.perf_counter()
+    mask_personal(text)
+    assert time.perf_counter() - started < 1.0
+
+
+# ---- the account name, wherever a path repeats it ------------------------------------------------
+
+
+@pytest.fixture
+def account(monkeypatch: pytest.MonkeyPatch) -> str:
+    """An invented account that runs Nox."""
+    for variable in ("USERNAME", "USER", "LOGNAME"):
+        monkeypatch.setenv(variable, "Mira Beispiel")
+    monkeypatch.setenv("USERPROFILE", r"C:\Users\mira.beispiel")
+    monkeypatch.setenv("HOME", "/home/mira.beispiel")
+    return "Mira Beispiel"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        r"C:\Users\mira.beispiel\OneDrive - Mira Beispiel\notes.md",
+        r"D:\Backups\Mira Beispiel\nox.db not found",
+        r"\\server\share\mira.beispiel\a.txt",
+        "/mnt/data/MIRA BEISPIEL_backup/x",
+        r"relative\OneDrive - mira beispiel",
+        "PermissionError: 'E:\\\\Sync\\\\mira.beispiel\\\\a'",
+        "Mira Beispiel",
+        "mira.beispiel",
+    ],
+)
+def test_the_account_name_is_hidden_everywhere_in_a_path(account: str, text: str) -> None:
+    assert "beispiel" not in mask_personal(text).casefold()
+
+
+def test_a_name_taken_from_a_home_path_is_hidden_where_it_recurs(account: str) -> None:
+    text = r"copy C:\Users\jdoe\Sync\OneDrive - jdoe\a.txt"
+    assert "jdoe" not in mask_personal(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Guten Morgen, Mira Beispiel!",  # a caption: no path, the greeting stays readable
+        r"C:\Games\Beispielhaft\Mirage.exe",
+        "see https://example.org/docs/mira-unrelated",
+    ],
+)
+def test_the_account_name_rule_leaves_other_text_alone(account: str, text: str) -> None:
+    assert mask_personal(text) == text
+
+
+@pytest.mark.parametrize("generic", ["nox", "root", "user", "admin", "pi"])
+def test_a_generic_account_name_hides_nothing(
+    monkeypatch: pytest.MonkeyPatch, generic: str
+) -> None:
+    for variable in ("USERNAME", "USER", "LOGNAME"):
+        monkeypatch.setenv(variable, generic)
+    monkeypatch.setenv("USERPROFILE", rf"C:\Users\{generic}")
+    monkeypatch.setenv("HOME", f"/home/{generic}")
+    text = f"/var/lib/{generic}/database and the {generic} service"
+    assert mask_personal(text) == text

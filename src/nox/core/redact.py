@@ -9,8 +9,9 @@ Two uses with opposite needs, so two separate sets of rules:
   exact shape their issuer gives them. (A structured field such as `headers.Authorization` is hidden
   by its name in `nox.security.display`.)
 - `mask_personal` is for logs. There hiding too much is harmless: it hides whatever a name calls
-  secret (`mask_secrets`), whole headers, and e-mail addresses, IBANs, the user name in paths and
-  long opaque strings.
+  secret (`mask_secrets`), whole headers, and e-mail addresses, IBANs, phone numbers, IP addresses,
+  street addresses, the account name wherever a path carries it, and long opaque strings. Times,
+  dates, version numbers and loopback addresses stay: a log without them is no help.
 
 Neither replaces anything but a run of token characters in `mask_for_prompt` and `mask_secrets`:
 shell syntax, quotes, spaces and line breaks never belong to a mask.
@@ -18,7 +19,11 @@ shell syntax, quotes, spaces and line breaks never belong to a mask.
 
 from __future__ import annotations
 
+import ipaddress
+import os
 import re
+from functools import lru_cache
+from itertools import islice
 
 HIDDEN = "[hidden]"
 
@@ -107,6 +112,54 @@ _HOME = re.compile(
     r"((?:[^\\/:*?\"<>|\r\n]{1,64}(?=[\\/]))|[^\\/:*?\"<>|\s',;)\]]{1,64})"
 )
 
+# Contact data. Each pattern starts only at the start of its own run and repeats a bounded number of
+# times, so it stays linear.
+#: With a country code: "+49 (0)30 1234567", "0049-171-1234567", "+1.555.010.0199".
+_PHONE_COUNTRY = re.compile(
+    r"(?<![\w+])(?:\+[1-9]\d{0,2}+(?:\.\d{2,4}+){2,4}"
+    r"|(?:\+|(?<![.,\-/\\])00)[1-9]\d{0,14}+"
+    r"(?:[ \t]?[\-/]?[ \t]?(?:\(\d{1,5}\)[ \t]?)?\d{1,14}+){0,8})(?!\w)"
+)
+#: With a trunk zero and no country code: "030 1234567", "(030) 1234567", "0171/123 45 67".
+_PHONE_NATIONAL = re.compile(
+    r"(?<![\w.,+\-/\\])(?<!\d:)(?:"
+    r"(?:\(0[1-9]\d{1,4}+\)[ \t]?|0[1-9]\d{1,4}+(?:[ \t]?[\-/][ \t]?|[ \t]))"
+    r"\d{3,12}+(?:[ \t\-]\d{2,8}+){0,4}"
+    r"|0[1-9]\d{8,11}+"
+    r")(?!\w|[.:]\d)"
+)
+_PHONE_GROUPED = re.compile(r"(?<![\w.\-/+])(?:\(\d{3}\)[ \t]?|\d{3}-)\d{3}-\d{4}(?![\w\-])")
+
+_OCTET = r"(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)"
+_IPV4 = re.compile(rf"(?<![\w.])(?:{_OCTET}\.){{3}}{_OCTET}(?!\w|\.\d)")
+_IPV6 = re.compile(r"(?<![\w:.])(?:[0-9A-Fa-f]{0,4}+:){2,7}+[0-9A-Fa-f]{0,4}+(?![\w:]|\.\d)")
+#: "version 1.2.3.4" is not an address.
+_VERSION_BEFORE = re.compile(r"(?i)(?:version|release|build)[\"']?[ \t]*[=: \t][ \t]*[\"']?$")
+
+#: A word or two, a house number and, if written, ", 12345 Town". `_street` decides.
+_STREET = re.compile(
+    r"(?<![\w\-])(?:(?P<lead>[A-ZÄÖÜ][\w\-]*+)[ \t]++)?(?P<name>[^\W\d_][\w\-]*+\.?+)"
+    r"[ \t]++\d{1,4}+[a-z]?+(?!\w|[.:,]\d)"
+    r"(?P<town>,[ \t]*+\d{5}[ \t]++[A-ZÄÖÜ][\w\-]*+)?+"
+)
+_STREET_EN = re.compile(
+    r"(?<![\w.])\d{1,5}+[ \t]++(?:[A-Z][a-z]++[ \t]++){1,3}(?:Street|Road|Avenue|Lane|Boulevard)\b"
+)
+_ALWAYS_STREET = ("straße", "strasse", "str.")
+#: Street words that are ordinary words too: alone they need a town name before them ("Berliner").
+_OFTEN_STREET = ("gasse", "allee", "chaussee", "weg", "platz", "damm")
+_STREET_SUFFIXES = (*_ALWAYS_STREET, *_OFTEN_STREET, "-ring", "-ufer")
+_NO_STREET = frozenset(
+    "umweg ausweg hinweg rückweg heimweg sackgasse speicherplatz arbeitsplatz sitzplatz "
+    "steckplatz parkplatz startplatz".split()
+)
+
+#: Account names that say nothing about a person and are ordinary words in a log.
+_GENERIC_ACCOUNTS = frozenset(
+    "nox pi root user users admin administrator system default public owner home guest test "
+    "runner ubuntu debian".split()
+)
+
 
 def mask_for_prompt(text: str) -> str:
     """`text` as a confirmation shows it. In doubt nothing is hidden."""
@@ -131,6 +184,70 @@ def _is_iban(candidate: str) -> bool:
     return int(digits) % 97 == 1
 
 
+def _phone(match: re.Match[str]) -> str:
+    number = match.group(0)
+    # A short run behind a plus is a change in rows, behind zeros a counter or a file mode.
+    least = 8 if number.startswith("+") else 10 if number.startswith("00") else 9
+    return "[phone]" if sum(char.isdigit() for char in number) >= least else number
+
+
+def _ipv4(match: re.Match[str]) -> str:
+    address = match.group(0)
+    if address.startswith("127.") or address in ("0.0.0.0", "255.255.255.255"):  # noqa: S104
+        return address
+    before = match.string[max(0, match.start() - 16) : match.start()]
+    return address if _VERSION_BEFORE.search(before) else "[ip]"
+
+
+def _ipv6(match: re.Match[str]) -> str:
+    candidate = match.group(0)
+    # "::2" is a slice, "::1" this machine: one group says nothing about anybody.
+    if sum(bool(group) for group in candidate.split(":")) < 2:
+        return candidate
+    try:
+        ipaddress.IPv6Address(candidate)
+    except ValueError:
+        return candidate  # a time, a hardware address
+    return "[ip]"
+
+
+def _street(match: re.Match[str]) -> str:
+    lead, name, town = match.group("lead", "name", "town")
+    word = name.lower()
+    named = bool(lead) and len(lead or "") >= 6 and (lead or "").endswith("er")
+    if word in _ALWAYS_STREET or (word in _OFTEN_STREET and named):
+        return "[address]"
+    if (
+        word not in _OFTEN_STREET
+        and word not in _NO_STREET
+        and word.endswith(_STREET_SUFFIXES)
+        and (name[0].isupper() or word.endswith(_ALWAYS_STREET))
+    ):
+        return match.string[match.start() : match.start("name")] + "[address]"
+    return "[address]" if town else match.group(0)
+
+
+def _account_names(text: str) -> tuple[str, ...]:
+    """Who runs Nox, as far as the environment says, and whose home folders `text` names."""
+    found = [os.environ.get(variable, "") for variable in ("USERNAME", "USER", "LOGNAME")]
+    for variable in ("USERPROFILE", "HOME"):
+        found.append(re.split(r"[\\/]", os.environ.get(variable, "").rstrip("\\/"))[-1])
+    found += [match.group(2) for match in islice(_HOME.finditer(text), 8)]
+    names = {name.strip() for name in found}
+    return tuple(
+        sorted(
+            (n for n in names if len(n) >= 3 and n.casefold() not in _GENERIC_ACCOUNTS),
+            key=lambda n: (-len(n), n),
+        )
+    )
+
+
+@lru_cache(maxsize=32)
+def _name_pattern(names: tuple[str, ...]) -> re.Pattern[str]:
+    either = "|".join(re.escape(name) for name in names)
+    return re.compile(rf"(?i)(?<![^\W_])(?:{either})(?![^\W_])")
+
+
 def mask_personal(text: str) -> str:
     """Everything `mask_secrets` hides, plus what identifies a person."""
     for pattern in (_LOG_HEADER, _LOG_URL_PASSWORD):
@@ -139,6 +256,21 @@ def mask_personal(text: str) -> str:
     if "@" in text:
         text = _EMAIL.sub(lambda m: "[email]" if m.group(1) else m.group(0), text)
     text = _IBAN.sub(lambda m: "[iban]" if _is_iban(m.group(0)) else m.group(0), text)
+    names = _account_names(text)
     text = _HOME.sub(lambda m: m.group(1) + "[user]", text)
+    if names:
+        # In a path, or as the whole value. A sentence that greets the person stays as it is.
+        pattern = _name_pattern(names)
+        if "/" in text or "\\" in text:
+            text = pattern.sub("[user]", text)
+        elif pattern.fullmatch(text):
+            text = "[user]"
+    if ":" in text:
+        text = _IPV6.sub(_ipv6, text)
+    text = _IPV4.sub(_ipv4, text)
+    for phone in (_PHONE_COUNTRY, _PHONE_NATIONAL, _PHONE_GROUPED):
+        text = phone.sub(_phone, text)
+    text = _STREET.sub(_street, text)
+    text = _STREET_EN.sub("[address]", text)
     text = _HEX.sub("[hex]", text)
     return _B64.sub("[b64]", text)
