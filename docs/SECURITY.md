@@ -246,6 +246,16 @@ target:
   answer to a confirmation is refused (a "deny" always counts) and the dashboard and shell keep
   only reading and stopping requests - no skill activation, no MCP approval, no settings, and no
   unmuting of the microphone (the same rule as in a node session: `AccessPolicy`, `nox.security.access`).
+  A session is for **one program**: `computer.session_start` names it by executable name, the
+  confirmation shows it, and every event goes only into its windows (the front window and, for the
+  pointer, the window under it). Another program in front after the first action ends the session;
+  before the first action it is only refused. A program name is what is compared, so every window
+  of that program counts.
+  `desktop.type_text` sends its text in blocks of 20 characters and asks before each one again:
+  stop hotkey, kill switch, a stop, a game, a waiting confirmation, the foreground window and the
+  checks on that window below. It stops there and says how much had been typed; only one text is
+  typed at a time, and mouse and keys wait meanwhile.
+
   The user ends the session with the stop hotkey, which this module never sends, and then answers. Every
   combination with the Windows key, Ctrl+Esc, Alt+Tab, Alt+Esc, Alt+Space, Ctrl+Alt+Del,
   Ctrl+Shift+Esc, the stop hotkey and Alt+F4 on Nox are refused as a convenience. Key-ups after an
@@ -1081,7 +1091,10 @@ voice satellites included (`nox.home.boundary`).
   grant and the header line ("Nox steuert gerade Maus und Tastatur auf ...", sent again to a
   dashboard that reconnects) follow the derived state. **No new input-synthesis code:** the node
   calls `nox.desktop.computer_use` and `nox.desktop.keyboard`, the two files the input-synthesis
-  CI guard allows, so the guard needs no exception. Remote-control tools, privacy zones on node
+  CI guard allows, so the guard needs no exception. **The user's own privacy zones** hold there
+  too: the core sends them (`nox/zones`, additions only) right before each call that types or
+  clicks on a node, and sends nothing to a node that does not take them (an older version, no
+  answer). Remote-control tools, privacy zones on node
   screenshots, headless cameras and full-screen video are covered in
   [Accepted limits (nodes)](#accepted-limits-nodes).
 - **Only the core's methods** (`CORE_TO_NODE`) are answered; a node never acts while disconnected

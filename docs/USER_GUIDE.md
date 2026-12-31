@@ -262,9 +262,17 @@ what is and is not covered.
   the language model can only name a preset, never assemble one: see
   [`docs/PRESETS.md`](PRESETS.md).
 - **Typing for you**: Nox can type text into one window - it brings the window to the front first,
-  checks it is really there, and asks you before it does any of it. Letters only: no key
-  combinations, no mouse. And nothing at all while a game is running, anywhere on the machine, not
-  just when the game is the window in question.
+  checks it is really there, and asks you before it does any of it. Typing is letters only, and a
+  long text stops at once with `Ctrl+Alt+Shift+K`, with the kill switch, or when another window
+  comes to the front. Nothing at all while a game is running, anywhere on the machine, not just
+  when the game is the window in question.
+- **Mouse and key combinations**: off unless you switch it on in the settings
+  (`desktop.computer_use.enabled`; with the PIN when you set one). Nox then asks before each
+  session and names the one program it will work in. A session ends after 15 minutes or 200
+  actions, when another program comes to the front, or with `Ctrl+Alt+Shift+K` or the kill switch.
+  Never in a game, in your privacy zones, in a terminal or in Nox's own windows, and it does not
+  press buttons that send, pay or delete. Buttons on web pages cannot be read, so watch what it
+  does there. Details: [`SECURITY.md`](SECURITY.md).
 - **Windows and programs**: Nox can tell you what is running and what is open, bring a window to
   the front, minimise it, or ask a program to close the way its X button does. Closing and ending a
   program ask you first. Windows' own session processes, Nox itself and a running game are out of
