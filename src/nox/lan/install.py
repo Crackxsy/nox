@@ -10,8 +10,9 @@ is off and how to turn it on. The listener itself only starts when `ipc.lan.enab
   * the device registry plugged into the hub's token store, so `device` sessions authenticate,
   * the HTTPS listener (`nox.lan.app`) on `ipc.lan.host:port`, open only in a home network
     (`nox.lan.homenet`): elsewhere it is closed until the machine is back, or until a device is
-    paired at this computer, which makes that network home too. Not on Nox-OS (nobody sits at it)
-    and not for a loopback `host`,
+    paired at this computer (dashboard or `nox pair`), which makes that network home too. Nothing
+    else does: with devices paired and no home network yet, it waits for exactly that. Not on
+    Nox-OS (nobody sits at it) and not for a loopback `host`,
   * on Nox-OS, the claim (`nox.noxos.claim`): until the device has an owner, the listener serves
     the claim and nothing else.
 
@@ -50,7 +51,7 @@ from nox.ipc.roles import DEVICE_ROLE, UI_ROLES
 from nox.ipc.server import CLOSE_POLICY_VIOLATION, CLOSE_SIGNED_OUT
 from nox.lan.app import LanSettings, PairLimiter, create_lan_app
 from nox.lan.devices import CLIENT_PREFIX, LanDevices
-from nox.lan.homenet import HOME_FILE, HomeNetworks
+from nox.lan.homenet import HOME_FILE, HomeNetworkError, HomeNetworks
 from nox.lan.tls import CaDamagedError, KeyNotProtectedError, TlsMaterial, ensure_tls
 from nox.noxos.claim import ClaimGate, ClaimService
 from nox.noxos.helper import unix_helper
@@ -81,8 +82,8 @@ PAIR_RESERVE = 512
 #: How often the network is compared with the home networks.
 HOME_CHECK_S = 15.0
 PAUSED_TEXT = (
-    "network access is paused: this is not a home network. Pairing a device at this computer "
-    "makes it one."
+    "network access is paused: this is not a confirmed home network. To confirm it, on this "
+    "computer: open Devices in the dashboard and pair a device, or run `nox pair`."
 )
 
 
@@ -184,7 +185,7 @@ class LanRuntime:
 class LanListener:
     """Certificates and the HTTPS listener over time: start, re-check, reload, and closed outside
     the home networks (`home`; None: everywhere is fine). `paired` says whether there are devices
-    already, whose network is then remembered once.
+    already: with them and no home network yet, the listener waits for a person.
 
     `make_tls`, `build` and `sleep` are injected, so tests drive every path - a resolver that
     hangs, a key that cannot be protected, a certificate re-issued under the same or a new serial,
@@ -238,8 +239,10 @@ class LanListener:
 
     def _judge(self) -> bool:
         assert self._home is not None
+        # Devices paired before networks were kept: the first network seen afterwards could be
+        # anybody's, so none is home until a person says so (`adopt_network`).
         if not self._home.known() and self._paired():
-            self._home.remember()  # paired before networks were kept
+            return False
         return self._home.at_home()
 
     async def _hold_if_away(self) -> bool:
@@ -291,7 +294,8 @@ class LanListener:
                 await self._renew()
 
     async def adopt_network(self) -> None:
-        """Its owner, at this computer, pairs a device here: this network is home from now on."""
+        """Its owner, at this computer, pairs a device here: this network is home from now on.
+        Raises `HomeNetworkError` when it cannot be kept."""
         if self._home is None:
             return
         await asyncio.to_thread(self._home.remember)
@@ -595,7 +599,13 @@ def _register_requests(core: Any, runtime: LanRuntime) -> None:
             require_running()
         await authorize(ctx, p.pin, "lan.pair", local_needs_pin=True)
         if local and runtime.listener is not None:
-            await runtime.listener.adopt_network()
+            try:
+                await runtime.listener.adopt_network()
+            except HomeNetworkError as exc:
+                # No code without it: pairing would look done and the network stay unconfirmed.
+                raise IpcError(
+                    ERR_UNAVAILABLE, str(exc), retryable=True, details={"reason": "home_network"}
+                ) from exc
         material = require_running()
         start = await devices.start(name=p.name)
         urls = [f"{u}#pair={start.code}" for u in lan_urls(material, runtime.port)]

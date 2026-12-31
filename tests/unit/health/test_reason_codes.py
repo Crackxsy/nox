@@ -368,7 +368,7 @@ async def test_the_day_check() -> None:
 
 
 async def test_the_lan_check() -> None:
-    runtime = SimpleNamespace(server=None, error=LEAK, warning="")
+    runtime = SimpleNamespace(server=None, error=LEAK, warning="", paused=False)
     core = SimpleNamespace(health=_Health())
     add_lan_check(core, cast("Any", runtime))
     check = core.health.checks["lan"]

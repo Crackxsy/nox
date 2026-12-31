@@ -14,6 +14,7 @@ import pytest
 from nox.core.events import HealthStatus
 from nox.ipc.errors import IpcError
 from nox.lan.devices import LanDevices
+from nox.lan.homenet import HomeNetworkError
 from nox.lan.install import (
     EmptyRequest,
     LanListener,
@@ -366,12 +367,21 @@ async def test_a_network_change_stops_the_listener_and_coming_home_starts_it(
     assert not runtime.paused
 
 
-async def test_devices_paired_before_networks_were_kept_keep_their_network(
-    runtime: LanRuntime,
-) -> None:
+async def test_no_check_takes_a_network_as_home_on_its_own(runtime: LanRuntime) -> None:
+    """Devices paired before networks were kept: the first network after the update could be
+    anybody's, so it waits for a person."""
+    built: list[FakeServer] = []
     home = Home(known=False)
-    assert await homed(runtime, home, [], paired=True).start()
-    assert home.adopted == 1
+    lan = homed(runtime, home, built, paired=True)
+
+    assert not await lan.start()
+    await lan.recheck()
+    await lan.check_network()
+
+    assert home.adopted == 0 and built == [] and runtime.paused
+
+    await lan.adopt_network()  # the person says so
+    assert home.adopted == 1 and runtime.server is built[0]
 
 
 async def test_without_paired_devices_nothing_is_remembered_on_its_own(
@@ -440,7 +450,9 @@ async def test_pairing_at_this_computer_resumes_and_is_the_way_back(
 
     status = await handlers["lan.status"](here, EmptyRequest())
     assert status["paused"] and status["running"] and status["urls"] == []
+    # The message names both ways to confirm a network.
     assert "home network" in status["warning"]
+    assert "Devices" in status["warning"] and "`nox pair`" in status["warning"]
 
     with pytest.raises(IpcError):
         await handlers["lan.pair.start"](here, PairStartRequest(pin="000000"))
@@ -473,3 +485,42 @@ async def test_a_paired_device_cannot_declare_a_network_home(runtime: LanRuntime
     await handlers["lan.pair.start"](device, PairStartRequest())
 
     assert home.adopted == 0
+
+
+async def test_a_pairing_whose_network_cannot_be_kept_is_refused(runtime: LanRuntime) -> None:
+    class Unwritable(Home):
+        def remember(self) -> None:
+            raise HomeNetworkError("the home network could not be saved")
+
+    home = Unwritable(known=False)
+    lan = homed(runtime, home, [], paired=False)
+    runtime.listener = lan
+    await lan.start()
+    handlers: dict[str, Any] = {}
+
+    class Pins:
+        async def admin(self, *_a: Any, **_kw: Any) -> Any:
+            return Allow()
+
+    core = SimpleNamespace(
+        registry=SimpleNamespace(
+            register=lambda name, _model, handler, **_kw: handlers.__setitem__(name, handler),
+            policy=SimpleNamespace(pins=Pins()),
+        )
+    )
+    _register_requests(core, runtime)
+    codes: list[str] = []
+    start = runtime.devices.start
+
+    async def counted(**kwargs: Any) -> Any:
+        codes.append("code")
+        return await start(**kwargs)
+
+    runtime.devices.start = counted  # type: ignore[method-assign]
+
+    with pytest.raises(IpcError, match="could not be saved"):
+        await handlers["lan.pair.start"](
+            SimpleNamespace(role="dashboard", client_id="dashboard:1", client=None),
+            PairStartRequest(),
+        )
+    assert codes == []

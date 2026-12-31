@@ -5,8 +5,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from nox.lan import homenet
-from nox.lan.homenet import HomeNetworks, Network
+from nox.lan.homenet import HomeNetworkError, HomeNetworks, Network
 
 HOME = Network(gateways=frozenset({"gw-home"}), ranges=frozenset({"net-common"}))
 #: Another place with the same address range, as most routers hand out.
@@ -58,10 +60,64 @@ def test_without_a_gateway_address_the_range_stands_in(tmp_path: Path) -> None:
     assert not store.at_home()
 
 
-def test_nothing_to_remember_keeps_nothing(tmp_path: Path) -> None:
+def test_nothing_to_remember_says_so(tmp_path: Path) -> None:
     store = _store(tmp_path, [Network()])
-    store.remember()
+    with pytest.raises(HomeNetworkError):
+        store.remember()
     assert not store.known()
+
+
+def test_the_address_range_counts_only_while_no_router_can_be_told(tmp_path: Path) -> None:
+    now = [Network(ranges=frozenset({"net-common"}))]
+    store = _store(tmp_path, now)
+    store.remember()
+
+    now[0] = CAFE  # the same range, and a router that is plainly not the one at home
+    assert not store.at_home()
+
+
+def test_a_router_that_did_not_answer_is_not_kept_as_an_address_range(tmp_path: Path) -> None:
+    now = [Network(ranges=frozenset({"net-common"}), gateway_unread=True)]
+    store = _store(tmp_path, now)
+
+    with pytest.raises(HomeNetworkError):
+        store.remember()
+    assert not store.known()
+
+    now[0] = HOME  # it answers a moment later
+    store.remember()
+    assert store.at_home()
+    now[0] = Network(ranges=frozenset({"net-common"}), gateway_unread=True)
+    assert not store.at_home()  # the range was never kept
+
+
+def test_a_router_that_never_answers_does_not_keep_its_owner_out(tmp_path: Path) -> None:
+    now = [Network(ranges=frozenset({"net-a"}), gateway_unread=True)]
+    seconds = [100.0]
+    store = HomeNetworks(
+        tmp_path / "lan_home.json", current=lambda: now[0], monotonic=lambda: seconds[0]
+    )
+    with pytest.raises(HomeNetworkError, match="again"):
+        store.remember()
+    seconds[0] += 5
+    with pytest.raises(HomeNetworkError):
+        store.remember()
+
+    seconds[0] += homenet.UNREAD_CONFIRM_S
+    store.remember()  # asked for again, and still no answer: it is not a passing failure
+
+    assert store.at_home()
+
+
+def test_a_network_that_cannot_be_written_down_says_so(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(*_args: object) -> None:
+        raise PermissionError(13, "Access is denied")
+
+    monkeypatch.setattr(homenet, "write_secret_file", refuse)
+    with pytest.raises(HomeNetworkError):
+        _store(tmp_path, [HOME]).remember()
 
 
 def test_an_unreadable_file_means_no_network_is_home_until_the_next_pairing(
@@ -83,12 +139,12 @@ def test_the_linux_gateway_is_read_from_its_default_route() -> None:
     )
     arp = (
         "IP address       HW type  Flags  HW address         Mask  Device\n"
-        "192.0.2.7      0x1      0x2    02:00:00:00:00:07  *     eth0\n"
-        "192.0.2.1      0x1      0x2    02:00:00:00:00:01  *     eth0\n"
+        "192.0.2.7        0x1      0x2    02:00:00:00:00:07  *     eth0\n"
+        "192.0.2.1        0x1      0x2    02:00:00:00:00:01  *     eth0\n"
     )
-    assert homenet._linux_gateway_macs(routes, arp) == {"02:00:00:00:00:01"}
-    # Not answered yet: no address, rather than a wrong one.
-    assert (
-        homenet._linux_gateway_macs(routes, arp.replace("0x2    02:00:00:00:00:01", "0x0    0"))
-        == set()
-    )
+    assert homenet._linux_gateway_macs(routes, arp) == ({"02:00:00:00:00:01"}, False)
+    # Not answered yet: no address, rather than a wrong one, and said to be unread.
+    silent = arp.replace("0x2    02:00:00:00:00:01", "0x0    00:00:00:00:00:00")
+    assert homenet._linux_gateway_macs(routes, silent) == (set(), True)
+    # No default route at all is not a failure to read one.
+    assert homenet._linux_gateway_macs(header, arp) == (set(), False)
