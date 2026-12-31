@@ -97,6 +97,8 @@ MESSAGES: dict[str, dict[str, str]] = {
         "pin_saved": "Die PIN ist gesetzt.",
         "pin_removed": "Die PIN ist entfernt. Netzwerkzugriff und Computersteuerung sind aus.",
         "pin_missing": "Es ist keine PIN gesetzt.",
+        "pin_not_in_store": "Die PIN ist eingerichtet, aber der verwendete Secret-Store hat "
+        "sie nicht. Prüfe security.secret_store oder führe „nox pin reset“ aus.",
         "pin_failed": "Die PIN lässt sich gerade nicht ändern: {error}",
         "resume_no_terminal": "nox resume braucht ein Terminal, in dem du selbst tippst "
         "(über SSH: ssh -t).",
@@ -156,6 +158,8 @@ MESSAGES: dict[str, dict[str, str]] = {
         "pin_saved": "The PIN is set.",
         "pin_removed": "The PIN is removed. Network access and computer control are now off.",
         "pin_missing": "No PIN is set.",
+        "pin_not_in_store": "The PIN is set, but the secret store in use does not have it. "
+        "Check security.secret_store or run nox pin reset.",
         "pin_failed": "The PIN cannot be changed right now: {error}",
         "resume_no_terminal": "nox resume needs a terminal you type into yourself "
         "(over SSH: ssh -t).",
@@ -394,9 +398,12 @@ def pin_in_terminal(
             payload["new_pin"] = new
         asyncio.run(_call(runtime_dir, "security.pin.set", payload, text))
     except IpcError as exc:
-        key = {"wrong_pin": "bad_pin", "locked": "pin_locked", "too_short": "pin_short"}.get(
-            str(exc.details.get("reason", ""))
-        )
+        key = {
+            "wrong_pin": "bad_pin",
+            "locked": "pin_locked",
+            "too_short": "pin_short",
+            "not_in_store": "pin_not_in_store",
+        }.get(str(exc.details.get("reason", "")))
         message = text[key] if key else text["pin_failed"].format(error=exc.message)
         raise PairingError(message) from exc
     say(text["pin_removed" if remove else "pin_saved"])
