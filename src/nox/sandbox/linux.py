@@ -64,6 +64,7 @@ from pathlib import Path
 from typing import Any
 
 from nox.core.logging import get_logger
+from nox.sandbox import leftovers
 from nox.sandbox._cgroup import DelegatedCgroups
 from nox.sandbox.model import (
     EgressDecl,
@@ -617,7 +618,7 @@ class _Launch:
         if self.cgroup is not None:
             DelegatedCgroups.remove(self.cgroup)
         if self.created:
-            shutil.rmtree(self.work, ignore_errors=True)
+            leftovers.remove_work_folder(Path(self.work))
 
 
 class LinuxSandbox:

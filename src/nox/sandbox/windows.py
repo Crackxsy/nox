@@ -70,6 +70,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from nox.core.logging import get_logger
+from nox.sandbox import leftovers
 from nox.sandbox.containers import (
     DEFAULT_WORKLOAD,
     SHELL_CONTAINER,
@@ -1480,9 +1481,4 @@ def _close_fds(spawned: object) -> None:
 
 
 def _best_effort_rmtree(path: Path) -> None:
-    import shutil
-
-    try:
-        shutil.rmtree(path, ignore_errors=True)
-    except OSError:
-        pass
+    leftovers.remove_work_folder(path)

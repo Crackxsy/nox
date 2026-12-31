@@ -136,6 +136,45 @@ def restrict_to_owner(path: Path, *, directory: bool = False, strict: bool = Tru
     return True
 
 
+#: SYSTEM, Administrators and OWNER RIGHTS: they can read any file of this computer anyway, or
+#: stand for the owner, who is checked too.
+_WINDOWS_TRUSTED_SIDS = ("S-1-5-18", "S-1-5-32-544", "S-1-3-4")
+#: What an access mask may hold and still not change a file or its rights: read data, extended
+#: attributes and attributes, execute, read the rights, wait, generic read and execute.
+_READ_ONLY_MASK = 0x1 | 0x8 | 0x20 | 0x80 | 0x20000 | 0x100000 | 0x80000000 | 0x20000000
+
+
+@dataclass(frozen=True)
+class ForeignAccess:
+    """Who besides the current user, SYSTEM and Administrators has a say over a file."""
+
+    user: str  # the current user's SID
+    owner: str | None  # the owner, when that is another account
+    others: tuple[str, ...]  # other SIDs the ACL lets in
+    may_write: bool  # whether one of `others` may change the file or its rights
+
+
+def foreign_access(path: Path) -> ForeignAccess | None:
+    """Windows: what of the owner and ACL of `path` is not the current user's, or None. Raises
+    `OSError` when they cannot be read. None on POSIX, where the mode says it."""
+    if sys.platform != "win32":
+        return None
+    from nox.sandbox._win32 import file_security  # noqa: PLC0415 - Windows only
+
+    user = _current_user_sid()
+    trusted = {user, *_WINDOWS_TRUSTED_SIDS}
+    owner, entries = file_security(str(path))
+    others = [(sid, mask) for sid, mask in entries if sid not in trusted]
+    if owner in trusted and not others:
+        return None
+    return ForeignAccess(
+        user=user,
+        owner=None if owner in trusted else owner,
+        others=tuple(sorted({sid for sid, _ in others})),
+        may_write=any(mask & ~_READ_ONLY_MASK for _, mask in others),
+    )
+
+
 def _current_user_sid() -> str:
     """The SID of the user this process runs as - from its token, never from the environment,
     which whoever started the process could have set to name anyone."""

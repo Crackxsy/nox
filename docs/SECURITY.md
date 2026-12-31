@@ -431,7 +431,12 @@ hidden only when the element on the page is a password, one-time-code or card fi
 `autocomplete`, not the selector the model gave), and is not typed if the element stops being one.
 The full text goes only to clients that may answer (desktop dialog, dashboard, paired devices) -
 plugins and workers get the question without it - and it is never written to a log or the audit.
-There is no way to confirm by voice.
+Nothing is confirmed by voice. When a spoken turn waits for such a question, Nox says it aloud on
+the private channel (the action only, never the target) and takes a spoken **no** as a refusal. A
+spoken yes is not taken - somebody else in the room, a television or Nox's own speaker could say
+it - and neither does it cancel the waiting turn. The setup by talking ("Nox, richte dich ein")
+listens to the local microphone and the local chat only, carries no PIN and asks for no password,
+account or payment. By talking the privacy level is only raised and learning only switched off.
 
 ## Audit logging
 

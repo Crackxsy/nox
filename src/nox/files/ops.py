@@ -22,6 +22,7 @@ Three refusals are worth naming, because each one is a loss a model would otherw
 from __future__ import annotations
 
 import asyncio
+import codecs
 import errno
 import filecmp
 import os
@@ -150,6 +151,7 @@ async def read_text(
         try:
             with path.open("rb") as handle:
                 head = handle.read(max_bytes)
+                beyond = handle.read(3)  # the rest of a character the limit cut through
         except OSError as exc:
             return {"ok": False, "error": f"cannot read {path}: {exc.strerror or exc}"}
         if b"\x00" in head[:SNIFF_BYTES]:
@@ -157,7 +159,9 @@ async def read_text(
         if not sensitive_allowed and looks_sensitive(path, head):
             return _ask_again(path)
         try:
-            text = head.decode("utf-8")
+            decoder = codecs.getincrementaldecoder("utf-8")()
+            text = decoder.decode(head, final=not beyond)
+            decoder.decode(beyond)  # raises when those bytes do not continue it: not UTF-8
         except UnicodeDecodeError:
             # Windows editors still write cp1252; try it before giving up, and say which was used.
             try:

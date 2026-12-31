@@ -20,7 +20,7 @@ from pydantic import ValidationError
 
 from nox.security._logging import get_logger
 from nox.security.constants import SECURITY_PROFILE_IDS
-from nox.security.model import Decision, Profile, ProfileRule
+from nox.security.model import Decision, Profile, ProfileRule, Risk
 from nox.security.prohibitions import HardProhibitionRemovedError, matching_hard_prohibition
 
 log = get_logger(__name__)
@@ -50,6 +50,12 @@ def _rule_targets_prohibition(rule: ProfileRule) -> str | None:
     return None
 
 
+def _allows_any_tool_at_high_risk(rule: ProfileRule) -> bool:
+    """A tool pattern that does not start with a name may match every tool."""
+    named = rule.tool[:1].isalnum()
+    return not named and rule.risk not in (Risk.READ.value, Risk.LOW.value, Risk.MEDIUM.value)
+
+
 def validate_profile(profile: Profile) -> Profile:
     """Reject profiles that try to allow/confirm a hard prohibition or carry duplicate rule ids."""
     seen: set[str] = set()
@@ -68,6 +74,11 @@ def validate_profile(profile: Profile) -> Profile:
             )
         if rule.decision is Decision.DENY:
             continue
+        if rule.decision is Decision.ALLOW and _allows_any_tool_at_high_risk(rule):
+            raise ProfileError(
+                f"profile {profile.id!r}: rule {rule.id!r} allows any tool at high risk; "
+                "name the tool, or limit the rule with risk: read, low or medium"
+            )
         hit = _rule_targets_prohibition(rule)
         if hit is not None:
             raise HardProhibitionRemovedError(

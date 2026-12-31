@@ -8,6 +8,31 @@ Nox is pre-v1.0 as of this writing. See `docs/RELEASE_CHECKLIST.md` for what v1.
 
 ## [Unreleased]
 
+### Added (setting up by talking)
+
+- "Nox, richte dich ein" asks for your name, a stricter privacy level, whether to keep remembering
+  and a voice. A name is written only after your yes; by talking privacy is only made stricter and
+  memory only switched off.
+- A permission question of a spoken request is said aloud, and "Nox, nein" refuses it. Allowing
+  stays a click on the screen.
+
+### Security (hardening)
+
+- On Windows a secrets file another account owns or may change is refused; one it may only read is
+  rewritten for the user, byte for byte.
+- A secrets file holding more than Nox writes is refused and left as it is.
+- A permission rule can no longer allow every tool at high risk.
+- MCP servers running without a sandbox show on the health page.
+
+### Fixed (hardening)
+
+- A text file cut off inside a character is read as UTF-8.
+- An unreadable or write-protected secret store says so instead of reporting a missing token or a
+  bare error.
+- The sandbox proxy tries every address of a host.
+- Two processes no longer get the same sandbox container.
+- Sandbox work folders that could not be removed are retried and shown on the health page.
+
 ### Changed (screen control)
 
 - Screen control and screenshots stay on the primary monitor, every step is checked for a visible

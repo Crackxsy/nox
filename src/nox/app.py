@@ -73,6 +73,7 @@ from nox.core.mode_intents import ModeGate, PluginStatus
 from nox.core.modes import guard_for, resume_profile, switch_mode
 from nox.core.orchestrator import Orchestrator, OrchestratorConfig
 from nox.core.speech_policy import SpeechPolicy
+from nox.core.spoken_confirmation import SpokenConfirmation
 from nox.core.state import Mode, PetFunctional, SystemLevel
 from nox.core.statemgr import NoxStateManager
 from nox.data.backup_files import sources_for
@@ -637,6 +638,14 @@ class NoxCore:
             stream_plugins=self._stream_plugin_statuses,
             sealed=self._profile_sealed,
         )
+        questions = SpokenConfirmation(
+            engine=self.security.engine,
+            turn=self.orchestrator.voice_turn_conversation,
+            say=self.orchestrator.ask_aloud,
+            language=lambda: self.config.identity.ui_language,
+        )
+        questions.attach(self.bus)
+        self.orchestrator.spoken_confirmation = questions
         await self.orchestrator.start()
         notices = CaptureNoticeSpeaker(
             policy=self.speech_policy,
@@ -1197,10 +1206,20 @@ class NoxCore:
                     language,
                     self.health.current() if self.health is not None else {},
                     self.config.ai.router.fallback_chain,
+                    offer_setup=self._offers_setup(),
                 ),
                 language=language,
                 channel=self.orchestrator.config.channel,
             )
+        )
+
+    def _offers_setup(self) -> bool:
+        """Nobody has said a name yet, and an answer could be heard."""
+        return (
+            not self.config.identity.user_display_name
+            and self.security is not None
+            and self.security.privacy.allows_capture("microphone")
+            and not core_on_air(self)
         )
 
     # ---- kill switch and supervisor --------------------------------------------------------------
